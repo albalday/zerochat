@@ -149,6 +149,62 @@ class BrowserFillSecretTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             zerochat.parse_run_request(b"---\nagent: wa\nbrowserSession: ../bad\n---\n<!-- prompt -->\nhola\n")
 
+    def test_restart_if_running_mantiene_herramientas_visibles_durante_reinicio_en_caliente(self):
+        services_root = self.data_dir / "services"
+        svc_dir = services_root / "playwright"
+        svc_dir.mkdir(parents=True)
+        (svc_dir / "service.json").write_text(json.dumps({
+            "schemaVersion": 1,
+            "id": "playwright",
+            "version": "1.2.2",
+            "launch": {"executable": "node", "args": ["cli.js"]},
+        }), encoding="utf-8")
+        manager = zerochat.McpServiceManager(services_root=services_root)
+        manager.services = manager._load_services()
+        prev_tools = [{"name": "browser_click", "description": "click"}]
+        observed_during_start = {}
+
+        class FakeClient:
+            def __init__(self, alive=True, tools=None, on_start=None):
+                self._alive = alive
+                self.tools = list(tools or [])
+                self.process = None
+                self.oauth_url = None
+                self._on_start = on_start
+
+            def running(self):
+                return self._alive
+
+            def stop(self):
+                self._alive = False
+
+            def start(self, _timeout):
+                if self._on_start:
+                    self._on_start()
+                self._alive = True
+                self.tools = list(prev_tools)
+
+        manager.records["playwright"] = zerochat.McpServiceRecord(phase="running", client=FakeClient(alive=True, tools=prev_tools))
+        rev_before = manager._state_rev
+
+        def inspect_mid_restart():
+            servers = {s["id"]: s for s in manager.list_servers()}
+            observed_during_start["status"] = servers["playwright"]["status"]
+            observed_during_start["toolCount"] = servers["playwright"]["toolCount"]
+            observed_during_start["tools"] = [t["name"] for t in manager.tools()]
+            observed_during_start["rev"] = manager._state_rev
+
+        with patch.object(zerochat, "StdioMcpClient", side_effect=lambda *a, **kw: FakeClient(alive=False, on_start=inspect_mid_restart)):
+            restarted, err = manager.restart_if_running("playwright")
+
+        self.assertTrue(restarted)
+        self.assertIsNone(err)
+        self.assertEqual(observed_during_start["status"], "running")
+        self.assertEqual(observed_during_start["toolCount"], 1)
+        self.assertEqual(observed_during_start["tools"], ["playwright_browser_click"])
+        self.assertEqual(observed_during_start["rev"], rev_before)
+        self.assertIsNone(manager.records["playwright"].restarting_tools)
+
 
 if __name__ == "__main__":
     unittest.main()

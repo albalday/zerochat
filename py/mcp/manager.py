@@ -62,6 +62,9 @@ class McpServiceRecord:
     phase: str = "stopped"  # stopped, installing, starting, running o error
     client: StdioMcpClient | None = None
     error: str | None = None
+    # Herramientas del cliente anterior durante un reinicio en caliente (_restart_locked),
+    # para que el latido no desregistre las herramientas en medio de un turno.
+    restarting_tools: list[dict] | None = None
 
 
 # Nombre de la variable de entorno de un secreto que declara un servicio en su service.json ("secrets").
@@ -250,10 +253,14 @@ class McpServiceManager:
         for server_id, server in self.services.items():
             record = self.records.get(server_id) or McpServiceRecord()
             client = record.client
-            proc = client.process if client else None  # Una sola lectura: stop() lo pone a None desde otro hilo.
-            exit_code = proc.poll() if proc else None
-            status, error = service_status(record, bool(client and client.running()), exit_code)
-            running = status == "running"
+            restarting = record.restarting_tools
+            if restarting is not None:
+                status, error, tool_count = "running", None, len(restarting)
+            else:
+                proc = client.process if client else None  # Una sola lectura: stop() lo pone a None desde otro hilo.
+                exit_code = proc.poll() if proc else None
+                status, error = service_status(record, bool(client and client.running()), exit_code)
+                tool_count = len(client.tools) if status == "running" and client else 0
             pref = self.preferences.get(server_id, {})
             result.append({
                 "id": server_id,
@@ -262,7 +269,7 @@ class McpServiceManager:
                 "help": server.get("help"),
                 "remote": server.get("remote"),
                 "status": status,
-                "toolCount": len(client.tools) if running else 0,
+                "toolCount": tool_count,
                 "error": error,
                 "options": server.get("options", []),
                 "userOptions": pref.get("options", {}),
@@ -451,6 +458,26 @@ class McpServiceManager:
             rev = self._state_rev
         return {"servers": self.list_servers(), "externalTools": self.tools(), "rev": rev}
 
+    def _resolve_launch_options(self, server_id: str, server: dict, values: dict[str, str]) -> list[str]:
+        """Aplica las opciones de usuario de un servicio en `values` y devuelve los argumentos extra."""
+        user_opts = self.preferences.get(server_id, {}).get("options", {})
+        option_args: list[str] = []
+        for opt in server.get("options", []):
+            opt_id = opt.get("id")
+            if not opt_id:
+                continue
+            val = user_opts.get(opt_id, opt.get("default"))
+            if opt.get("type") == "text":
+                text_val = "" if val is None else str(val).strip()
+                if opt.get("required") and not text_val:
+                    raise RuntimeError(f"Falta configurar {opt_id} en Ajustes › MCP.")
+                values[f"option:{opt_id}"] = text_val
+            else:
+                values[f"option:{opt_id}"] = "" if val is None else str(val)
+            if opt.get("type") == "boolean":
+                option_args.extend(opt.get("argsWhenTrue", []) if val else opt.get("argsWhenFalse", []))
+        return option_args
+
     def _start_locked(self, server_id: str):
         server = self.services.get(server_id)
         if not server:
@@ -459,28 +486,14 @@ class McpServiceManager:
         if record.client and record.client.running():
             return
         record.phase, record.error = "starting", None
-        self._notify_state_changed()
+        if record.restarting_tools is None:
+            self._notify_state_changed()
         client = None
         self._trace(server_id, "start requested")
         try:
             service_dir = server["_directory"]
             values = self._prepare_service(server_id, server)
-            user_opts = self.preferences.get(server_id, {}).get("options", {})
-            option_args = []
-            for opt in server.get("options", []):
-                opt_id = opt.get("id")
-                if not opt_id:
-                    continue
-                val = user_opts.get(opt_id, opt.get("default"))
-                if opt.get("type") == "text":
-                    text_val = "" if val is None else str(val).strip()
-                    if opt.get("required") and not text_val:
-                        raise RuntimeError(f"Falta configurar {opt_id} en Ajustes › MCP.")
-                    values[f"option:{opt_id}"] = text_val
-                else:
-                    values[f"option:{opt_id}"] = "" if val is None else str(val)
-                if opt.get("type") == "boolean":
-                    option_args.extend(opt.get("argsWhenTrue", []) if val else opt.get("argsWhenFalse", []))
+            option_args = self._resolve_launch_options(server_id, server, values)
 
             launch = server.get("launch", {})
             command = self._expand(launch.get("executable", sys.executable), values)
@@ -503,7 +516,8 @@ class McpServiceManager:
             )
             # _prepare_service puede haber dejado el estado en "installing".
             record.phase, record.client = "starting", client
-            self._notify_state_changed()
+            if record.restarting_tools is None:
+                self._notify_state_changed()
             client.start(int(launch.get("handshakeTimeoutSeconds", 15)))
             record.phase = "running"
             self._notify_state_changed()
@@ -550,6 +564,19 @@ class McpServiceManager:
             self._notify_state_changed()
             return self.list_servers()
 
+    def _restart_locked(self, server_id: str) -> None:
+        """Reinicia un servicio en marcha manteniendo sus herramientas visibles al latido mientras arranca."""
+        record = self.records[server_id]
+        previous = record.client
+        record.restarting_tools = list(previous.tools) if previous else []
+        try:
+            if previous:
+                previous.stop()
+            self._start_locked(server_id)
+        finally:
+            record.restarting_tools = None
+            self._notify_state_changed()
+
     def restart_if_running(self, server_id: str) -> tuple[bool, str | None]:
         """Reinicia un servicio solo si estaba en marcha (p. ej. al cambiar la sesión nombrada de Playwright)."""
         with self._lock:
@@ -558,8 +585,7 @@ class McpServiceManager:
                 return False, None
             self.services = self._load_services()
             self._trace(server_id, "restarting")
-            record.client.stop()
-            self._start_locked(server_id)
+            self._restart_locked(server_id)
             error = None if record.phase == "running" else (record.error or f"No se pudo reiniciar {server_id}.")
             return True, error
 
@@ -626,8 +652,15 @@ class McpServiceManager:
     def tools(self) -> list[dict]:
         aggregated = []
         seen: set[str] = set()
-        for server_id, client in self._running_clients():
-            for t in list(client.tools):
+        for server_id, record in list(self.records.items()):
+            client = record.client
+            if client and client.running():
+                raw_tools = list(client.tools)
+            elif record.restarting_tools is not None:
+                raw_tools = list(record.restarting_tools)
+            else:
+                continue
+            for t in raw_tools:
                 original = t.get("name") if isinstance(t, dict) else None
                 try:
                     pname = public_tool_name(server_id, original)
@@ -732,8 +765,7 @@ class McpServiceManager:
                 if not (record and record.client and record.client.running()):
                     continue
                 self._trace(server_id, "restarting with the updated version")
-                record.client.stop()
-                self._start_locked(server_id)
+                self._restart_locked(server_id)
         if downloads:
             self._notify_state_changed()
 
