@@ -228,7 +228,8 @@ LOCAL_TOOLS_DEFINITIONS = [
         "description": (
             "Select a named persistent Playwright browser session (--user-data-dir scoped to this project and browser engine) "
             "so cookies, localStorage, IndexedDB and WebCrypto keys persist automatically across runs without repeating login or 2FA. "
-            "Omit name (or pass empty string) to switch back to an ephemeral isolated browser. Restarts Playwright when changing session."
+            "Call it before navigating; Playwright is immediately ready for the next tool call in the same turn. "
+            "Omit name (or pass empty string) to switch back to an ephemeral isolated browser."
         ),
         "inputSchema": {
             "type": "object",

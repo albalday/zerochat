@@ -5236,12 +5236,24 @@ class McpServiceManager:
             self._notify_state_changed()
             return self.list_servers()
 
+    def _close_playwright_browser(self, server_id: str, client: StdioMcpClient | None) -> None:
+        """Cierra limpiamente el contexto de Playwright en modo propio antes de detener el proceso, para que Chromium
+        vuelque a disco cookies/IndexedDB y libere locks antes del SIGTERM/SIGKILL."""
+        if server_id != PLAYWRIGHT_SERVER_ID or not (client and client.running()):
+            return
+        try:
+            if load_browser_config()["mode"] == "own":
+                client.request("tools/call", {"name": "browser_close", "arguments": {}}, timeout=5.0)
+        except Exception as exc:  # noqa: BLE001 - cierre mejor esfuerzo antes de detener el proceso
+            self._trace(server_id, f"graceful browser_close skipped: {exc}")
+
     def _restart_locked(self, server_id: str) -> None:
         """Reinicia un servicio en marcha manteniendo sus herramientas visibles al latido mientras arranca."""
         record = self.records[server_id]
         previous = record.client
         record.restarting_tools = list(previous.tools) if previous else []
         try:
+            self._close_playwright_browser(server_id, previous)
             if previous:
                 previous.stop()
             self._start_locked(server_id)
@@ -5269,6 +5281,7 @@ class McpServiceManager:
             if server_id not in self.services and not record.client:
                 raise KeyError(f"Servidor MCP desconocido: {server_id}")
             if record.client:
+                self._close_playwright_browser(server_id, record.client)
                 record.client.stop()
             self._notify_state_changed()
             return self.list_servers()
@@ -5455,8 +5468,9 @@ class McpServiceManager:
             if record.client and record.phase in ("installing", "starting"):
                 record.client.stop()
         with self._lock:
-            for record in self.records.values():
+            for server_id, record in self.records.items():
                 if record.client:
+                    self._close_playwright_browser(server_id, record.client)
                     record.client.stop()
                 record.phase, record.client, record.error = "stopped", None, None
         self._notify_state_changed()
@@ -6934,7 +6948,7 @@ def browser_session(name: str | None = None, ctx: SecurityContext | None = None)
             "success": True,
             "mode": "user",
             "session": None,
-            "restarted": False,
+            "ready": True,
             "note": "Using your own browser (extension): sessions already persist in your browser profile.",
         })
     clean_name: str | None = None
@@ -6951,18 +6965,18 @@ def browser_session(name: str | None = None, ctx: SecurityContext | None = None)
         ensure_browser_session_dir(target_dir)
     desired = (ctx.key, clean_name) if clean_name is not None else None
     if active_browser_session() == desired:
-        return json.dumps({"success": True, "session": clean_name, "restarted": False})
+        return json.dumps({"success": True, "session": clean_name, "ready": True})
     previous = active_browser_session()
     set_active_browser_session(ctx.key, clean_name) if clean_name is not None else set_active_browser_session(None, None)
     try:
-        restarted, err = GLOBAL_MCP_MANAGER.restart_if_running(PLAYWRIGHT_SERVER_ID)
+        _, err = GLOBAL_MCP_MANAGER.restart_if_running(PLAYWRIGHT_SERVER_ID)
     except Exception:
         set_active_browser_session(previous[0], previous[1]) if previous else set_active_browser_session(None, None)
         return _tool_error("Error restarting Playwright MCP for the requested browser session.")
     if err:
         set_active_browser_session(previous[0], previous[1]) if previous else set_active_browser_session(None, None)
         return _tool_error(f"Could not start Playwright with browser session '{clean_name or 'isolated'}': {err}")
-    return json.dumps({"success": True, "session": clean_name, "restarted": restarted})
+    return json.dumps({"success": True, "session": clean_name, "ready": True})
 
 # --- tools.diff ---
 """Visor de diferencias (zerochat/diff/open): diff frente a Git HEAD en HTML propio o con git difftool."""
@@ -12130,7 +12144,8 @@ LOCAL_TOOLS_DEFINITIONS = [
         "description": (
             "Select a named persistent Playwright browser session (--user-data-dir scoped to this project and browser engine) "
             "so cookies, localStorage, IndexedDB and WebCrypto keys persist automatically across runs without repeating login or 2FA. "
-            "Omit name (or pass empty string) to switch back to an ephemeral isolated browser. Restarts Playwright when changing session."
+            "Call it before navigating; Playwright is immediately ready for the next tool call in the same turn. "
+            "Omit name (or pass empty string) to switch back to an ephemeral isolated browser."
         ),
         "inputSchema": {
             "type": "object",

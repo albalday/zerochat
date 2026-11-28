@@ -39,6 +39,7 @@ Done when: Las tareas abiertas de M97 quedan resueltas o evaluadas y descartadas
 - [x] M97-T19 browser_save_state guarda siempre IndexedDB (via browser_run_code_unsafe, oculto al modelo) además de cookies y localStorage (2026-11-28)
 - [x] M97-T20 Sesiones nombradas de Playwright (--user-data-dir por proyecto y motor via browserSession en run-file/launch_agent y herramienta browser_session), retirando browser_save_state y browser_load_state (2026-11-28)
 - [x] M97-T21 Fix: reiniciar un servicio MCP en caliente (browser_session / catálogo) no desregistra sus herramientas en el latido durante el turno (2026-11-28)
+- [x] M97-T22 Cerrar Playwright limpiamente (browser_close) antes de detener/reiniciar en modo propio y aclarar respuesta/descripción de browser_session (2026-11-28)
 
 ## M98 Auditoría 10.51.0: closed 2026-11-28
 

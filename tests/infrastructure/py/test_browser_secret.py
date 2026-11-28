@@ -83,7 +83,7 @@ class BrowserFillSecretTest(unittest.TestCase):
 
             # Seleccionar sesión nombrada: crea carpeta privada 0700, fija estado y reinicia Playwright
             res = json.loads(zerochat.browser_session("whatsapp", ctx=self.ctx))
-            self.assertEqual(res, {"success": True, "session": "whatsapp", "restarted": True})
+            self.assertEqual(res, {"success": True, "session": "whatsapp", "ready": True})
             self.assertEqual(zerochat.active_browser_session(), (self.ctx.key, "whatsapp"))
             session_dir = zerochat.browser_session_dir(self.ctx.key, "chromium", "whatsapp", services_root=services_root)
             self.assertTrue(session_dir.is_dir())
@@ -107,12 +107,12 @@ class BrowserFillSecretTest(unittest.TestCase):
             # Pedir la misma sesión no reinicia de nuevo
             restart_mock.reset_mock()
             same = json.loads(zerochat.browser_session("whatsapp", ctx=self.ctx))
-            self.assertEqual(same, {"success": True, "session": "whatsapp", "restarted": False})
+            self.assertEqual(same, {"success": True, "session": "whatsapp", "ready": True})
             restart_mock.assert_not_called()
 
             # Volver a modo aislado (sin nombre) limpia la sesión activa y reinicia
             cleared = json.loads(zerochat.browser_session(None, ctx=self.ctx))
-            self.assertEqual(cleared, {"success": True, "session": None, "restarted": True})
+            self.assertEqual(cleared, {"success": True, "session": None, "ready": True})
             self.assertIsNone(zerochat.active_browser_session())
             self.assertIn("--isolated", zerochat.playwright_launch_args(own_cfg, None, None))
 
@@ -163,6 +163,7 @@ class BrowserFillSecretTest(unittest.TestCase):
         manager.services = manager._load_services()
         prev_tools = [{"name": "browser_click", "description": "click"}]
         observed_during_start = {}
+        lifecycle_events = []
 
         class FakeClient:
             def __init__(self, alive=True, tools=None, on_start=None):
@@ -175,7 +176,12 @@ class BrowserFillSecretTest(unittest.TestCase):
             def running(self):
                 return self._alive
 
+            def request(self, method, params, timeout=None):
+                lifecycle_events.append((method, params.get("name")))
+                return {"content": [], "isError": False}
+
             def stop(self):
+                lifecycle_events.append(("stop",))
                 self._alive = False
 
             def start(self, _timeout):
@@ -194,8 +200,11 @@ class BrowserFillSecretTest(unittest.TestCase):
             observed_during_start["tools"] = [t["name"] for t in manager.tools()]
             observed_during_start["rev"] = manager._state_rev
 
-        with patch.object(zerochat, "StdioMcpClient", side_effect=lambda *a, **kw: FakeClient(alive=False, on_start=inspect_mid_restart)):
+        own_cfg = {**zerochat.BROWSER_CONFIG_DEFAULTS, "mode": "own", "engine": "chromium"}
+        with patch.object(zerochat, "load_browser_config", return_value=own_cfg), \
+             patch.object(zerochat, "StdioMcpClient", side_effect=lambda *a, **kw: FakeClient(alive=False, on_start=inspect_mid_restart)):
             restarted, err = manager.restart_if_running("playwright")
+            manager.close()
 
         self.assertTrue(restarted)
         self.assertIsNone(err)
@@ -204,6 +213,8 @@ class BrowserFillSecretTest(unittest.TestCase):
         self.assertEqual(observed_during_start["tools"], ["playwright_browser_click"])
         self.assertEqual(observed_during_start["rev"], rev_before)
         self.assertIsNone(manager.records["playwright"].restarting_tools)
+        # Tanto en restart como en close se llama a browser_close antes de stop en modo propio
+        self.assertEqual(lifecycle_events, [("tools/call", "browser_close"), ("stop",), ("tools/call", "browser_close"), ("stop",)])
 
 
 if __name__ == "__main__":

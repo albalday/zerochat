@@ -78,7 +78,7 @@ def browser_session(name: str | None = None, ctx: SecurityContext | None = None)
             "success": True,
             "mode": "user",
             "session": None,
-            "restarted": False,
+            "ready": True,
             "note": "Using your own browser (extension): sessions already persist in your browser profile.",
         })
     clean_name: str | None = None
@@ -95,15 +95,15 @@ def browser_session(name: str | None = None, ctx: SecurityContext | None = None)
         ensure_browser_session_dir(target_dir)
     desired = (ctx.key, clean_name) if clean_name is not None else None
     if active_browser_session() == desired:
-        return json.dumps({"success": True, "session": clean_name, "restarted": False})
+        return json.dumps({"success": True, "session": clean_name, "ready": True})
     previous = active_browser_session()
     set_active_browser_session(ctx.key, clean_name) if clean_name is not None else set_active_browser_session(None, None)
     try:
-        restarted, err = GLOBAL_MCP_MANAGER.restart_if_running(PLAYWRIGHT_SERVER_ID)
+        _, err = GLOBAL_MCP_MANAGER.restart_if_running(PLAYWRIGHT_SERVER_ID)
     except Exception:
         set_active_browser_session(previous[0], previous[1]) if previous else set_active_browser_session(None, None)
         return _tool_error("Error restarting Playwright MCP for the requested browser session.")
     if err:
         set_active_browser_session(previous[0], previous[1]) if previous else set_active_browser_session(None, None)
         return _tool_error(f"Could not start Playwright with browser session '{clean_name or 'isolated'}': {err}")
-    return json.dumps({"success": True, "session": clean_name, "restarted": restarted})
+    return json.dumps({"success": True, "session": clean_name, "ready": True})

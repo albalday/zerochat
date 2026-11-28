@@ -15,7 +15,7 @@ import time
 import urllib.parse
 from pathlib import Path
 
-from browser.config import PLAYWRIGHT_SERVER_ID, SERVICE_LAUNCH
+from browser.config import PLAYWRIGHT_SERVER_ID, SERVICE_LAUNCH, load_browser_config
 from browser.engines import on_playwright_status
 from core.environment import DETECTED_OS, get_data_dir, get_venv_dir, get_venv_python
 from core.limits import LONG_POLL_MAX_WAIT_MS
@@ -564,12 +564,24 @@ class McpServiceManager:
             self._notify_state_changed()
             return self.list_servers()
 
+    def _close_playwright_browser(self, server_id: str, client: StdioMcpClient | None) -> None:
+        """Cierra limpiamente el contexto de Playwright en modo propio antes de detener el proceso, para que Chromium
+        vuelque a disco cookies/IndexedDB y libere locks antes del SIGTERM/SIGKILL."""
+        if server_id != PLAYWRIGHT_SERVER_ID or not (client and client.running()):
+            return
+        try:
+            if load_browser_config()["mode"] == "own":
+                client.request("tools/call", {"name": "browser_close", "arguments": {}}, timeout=5.0)
+        except Exception as exc:  # noqa: BLE001 - cierre mejor esfuerzo antes de detener el proceso
+            self._trace(server_id, f"graceful browser_close skipped: {exc}")
+
     def _restart_locked(self, server_id: str) -> None:
         """Reinicia un servicio en marcha manteniendo sus herramientas visibles al latido mientras arranca."""
         record = self.records[server_id]
         previous = record.client
         record.restarting_tools = list(previous.tools) if previous else []
         try:
+            self._close_playwright_browser(server_id, previous)
             if previous:
                 previous.stop()
             self._start_locked(server_id)
@@ -597,6 +609,7 @@ class McpServiceManager:
             if server_id not in self.services and not record.client:
                 raise KeyError(f"Servidor MCP desconocido: {server_id}")
             if record.client:
+                self._close_playwright_browser(server_id, record.client)
                 record.client.stop()
             self._notify_state_changed()
             return self.list_servers()
@@ -783,8 +796,9 @@ class McpServiceManager:
             if record.client and record.phase in ("installing", "starting"):
                 record.client.stop()
         with self._lock:
-            for record in self.records.values():
+            for server_id, record in self.records.items():
                 if record.client:
+                    self._close_playwright_browser(server_id, record.client)
                     record.client.stop()
                 record.phase, record.client, record.error = "stopped", None, None
         self._notify_state_changed()
