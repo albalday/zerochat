@@ -1194,7 +1194,7 @@ def parse_nonneg_int(value, label: str, default: int = 0) -> int:
 
 
 
-SOURCE_BACKEND_VERSION = "10.57.0"
+SOURCE_BACKEND_VERSION = "10.58.0"
 
 
 def _read_source_version(filename: str) -> str | None:
