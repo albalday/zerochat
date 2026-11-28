@@ -23,7 +23,7 @@ from tools.agents import (
     stop_agent,
 )
 from tools.browser_action import BROWSER_ACTIONS, browser_action
-from tools.browser_secret import browser_fill_secret, browser_load_state, browser_save_state
+from tools.browser_secret import browser_fill_secret, browser_session
 from tools.filesystem import READ_FILE_DEFAULT_MAX_BYTES, edit_file, get_diagnostics, list_directory, read_file, search_files, write_file
 from tools.jobs import (
     COMMAND_DEFAULT_TIMEOUT,
@@ -224,31 +224,17 @@ LOCAL_TOOLS_DEFINITIONS = [
         }
     },
     {
-        "name": "browser_save_state",
+        "name": "browser_session",
         "description": (
-            "Save the current Playwright browser session state (cookies, localStorage and IndexedDB) under a name scoped to this project "
-            "so later runs can reuse an authenticated session without repeating 2FA."
+            "Select a named persistent Playwright browser session (--user-data-dir scoped to this project and browser engine) "
+            "so cookies, localStorage, IndexedDB and WebCrypto keys persist automatically across runs without repeating login or 2FA. "
+            "Omit name (or pass empty string) to switch back to an ephemeral isolated browser. Restarts Playwright when changing session."
         ),
         "inputSchema": {
             "type": "object",
             "properties": {
-                "name": {"type": "string", "maxLength": 64, "description": "State name (letters, digits, '-' or '_')"}
-            },
-            "required": ["name"]
-        }
-    },
-    {
-        "name": "browser_load_state",
-        "description": (
-            "Restore a previously saved Playwright browser session state (cookies, localStorage and IndexedDB) for this project. "
-            "Clears current cookies, localStorage and IndexedDB before restoring."
-        ),
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "name": {"type": "string", "maxLength": 64, "description": "Name of the saved browser state to restore"}
-            },
-            "required": ["name"]
+                "name": {"type": "string", "maxLength": 64, "description": "Named session (letters, digits, '-' or '_'), or omit/empty for ephemeral isolated mode"}
+            }
         }
     }
 ]
@@ -321,7 +307,7 @@ LAUNCH_AGENT_DEFINITION = {
         "Start an agent as a separate run that keeps going on its own after your turn ends, and return its conversation_id and "
         "run_id: either from its run-file (run_file, for example agents/report.md, which must set an agent) or given "
         "inline without a file (agent, system_prompt with its manual, prompt, and optionally profile, reasoning, "
-        "max_steps, timeout, conversation_id and disabled_tools). It runs with the saved environment and permissions of its project and "
+        "max_steps, timeout, conversation_id, disabled_tools and browser_session). It runs with the saved environment and permissions of its project and "
         "is never a controller; the answer also gives runs (running and max at a time on the machine). In the task, ask the agent to "
         "end with its result or the exact path of the output file you assign it (its own, never one another agent writes). "
         "With run_file, prompt replaces the run-file's task; give project to launch an agent of "
@@ -340,7 +326,8 @@ LAUNCH_AGENT_DEFINITION = {
             "max_steps": {"type": "integer", "description": f"Inline: at most this many model calls (1 to {RUN_FILE_LIMIT_KEYS['maxSteps']})"},
             "timeout": {"type": "integer", "description": f"Inline: seconds from the start before it stops (1 to {RUN_FILE_LIMIT_KEYS['timeout']})"},
             "conversation_id": {"type": "string", "maxLength": MAX_CONVERSATION_ID_LENGTH, "description": "Inline: continue this conversation of the agent, or create it with this id (default: a new one)"},
-            "disabled_tools": {"type": "string", "maxLength": MAX_LAUNCH_PROMPT_LENGTH, "description": "Inline: comma-separated tools, MCP services or browser (browser_action, playwright) of the project that this agent does not get"}
+            "disabled_tools": {"type": "string", "maxLength": MAX_LAUNCH_PROMPT_LENGTH, "description": "Inline: comma-separated tools, MCP services or browser (browser_action, playwright) of the project that this agent does not get"},
+            "browser_session": {"type": "string", "maxLength": 64, "description": "Inline: named persistent Playwright browser session for this project (letters, digits, '-' or '_')"}
         }
     }
 }
@@ -358,8 +345,7 @@ LOCAL_TOOL_HANDLERS = {
     "get_diagnostics": get_diagnostics,
     "browser_action": browser_action,
     "browser_fill_secret": browser_fill_secret,
-    "browser_save_state": browser_save_state,
-    "browser_load_state": browser_load_state,
+    "browser_session": browser_session,
     AGENTS_TOOL: check_agents,
     LAUNCH_AGENT_TOOL: launch_agent,
     STOP_AGENT_TOOL: stop_agent,

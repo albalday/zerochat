@@ -1,23 +1,26 @@
-"""Herramientas locales complementarias de Playwright MCP: secretos y estado de sesión (cookies/localStorage/IndexedDB) por proyecto."""
+"""Herramientas locales complementarias de Playwright MCP: secretos y sesiones nombradas por proyecto."""
 
 from __future__ import annotations
 
-import hashlib
 import json
-import os
-import re
-from pathlib import Path
 
-from browser.config import PLAYWRIGHT_SERVER_ID
+from browser.config import (
+    MAX_BROWSER_SESSIONS_PER_PROJECT,
+    PLAYWRIGHT_SERVER_ID,
+    active_browser_session,
+    browser_session_dir,
+    ensure_browser_session_dir,
+    load_browser_config,
+    set_active_browser_session,
+    validate_browser_session_name,
+)
 from mcp.manager import GLOBAL_MCP_MANAGER, public_tool_name
 from security.context import SecurityContext
 from storage.db import get_project_secret
 from tools.common import _tool_error
 
 
-PLAYWRIGHT_LOCAL_TOOLS = frozenset({"browser_fill_secret", "browser_save_state", "browser_load_state"})
-MAX_BROWSER_STATES_PER_PROJECT = 32
-_STATE_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
+PLAYWRIGHT_LOCAL_TOOLS = frozenset({"browser_fill_secret", "browser_session"})
 
 
 def _mcp_call_failed(tool_name: str, arguments: dict) -> bool:
@@ -65,68 +68,42 @@ def browser_fill_secret(
     return json.dumps({"success": True, "secret": secret})
 
 
-def _browser_state_location(ctx: SecurityContext, name: str) -> tuple[str, Path]:
-    if not isinstance(name, str) or not _STATE_NAME_RE.fullmatch(name):
-        raise ValueError("State name must be 1-64 characters of letters, digits, '-' or '_'.")
-    project_hash = hashlib.sha256(ctx.key.encode("utf-8")).hexdigest()[:24]
-    rel_path = f"states/{project_hash}/{name}.json"
-    full_path = GLOBAL_MCP_MANAGER.services_root / PLAYWRIGHT_SERVER_ID / "states" / project_hash / f"{name}.json"
-    return rel_path, full_path
-
-
-def _chmod_private(path: Path, mode: int) -> None:
-    if os.name != "nt":
-        path.chmod(mode)
-
-
-def browser_save_state(name: str, ctx: SecurityContext | None = None) -> str:
-    """Guarda el estado actual del navegador (cookies, localStorage e IndexedDB) bajo el proyecto activo."""
+def browser_session(name: str | None = None, ctx: SecurityContext | None = None) -> str:
+    """Selecciona una sesión persistente nombrada de Playwright (--user-data-dir) o vuelve a modo aislado (name vacío)."""
     if ctx is None:
-        return _tool_error("Project context is required to save browser state.")
+        return _tool_error("Project context is required to switch browser session.")
+    config = load_browser_config()
+    if config["mode"] == "user":
+        return json.dumps({
+            "success": True,
+            "mode": "user",
+            "session": None,
+            "restarted": False,
+            "note": "Using your own browser (extension): sessions already persist in your browser profile.",
+        })
+    clean_name: str | None = None
+    if name is not None and name != "":
+        try:
+            clean_name = validate_browser_session_name(name)
+        except ValueError:
+            return _tool_error("Session name must be 1-64 characters of letters, digits, '-' or '_'.")
+        target_dir = browser_session_dir(ctx.key, config["engine"], clean_name, services_root=GLOBAL_MCP_MANAGER.services_root)
+        if not target_dir.exists() and target_dir.parent.is_dir():
+            existing = sum(1 for item in target_dir.parent.iterdir() if item.is_dir())
+            if existing >= MAX_BROWSER_SESSIONS_PER_PROJECT:
+                return _tool_error(f"Project reached the maximum of {MAX_BROWSER_SESSIONS_PER_PROJECT} named browser sessions.")
+        ensure_browser_session_dir(target_dir)
+    desired = (ctx.key, clean_name) if clean_name is not None else None
+    if active_browser_session() == desired:
+        return json.dumps({"success": True, "session": clean_name, "restarted": False})
+    previous = active_browser_session()
+    set_active_browser_session(ctx.key, clean_name) if clean_name is not None else set_active_browser_session(None, None)
     try:
-        _, target = _browser_state_location(ctx, name)
-    except ValueError as exc:
-        return _tool_error(str(exc))
-    states_root = target.parent.parent
-    project_dir = target.parent
-    states_root.mkdir(parents=True, exist_ok=True)
-    _chmod_private(states_root, 0o700)
-    project_dir.mkdir(parents=True, exist_ok=True)
-    _chmod_private(project_dir, 0o700)
-    if not target.exists():
-        existing = sum(1 for item in project_dir.iterdir() if item.is_file() and item.suffix == ".json")
-        if existing >= MAX_BROWSER_STATES_PER_PROJECT:
-            return _tool_error(f"Project reached the maximum of {MAX_BROWSER_STATES_PER_PROJECT} saved browser states.")
-    save_code = (
-        "async (page) => { "
-        f"await page.context().storageState({{ path: {json.dumps(str(target))}, indexedDB: true }}); "
-        "return true; "
-        "}"
-    )
-    try:
-        failed = _mcp_call_failed("browser_run_code_unsafe", {"code": save_code})
+        restarted, err = GLOBAL_MCP_MANAGER.restart_if_running(PLAYWRIGHT_SERVER_ID)
     except Exception:
-        return _tool_error("Error running Playwright MCP while saving browser state.")
-    if failed or not target.is_file():
-        return _tool_error("Playwright could not save the browser state.")
-    _chmod_private(target, 0o600)
-    return json.dumps({"success": True, "name": name, "saved": True})
-
-
-def browser_load_state(name: str, ctx: SecurityContext | None = None) -> str:
-    """Restaura un estado guardado del navegador (cookies, localStorage e IndexedDB) del proyecto activo."""
-    if ctx is None:
-        return _tool_error("Project context is required to load browser state.")
-    try:
-        rel_path, target = _browser_state_location(ctx, name)
-    except ValueError as exc:
-        return _tool_error(str(exc))
-    if not target.is_file():
-        return _tool_error(f"Saved browser state '{name}' does not exist for this project.")
-    try:
-        failed = _mcp_call_failed("browser_set_storage_state", {"filename": rel_path})
-    except Exception:
-        return _tool_error("Error running Playwright MCP while loading browser state.")
-    if failed:
-        return _tool_error("Playwright could not restore the browser state.")
-    return json.dumps({"success": True, "name": name, "loaded": True})
+        set_active_browser_session(previous[0], previous[1]) if previous else set_active_browser_session(None, None)
+        return _tool_error("Error restarting Playwright MCP for the requested browser session.")
+    if err:
+        set_active_browser_session(previous[0], previous[1]) if previous else set_active_browser_session(None, None)
+        return _tool_error(f"Could not start Playwright with browser session '{clean_name or 'isolated'}': {err}")
+    return json.dumps({"success": True, "session": clean_name, "restarted": restarted})

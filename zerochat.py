@@ -4165,6 +4165,48 @@ BROWSER_EXTENSION_TOKEN_KEY = "browser:extension_token"  # noqa: S105 - nombre d
 # Identificador de la extensión de Playwright en la tienda de Chrome, que también usa Edge.
 PLAYWRIGHT_SERVER_ID = "playwright"
 PLAYWRIGHT_EXTENSION_ID = "mmlmfjhmonkocbjadbfplnigmagldckm"
+# Sesiones nombradas de Playwright en modo propio: carpeta persistente por proyecto, motor y nombre.
+BROWSER_SESSION_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
+MAX_BROWSER_SESSIONS_PER_PROJECT = 32
+ACTIVE_BROWSER_SESSION: tuple[str, str] | None = None
+
+
+def validate_browser_session_name(name: str) -> str:
+    """Valida el nombre de una sesión nombrada de Playwright."""
+    if not isinstance(name, str) or not BROWSER_SESSION_NAME_RE.fullmatch(name):
+        raise ValueError("browserSession debe tener 1-64 caracteres (letras, dígitos, '-' o '_').")
+    return name
+
+
+def browser_session_dir(project_key: str, engine: str, name: str, *, services_root: Path | None = None) -> Path:
+    """Carpeta persistente (--user-data-dir) de una sesión nombrada, aislada por proyecto y motor."""
+    clean_name = validate_browser_session_name(name)
+    project_hash = hashlib.sha256(project_key.encode("utf-8")).hexdigest()[:24]
+    root = services_root if services_root is not None else get_data_dir() / "services"
+    return root / PLAYWRIGHT_SERVER_ID / "sessions" / project_hash / engine / clean_name
+
+
+def ensure_browser_session_dir(session_path: Path) -> None:
+    """Crea la jerarquía privada (0700) de una sesión nombrada de Playwright."""
+    # sessions/ -> <project_hash>/ -> <engine>/ -> <name>/
+    for directory in (session_path.parent.parent.parent, session_path.parent.parent, session_path.parent, session_path):
+        directory.mkdir(parents=True, exist_ok=True)
+        if os.name != "nt":
+            directory.chmod(0o700)
+
+
+def active_browser_session() -> tuple[str, str] | None:
+    """Sesión nombrada activa (project_key, name) en este proceso, o None si corre en modo aislado."""
+    return ACTIVE_BROWSER_SESSION
+
+
+def set_active_browser_session(project_key: str | None, name: str | None) -> None:
+    """Fija la sesión nombrada activa para Playwright MCP en este proceso (None vuelve a --isolated)."""
+    global ACTIVE_BROWSER_SESSION
+    if not project_key or not name:
+        ACTIVE_BROWSER_SESSION = None
+        return
+    ACTIVE_BROWSER_SESSION = (project_key, validate_browser_session_name(name))
 # Token que muestra la extensión: con él la conexión no pide aceptarla en el navegador. Es de solo
 # escritura, como los secretos MCP: ningún método lo devuelve, solo si está guardado.
 _EXTENSION_TOKEN = re.compile(r"[A-Za-z0-9_-]{1,256}")
@@ -4271,21 +4313,30 @@ def _require_chromium_install() -> tuple[str, Path]:
     return install
 
 
-def playwright_launch_args(config: dict, user_agent: str | None = None) -> list[str]:
-    """Argumentos de Playwright MCP para la configuración del navegador."""
+def playwright_launch_args(
+    config: dict,
+    user_agent: str | None = None,
+    session: tuple[str, str] | None = None,
+) -> list[str]:
+    """Argumentos de Playwright MCP para la configuración del navegador y la sesión nombrada opcional."""
     if config["mode"] == "user":
-        # La extensión maneja el navegador abierto del usuario: siempre con ventana.
+        # La extensión maneja el navegador abierto del usuario: siempre con ventana y con su propio perfil.
         if config["userBrowser"] != "chromium":
             return ["--extension", f"--browser={config['userBrowser']}"]
         # Chromium no es un canal de Playwright: se da su ejecutable y su perfil, con el canal chrome
         # para que no lo lance sin sandbox si no está abierto.
         executable, data_dir = _require_chromium_install()
         return ["--extension", "--browser=chrome", f"--executable-path={executable}", f"--user-data-dir={data_dir}"]
-    if config["engine"] == "system-chromium":
-        executable, _ = _require_chromium_install()
-        args = ["--browser=chrome", "--isolated", f"--executable-path={executable}"]
+    engine = config["engine"]
+    if session is not None:
+        session_flag = f"--user-data-dir={browser_session_dir(session[0], engine, session[1])}"
     else:
-        args = [f"--browser={config['engine']}", "--isolated"]
+        session_flag = "--isolated"
+    if engine == "system-chromium":
+        executable, _ = _require_chromium_install()
+        args = ["--browser=chrome", session_flag, f"--executable-path={executable}"]
+    else:
+        args = [f"--browser={engine}", session_flag]
     if user_agent and sets_user_agent(config):
         args.append(f"--user-agent={user_agent}")
     if config["headless"]:
@@ -4300,10 +4351,13 @@ def playwright_launch_env(config: dict) -> dict[str, str]:
 
 
 def _playwright_launch(service_user_agent: str | None = None) -> tuple[list[str], dict[str, str]]:
-    """Argumentos y entorno de Playwright MCP según la configuración guardada."""
+    """Argumentos y entorno de Playwright MCP según la configuración guardada y la sesión nombrada activa."""
     config = load_browser_config()
     effective_ua = resolve_playwright_user_agent(config, service_user_agent)
-    return playwright_launch_args(config, effective_ua), playwright_launch_env(config)
+    session = active_browser_session()
+    if config["mode"] == "own" and session is not None:
+        ensure_browser_session_dir(browser_session_dir(session[0], config["engine"], session[1]))
+    return playwright_launch_args(config, effective_ua, session), playwright_launch_env(config)
 
 
 # User-Agent que usan los motores propios de Playwright; lo fija el servidor con el User-Agent
@@ -5168,6 +5222,19 @@ class McpServiceManager:
             self._notify_state_changed()
             return self.list_servers()
 
+    def restart_if_running(self, server_id: str) -> tuple[bool, str | None]:
+        """Reinicia un servicio solo si estaba en marcha (p. ej. al cambiar la sesión nombrada de Playwright)."""
+        with self._lock:
+            record = self.records.get(server_id)
+            if not (record and record.client and record.client.running()):
+                return False, None
+            self.services = self._load_services()
+            self._trace(server_id, "restarting")
+            record.client.stop()
+            self._start_locked(server_id)
+            error = None if record.phase == "running" else (record.error or f"No se pudo reiniciar {server_id}.")
+            return True, error
+
     def stop(self, server_id: str) -> list[dict]:
         with self._lock:
             self.services = self._load_services()
@@ -5474,14 +5541,14 @@ RUN_FILE_LIMIT_KEYS = {"maxSteps": 1000, "timeout": 24 * 60 * 60}
 # El run-file es Markdown: una cabecera fija entre dos líneas '---' con estas claves (`clave: valor`) y un cuerpo con las
 # secciones <!-- system --> (systemDataPrompt, el manual del agente) y <!-- prompt --> (la tarea). El texto del cuerpo
 # que no va tras ningún marcador es el system.
-RUN_FILE_HEADER_KEYS = ("agent", "conversation_id", "profile", "controller", "projectMode", "reasoning", "disabledTools") + tuple(RUN_FILE_LIMIT_KEYS)
+RUN_FILE_HEADER_KEYS = ("agent", "conversation_id", "profile", "controller", "projectMode", "reasoning", "disabledTools", "browserSession") + tuple(RUN_FILE_LIMIT_KEYS)
 RUN_FILE_SECTIONS = {"system": "systemDataPrompt", "prompt": "prompt"}
 _RUN_FILE_BOOLEAN_KEYS = ("controller", "projectMode")
 _RUN_FILE_SECTION = re.compile(r"<!--[ \t]*(system|prompt)[ \t]*-->[ \t]*")
 _MARKDOWN_FENCE = re.compile(r"[ ]{0,3}(`{3,}|~{3,})(.*)")
 _MARKDOWN_FENCE_CLOSE = re.compile(r"[ ]{0,3}(`{3,}|~{3,})[ \t]*")
 # Lo que una conversación de agente guarda de su lanzamiento (además del perfil) y repite al continuarla.
-RUN_LAUNCH_KEYS = ("systemDataPrompt", "projectMode", "controller", "reasoning", "disabledTools") + tuple(RUN_FILE_LIMIT_KEYS)
+RUN_LAUNCH_KEYS = ("systemDataPrompt", "projectMode", "controller", "reasoning", "disabledTools", "browserSession") + tuple(RUN_FILE_LIMIT_KEYS)
 # disabledTools: lo que se le quita a este agente del entorno guardado de su proyecto, separado por comas en la cabecera.
 # Cada nombre es una herramienta, un servicio MCP (todas sus herramientas, sin arrancarlo) o el navegador (browser_action
 # o playwright). Solo resta: lo que no está en el entorno no se añade.
@@ -5647,6 +5714,8 @@ def _agent_options(data: dict) -> dict:
         options["controller"] = True
     if "disabledTools" in data:
         options["disabledTools"] = _disabled_tools(data["disabledTools"])
+    if "browserSession" in data:
+        options["browserSession"] = validate_browser_session_name(data["browserSession"])
     return options
 
 
@@ -6126,7 +6195,7 @@ class RunSession(ControllerState):
                  new_conversation_id: str | None = None, system_data_prompt: str | None = None,
                  max_steps: int | None = None, timeout_seconds: int | None = None, project_mode: bool | None = None,
                  agent: str | None = None, launch: dict | None = None, controller: bool = False, disabled_tools: tuple[str, ...] = (),
-                 track_run: bool = False, reasoning: str | None = None, subagents: bool = False):
+                 track_run: bool = False, reasoning: str | None = None, subagents: bool = False, browser_session: str | None = None):
         super().__init__()
         env_run_id = os.environ.get("ZEROCHAT_RUN_ID", "").strip()
         self.run_id = run_id.strip() if (run_id and isinstance(run_id, str) and run_id.strip()) else (env_run_id or secrets.token_urlsafe(24))
@@ -6150,6 +6219,8 @@ class RunSession(ControllerState):
         self.controller = bool(controller or (subagents and not agent and not track_run))
         # disabledTools de --run-file: lo que run_project_environment le quita del entorno del proyecto.
         self.disabled_tools = tuple(disabled_tools)
+        # browserSession de --run-file: sesión nombrada de Playwright (--user-data-dir por proyecto y motor).
+        self.browser_session = browser_session
         # projectMode de --run-file: si el runner inyecta las normas y el estado del proyecto; None (--prompt y
         # --conversation) deja el modo proyecto por defecto del runner.
         self.project_mode = project_mode
@@ -6767,15 +6838,13 @@ def _atomic_write_text(target: Path, text: str):
         temp_path.unlink(missing_ok=True)
 
 # --- tools.browser_secret ---
-"""Herramientas locales complementarias de Playwright MCP: secretos y estado de sesión (cookies/localStorage/IndexedDB) por proyecto."""
+"""Herramientas locales complementarias de Playwright MCP: secretos y sesiones nombradas por proyecto."""
 
 
 
 
 
-PLAYWRIGHT_LOCAL_TOOLS = frozenset({"browser_fill_secret", "browser_save_state", "browser_load_state"})
-MAX_BROWSER_STATES_PER_PROJECT = 32
-_STATE_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
+PLAYWRIGHT_LOCAL_TOOLS = frozenset({"browser_fill_secret", "browser_session"})
 
 
 def _mcp_call_failed(tool_name: str, arguments: dict) -> bool:
@@ -6823,71 +6892,45 @@ def browser_fill_secret(
     return json.dumps({"success": True, "secret": secret})
 
 
-def _browser_state_location(ctx: SecurityContext, name: str) -> tuple[str, Path]:
-    if not isinstance(name, str) or not _STATE_NAME_RE.fullmatch(name):
-        raise ValueError("State name must be 1-64 characters of letters, digits, '-' or '_'.")
-    project_hash = hashlib.sha256(ctx.key.encode("utf-8")).hexdigest()[:24]
-    rel_path = f"states/{project_hash}/{name}.json"
-    full_path = GLOBAL_MCP_MANAGER.services_root / PLAYWRIGHT_SERVER_ID / "states" / project_hash / f"{name}.json"
-    return rel_path, full_path
-
-
-def _chmod_private(path: Path, mode: int) -> None:
-    if os.name != "nt":
-        path.chmod(mode)
-
-
-def browser_save_state(name: str, ctx: SecurityContext | None = None) -> str:
-    """Guarda el estado actual del navegador (cookies, localStorage e IndexedDB) bajo el proyecto activo."""
+def browser_session(name: str | None = None, ctx: SecurityContext | None = None) -> str:
+    """Selecciona una sesión persistente nombrada de Playwright (--user-data-dir) o vuelve a modo aislado (name vacío)."""
     if ctx is None:
-        return _tool_error("Project context is required to save browser state.")
+        return _tool_error("Project context is required to switch browser session.")
+    config = load_browser_config()
+    if config["mode"] == "user":
+        return json.dumps({
+            "success": True,
+            "mode": "user",
+            "session": None,
+            "restarted": False,
+            "note": "Using your own browser (extension): sessions already persist in your browser profile.",
+        })
+    clean_name: str | None = None
+    if name is not None and name != "":
+        try:
+            clean_name = validate_browser_session_name(name)
+        except ValueError:
+            return _tool_error("Session name must be 1-64 characters of letters, digits, '-' or '_'.")
+        target_dir = browser_session_dir(ctx.key, config["engine"], clean_name, services_root=GLOBAL_MCP_MANAGER.services_root)
+        if not target_dir.exists() and target_dir.parent.is_dir():
+            existing = sum(1 for item in target_dir.parent.iterdir() if item.is_dir())
+            if existing >= MAX_BROWSER_SESSIONS_PER_PROJECT:
+                return _tool_error(f"Project reached the maximum of {MAX_BROWSER_SESSIONS_PER_PROJECT} named browser sessions.")
+        ensure_browser_session_dir(target_dir)
+    desired = (ctx.key, clean_name) if clean_name is not None else None
+    if active_browser_session() == desired:
+        return json.dumps({"success": True, "session": clean_name, "restarted": False})
+    previous = active_browser_session()
+    set_active_browser_session(ctx.key, clean_name) if clean_name is not None else set_active_browser_session(None, None)
     try:
-        _, target = _browser_state_location(ctx, name)
-    except ValueError as exc:
-        return _tool_error(str(exc))
-    states_root = target.parent.parent
-    project_dir = target.parent
-    states_root.mkdir(parents=True, exist_ok=True)
-    _chmod_private(states_root, 0o700)
-    project_dir.mkdir(parents=True, exist_ok=True)
-    _chmod_private(project_dir, 0o700)
-    if not target.exists():
-        existing = sum(1 for item in project_dir.iterdir() if item.is_file() and item.suffix == ".json")
-        if existing >= MAX_BROWSER_STATES_PER_PROJECT:
-            return _tool_error(f"Project reached the maximum of {MAX_BROWSER_STATES_PER_PROJECT} saved browser states.")
-    save_code = (
-        "async (page) => { "
-        f"await page.context().storageState({{ path: {json.dumps(str(target))}, indexedDB: true }}); "
-        "return true; "
-        "}"
-    )
-    try:
-        failed = _mcp_call_failed("browser_run_code_unsafe", {"code": save_code})
+        restarted, err = GLOBAL_MCP_MANAGER.restart_if_running(PLAYWRIGHT_SERVER_ID)
     except Exception:
-        return _tool_error("Error running Playwright MCP while saving browser state.")
-    if failed or not target.is_file():
-        return _tool_error("Playwright could not save the browser state.")
-    _chmod_private(target, 0o600)
-    return json.dumps({"success": True, "name": name, "saved": True})
-
-
-def browser_load_state(name: str, ctx: SecurityContext | None = None) -> str:
-    """Restaura un estado guardado del navegador (cookies, localStorage e IndexedDB) del proyecto activo."""
-    if ctx is None:
-        return _tool_error("Project context is required to load browser state.")
-    try:
-        rel_path, target = _browser_state_location(ctx, name)
-    except ValueError as exc:
-        return _tool_error(str(exc))
-    if not target.is_file():
-        return _tool_error(f"Saved browser state '{name}' does not exist for this project.")
-    try:
-        failed = _mcp_call_failed("browser_set_storage_state", {"filename": rel_path})
-    except Exception:
-        return _tool_error("Error running Playwright MCP while loading browser state.")
-    if failed:
-        return _tool_error("Playwright could not restore the browser state.")
-    return json.dumps({"success": True, "name": name, "loaded": True})
+        set_active_browser_session(previous[0], previous[1]) if previous else set_active_browser_session(None, None)
+        return _tool_error("Error restarting Playwright MCP for the requested browser session.")
+    if err:
+        set_active_browser_session(previous[0], previous[1]) if previous else set_active_browser_session(None, None)
+        return _tool_error(f"Could not start Playwright with browser session '{clean_name or 'isolated'}': {err}")
+    return json.dumps({"success": True, "session": clean_name, "restarted": restarted})
 
 # --- tools.diff ---
 """Visor de diferencias (zerochat/diff/open): diff frente a Git HEAD en HTML propio o con git difftool."""
@@ -9584,7 +9627,7 @@ def _detail(conv: dict, run: dict, controller: ControllerState, offset: int, inc
 # Lo que launch_agent acepta en línea, en lugar de run_file, y el campo del run-file que ocupa cada argumento.
 INLINE_LAUNCH_FIELDS = {"agent": "agent", "system_prompt": "systemDataPrompt", "profile": "profile", "reasoning": "reasoning",
                         "max_steps": "maxSteps", "timeout": "timeout", "conversation_id": "conversation_id",
-                        "disabled_tools": "disabledTools"}
+                        "disabled_tools": "disabledTools", "browser_session": "browserSession"}
 _RUN_TO_INLINE_FIELDS = {run_key: inline_key for inline_key, run_key in INLINE_LAUNCH_FIELDS.items()}
 
 _RUN_ERROR_PHRASES = (
@@ -9602,6 +9645,19 @@ _RUN_ERROR_PHRASES = (
 )
 
 
+_RUN_FIELD_ERROR_TEMPLATES = (
+    ("no puede superar", f"{{field}} must not exceed {MAX_PROJECT_PROMPT_LENGTH} characters."),
+    ("debe ser true o false", "{field} must be true or false."),
+    ("debe ser un texto no vacío", "{field} must be a non-empty string."),
+    ("debe ser una lista de nombres", f"{{field}} must be a comma-separated list of names, up to {MAX_PROJECT_TOOL_ID_LENGTH} characters without spaces."),
+    ("debe tener 1-64 caracteres", "{field} must be 1-64 characters of letters, digits, '-' or '_'."),
+    ("no puede tener más de", "{field} has too many tool names."),
+    ("no puede tener saltos de línea", "{field} must not contain line breaks."),
+    ("marcador de una sección", "{field} must not contain a line with a section marker."),
+    ("bloque de código sin cerrar", "{field} must not leave an unclosed code block."),
+)
+
+
 def _format_run_error(exc: ValueError, *, inline: bool) -> str:
     """Normaliza al inglés (y a los nombres de argumento en línea) los errores de format/parse_run_request."""
     msg = str(exc)
@@ -9610,25 +9666,11 @@ def _format_run_error(exc: ValueError, *, inline: bool) -> str:
             return english
     run_field = msg.split(" ", 1)[0]
     field = _RUN_TO_INLINE_FIELDS.get(run_field, run_field) if inline else run_field
-    if "no puede superar" in msg:
-        return f"{field} must not exceed {MAX_PROJECT_PROMPT_LENGTH} characters."
-    if "debe ser true o false" in msg:
-        return f"{field} must be true or false."
     if "debe ser un entero entre 1 y" in msg:
-        maximum = RUN_FILE_LIMIT_KEYS.get(run_field, "")
-        return f"{field} must be an integer between 1 and {maximum}."
-    if "debe ser un texto no vacío" in msg:
-        return f"{field} must be a non-empty string."
-    if "debe ser una lista de nombres" in msg:
-        return f"{field} must be a comma-separated list of names, up to {MAX_PROJECT_TOOL_ID_LENGTH} characters without spaces."
-    if "no puede tener más de" in msg:
-        return f"{field} has too many tool names."
-    if "no puede tener saltos de línea" in msg:
-        return f"{field} must not contain line breaks."
-    if "marcador de una sección" in msg:
-        return f"{field} must not contain a line with a section marker."
-    if "bloque de código sin cerrar" in msg:
-        return f"{field} must not leave an unclosed code block."
+        return f"{field} must be an integer between 1 and {RUN_FILE_LIMIT_KEYS.get(run_field, '')}."
+    for needle, template in _RUN_FIELD_ERROR_TEMPLATES:
+        if needle in msg:
+            return template.format(field=field)
     return msg
 
 
@@ -9638,7 +9680,7 @@ def _inline_request(fields: dict, prompt: str | None) -> dict:
     if not fields.get("agent") or (prompt is None and not fields.get("conversation_id")):
         raise ValueError("Without run_file, give the agent inline: agent and prompt (or conversation_id to continue one).")
     if not all(isinstance(value, str) for key, value in fields.items() if key not in ("max_steps", "timeout")):
-        raise ValueError("agent, system_prompt, profile, reasoning, conversation_id and disabled_tools must be texts.")
+        raise ValueError("agent, system_prompt, profile, reasoning, conversation_id, disabled_tools and browser_session must be texts.")
     if prompt is not None and (not isinstance(prompt, str) or not prompt.strip()):
         raise ValueError("prompt must be a non-empty text.")
     run_fields = {INLINE_LAUNCH_FIELDS[key]: value for key, value in fields.items()}
@@ -9653,14 +9695,15 @@ def _inline_request(fields: dict, prompt: str | None) -> dict:
 def launch_agent(run_file: str | None = None, prompt: str | None = None, project: str | None = None,
                  agent: str | None = None, system_prompt: str | None = None, profile: str | None = None,
                  reasoning: str | None = None, max_steps: int | None = None, timeout: int | None = None,
-                 conversation_id: str | None = None, disabled_tools: str | None = None, ctx: SecurityContext | None = None) -> str:
+                 conversation_id: str | None = None, disabled_tools: str | None = None,
+                 browser_session: str | None = None, ctx: SecurityContext | None = None) -> str:
     """Lanza un agente separado de este controlador y devuelve su conversation_id y run_id: el de su run-file
     `run_file` (ruta dentro del proyecto) o, sin él, el que se da en línea (agent, system_prompt y prompt, con profile,
-    reasoning, max_steps, timeout, conversation_id y disabled_tools opcionales). Con prompt sustituye el del fichero; con project, el
+    reasoning, max_steps, timeout, conversation_id, disabled_tools y browser_session opcionales). Con prompt sustituye el del fichero; con project, el
     agente se lanza en esa carpeta, con su entorno guardado y sus permisos."""
     fields = {key: value for key, value in (("agent", agent), ("system_prompt", system_prompt), ("profile", profile),
               ("reasoning", reasoning), ("max_steps", max_steps), ("timeout", timeout), ("conversation_id", conversation_id),
-              ("disabled_tools", disabled_tools))
+              ("disabled_tools", disabled_tools), ("browser_session", browser_session))
               if value is not None}
     # Lanzar en otra carpeta es ejecutar en ella: el agente corre con su entorno y sus permisos, y prompt sustituye
     # las instrucciones del run-file.
@@ -12051,31 +12094,17 @@ LOCAL_TOOLS_DEFINITIONS = [
         }
     },
     {
-        "name": "browser_save_state",
+        "name": "browser_session",
         "description": (
-            "Save the current Playwright browser session state (cookies, localStorage and IndexedDB) under a name scoped to this project "
-            "so later runs can reuse an authenticated session without repeating 2FA."
+            "Select a named persistent Playwright browser session (--user-data-dir scoped to this project and browser engine) "
+            "so cookies, localStorage, IndexedDB and WebCrypto keys persist automatically across runs without repeating login or 2FA. "
+            "Omit name (or pass empty string) to switch back to an ephemeral isolated browser. Restarts Playwright when changing session."
         ),
         "inputSchema": {
             "type": "object",
             "properties": {
-                "name": {"type": "string", "maxLength": 64, "description": "State name (letters, digits, '-' or '_')"}
-            },
-            "required": ["name"]
-        }
-    },
-    {
-        "name": "browser_load_state",
-        "description": (
-            "Restore a previously saved Playwright browser session state (cookies, localStorage and IndexedDB) for this project. "
-            "Clears current cookies, localStorage and IndexedDB before restoring."
-        ),
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "name": {"type": "string", "maxLength": 64, "description": "Name of the saved browser state to restore"}
-            },
-            "required": ["name"]
+                "name": {"type": "string", "maxLength": 64, "description": "Named session (letters, digits, '-' or '_'), or omit/empty for ephemeral isolated mode"}
+            }
         }
     }
 ]
@@ -12148,7 +12177,7 @@ LAUNCH_AGENT_DEFINITION = {
         "Start an agent as a separate run that keeps going on its own after your turn ends, and return its conversation_id and "
         "run_id: either from its run-file (run_file, for example agents/report.md, which must set an agent) or given "
         "inline without a file (agent, system_prompt with its manual, prompt, and optionally profile, reasoning, "
-        "max_steps, timeout, conversation_id and disabled_tools). It runs with the saved environment and permissions of its project and "
+        "max_steps, timeout, conversation_id, disabled_tools and browser_session). It runs with the saved environment and permissions of its project and "
         "is never a controller; the answer also gives runs (running and max at a time on the machine). In the task, ask the agent to "
         "end with its result or the exact path of the output file you assign it (its own, never one another agent writes). "
         "With run_file, prompt replaces the run-file's task; give project to launch an agent of "
@@ -12167,7 +12196,8 @@ LAUNCH_AGENT_DEFINITION = {
             "max_steps": {"type": "integer", "description": f"Inline: at most this many model calls (1 to {RUN_FILE_LIMIT_KEYS['maxSteps']})"},
             "timeout": {"type": "integer", "description": f"Inline: seconds from the start before it stops (1 to {RUN_FILE_LIMIT_KEYS['timeout']})"},
             "conversation_id": {"type": "string", "maxLength": MAX_CONVERSATION_ID_LENGTH, "description": "Inline: continue this conversation of the agent, or create it with this id (default: a new one)"},
-            "disabled_tools": {"type": "string", "maxLength": MAX_LAUNCH_PROMPT_LENGTH, "description": "Inline: comma-separated tools, MCP services or browser (browser_action, playwright) of the project that this agent does not get"}
+            "disabled_tools": {"type": "string", "maxLength": MAX_LAUNCH_PROMPT_LENGTH, "description": "Inline: comma-separated tools, MCP services or browser (browser_action, playwright) of the project that this agent does not get"},
+            "browser_session": {"type": "string", "maxLength": 64, "description": "Inline: named persistent Playwright browser session for this project (letters, digits, '-' or '_')"}
         }
     }
 }
@@ -12185,8 +12215,7 @@ LOCAL_TOOL_HANDLERS = {
     "get_diagnostics": get_diagnostics,
     "browser_action": browser_action,
     "browser_fill_secret": browser_fill_secret,
-    "browser_save_state": browser_save_state,
-    "browser_load_state": browser_load_state,
+    "browser_session": browser_session,
     AGENTS_TOOL: check_agents,
     LAUNCH_AGENT_TOOL: launch_agent,
     STOP_AGENT_TOOL: stop_agent,
@@ -12290,8 +12319,13 @@ def _reset_browser(browser: str) -> None:
         if browser == "browser_action":
             close_browser_session()
         elif load_browser_config()["mode"] == "own":
-            # Con --isolated, cerrar el navegador tira todo su estado; la siguiente acción abre otro vacío.
-            GLOBAL_MCP_MANAGER.call(PLAYWRIGHT_BROWSER_CLOSE, {})
+            if active_browser_session() is not None:
+                # La conversación anterior usaba una sesión nombrada: volver a --isolated para no heredarla.
+                set_active_browser_session(None, None)
+                GLOBAL_MCP_MANAGER.restart_if_running(PLAYWRIGHT_SERVER_ID)
+            else:
+                # Con --isolated, cerrar el navegador tira todo su estado; la siguiente acción abre otro vacío.
+                GLOBAL_MCP_MANAGER.call(PLAYWRIGHT_BROWSER_CLOSE, {})
     except ValueError:
         pass  # Playwright MCP detenido: no queda nada de la conversación anterior.
     except Exception as exc:  # noqa: BLE001 - la conversación nueva sigue; queda en el registro
@@ -13368,7 +13402,7 @@ def run_session_from_args(parser: ZeroChatArgumentParser, args) -> RunSession | 
                       max_steps=options.get("maxSteps"), timeout_seconds=options.get("timeout"),
                       project_mode=options.get("projectMode"), agent=options.get("agent"), launch=launch,
                       controller=bool(options.get("controller")), disabled_tools=tuple(options.get("disabledTools") or ()), track_run=args.run_file is not None,
-                      reasoning=options.get("reasoning"), subagents=subagents)
+                      reasoning=options.get("reasoning"), subagents=subagents, browser_session=options.get("browserSession"))
 
 
 def _require_no_active_run(conversation_id: str | None):
@@ -13632,6 +13666,8 @@ def require_saved_environment():
 
 def _prepare_run_environment(parser: ZeroChatArgumentParser, args, session: RunSession | None):
     _apply_conversation_project(parser, session)
+    if session and session.browser_session:
+        set_active_browser_session(project_context().key, session.browser_session)
     if args.run_file is not None:
         require_saved_environment()
         if session and session.conversation_id:

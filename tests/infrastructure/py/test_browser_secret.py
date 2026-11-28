@@ -53,78 +53,101 @@ class BrowserFillSecretTest(unittest.TestCase):
         self.assertTrue(zerochat.BROWSER_LEASES.acquire(zerochat.PLAYWRIGHT_SERVER_ID, "conv_a"))
         for name, args in (
             ("browser_fill_secret", {"secret": "BANK_PIN", "ref": "e1"}),
-            ("browser_save_state", {"name": "kutxabank"}),
-            ("browser_load_state", {"name": "kutxabank"}),
+            ("browser_session", {"name": "kutxabank"}),
         ):
             res, err, _ = zerochat.execute_tool("local", name, args, self.ctx, "conv_b")
             self.assertIsNone(err)
             self.assertTrue(res["isError"], name)
 
-    def test_browser_save_y_load_state_aislan_por_proyecto_validan_nombre_permisos_y_tope(self):
+    def test_browser_session_aisla_por_proyecto_y_motor_valida_nombre_permisos_tope_y_run_file(self):
         import os
-        import re
         import stat
-        from pathlib import Path
+
+        zerochat.set_active_browser_session(None, None)
+        self.addCleanup(zerochat.set_active_browser_session, None, None)
 
         services_root = self.data_dir / "services"
         other_proj = self.data_dir / "otro_proj"
         other_proj.mkdir()
         other_ctx = zerochat.SecurityContext(other_proj.resolve())
-
-        def fake_call(public_name, args):
-            if public_name.endswith("browser_run_code_unsafe"):
-                code = args["code"]
-                self.assertIn("indexedDB: true", code)
-                match = re.search(r"path:\s*(\"(?:[^\"\\]|\\.)*\")", code)
-                self.assertIsNotNone(match, code)
-                target = Path(json.loads(match.group(1)))
-                target.parent.mkdir(parents=True, exist_ok=True)
-                target.write_text('{"cookies":[{"name":"sid","value":"secret"}],"origins":[{"origin":"https://x","localStorage":[],"indexedDB":[]}]}', encoding="utf-8")
-            elif public_name.endswith("browser_set_storage_state"):
-                self.assertIn("filename", args)
-            else:
-                self.fail(f"Unexpected MCP call: {public_name}")
-            return {"content": [{"type": "text", "text": "ok"}], "isError": False}
+        own_cfg = {**zerochat.BROWSER_CONFIG_DEFAULTS, "mode": "own", "engine": "chromium"}
 
         with patch.object(zerochat.GLOBAL_MCP_MANAGER, "services_root", services_root), \
-             patch.object(zerochat.GLOBAL_MCP_MANAGER, "call", side_effect=fake_call) as call_mock:
-            # Nombres inválidos (path traversal, puntos, vacío) se rechazan antes de tocar Playwright
-            for bad in ("", "../etc", "a/b", "a.json", "x" * 65):
-                self.assertFalse(json.loads(zerochat.browser_save_state(bad, ctx=self.ctx))["success"], bad)
-                self.assertFalse(json.loads(zerochat.browser_load_state(bad, ctx=self.ctx))["success"], bad)
-            call_mock.assert_not_called()
+             patch.object(zerochat.GLOBAL_MCP_MANAGER, "restart_if_running", return_value=(True, None)) as restart_mock, \
+             patch.object(zerochat, "load_browser_config", return_value=own_cfg):
+            # Nombres inválidos (path traversal, puntos, largo) se rechazan antes de tocar Playwright
+            for bad in ("../etc", "a/b", "a.json", "x" * 65):
+                self.assertFalse(json.loads(zerochat.browser_session(bad, ctx=self.ctx))["success"], bad)
+            restart_mock.assert_not_called()
+            self.assertIsNone(zerochat.active_browser_session())
 
-            # Guardar (siempre con indexedDB: true) y restaurar en el mismo proyecto
-            saved = json.loads(zerochat.browser_save_state("kutxabank", ctx=self.ctx))
-            self.assertEqual(saved, {"success": True, "name": "kutxabank", "saved": True})
-            save_call = call_mock.call_args_list[-1]
-            self.assertTrue(save_call.args[0].endswith("browser_run_code_unsafe"))
-            self.assertIn("indexedDB: true", save_call.args[1]["code"])
-            saved_file = Path(json.loads(re.search(r"path:\s*(\"(?:[^\"\\]|\\.)*\")", save_call.args[1]["code"]).group(1)))
-            self.assertTrue(saved_file.is_file())
+            # Seleccionar sesión nombrada: crea carpeta privada 0700, fija estado y reinicia Playwright
+            res = json.loads(zerochat.browser_session("whatsapp", ctx=self.ctx))
+            self.assertEqual(res, {"success": True, "session": "whatsapp", "restarted": True})
+            self.assertEqual(zerochat.active_browser_session(), (self.ctx.key, "whatsapp"))
+            session_dir = zerochat.browser_session_dir(self.ctx.key, "chromium", "whatsapp", services_root=services_root)
+            self.assertTrue(session_dir.is_dir())
             if os.name != "nt":
-                self.assertEqual(stat.S_IMODE(saved_file.stat().st_mode), 0o600)
-                self.assertEqual(stat.S_IMODE(saved_file.parent.stat().st_mode), 0o700)
+                self.assertEqual(stat.S_IMODE(session_dir.stat().st_mode), 0o700)
+                self.assertEqual(stat.S_IMODE(session_dir.parent.stat().st_mode), 0o700)
 
-            loaded = json.loads(zerochat.browser_load_state("kutxabank", ctx=self.ctx))
-            self.assertEqual(loaded, {"success": True, "name": "kutxabank", "loaded": True})
-            load_call = call_mock.call_args_list[-1]
-            self.assertTrue(load_call.args[0].endswith("browser_set_storage_state"))
-            self.assertEqual(
-                services_root / zerochat.PLAYWRIGHT_SERVER_ID / load_call.args[1]["filename"],
-                saved_file,
+            # playwright_launch_args usa --user-data-dir en lugar de --isolated y separa por proyecto y motor
+            args_named = zerochat.playwright_launch_args(own_cfg, None, zerochat.active_browser_session())
+            self.assertNotIn("--isolated", args_named)
+            self.assertIn(f"--user-data-dir={zerochat.browser_session_dir(self.ctx.key, 'chromium', 'whatsapp')}", args_named)
+            self.assertNotEqual(
+                zerochat.browser_session_dir(self.ctx.key, "chromium", "whatsapp", services_root=services_root),
+                zerochat.browser_session_dir(other_ctx.key, "chromium", "whatsapp", services_root=services_root),
             )
-            # Aislamiento: otro proyecto no ve el estado guardado de bancos
-            self.assertFalse(json.loads(zerochat.browser_load_state("kutxabank", ctx=other_ctx))["success"])
+            self.assertNotEqual(
+                zerochat.browser_session_dir(self.ctx.key, "chromium", "whatsapp", services_root=services_root),
+                zerochat.browser_session_dir(self.ctx.key, "firefox", "whatsapp", services_root=services_root),
+            )
 
-            # Tope por proyecto N / N+1 (sobrescribir uno existente sigue permitido)
-            limit = zerochat.MAX_BROWSER_STATES_PER_PROJECT
+            # Pedir la misma sesión no reinicia de nuevo
+            restart_mock.reset_mock()
+            same = json.loads(zerochat.browser_session("whatsapp", ctx=self.ctx))
+            self.assertEqual(same, {"success": True, "session": "whatsapp", "restarted": False})
+            restart_mock.assert_not_called()
+
+            # Volver a modo aislado (sin nombre) limpia la sesión activa y reinicia
+            cleared = json.loads(zerochat.browser_session(None, ctx=self.ctx))
+            self.assertEqual(cleared, {"success": True, "session": None, "restarted": True})
+            self.assertIsNone(zerochat.active_browser_session())
+            self.assertIn("--isolated", zerochat.playwright_launch_args(own_cfg, None, None))
+
+            # Tope por proyecto N / N+1 (reutilizar una existente sigue permitido)
+            limit = zerochat.MAX_BROWSER_SESSIONS_PER_PROJECT
             for i in range(limit - 1):
-                self.assertTrue(json.loads(zerochat.browser_save_state(f"s_{i}", ctx=self.ctx))["success"])
-            self.assertTrue(json.loads(zerochat.browser_save_state("kutxabank", ctx=self.ctx))["success"])
-            over = json.loads(zerochat.browser_save_state("extra_over", ctx=self.ctx))
+                self.assertTrue(json.loads(zerochat.browser_session(f"s_{i}", ctx=self.ctx))["success"])
+            self.assertTrue(json.loads(zerochat.browser_session("whatsapp", ctx=self.ctx))["success"])
+            over = json.loads(zerochat.browser_session("extra_over", ctx=self.ctx))
             self.assertFalse(over["success"])
             self.assertIn(str(limit), over["error"])
+
+            # Al pasar el navegador a otra conversación, _reset_browser limpia la sesión nombrada y reinicia
+            restart_mock.reset_mock()
+            zerochat._reset_browser(zerochat.PLAYWRIGHT_SERVER_ID)
+            self.assertIsNone(zerochat.active_browser_session())
+            restart_mock.assert_called_once_with(zerochat.PLAYWRIGHT_SERVER_ID)
+
+        # En modo «Tu navegador» (extensión), no aplica ni reinicia
+        user_cfg = {**zerochat.BROWSER_CONFIG_DEFAULTS, "mode": "user", "userBrowser": "chrome"}
+        with patch.object(zerochat.GLOBAL_MCP_MANAGER, "restart_if_running") as restart_mock, \
+             patch.object(zerochat, "load_browser_config", return_value=user_cfg):
+            user_res = json.loads(zerochat.browser_session("whatsapp", ctx=self.ctx))
+            self.assertTrue(user_res["success"])
+            self.assertEqual(user_res["mode"], "user")
+            self.assertIsNone(user_res["session"])
+            restart_mock.assert_not_called()
+
+        # run-file: browserSession se valida, se conserva al formatear y rechaza nombres inválidos
+        parsed = zerochat.parse_run_request(b"---\nagent: wa\nbrowserSession: whatsapp\n---\n<!-- prompt -->\nhola\n")
+        self.assertEqual(parsed["browserSession"], "whatsapp")
+        reparsed = zerochat.parse_run_request(zerochat.format_run_request(parsed).encode("utf-8"))
+        self.assertEqual(reparsed["browserSession"], "whatsapp")
+        with self.assertRaises(ValueError):
+            zerochat.parse_run_request(b"---\nagent: wa\nbrowserSession: ../bad\n---\n<!-- prompt -->\nhola\n")
 
 
 if __name__ == "__main__":

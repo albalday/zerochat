@@ -78,7 +78,7 @@
     return enabledTools[name] !== undefined ? enabledTools[name] !== false : defaultEnabled;
   }
 
-  const PLAYWRIGHT_LOCAL_TOOLS = new Set(['browser_fill_secret', 'browser_save_state', 'browser_load_state']);
+  const PLAYWRIGHT_LOCAL_TOOLS = new Set(['browser_fill_secret', 'browser_session']);
 
   /**
    * Navegador al que pertenece una herramienta: browser_action del servidor local o las de

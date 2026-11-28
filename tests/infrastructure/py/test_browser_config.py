@@ -73,7 +73,7 @@ class PlaywrightLaunchTest(unittest.TestCase):
             self.manager.start("playwright")
             self.manager.close()
         self.launched_env = constructor.call_args.args[3]
-        self.assertEqual(constructor.call_args.args[1][:2], ["/svc/node_modules/@playwright/mcp/cli.js", "--caps=vision,storage"])
+        self.assertEqual(constructor.call_args.args[1][:2], ["/svc/node_modules/@playwright/mcp/cli.js", "--caps=vision"])
         return constructor.call_args.args[1][2:]
 
     def own_args(self, engine):

@@ -550,6 +550,19 @@ class McpServiceManager:
             self._notify_state_changed()
             return self.list_servers()
 
+    def restart_if_running(self, server_id: str) -> tuple[bool, str | None]:
+        """Reinicia un servicio solo si estaba en marcha (p. ej. al cambiar la sesión nombrada de Playwright)."""
+        with self._lock:
+            record = self.records.get(server_id)
+            if not (record and record.client and record.client.running()):
+                return False, None
+            self.services = self._load_services()
+            self._trace(server_id, "restarting")
+            record.client.stop()
+            self._start_locked(server_id)
+            error = None if record.phase == "running" else (record.error or f"No se pudo reiniciar {server_id}.")
+            return True, error
+
     def stop(self, server_id: str) -> list[dict]:
         with self._lock:
             self.services = self._load_services()

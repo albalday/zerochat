@@ -8,7 +8,7 @@ from __future__ import annotations
 import inspect
 import json
 
-from browser.config import PLAYWRIGHT_SERVER_ID, load_browser_config
+from browser.config import PLAYWRIGHT_SERVER_ID, active_browser_session, load_browser_config, set_active_browser_session
 from core.logging import log_event
 from core.rpc import INTERNAL_ERROR, INVALID_PARAMS, RpcOutcome, dispatch_table, rpc_error, rpc_result
 from mcp.manager import GLOBAL_MCP_MANAGER, public_tool_name
@@ -68,8 +68,13 @@ def _reset_browser(browser: str) -> None:
         if browser == "browser_action":
             close_browser_session()
         elif load_browser_config()["mode"] == "own":
-            # Con --isolated, cerrar el navegador tira todo su estado; la siguiente acción abre otro vacío.
-            GLOBAL_MCP_MANAGER.call(PLAYWRIGHT_BROWSER_CLOSE, {})
+            if active_browser_session() is not None:
+                # La conversación anterior usaba una sesión nombrada: volver a --isolated para no heredarla.
+                set_active_browser_session(None, None)
+                GLOBAL_MCP_MANAGER.restart_if_running(PLAYWRIGHT_SERVER_ID)
+            else:
+                # Con --isolated, cerrar el navegador tira todo su estado; la siguiente acción abre otro vacío.
+                GLOBAL_MCP_MANAGER.call(PLAYWRIGHT_BROWSER_CLOSE, {})
     except ValueError:
         pass  # Playwright MCP detenido: no queda nada de la conversación anterior.
     except Exception as exc:  # noqa: BLE001 - la conversación nueva sigue; queda en el registro

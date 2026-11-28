@@ -40,10 +40,10 @@
       }
     },
     "playwright": {
-      "version": "1.2.1",
+      "version": "1.2.2",
       "files": {
         "installer.json": "18860def7ac85efa743ddc2a5cc2c4906cf35e0c9965e433420f8b90a5df2e1f",
-        "service.json": "1f9581cfdf6b86c75599fe3aaa1716ace23d1d1c3dffdb91c299404f040bb25a"
+        "service.json": "13a275f1604d7060492361f4233d0fa09359faed258c9fe2d6c558c68c6411c9"
       }
     }
   }

@@ -14,6 +14,7 @@ from pathlib import Path
 from urllib.parse import urlencode
 
 from auth.tokens import current_session_token, issue_runner_token, on_token_rotation
+from browser.config import set_active_browser_session
 from browser.launch import launch_browser
 from cli.console import ConsoleControl
 from core.environment import (
@@ -263,7 +264,7 @@ def run_session_from_args(parser: ZeroChatArgumentParser, args) -> RunSession | 
                       max_steps=options.get("maxSteps"), timeout_seconds=options.get("timeout"),
                       project_mode=options.get("projectMode"), agent=options.get("agent"), launch=launch,
                       controller=bool(options.get("controller")), disabled_tools=tuple(options.get("disabledTools") or ()), track_run=args.run_file is not None,
-                      reasoning=options.get("reasoning"), subagents=subagents)
+                      reasoning=options.get("reasoning"), subagents=subagents, browser_session=options.get("browserSession"))
 
 
 def _require_no_active_run(conversation_id: str | None):
@@ -527,6 +528,8 @@ def require_saved_environment():
 
 def _prepare_run_environment(parser: ZeroChatArgumentParser, args, session: RunSession | None):
     _apply_conversation_project(parser, session)
+    if session and session.browser_session:
+        set_active_browser_session(project_context().key, session.browser_session)
     if args.run_file is not None:
         require_saved_environment()
         if session and session.conversation_id:
