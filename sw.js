@@ -4,7 +4,7 @@
  * y actualización en segundo plano (Stale-While-Revalidate).
  */
 
-const CACHE_NAME = 'zerochat-v11.1.3';
+const CACHE_NAME = 'zerochat-v11.2.0';
 
 const PRECACHE_ASSETS = [
   './zerochat.html',
