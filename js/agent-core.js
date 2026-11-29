@@ -21,6 +21,7 @@
   const getToolSecurity = () => resolveDep('ChatToolSecurity', './tool-security.js');
   const getMCP = () => resolveDep('ChatMCP', './mcp.js');
   const getMcpResults = () => resolveDep('ChatMcpResults', './mcp-results.js');
+  const getUpdatePlanMeta = () => resolveDep('ChatBuiltinUpdatePlanTool', './tools/builtin/update-plan.tool.js').metadata;
 
   const BUILTIN_TOOL_MODULES = [
     ['ChatBuiltinExecuteJavascriptTool', './tools/builtin/execute-javascript.tool.js'],
@@ -731,9 +732,10 @@
       // primer rechazo, el resto del turno se envía sin él.
       let stepReasoningEffort = reasoningEffort;
 
-      // Avisos efímeros de mitad de turno anclados tras un mensaje (cambio de modelo con switch_model o
-      // ítems quitados del plan por el usuario): no se persisten ni tocan el system prompt; llevan
-      // TURN_CONTINUATION_FLAG para que ContextManager mantenga abierto el mismo turno.
+      // Avisos efímeros de mitad de turno anclados tras un mensaje (cambio de modelo con switch_model,
+      // ítems quitados del plan por el usuario o plan de update_plan sin actualizar): no se persisten ni
+      // tocan el system prompt; llevan TURN_CONTINUATION_FLAG para que ContextManager mantenga abierto el
+      // mismo turno.
       const boundaryNotices = new Map();
       const addBoundaryNotice = (message, text) => {
         if (!message || !text) return;
@@ -791,11 +793,12 @@
             break;
           }
           await refreshConnection();
-          if (stepIndex > 0 && typeof consumeTurnNotices === 'function' && workingMessages.length > 0) {
-            const pendingNotices = consumeTurnNotices();
-            if (Array.isArray(pendingNotices) && pendingNotices.length > 0) {
-              addBoundaryNotice(workingMessages.at(-1), pendingNotices.join('\n'));
-            }
+          if (stepIndex > 0 && workingMessages.length > 0) {
+            const queued = typeof consumeTurnNotices === 'function' ? consumeTurnNotices() : null;
+            const pendingNotices = Array.isArray(queued) ? [...queued] : [];
+            const staleNotice = getUpdatePlanMeta().buildStalePlanNotice(workingMessages);
+            if (staleNotice) pendingNotices.push(staleNotice);
+            if (pendingNotices.length > 0) addBoundaryNotice(workingMessages.at(-1), pendingNotices.join('\n'));
           }
           callbacks.onStepStart?.(stepIndex);
 

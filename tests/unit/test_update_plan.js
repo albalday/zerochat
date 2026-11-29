@@ -64,6 +64,40 @@ test('update_plan - valida entradas, goal opcional, status omitido como nota y [
   assert.equal(cleared.success, true);
   assert.equal(cleared.count, 0);
   assert.equal(UpdatePlanTool.result.toModel({ items: [] }, cleared), JSON.stringify({ ok: true, count: 0 }));
+
+  // El resultado devuelve el paso en curso o, si no hay, el primer pendiente; nada si no queda ninguno.
+  const nextOf = async items => JSON.parse(UpdatePlanTool.result.toModel({ items }, await UpdatePlanTool.execute({ items }))).next;
+  assert.equal(await nextOf([{ text: 'A', status: 'done' }, { text: 'B', status: 'pending' }, { text: 'C', status: 'in_progress' }]), 'C');
+  assert.equal(await nextOf([{ text: 'Nota' }, { text: 'A', status: 'done' }, { text: 'B', status: 'pending' }]), 'B');
+  assert.equal(await nextOf([{ text: 'Nota' }, { text: 'A', status: 'done' }]), undefined);
+});
+
+test('update_plan - buildStalePlanNotice avisa una sola vez al alcanzar STALE_PLAN_TOOL_CALLS con pasos abiertos', () => {
+  const { STALE_PLAN_TOOL_CALLS: K, buildStalePlanNotice } = UpdatePlanMeta;
+  const withCalls = (items, count) => {
+    const msgs = [{ role: 'user', content: 'Tarea' }, makePlanCall(items, 'p1'), makePlanToolResult({ ok: true }, 'p1')];
+    for (let i = 0; i < count; i++) {
+      msgs.push(
+        { role: 'assistant', content: '', tool_calls: [{ id: `t${i}`, type: 'function', function: { name: 'read_file', arguments: '{}' } }] },
+        { role: 'tool', tool_call_id: `t${i}`, name: 'read_file', content: 'ok' }
+      );
+    }
+    return msgs;
+  };
+  const open = [{ text: 'A', status: 'done' }, { text: 'B', status: 'in_progress' }, { text: 'C', status: 'pending' }];
+
+  assert.equal(buildStalePlanNotice(withCalls(open, K - 1)), '');
+  assert.equal(buildStalePlanNotice(withCalls(open, K)),
+    `[update_plan has 2 open item(s) and has not been updated for ${K} tool calls. Update their status, or clear it with [] if you no longer track it.]`);
+  assert.equal(buildStalePlanNotice(withCalls(open, K + 1)), '', 'No se repite en el paso siguiente');
+  assert.equal(buildStalePlanNotice(withCalls([{ text: 'Nota' }, { text: 'A', status: 'done' }], K)), '', 'Sin pasos abiertos no avisa');
+
+  // Un lote que cruza el umbral también avisa; una actualización posterior reinicia la cuenta.
+  const crossing = withCalls(open, K - 2);
+  crossing.push({ role: 'assistant', content: '', tool_calls: ['x', 'y', 'z'].map(id => ({ id, type: 'function', function: { name: 'read_file', arguments: '{}' } })) });
+  assert.match(buildStalePlanNotice(crossing), new RegExp(`updated for ${K + 1} tool calls`));
+  const updated = [...withCalls(open, K - 1), makePlanCall(open, 'p2'), makePlanToolResult({ ok: true }, 'p2')];
+  assert.equal(buildStalePlanNotice(updated), '');
 });
 
 test('update_plan - topes en el borde exacto (MAX_GOAL_CHARS, MAX_ITEMS y MAX_ITEM_TEXT_CHARS) con aviso', async () => {

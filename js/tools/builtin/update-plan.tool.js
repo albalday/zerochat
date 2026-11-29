@@ -3,7 +3,8 @@
  * (conservándolo si el turno se pausa por ask_user), visible para el modelo y el usuario.
  * Cada llamada sustituye la lista entera sin estado en el servidor; `goal` opcional fija el
  * objetivo global de una línea, omitir `status` registra una nota/hecho confirmado sin casilla
- * y pasar `[]` limpia.
+ * y pasar `[]` limpia. El resultado devuelve al modelo el paso en curso o el siguiente, y
+ * `buildStalePlanNotice` le avisa una vez si el plan con pasos abiertos lleva tiempo sin tocarse.
  */
 (function (root, factory) {
   if (typeof exports === 'object' && typeof module !== 'undefined') {
@@ -34,6 +35,8 @@
   const MAX_GOAL_CHARS = 180;
   const MAX_ITEMS = 20;
   const MAX_ITEM_TEXT_CHARS = 240;
+  // Llamadas a herramientas tras la última actualización con pasos abiertos a partir de las que se avisa.
+  const STALE_PLAN_TOOL_CALLS = 8;
 
   const PLAN_ICON_SVG = Icons.get('check-circle', { size: 14 });
   const STATUS_MARKERS = {
@@ -239,6 +242,36 @@
     return null;
   }
 
+  const isOpenItem = item => item.status === 'pending' || item.status === 'in_progress';
+
+  /** Paso en curso (el primero `in_progress`) o, si no hay, el primer `pending`; null si no queda ninguno. */
+  function findNextItem(items) {
+    return items.find(item => item.status === 'in_progress') || items.find(item => item.status === 'pending') || null;
+  }
+
+  /**
+   * Aviso único al modelo cuando el plan vigente del turno conserva pasos abiertos y las llamadas a
+   * herramientas posteriores a su última actualización acaban de alcanzar `STALE_PLAN_TOOL_CALLS` en el
+   * último paso. Sin estado: se calcula sobre el historial y no se repite en pasos siguientes.
+   */
+  function buildStalePlanNotice(messages = []) {
+    const plan = extractLatestPlan(messages);
+    if (!plan) return '';
+    const openCount = plan.items.filter(isOpenItem).length;
+    if (openCount === 0) return '';
+
+    let total = 0;
+    let lastBatch = 0;
+    for (let i = plan.assistantIndex + 1; i < messages.length; i++) {
+      const msg = messages[i];
+      if (msg?.role !== 'assistant' || !Array.isArray(msg.tool_calls) || msg.tool_calls.length === 0) continue;
+      lastBatch = msg.tool_calls.length;
+      total += lastBatch;
+    }
+    if (total < STALE_PLAN_TOOL_CALLS || total - lastBatch >= STALE_PLAN_TOOL_CALLS) return '';
+    return `[${TOOL_NAME} has ${openCount} open item(s) and has not been updated for ${total} tool calls. Update their status, or clear it with [] if you no longer track it.]`;
+  }
+
   function formatItemLine(item) {
     return item.status ? `- ${STATUS_MARKERS[item.status]} ${item.text}` : `- ${item.text}`;
   }
@@ -313,7 +346,7 @@
   return {
     definition: {
       name: TOOL_NAME,
-      description: 'Keeps a lightweight scratchpad or plan for the current turn (persisting across ask_user pauses), visible to both you and the user. Skip it on short or straightforward tasks; update only on phase changes, pivots, or key findings/hypotheses worth keeping. Use optional goal for a one-line overall objective while renewing phase steps. Omit status for a plain note or confirmed fact; use pending, in_progress, or done for tasks. Each call replaces the previous list; pass [] to clear.',
+      description: 'Keeps a lightweight scratchpad or plan for the current turn (persisting across ask_user pauses), visible to both you and the user. Skip it on short or straightforward tasks. Items with status (pending, in_progress, done) are a checklist you keep current: mark a step done when you finish it and the next one in_progress. If you will not track progress, omit status and keep plain notes or confirmed facts instead. Use optional goal for a one-line overall objective while renewing phase steps. Each call replaces the previous list; pass [] to clear.',
       parameters: {
         type: 'object',
         properties: {
@@ -347,21 +380,24 @@
       MAX_GOAL_CHARS,
       MAX_ITEMS,
       MAX_ITEM_TEXT_CHARS,
+      STALE_PLAN_TOOL_CALLS,
       normalizeGoal,
       normalizeItems,
       normalizePlanArgs,
       extractLatestPlan,
+      buildStalePlanNotice,
       formatPlanNote,
       formatRemovedItemNotice
     },
     settings: { titleKey: 'agent_update_plan_title', descKey: 'agent_update_plan_desc' },
-    promptGuide: '- `update_plan(items=[{text, status?}], goal?)`: Lightweight scratchpad/plan for the current turn. Skip on short tasks; update only on phase changes, pivots, or key findings. Omit `status` for a note/fact, use `pending`/`in_progress`/`done` for tasks, or `[]` to clear.',
+    promptGuide: '- `update_plan(items=[{text, status?}], goal?)`: Lightweight scratchpad/plan for the current turn; skip on short tasks. With `pending`/`in_progress`/`done`, keep statuses current as steps finish; if you will not track progress, omit `status` for plain notes/facts. `[]` clears.',
     execute: async args => {
       const normalized = normalizePlanArgs(args);
       if (normalized.error) return { success: false, error: normalized.error };
       return {
         success: true,
         count: normalized.items.length,
+        next: findNextItem(normalized.items)?.text || '',
         truncatedGoal: normalized.truncatedGoal,
         truncatedItems: normalized.truncatedItems,
         truncatedTexts: normalized.truncatedTexts
@@ -371,6 +407,7 @@
       toModel: (_args, result) => {
         if (result.success === false) return JSON.stringify({ success: false, error: result.error });
         const payload = { ok: true, count: result.count };
+        if (result.next) payload.next = result.next;
         const note = buildTruncationNote(result.truncatedGoal, result.truncatedItems || 0, result.truncatedTexts || 0);
         if (note) payload.note = note;
         return JSON.stringify(payload);
