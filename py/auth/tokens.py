@@ -5,6 +5,7 @@ from __future__ import annotations
 import contextlib
 import dataclasses
 import datetime
+import hashlib
 import hmac
 import json
 import os
@@ -51,6 +52,14 @@ class TokenGrant:
     # Clave del proyecto de la ejecución: un runner no actúa en otro proyecto aunque lo pida su cabecera.
     project: str | None = None
 
+    def log_label(self) -> str:
+        """La credencial en el registro sin revelarla: su tipo y la ejecución o la huella que la distingue."""
+        if self.kind == "runner":
+            return f"runner {self.run_id}"
+        if self.kind == "remote":
+            return f"remoto {token_fingerprint(self.token)}"
+        return self.kind
+
     def allows(self, method: str, params: dict | None = None) -> bool:
         """Indica si esta credencial autoriza el método JSON-RPC solicitado."""
         if self.kind in ("local", "remote"):
@@ -68,6 +77,11 @@ class TokenGrant:
             if method in ("zerochat/conversations/save_chunk", "zerochat/conversations/cancel_upload"):
                 return params.get("conversationId") == self.conversation_id
         return False
+
+
+def token_fingerprint(token: str) -> str:
+    """Huella corta de un token para seguir en el registro una sesión remota desde su login sin poder usarla."""
+    return hashlib.sha256(token.encode()).hexdigest()[:8]
 
 
 def get_daily_token() -> str:

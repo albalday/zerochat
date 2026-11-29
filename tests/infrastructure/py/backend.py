@@ -2,10 +2,13 @@
 
 import faulthandler
 import importlib.util
+import io
+import json
 import os
 import sys
 import tempfile
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
 ZEROCHAT_PY = Path(__file__).resolve().parents[3] / "zerochat.py"
@@ -31,6 +34,23 @@ def load_zerochat(name: str):
 _PROCESS_DATA_DIR = tempfile.TemporaryDirectory(prefix="zerochat-py-tests-")
 os.environ["ZEROCHAT_DATA_DIR"] = _PROCESS_DATA_DIR.name
 zerochat = load_zerochat("zerochat")
+
+
+def http_post(rpc: dict, headers: dict, client_address=("127.0.0.1", 50000)) -> SimpleNamespace:
+    """
+    Un POST entero al manejador, en memoria (sin sockets ni plazos de red): su estado, el cuerpo JSON de la
+    respuesta y lo que registró en consola.
+    """
+    body = json.dumps(rpc).encode()
+    fields = {"Host": "127.0.0.1", "Content-Type": "application/json", **headers, "Content-Length": len(body)}
+    request = ("POST / HTTP/1.0\r\n" + "".join(f"{name}: {value}\r\n" for name, value in fields.items()) + "\r\n").encode() + body
+    connection = mock.Mock(sent=bytearray())
+    connection.makefile.side_effect = lambda mode, *args: io.BytesIO(request) if "r" in mode else io.BytesIO()
+    connection.sendall.side_effect = connection.sent.extend
+    with mock.patch("sys.stderr", io.StringIO()), mock.patch("sys.stdout", io.StringIO()) as log:
+        zerochat.ZeroChatServerHandler(connection, client_address, mock.Mock())
+    head, _, payload = bytes(connection.sent).partition(b"\r\n\r\n")
+    return SimpleNamespace(status=int(head.split(b" ", 2)[1]), body=json.loads(payload) if payload else None, log=log.getvalue())
 
 
 def use_project(test, path: Path):

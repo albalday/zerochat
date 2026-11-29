@@ -13,7 +13,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 from auth.login import LOGIN_MAX_BODY_BYTES
-from auth.tokens import TokenGrant, resolve_token
+from auth.tokens import TokenGrant, resolve_token, token_fingerprint
 from core.environment import get_static_root, is_loopback_host
 from core.limits import MAX_HTTP_BODY_BYTES, MAX_RPC_METHOD_LENGTH, MAX_TOOL_NAME_LENGTH
 from core.logging import console_error, format_log_error, log_event
@@ -34,6 +34,17 @@ def sanitize_log_path(raw_path: str) -> str:
     path, query = raw_path.split("?", 1)
     safe_query = re.sub(r'(token=)[^&]+', r'\1***', query, flags=re.IGNORECASE)
     return f"{path}?{safe_query}"
+
+
+def format_client_address(client_address) -> str:
+    """IP y puerto del otro extremo de la conexión, con corchetes si es IPv6."""
+    host, port = client_address[:2]
+    return f"[{host}]:{port}" if ":" in str(host) else f"{host}:{port}"
+
+
+def quoted_log_value(value, max_len: int = 120) -> str:
+    """Un valor que elige el cliente (cabecera, usuario) entrecomillado y saneado para una línea del registro."""
+    return repr(format_log_error(str(value), max_len))
 
 
 def has_dot_segment(raw_path: str) -> bool:
@@ -78,6 +89,11 @@ def is_allowed_origin(origin: str | None, host: str | None, require_origin: bool
     return host.lower().rsplit(":", 1)[0] in ("127.0.0.1", "localhost")
 
 
+# Tras un proxy inverso la conexión llega del proxy: la IP del cliente solo la declaran estas cabeceras, que
+# también puede inventar el propio cliente, así que se registran tal cual junto a la IP real de la conexión.
+FORWARDED_HEADERS = ("Forwarded", "X-Forwarded-For", "X-Real-IP")
+# Lo que dice el cliente de sí mismo: se añade a las líneas de rechazo y de identificación.
+CLIENT_DETAIL_HEADERS = ("Host", "Origin", "User-Agent")
 # zerochat/run/progress ya se registra con su propio texto en dispatch_run; zerochat/run/usage llega tras cada paso.
 QUIET_RPC_METHODS = frozenset({
     "zerochat/heartbeat",
@@ -108,10 +124,20 @@ DEV_CONTENT_TYPES = {
 class ZeroChatServerHandler(BaseHTTPRequestHandler):
     server_version = f"ZeroChatServer/{VERSION}"
 
-    def _log_req(self, method: str, detail: str):
-        log_event(f"--> {method} {detail}")
+    def _client_label(self) -> str:
+        """Origen de la petición en cada línea del registro: la conexión y, tras un proxy, lo que este declara."""
+        forwarded = [f"{name}={quoted_log_value(value)}" for name in FORWARDED_HEADERS if (value := self.headers.get(name))]
+        return " ".join([f"desde {format_client_address(self.client_address)}", *forwarded])
 
-    def _log_res(self, status: int, detail: str, duration_ms: float, error_info: str = ""):
+    def _client_details(self) -> str:
+        """Cabeceras con las que el cliente se presenta, para las líneas de rechazo e identificación."""
+        return " ".join(f"{name}={quoted_log_value(value)}" for name in CLIENT_DETAIL_HEADERS if (value := self.headers.get(name)))
+
+    def _log_req(self, method: str, detail: str):
+        log_event(f"--> {method} {detail} {self._client_label()}")
+
+    def _log_res(self, status: int, detail: str, duration_ms: float, error_info: str = "", details: bool = False):
+        """Línea de respuesta; un rechazo (4xx/5xx) o una identificación (`details`) añade cómo se presenta el cliente."""
         status_text = {
             200: "200 OK",
             204: "204 No Content",
@@ -121,8 +147,11 @@ class ZeroChatServerHandler(BaseHTTPRequestHandler):
             404: "404 Not Found",
             500: "500 Internal Server Error",
         }.get(status, str(status))
+        client = self._client_label()
+        if details or status >= 400:
+            client = " ".join(filter(None, [client, self._client_details()]))
         err_suffix = f" - ERROR: {format_log_error(error_info)}" if error_info else ""
-        log_event(f"<-- {status_text} {detail}{err_suffix} ({duration_ms:.1f}ms)")
+        log_event(f"<-- {status_text} {detail} {client}{err_suffix} ({duration_ms:.1f}ms)")
 
     def serve_static_file(self, rel_path: str) -> bool:
         """
@@ -163,9 +192,9 @@ class ZeroChatServerHandler(BaseHTTPRequestHandler):
         self.send_header("Access-Control-Allow-Headers", "Content-Type, Accept, Authorization, X-ZeroChat-Token, X-ZeroChat-Client, X-ZeroChat-Proxy, X-ZeroChat-Blob, X-ZeroChat-Project")
         self.send_header("Access-Control-Allow-Private-Network", "true")
 
-    def _resolve_grant(self) -> TokenGrant | None:
+    def _sent_token(self) -> str:
         """
-        Comprueba la credencial en cabeceras HTTP y devuelve su TokenGrant o None.
+        Credencial de las cabeceras HTTP, vacía si no hay.
         X-ZeroChat-Token va antes que Authorization, que tras el proxy inverso lleva la clave del proxy.
         """
         token_candidate = self.headers.get("X-ZeroChat-Token", "").strip()
@@ -173,7 +202,11 @@ class ZeroChatServerHandler(BaseHTTPRequestHandler):
             auth_header = self.headers.get("Authorization", "")
             if auth_header.startswith("Bearer "):
                 token_candidate = auth_header[7:].strip()
-        return resolve_token(token_candidate)
+        return token_candidate
+
+    def _resolve_grant(self) -> TokenGrant | None:
+        """Comprueba la credencial en cabeceras HTTP y devuelve su TokenGrant o None."""
+        return resolve_token(self._sent_token())
 
     def _reject_dot_segment(self, verb: str, safe_path: str, t0: float) -> bool:
         """Responde 400 a una URL con `..` antes de mirar el origen, el token o el cuerpo; devuelve si lo hizo."""
@@ -190,12 +223,11 @@ class ZeroChatServerHandler(BaseHTTPRequestHandler):
         safe_path = sanitize_log_path(self.path)
         if self._reject_dot_segment("OPTIONS", safe_path, t0):
             return
-        origin = self.headers.get("Origin")
-        if not is_allowed_origin(origin, self.headers.get("Host"), require_origin=True):
+        if not is_allowed_origin(self.headers.get("Origin"), self.headers.get("Host"), require_origin=True):
             self._log_req("OPTIONS", safe_path)
             self.send_response(403)
             self.end_headers()
-            self._log_res(403, safe_path, (time.monotonic() - t0) * 1000, f"Origen no permitido: '{origin}'")
+            self._log_res(403, safe_path, (time.monotonic() - t0) * 1000, "Origen no permitido")
             return
         # La comprobación previa precede a cada POST con cabeceras propias, también al latido: no se registra.
         self.send_response(204)
@@ -226,11 +258,10 @@ class ZeroChatServerHandler(BaseHTTPRequestHandler):
         path_clean = self.path.split("?", 1)[0].rstrip("/")
         self._log_req("GET", safe_path)
 
-        origin = self.headers.get("Origin")
-        if not is_allowed_origin(origin, self.headers.get("Host")):
+        if not is_allowed_origin(self.headers.get("Origin"), self.headers.get("Host")):
             self.send_response(403)
             self.end_headers()
-            self._log_res(403, safe_path, (time.monotonic() - t0) * 1000, f"Origen no permitido: '{origin}'")
+            self._log_res(403, safe_path, (time.monotonic() - t0) * 1000, "Origen no permitido")
             return
 
         # Servir archivos estáticos del repositorio si estamos en entorno de desarrollo
@@ -341,12 +372,18 @@ class ZeroChatServerHandler(BaseHTTPRequestHandler):
             return False
         if self._validate_rpc(req) or req["method"] != "zerochat/login":
             return False
-        log_detail = f"{safe_path} [rpc: zerochat/login]"
+        params = req.get("params", {})
+        log_detail = f"{safe_path} [rpc: zerochat/login] usuario={quoted_log_value(params.get('user'), 64)}"
         self._log_req("POST", log_detail)
-        self._send_rpc_response(req.get("id"), rpc_login(req.get("params", {})), log_detail, t0)
+        outcome = rpc_login(params)
+        if outcome[0]:
+            # La huella del token emitido enlaza esta identificación con las peticiones de la sesión remota.
+            log_detail += f" [remoto {token_fingerprint(outcome[0]['token'])}]"
+        self._send_rpc_response(req.get("id"), outcome, log_detail, t0, details=True)
         return True
 
-    def _send_rpc_response(self, req_id, outcome: tuple[dict | None, dict | None, str], log_detail: str, t0: float, quiet: bool = False):
+    def _send_rpc_response(self, req_id, outcome: tuple[dict | None, dict | None, str], log_detail: str, t0: float,
+                           quiet: bool = False, details: bool = False):
         result, error, tool_error_info = outcome
         response_payload = {"jsonrpc": "2.0", "id": req_id}
         if error:
@@ -356,7 +393,7 @@ class ZeroChatServerHandler(BaseHTTPRequestHandler):
             response_payload["result"] = result
             error_info = tool_error_info
         if self._send_json_response(200, response_payload) and not quiet:
-            self._log_res(200, log_detail, (time.monotonic() - t0) * 1000, error_info=error_info)
+            self._log_res(200, log_detail, (time.monotonic() - t0) * 1000, error_info=error_info, details=details)
 
     def _capture_browser_user_agent(self, grant):
         """Solo un navegador autenticado da el User-Agent real: el runner de Node manda el de su fetch ("node")."""
@@ -377,43 +414,52 @@ class ZeroChatServerHandler(BaseHTTPRequestHandler):
                 "jsonrpc": "2.0",
                 "id": req_id,
                 "error": {"code": -32000, "message": "Forbidden: this token only acts on its run's project"}
-            }, safe_path, t0, f"Proyecto '{ctx.key}' ajeno al token ({grant.kind})")
+            }, log_detail, t0, f"Proyecto '{ctx.key}' ajeno al token")
             return None
         return ctx
+
+    def _authenticate(self, safe_path: str, t0: float) -> TokenGrant | None:
+        """TokenGrant de la petición; sin credencial válida atiende zerochat/login o responde 401 y devuelve None."""
+        grant = self._resolve_grant()
+        # Una ejecución solo atiende a su runner: ni el token diario ni sesiones remotas, ni zerochat/login.
+        run = current_run_session() is not None
+        if grant is not None and (not run or grant.kind == "runner"):
+            return grant
+        # Sin token válido solo cabe identificarse para obtenerlo, salvo en una ejecución.
+        if not run and self._serve_login(safe_path, t0):
+            return None
+        if grant is not None:
+            reason = f"Token ({grant.log_label()}) no admitido durante una ejecución"
+        else:
+            reason = "Token de sesión inválido o caducado" if self._sent_token() else "Token de sesión ausente"
+        self._log_req("POST", safe_path)
+        self._reject(401, {
+            "jsonrpc": "2.0",
+            "id": None,
+            "error": {"code": -32000, "message": "Unauthorized: invalid or missing session token"}
+        }, safe_path, t0, reason)
+        return None
 
     def do_POST(self):
         t0 = time.monotonic()
         safe_path = sanitize_log_path(self.path)
         if self._reject_dot_segment("POST", safe_path, t0):
             return
-        origin = self.headers.get("Origin")
-        if not is_allowed_origin(origin, self.headers.get("Host")):
+        if not is_allowed_origin(self.headers.get("Origin"), self.headers.get("Host")):
             self._log_req("POST", safe_path)
             self.send_response(403)
             self.end_headers()
-            self._log_res(403, safe_path, (time.monotonic() - t0) * 1000, f"Origen no permitido: '{origin}'")
+            self._log_res(403, safe_path, (time.monotonic() - t0) * 1000, "Origen no permitido")
             return
 
         mark_browser_active()
-        grant = self._resolve_grant()
-        # Una ejecución solo atiende a su runner: ni el token diario ni sesiones remotas, ni zerochat/login.
-        run = current_run_session() is not None
-        if run and grant is not None and grant.kind != "runner":
-            grant = None
+        grant = self._authenticate(safe_path, t0)
         if grant is None:
-            # Sin token válido solo cabe identificarse para obtenerlo, salvo en una ejecución.
-            if not run and self._serve_login(safe_path, t0):
-                return
-            self._log_req("POST", safe_path)
-            self._reject(401, {
-                "jsonrpc": "2.0",
-                "id": None,
-                "error": {"code": -32000, "message": "Unauthorized: invalid or missing session token"}
-            }, safe_path, t0, "Token de sesión ausente o inválido")
             return
         self._capture_browser_user_agent(grant)
 
-        req = self._read_rpc_request(safe_path, t0)
+        credential = f"[{grant.log_label()}]"
+        req = self._read_rpc_request(f"{safe_path} {credential}", t0)
         if req is None:
             return
         req_id = req.get("id")
@@ -421,17 +467,17 @@ class ZeroChatServerHandler(BaseHTTPRequestHandler):
         params = req.get("params", {})
 
         if not grant.allows(method, params):
-            self._log_req("POST", f"{safe_path} [rpc: {method}]")
+            self._log_req("POST", f"{safe_path} [rpc: {method}] {credential}")
             self._reject(403, {
                 "jsonrpc": "2.0",
                 "id": req_id,
                 "error": {"code": -32000, "message": "Forbidden: method not permitted for this token"}
-            }, safe_path, t0, f"Método '{method}' no permitido para el token ({grant.kind})")
+            }, f"{safe_path} {credential}", t0, f"Método '{method}' no permitido para el token")
             return
 
         # Etiqueta de seguimiento para la petición y respuesta (sin datos sensibles)
         action_tag = f"[tools/call: {params['name']}]" if method == "tools/call" else f"[rpc: {method}]"
-        log_detail = f"{safe_path} {action_tag}"
+        log_detail = f"{safe_path} {action_tag} {credential}"
         # Las consultas periódicas de la interfaz no se registran, como el latido. Un fallo suyo es
         # normal (por ejemplo, preguntar por un comando que el servidor aún no ha registrado).
         quiet = method in QUIET_RPC_METHODS
@@ -479,5 +525,5 @@ class ZeroChatHTTPServer(ThreadingHTTPServer):
         exc = sys.exc_info()[1]
         if _SERVER_SHUTTING_DOWN.is_set() or isinstance(exc, ConnectionError):
             return
-        console_error(f"Error atendiendo petición de {client_address}: {exc}\n{traceback.format_exc().rstrip()}")
+        console_error(f"Error atendiendo petición de {format_client_address(client_address)}: {exc}\n{traceback.format_exc().rstrip()}")
 

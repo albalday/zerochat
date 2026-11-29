@@ -13,7 +13,7 @@ import unittest
 import urllib.parse
 from pathlib import Path
 from unittest import mock
-from backend import ZEROCHAT_PY, use_data_dir, use_project, zerochat
+from backend import ZEROCHAT_PY, http_post, use_data_dir, use_project, zerochat
 
 # Proyecto de la petición, distinto del proyecto por defecto del servidor.
 CTX = zerochat.SecurityContext(Path(tempfile.gettempdir()).resolve())
@@ -56,18 +56,13 @@ def start_worker(test) -> subprocess.Popen:
 
 
 def post_rpc(method, sent_token, user_agent=None, project=None) -> int:
-    """Una petición HTTP entera al manejador, en memoria (sin sockets ni plazos de red); devuelve su estado."""
-    body = json.dumps({"jsonrpc": "2.0", "id": 1, "method": method, "params": {}}).encode()
-    agent = f"User-Agent: {user_agent}\r\n" if user_agent else ""
-    agent += f"X-ZeroChat-Project: {urllib.parse.quote(str(project))}\r\n" if project else ""
-    head = (f"POST / HTTP/1.0\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\n{agent}"
-            f"X-ZeroChat-Token: {sent_token}\r\nContent-Length: {len(body)}\r\n\r\n").encode()
-    connection = mock.Mock(sent=bytearray())
-    connection.makefile.side_effect = lambda mode, *args: io.BytesIO(head + body) if "r" in mode else io.BytesIO()
-    connection.sendall.side_effect = connection.sent.extend
-    with mock.patch("sys.stderr", io.StringIO()):
-        zerochat.ZeroChatServerHandler(connection, ("127.0.0.1", 50000), mock.Mock())
-    return int(bytes(connection.sent).split(b" ", 2)[1])
+    """Una petición HTTP entera al manejador, en memoria; devuelve su estado."""
+    headers = {"X-ZeroChat-Token": sent_token}
+    if user_agent:
+        headers["User-Agent"] = user_agent
+    if project:
+        headers["X-ZeroChat-Project"] = urllib.parse.quote(str(project))
+    return http_post({"jsonrpc": "2.0", "id": 1, "method": method, "params": {}}, headers).status
 
 
 def save_conv(*conversation_ids):

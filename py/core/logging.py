@@ -72,13 +72,16 @@ def timestamp_message(message: str) -> str:
 
 
 def format_log_error(msg: str, max_len: int = 160) -> str:
-    """Limpia y trunca mensajes de error para mantener el log en una sola línea legible."""
+    """
+    Limpia y trunca un texto para el registro en una sola línea legible. Los caracteres no imprimibles (escapes
+    de terminal, controles bidireccionales) pasan a `?`: cabeceras y nombres los elige quien hace la petición.
+    """
     if not msg:
         return ""
-    cleaned = " ".join(str(msg).strip().splitlines())
+    cleaned = " ".join(str(msg).split())
     if len(cleaned) > max_len:
-        return cleaned[:max_len - 3] + "..."
-    return cleaned
+        cleaned = cleaned[:max_len - 3] + "..."
+    return "".join(ch if ch.isprintable() else "?" for ch in cleaned)
 
 
 def log_event(message: str, *, level: str = "info"):

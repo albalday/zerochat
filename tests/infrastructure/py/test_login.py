@@ -2,7 +2,11 @@ import json
 import unittest
 from unittest import mock
 
-from backend import use_data_dir, zerochat
+from backend import http_post, use_data_dir, zerochat
+
+
+def rpc(method, params=None):
+    return {"jsonrpc": "2.0", "id": 1, "method": method, "params": params or {}}
 
 
 class LoginTest(unittest.TestCase):
@@ -85,6 +89,30 @@ class LoginTest(unittest.TestCase):
         self.assertEqual(self.attempt().data, {"retryAfter": 1})
         self.clock += 0.5
         self.assertIn("token", self.attempt())
+
+    def test_el_registro_dice_desde_donde_llega_cada_peticion_y_enlaza_la_sesion_remota_con_su_login(self):
+        client = ("192.168.1.20", 51234)
+        # Las cabeceras las elige el cliente: un escape de terminal no llega a la consola.
+        failed = http_post(rpc("zerochat/login", {"user": "root", "password": "mala"}),
+                           {"User-Agent": "curl/8\x1b[2J", "X-Forwarded-For": "203.0.113.7"}, client)
+        self.assertIn("usuario='root' desde 192.168.1.20:51234 X-Forwarded-For='203.0.113.7' Host='127.0.0.1' "
+                      "User-Agent='curl/8?[2J' - ERROR: [-32001]", failed.log)
+        self.assertNotIn("\x1b", failed.log)
+        self.assertNotIn("mala", failed.log)
+
+        login = http_post(rpc("zerochat/login", {"user": "ana", "password": "buena"}), {}, client)
+        token = login.body["result"]["token"]
+        fingerprint = zerochat.token_fingerprint(token)
+        self.assertIn(f"[rpc: zerochat/login] usuario='ana' [remoto {fingerprint}] desde 192.168.1.20:51234", login.log)
+        session = http_post(rpc("zerochat/conversations/list"), {"X-ZeroChat-Token": token}, ("10.0.0.9", 40000))
+        self.assertIn(f"<-- 200 OK / [rpc: zerochat/conversations/list] [remoto {fingerprint}] desde 10.0.0.9:40000 (", session.log)
+        self.assertNotIn(token, login.log + session.log)
+
+        for headers, reason in (({"X-ZeroChat-Token": token[::-1]}, "Token de sesión inválido o caducado"), ({}, "Token de sesión ausente")):
+            with self.subTest(reason=reason):
+                rejected = http_post(rpc("zerochat/conversations/list"), headers, ("::1", 40001, 0, 0))
+                self.assertEqual(rejected.status, 401)
+                self.assertIn(f"<-- 401 Unauthorized / desde [::1]:40001 Host='127.0.0.1' - ERROR: {reason} (", rejected.log)
 
 
 @unittest.skipUnless(zerochat.os.name == "nt", "LogonUserW de Windows")
