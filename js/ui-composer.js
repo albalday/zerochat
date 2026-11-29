@@ -21,10 +21,13 @@
   const getDialogs = () => resolveDep('ChatDialogs', './ui-dialogs.js');
   const getGenerationStatus = () => resolveDep('ChatUIGenerationStatus', './ui-generation-status.js');
   const getServerRun = () => resolveDep('ChatServerRun', './server-run.js');
+  const getUpdatePlanMeta = () => resolveDep('ChatBuiltinUpdatePlanTool', './tools/builtin/update-plan.tool.js').metadata;
 
   // Aviso de atención: firmas conversación:estado que se ven (`shown`) y las que había al cerrarlo (`dismissed`).
   // Solo en memoria de la pestaña: al recargar o abrir otra vuelve a verse.
   const attentionKeys = { shown: '', dismissed: '' };
+  let planCollapsed = false;
+  let lastPlanItems = [];
 
   const listeners = Utils.createListenerGroup();
   const { listen } = listeners;
@@ -180,10 +183,79 @@
       // El botón desaparece con el aviso: el foco vuelve al cuadro de mensaje en vez de perderse en el documento.
       userInput.focus();
     });
+    listen(elements.btnTogglePlan, 'click', () => {
+      planCollapsed = !planCollapsed;
+      syncPlanCardVisibility(elements);
+    });
     listen(elements.btnAttachFile, 'click', () => elements.fileInput.click());
     listen(elements.fileInput, 'change', event => {
       if (event.target.files.length) processFiles(elements, Array.from(event.target.files));
     });
+  }
+
+  /**
+   * Aviso pasivo sobre el compositor cuando se abre una conversación de agente en modo supervisión.
+   */
+  function renderAgentSupervisionNotice(elements, agentName) {
+    elements.agentSupervisionNotice.hidden = !agentName;
+    elements.agentSupervisionText.textContent = agentName ? t('agent_supervision_notice', { agent: agentName }) : '';
+  }
+
+  function formatPlanHeaderSummary(items) {
+    const done = items.filter(item => item.status === 'done').length;
+    const base = t('plan_card_summary', { done, total: items.length });
+    if (!planCollapsed) return base;
+    const active = items.find(item => item.status === 'in_progress');
+    return active ? `${base} · ${active.text}` : base;
+  }
+
+  function syncPlanCardVisibility(elements) {
+    elements.planCard.classList.toggle('is-collapsed', planCollapsed);
+    elements.planCardList.hidden = planCollapsed;
+    elements.btnTogglePlan.setAttribute('aria-expanded', String(!planCollapsed));
+    if (lastPlanItems.length) elements.planCardSummary.textContent = formatPlanHeaderSummary(lastPlanItems);
+  }
+
+  function createPlanItemNode(item) {
+    const planMeta = getUpdatePlanMeta();
+    const li = document.createElement('li');
+    li.className = `plan-item ${planMeta.STATUS_CLASSES[item.status] || planMeta.STATUS_CLASSES.pending}`;
+
+    const marker = document.createElement('span');
+    marker.className = 'plan-item-marker';
+    marker.setAttribute('aria-hidden', 'true');
+
+    const statusLabel = document.createElement('span');
+    statusLabel.className = 'composer-visually-hidden';
+    statusLabel.textContent = `${t(planMeta.STATUS_LABEL_KEYS[item.status] || planMeta.STATUS_LABEL_KEYS.pending)}: `;
+
+    const text = document.createElement('span');
+    text.className = 'plan-item-text';
+    text.textContent = item.text;
+
+    li.append(marker, statusLabel, text);
+    return li;
+  }
+
+  /**
+   * Checklist fija sobre el compositor con el último plan válido de `update_plan` en la conversación.
+   * Se oculta si no hay plan o si la última llamada lo vació con `[]`.
+   */
+  function renderPlanCard(elements, messages) {
+    const plan = getUpdatePlanMeta().extractLatestPlan(messages);
+    const items = plan?.items || [];
+    lastPlanItems = items;
+    if (!items.length) {
+      elements.planCard.hidden = true;
+      elements.planCardList.replaceChildren();
+      elements.planCardSummary.textContent = '';
+      return;
+    }
+    const done = items.filter(item => item.status === 'done').length;
+    elements.planCard.hidden = false;
+    elements.planCard.classList.toggle('is-complete', done === items.length);
+    elements.planCardList.replaceChildren(...items.map(createPlanItemNode));
+    syncPlanCardVisibility(elements);
   }
 
   /**
@@ -213,6 +285,8 @@
     setPromptValue,
     clearAttachedFiles,
     syncGenerationControls,
+    renderAgentSupervisionNotice,
+    renderPlanCard,
     renderAttentionNotice,
     mount
   };

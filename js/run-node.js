@@ -137,6 +137,9 @@
     const SwitchModelTool = require('./tools/builtin/switch-model.tool.js');
     globalThis.ChatBuiltinSwitchModelTool = SwitchModelTool;
 
+    const UpdatePlanTool = require('./tools/builtin/update-plan.tool.js');
+    globalThis.ChatBuiltinUpdatePlanTool = UpdatePlanTool;
+
     const ExecuteJavascriptTool = require('./tools/builtin/execute-javascript.tool.js');
     globalThis.ChatBuiltinExecuteJavascriptTool = ExecuteJavascriptTool;
 

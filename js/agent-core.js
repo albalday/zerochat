@@ -35,6 +35,7 @@
     ['ChatBuiltinAskUserTool', './tools/builtin/ask-user.tool.js'],
     ['ChatBuiltinWaitTool', './tools/builtin/wait.tool.js'],
     ['ChatBuiltinSwitchModelTool', './tools/builtin/switch-model.tool.js'],
+    ['ChatBuiltinUpdatePlanTool', './tools/builtin/update-plan.tool.js'],
     ['ChatBuiltinDelegateTaskTool', './tools/builtin/delegate-task.tool.js']
   ];
 

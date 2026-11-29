@@ -67,13 +67,18 @@
   margin-right: auto;
 }
 
-/* Aviso de conversación de agente en solo lectura, sobre el compositor */
-.agent-supervision-notice {
+/* Pila unificada de tarjetas de estado sobre el compositor (plan, supervisión, atención) */
+.composer-stack {
+  max-width: var(--max-content-width);
+  width: 100%;
+  margin: 0 auto;
+}
+
+.composer-card {
   display: flex;
   align-items: center;
   gap: 0.5rem;
-  max-width: var(--max-content-width);
-  margin: 0 auto 0.5rem;
+  margin-bottom: 0.45rem;
   padding: 0.45rem 0.75rem;
   border: 1px solid var(--border-color);
   border-radius: var(--radius-md);
@@ -83,26 +88,153 @@
   line-height: 1.35;
 }
 
-.agent-supervision-notice .ui-icon {
+.composer-card[hidden] {
+  display: none;
+}
+
+.composer-card-icon {
   flex-shrink: 0;
   color: var(--primary);
 }
 
-/* Aviso de conversaciones de cualquier proyecto que esperan al usuario o fallaron */
-.attention-notice > .ui-icon {
+.composer-card-warning > .composer-card-icon {
   color: var(--warning);
 }
 
-.attention-notice.has-error > .ui-icon {
+.composer-card.has-error > .composer-card-icon {
   color: var(--danger);
 }
 
-.attention-notice-dismiss {
+.composer-card-dismiss {
   margin-left: auto;
 }
 
-.attention-notice-dismiss .ui-icon {
+.composer-card-dismiss .ui-icon {
   color: inherit;
+}
+
+/* Tarjeta plegable del plan vigente (update_plan) */
+.composer-card-plan {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0;
+  padding: 0;
+}
+
+.composer-card-toggle {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  width: 100%;
+  padding: 0.45rem 0.75rem;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.composer-card-toggle:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: -2px;
+  border-radius: var(--radius-md);
+}
+
+.composer-card-title {
+  font-weight: 600;
+  color: var(--text-main);
+  flex-shrink: 0;
+}
+
+.composer-card-summary {
+  color: var(--text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+.composer-card-chevron {
+  margin-left: auto;
+  flex-shrink: 0;
+  color: var(--text-muted);
+  transition: transform var(--transition-fast);
+}
+
+.composer-card-plan.is-collapsed .composer-card-chevron {
+  transform: rotate(180deg);
+}
+
+.composer-card-plan.is-complete .composer-card-icon {
+  color: var(--success);
+}
+
+/* Lista compartida de ítems del plan (tarjeta del compositor y tarjeta compacta en historial) */
+.plan-items-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+
+.composer-plan-list {
+  padding: 0 0.75rem 0.5rem;
+  max-height: 11rem;
+  overflow-y: auto;
+  border-top: 1px solid var(--border-color);
+  padding-top: 0.4rem;
+}
+
+.composer-plan-list[hidden] {
+  display: none;
+}
+
+.plan-item {
+  display: flex;
+  align-items: baseline;
+  gap: 0.45rem;
+  font-size: 0.8rem;
+  line-height: 1.35;
+  color: var(--text-secondary);
+}
+
+.plan-item-marker {
+  width: 0.55rem;
+  height: 0.55rem;
+  border-radius: 50%;
+  flex-shrink: 0;
+  transform: translateY(-1px);
+  border: 1.5px solid var(--text-muted);
+  background: transparent;
+}
+
+.plan-item.plan-item-in-progress .plan-item-marker {
+  border-color: var(--primary);
+  background-color: var(--primary);
+}
+
+.plan-item.plan-item-done .plan-item-marker {
+  border-color: var(--success);
+  background-color: var(--success);
+}
+
+.plan-item.plan-item-in-progress .plan-item-text {
+  color: var(--text-main);
+  font-weight: 500;
+}
+
+.plan-item.plan-item-done .plan-item-text {
+  text-decoration: line-through;
+  opacity: 0.7;
+}
+
+.plan-card-empty {
+  margin: 0;
+  font-size: 0.8rem;
+  color: var(--text-muted);
 }
 
 .file-chip {

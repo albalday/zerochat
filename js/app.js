@@ -115,6 +115,10 @@
     btnStopStream: 'btn-stop-stream',
     generationStatus: 'generation-status',
     btnAttachFile: 'btn-attach-file',
+    planCard: 'plan-card',
+    btnTogglePlan: 'btn-toggle-plan',
+    planCardSummary: 'plan-card-summary',
+    planCardList: 'plan-card-list',
     agentSupervisionNotice: 'agent-supervision-notice',
     agentSupervisionText: 'agent-supervision-text',
     attentionNotice: 'attention-notice',
@@ -362,8 +366,8 @@
     const agent = activeAgentSession();
     const locked = isAgentComposerLocked();
     elements.chatContainer.classList.toggle('agent-supervision', Boolean(agent));
-    elements.agentSupervisionNotice.hidden = !agent;
-    elements.agentSupervisionText.textContent = agent ? t('agent_supervision_notice', { agent: agent.agent }) : '';
+    UIComposer.renderAgentSupervisionNotice(elements, agent ? agent.agent : '');
+    UIComposer.renderPlanCard(elements, getChatHistory());
     elements.userInput.readOnly = locked;
     elements.userInput.placeholder = locked ? t('agent_supervision_placeholder') : t('input_placeholder');
     elements.btnAttachFile.disabled = locked;
@@ -554,6 +558,7 @@
     UIReasoning.syncProjectIndicator(elements, getRuntimeConfig(), State.get('project'));
     UIProject.syncProjectFilesLink(elements);
     syncLiveServerRun();
+    syncComposerBusyControls();
     UIComposer.renderAttentionNotice(elements, getAttentionCounts(), { liveLoaded: attentionLiveLoaded() });
   }
 

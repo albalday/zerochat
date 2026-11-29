@@ -312,6 +312,61 @@ describe('Browser UI - generación, estado y paneles auxiliares', { concurrency:
       assert.equal(await page.title(), baseTitle);
       assert.equal(await page.isHidden('#attention-notice'), true);
       assert.ok(!decodeURIComponent(await page.getAttribute('#app-favicon', 'href')).includes('<circle'));
+
+      // 5. Tarjeta de plan (update_plan) sobre el compositor: checklist, escape seguro, plegado y vaciado.
+      assert.equal(await page.isHidden('#plan-card'), true);
+      const xssItem = '<img src=x onerror="window.__planXss=true">Paso seguro';
+      await page.evaluate(text => {
+        window.ChatState.replaceMessages([
+          { role: 'user', content: 'Planifica' },
+          {
+            role: 'assistant',
+            content: '',
+            tool_calls: [{
+              id: 'p1',
+              type: 'function',
+              function: {
+                name: 'update_plan',
+                arguments: JSON.stringify({
+                  items: [
+                    { text: 'Analizar', status: 'done' },
+                    { text, status: 'in_progress' },
+                    { text: 'Verificar', status: 'pending' }
+                  ]
+                })
+              }
+            }]
+          },
+          { role: 'tool', tool_call_id: 'p1', name: 'update_plan', content: '{"ok":true,"count":3}' }
+        ]);
+      }, xssItem);
+
+      assert.equal(await page.isHidden('#plan-card'), false);
+      assert.equal(await page.textContent('#plan-card-summary'), '1/3');
+      assert.equal(await page.locator('#plan-card-list .plan-item').count(), 3);
+      assert.equal(await page.evaluate(() => Boolean(window.__planXss)), false);
+      assert.equal(await page.locator('#plan-card-list .plan-item-in-progress .plan-item-text').textContent(), xssItem);
+
+      // Plegar muestra el paso en curso en la cabecera de una línea y oculta la lista.
+      await page.click('#btn-toggle-plan');
+      assert.equal(await page.isHidden('#plan-card-list'), true);
+      assert.ok((await page.textContent('#plan-card-summary')).includes('1/3 · '));
+      await page.click('#btn-toggle-plan');
+      assert.equal(await page.isHidden('#plan-card-list'), false);
+
+      // Vaciar con [] oculta la tarjeta.
+      await page.evaluate(() => {
+        window.ChatState.replaceMessages([
+          ...window.ChatState.get('messages'),
+          {
+            role: 'assistant',
+            content: '',
+            tool_calls: [{ id: 'p2', type: 'function', function: { name: 'update_plan', arguments: '{"items":[]}' } }]
+          },
+          { role: 'tool', tool_call_id: 'p2', name: 'update_plan', content: '{"ok":true,"count":0}' }
+        ]);
+      });
+      assert.equal(await page.isHidden('#plan-card'), true);
     });
   });
 });

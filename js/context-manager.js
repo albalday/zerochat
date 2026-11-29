@@ -17,6 +17,8 @@
   // 1. Presupuestos y Ventanas de Contexto
   // ==========================================================================
 
+  const getUpdatePlanMeta = () => Utils.resolveDep('ChatBuiltinUpdatePlanTool', './tools/builtin/update-plan.tool.js').metadata;
+
   // Respaldo prudente cuando el proveedor no publica el límite de contexto del modelo.
   const DEFAULT_CONTEXT_LIMIT = 128000;
   // Contexto que se asume para un modelo WebLLM sin dato propio.
@@ -699,11 +701,35 @@
         : null;
     }
 
+    // Si la última llamada válida a update_plan quedó fuera de la ventana o del corte de exclusión,
+    // se adjunta su estado al user del turno activo (nunca al prompt de sistema, para no invalidar la caché KV).
+    let includedBlocks = window.included;
+    let finalLastBlock = processedLastBlock;
+    const planMeta = getUpdatePlanMeta();
+    const latestPlan = planMeta.extractLatestPlan(conversationMessages);
+    if (latestPlan && latestPlan.items.length > 0) {
+      const planMsg = conversationMessages[latestPlan.assistantIndex];
+      const planIncluded = includedBlocks.some(block => block.includes(planMsg)) || finalLastBlock.includes(planMsg);
+      if (!planIncluded) {
+        const planNote = planMeta.formatPlanNote(latestPlan.items);
+        if (hasActiveTurn) {
+          const userIdx = includedBlocks.findLastIndex(opensTurn);
+          if (userIdx !== -1) {
+            includedBlocks = includedBlocks.map((block, idx) => (
+              idx === userIdx ? [appendTextToMessage(block[0], planNote), ...block.slice(1)] : block
+            ));
+          }
+        } else if (opensTurn(finalLastBlock)) {
+          finalLastBlock = [appendTextToMessage(finalLastBlock[0], planNote), ...finalLastBlock.slice(1)];
+        }
+      }
+    }
+
     // 6. Ensamblado final de la lista de mensajes, sin la marca interna de la evidencia visual
     const finalMessages = [
       ...systemMessages,
-      ...window.included.flat(),
-      ...processedLastBlock
+      ...includedBlocks.flat(),
+      ...finalLastBlock
     ].map(stripInternalFlags);
 
     return {
@@ -829,8 +855,13 @@
         if (toolCalls.length > 0) {
           const callDescs = toolCalls.map(tc => {
             const { name, argsText } = readToolCallSpec(tc);
-            // Los argumentos (p. ej. el contenido de write_file) tienen el mismo tope que los resultados.
-            return argsText ? `${name}(${truncateToolContent(argsText, DEFAULT_MAX_HISTORICAL_TOOL_CHARS, name)})` : name;
+            // Los argumentos (p. ej. el contenido de write_file) tienen el mismo tope que los resultados,
+            // salvo update_plan, cuya lista se conserva entera para que el resumen no la recorte.
+            if (!argsText) return name;
+            const text = name === getUpdatePlanMeta().TOOL_NAME
+              ? argsText
+              : truncateToolContent(argsText, DEFAULT_MAX_HISTORICAL_TOOL_CHARS, name);
+            return `${name}(${text})`;
           });
           parts.push(`[Called tools: ${callDescs.join(', ')}]`);
         }

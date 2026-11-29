@@ -72,6 +72,7 @@ const PRECACHE_ASSETS = [
   './js/tools/builtin/ask-user.tool.js',
   './js/tools/builtin/wait.tool.js',
   './js/tools/builtin/switch-model.tool.js',
+  './js/tools/builtin/update-plan.tool.js',
   './js/tools/builtin/delegate-task.tool.js',
   './js/tool-security.js',
   './js/agent-core.js',
