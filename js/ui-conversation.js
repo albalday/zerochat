@@ -266,10 +266,16 @@
       }
     }, true);
     if (typeof ResizeObserver === 'function') {
+      let resizeScheduled = false;
       new ResizeObserver(() => {
-        if (!state.stick) return;
-        scrollToBottom(container);
-        state.lastTop = container.scrollTop;
+        if (!state.stick || resizeScheduled) return;
+        resizeScheduled = true;
+        requestAnimationFrame(() => {
+          resizeScheduled = false;
+          if (!state.stick) return;
+          scrollToBottom(container);
+          state.lastTop = container.scrollTop;
+        });
       }).observe(container);
     }
     return state;
@@ -539,11 +545,17 @@
     if (!statsContainer || !stats || typeof stats !== 'object') return;
     const clockSvg = Icons.get('clock', { size: 11 });
     const parts = [];
-    if (stats.ttftSec && Number(stats.ttftSec) > 0) {
-      parts.push(`<span class="stat-item stat-item-ttft" title="${escapeHtml(t('stat_ttft_title'))}">${clockSvg} <span>${escapeHtml(t('stat_ttft', { sec: stats.ttftSec }))}</span></span>`);
-    }
-    if (stats.tokensPerSec && Number(stats.tokensPerSec) > 0) {
-      parts.push(`<span class="stat-item stat-item-speed" title="${escapeHtml(t('stat_speed_title'))}">${Icons.get('zap', { size: 11 })} <span>${escapeHtml(t('stat_speed', { speed: stats.tokensPerSec }))}</span></span>`);
+    const calls = Number(stats.modelCalls) || 0;
+    const isMultiCall = calls > 1;
+    if (isMultiCall) {
+      parts.push(`<span class="stat-item stat-item-calls" title="${escapeHtml(t('stat_calls_title'))}">${Icons.get('layers', { size: 11 })} <span>${escapeHtml(t('stat_calls', { count: calls }))}</span></span>`);
+    } else {
+      if (stats.ttftSec && Number(stats.ttftSec) > 0) {
+        parts.push(`<span class="stat-item stat-item-ttft" title="${escapeHtml(t('stat_ttft_title'))}">${clockSvg} <span>${escapeHtml(t('stat_ttft', { sec: stats.ttftSec }))}</span></span>`);
+      }
+      if (stats.tokensPerSec && Number(stats.tokensPerSec) > 0) {
+        parts.push(`<span class="stat-item stat-item-speed" title="${escapeHtml(t('stat_speed_title'))}">${Icons.get('zap', { size: 11 })} <span>${escapeHtml(t('stat_speed', { speed: stats.tokensPerSec }))}</span></span>`);
+      }
     }
     if (stats.totalSec && Number(stats.totalSec) > 0) {
       parts.push(`<span class="stat-item stat-item-total" title="${escapeHtml(t('stat_total_time_title'))}">${clockSvg} <span>${escapeHtml(t('stat_total_time', { sec: stats.totalSec }))}</span></span>`);

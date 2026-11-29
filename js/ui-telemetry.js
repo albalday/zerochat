@@ -15,9 +15,20 @@
   const { t } = I18n;
 
   const getContextManager = () => resolveDep('ChatContextManager', './context-manager.js');
+  const getMessageTurns = () => resolveDep('ChatMessageTurns', './message-turns.js');
+  const getCommandCard = () => resolveDep('ChatCommandCard', './command-card.js');
   const STATUS_CLASSES = ['status-warning', 'status-critical'];
   const LIMIT_SOURCE_KEYS = { server: 'context_limit_source_server', assumed: 'context_limit_source_assumed' };
   const HEALTH_KEYS = { ok: 'context_status_ok', warning: 'context_status_warning', critical: 'context_status_critical' };
+
+  function findLastSavedStats(chatHistory) {
+    if (!Array.isArray(chatHistory)) return null;
+    for (let i = chatHistory.length - 1; i >= 0; i--) {
+      const msg = chatHistory[i];
+      if (msg?.role === 'assistant' && msg.stats && typeof msg.stats === 'object') return msg.stats;
+    }
+    return null;
+  }
 
   /** Capacidad de contexto exacta en miles: 90112 → 90.112K. */
   function formatContextCapacity(num) {
@@ -39,17 +50,35 @@
    * tokens de prompt que haya informado el servidor.
    */
   function computeTelemetryViewModel({ stats, config, chatHistory }) {
-    const promptTokens = stats?.promptTokens || 0;
+    const livePromptTokens = stats?.promptTokens || 0;
     const diag = getContextManager().getContextDiagnostics(chatHistory, {
       model: config.model || '',
       providerType: config.apiType || 'openai',
       totalContextLimit: config.modelContextLimit,
-      usedTokens: promptTokens > 0 ? promptTokens : null
+      usedTokens: livePromptTokens > 0 ? livePromptTokens : null
     });
     const { totalLimit, usedTokens, percentUsed, isEstimated } = diag;
     const contextLimitSource = config.modelContextLimit ? 'server' : 'assumed';
     const prefix = isEstimated && usedTokens > 0 ? '~' : '';
-    const cachedTokens = stats?.cachedTokens || 0;
+    const lastStats = stats || findLastSavedStats(chatHistory);
+    const badgeCachedTokens = stats?.cachedTokens || 0;
+    const cachedTokens = lastStats?.cachedTokens || 0;
+    const turnReasoning = lastStats?.reasoningTokens || 0;
+    const rawSessionUsage = getMessageTurns().summarizeHistoryUsage(chatHistory);
+    const sessionUsage = rawSessionUsage
+      ? {
+          modelCalls: rawSessionUsage.modelCalls,
+          promptTokens: rawSessionUsage.promptTokens,
+          cachedTokens: rawSessionUsage.cachedTokens,
+          cachePercent: rawSessionUsage.promptTokens > 0
+            ? Math.min(100, Math.round((rawSessionUsage.cachedTokens / rawSessionUsage.promptTokens) * 100))
+            : null,
+          completionTokens: rawSessionUsage.completionTokens,
+          reasoningTokens: rawSessionUsage.reasoningTokens,
+          reasoningEstimated: rawSessionUsage.reasoningEstimated === true && rawSessionUsage.reasoningTokens > 0,
+          totalSec: rawSessionUsage.totalSec || null
+        }
+      : null;
 
     return {
       usedTokens,
@@ -60,17 +89,24 @@
       badgeText: `${prefix}${formatTokenCount(usedTokens)} / ${formatTokenCount(totalLimit)}${contextLimitSource === 'assumed' ? '*' : ''}`,
       healthStatus: getContextHealthStatus(percentUsed),
       contextLimitSource,
+      badgeCachedTokens,
+      badgeCachedFormatted: formatTokenCount(badgeCachedTokens),
       cachedTokens,
-      cachedFormatted: formatTokenCount(cachedTokens),
-      cacheCreationTokens: stats?.cacheCreationTokens || 0,
-      turnPrompt: promptTokens,
-      turnCompletion: stats?.completionTokens || stats?.tokens || 0,
-      turnSpeed: stats?.tokensPerSec || null,
-      turnLatency: stats?.ttftSec || null
+      cacheCreationTokens: lastStats?.cacheCreationTokens || 0,
+      turnPrompt: lastStats?.promptTokens || 0,
+      turnCompletion: lastStats?.completionTokens || lastStats?.tokens || 0,
+      turnReasoning,
+      turnReasoningEstimated: lastStats?.reasoningEstimated === true && turnReasoning > 0,
+      turnTotalSec: lastStats?.totalSec || null,
+      turnSpeed: lastStats?.tokensPerSec || null,
+      turnLatency: lastStats?.ttftSec || null,
+      sessionUsage
     };
   }
 
   const tokens = value => `${value.toLocaleString()} tok`;
+  const formatReasoningTokens = (count, estimated) => (count > 0 ? `${estimated ? '~' : ''}${tokens(count)}` : '-');
+  const formatSeconds = sec => (sec && Number(sec) > 0 ? getCommandCard().formatDuration(sec) : '-');
 
   function setHealthClass(element, healthStatus) {
     element.classList.remove(...STATUS_CLASSES);
@@ -80,8 +116,8 @@
   function updateBadge(elements, vm) {
     elements.connectionTokensText.textContent = vm.badgeText;
     setHealthClass(elements.connectionTokensBadge, vm.healthStatus);
-    elements.contextHubCacheVal.textContent = vm.cachedFormatted;
-    elements.contextHubCachePill.hidden = vm.cachedTokens <= 0;
+    elements.contextHubCacheVal.textContent = vm.badgeCachedFormatted;
+    elements.contextHubCachePill.hidden = vm.badgeCachedTokens <= 0;
     elements.connectionTokensBadge.title = t('context_hub_btn_title');
     elements.connectionTokensBadge.hidden = false;
   }
@@ -105,8 +141,23 @@
     elements.contextMetricCachedWriteVal.textContent = tokens(vm.cacheCreationTokens);
     elements.contextMetricTurnPromptVal.textContent = vm.turnPrompt > 0 ? tokens(vm.turnPrompt) : '-';
     elements.contextMetricTurnCompletionVal.textContent = vm.turnCompletion > 0 ? tokens(vm.turnCompletion) : '-';
+    elements.contextMetricTurnReasoningVal.textContent = formatReasoningTokens(vm.turnReasoning, vm.turnReasoningEstimated);
+    elements.contextMetricTurnTimeVal.textContent = formatSeconds(vm.turnTotalSec);
     elements.contextMetricTurnSpeedVal.textContent = vm.turnSpeed ? `${vm.turnSpeed} t/s` : '-';
     elements.contextMetricTurnLatencyVal.textContent = vm.turnLatency ? `${vm.turnLatency}s` : '-';
+
+    const session = vm.sessionUsage;
+    elements.contextSessionSection.hidden = !session;
+    if (session) {
+      elements.contextMetricSessionPromptVal.textContent = tokens(session.promptTokens);
+      elements.contextMetricSessionCachedVal.textContent = session.cachedTokens > 0
+        ? `${tokens(session.cachedTokens)}${session.cachePercent !== null ? ` (${session.cachePercent}%)` : ''}`
+        : tokens(0);
+      elements.contextMetricSessionCompletionVal.textContent = tokens(session.completionTokens);
+      elements.contextMetricSessionReasoningVal.textContent = formatReasoningTokens(session.reasoningTokens, session.reasoningEstimated);
+      elements.contextMetricSessionCallsVal.textContent = String(session.modelCalls);
+      elements.contextMetricSessionTimeVal.textContent = formatSeconds(session.totalSec);
+    }
   }
 
   /** Actualiza siempre el botón; el panel, solo si está abierto o se pide con `forcePopover`. */

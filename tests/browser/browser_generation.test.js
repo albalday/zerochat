@@ -438,9 +438,26 @@ describe('Browser UI - generación, estado y paneles auxiliares', { concurrency:
       assert.equal(await page.isHidden('#debug-panel'), true);
       assert.equal(await page.isHidden('#btn-toggle-debug'), false);
 
-      // 7. Métricas persistidas en historial: pie de mensaje con razonamiento y resumen en supervisión de agente.
+      // Un bucle inocuo de ResizeObserver se registra como warning (no enciende has-error).
+      const roEntry = await page.evaluate(() => {
+        window.dispatchEvent(new ErrorEvent('error', { message: 'ResizeObserver loop completed with undelivered notifications.' }));
+        const entries = [...document.querySelectorAll('#debug-log-content .debug-entry')];
+        const last = entries[entries.length - 1];
+        return {
+          hasError: document.getElementById('btn-toggle-debug').classList.contains('has-error'),
+          type: last?.dataset.type || '',
+          text: last?.textContent || ''
+        };
+      });
+      assert.equal(roEntry.hasError, false);
+      assert.equal(roEntry.type, 'warning');
+      assert.match(roEntry.text, /ResizeObserver loop/);
+
+      // 7. Métricas persistidas en historial: pie multi-llamada vs simple, supervisión de agente y totales en telemetría.
       await page.evaluate(async () => {
         const history = [
+          { id: 'u_m0', role: 'user', content: 'Hola' },
+          { id: 'a_m0_final', role: 'assistant', content: 'Buenas.', stats: { promptTokens: 500, completionTokens: 50, tokens: 50, cachedTokens: 200, ttftSec: '0.30', tokensPerSec: '55.0', totalSec: '0.90' } },
           { id: 'u_m1', role: 'user', content: 'Informe diario' },
           { id: 'a_m1_turn_0_assistant', role: 'assistant', content: null, tool_calls: [{ id: 'tc1', function: { name: 'search_web', arguments: '{"query":"x"}' } }], stats: { promptTokens: 800, completionTokens: 120, tokens: 120, reasoningTokens: 90, reasoningEstimated: true, cachedTokens: 400, totalSec: '1.10' } },
           { id: 't_m1_turn_0_tool', role: 'tool', tool_call_id: 'tc1', name: 'search_web', content: '{"ok":true}' },
@@ -448,6 +465,7 @@ describe('Browser UI - generación, estado y paneles auxiliares', { concurrency:
         ];
         const session = { id: 'sess_agent_metrics', title: 'Informe', agent: 'informes.diario', createdAt: Date.now(), updatedAt: Date.now() };
         window.ChatState.set('sessions', { activeId: session.id, list: [session] });
+        window.ChatState.set('telemetry', { stats: null });
         window.ChatState.replaceMessages(history);
         window.ChatUIConversation.renderSessionMessages(
           { messagesList: document.getElementById('messages-list'), welcomeBanner: document.getElementById('welcome-banner') },
@@ -460,15 +478,52 @@ describe('Browser UI - generación, estado y paneles auxiliares', { concurrency:
           window.ChatMessageTurns.summarizeHistoryUsage(history)
         );
       });
-      const footerReasoning = await page.$eval('.message-stats .stat-item-reasoning', el => ({ text: el.textContent.trim(), title: el.title }));
-      assert.match(footerReasoning.text, /~200/);
-      assert.ok(footerReasoning.title.length > 0);
+      const footers = await page.$$eval('.message-stats', els => els.map(el => ({
+        calls: el.querySelector('.stat-item-calls')?.textContent.trim() || '',
+        ttft: el.querySelector('.stat-item-ttft')?.textContent.trim() || '',
+        speed: el.querySelector('.stat-item-speed')?.textContent.trim() || '',
+        reasoning: el.querySelector('.stat-item-reasoning')?.textContent.trim() || '',
+        reasoningTitle: el.querySelector('.stat-item-reasoning')?.title || ''
+      })));
+      assert.equal(footers.length, 2);
+      // Turno simple (1 llamada): mantiene 1º token y velocidad, sin contador de llamadas.
+      assert.equal(footers[0].calls, '');
+      assert.match(footers[0].ttft, /0\.30/);
+      assert.match(footers[0].speed, /55\.0/);
+      // Turno con herramientas (2 llamadas): muestra N llam. y omite 1º token y velocidad.
+      assert.match(footers[1].calls, /2 (llam\.|calls)/);
+      assert.equal(footers[1].ttft, '');
+      assert.equal(footers[1].speed, '');
+      assert.match(footers[1].reasoning, /~200/);
+      assert.ok(footers[1].reasoningTitle.length > 0);
       const supervisionText = await page.$eval('#agent-supervision-text', el => el.textContent);
       assert.match(supervisionText, /informes\.diario/);
-      assert.match(supervisionText, /2 (llam\.|calls)/);
-      assert.match(supervisionText, /2k (ent\.|in)/);
+      assert.match(supervisionText, /3 (llam\.|calls)/);
+      assert.match(supervisionText, /2\.5k (ent\.|in)/);
       assert.match(supervisionText, /~200 (pens\.|think)/);
-      assert.match(supervisionText, /1k cache/);
+      assert.match(supervisionText, /1\.2k cache/);
+
+      // Abrir el panel de telemetría: muestra razonamiento del último paso y totales acumulados de la conversación.
+      await page.click('#connection-tokens-badge');
+      assert.equal(await page.isHidden('#context-hub-popover'), false);
+      assert.equal(await page.isHidden('#context-session-section'), false);
+      const telemetryPopover = await page.evaluate(() => ({
+        turnReasoning: document.getElementById('context-metric-turn-reasoning-val').textContent.trim(),
+        sessionCalls: document.getElementById('context-metric-session-calls-val').textContent.trim(),
+        sessionPrompt: document.getElementById('context-metric-session-prompt-val').textContent.trim(),
+        sessionCached: document.getElementById('context-metric-session-cached-val').textContent.trim(),
+        sessionCompletion: document.getElementById('context-metric-session-completion-val').textContent.trim(),
+        sessionReasoning: document.getElementById('context-metric-session-reasoning-val').textContent.trim(),
+        sessionTime: document.getElementById('context-metric-session-time-val').textContent.trim()
+      }));
+      assert.match(telemetryPopover.turnReasoning, /110 tok/);
+      assert.equal(telemetryPopover.sessionCalls, '3');
+      assert.match(telemetryPopover.sessionPrompt, /2[.,]?500 tok/);
+      assert.match(telemetryPopover.sessionCached, /1[.,]?200 tok \(48%\)/);
+      assert.match(telemetryPopover.sessionCompletion, /370 tok/);
+      assert.match(telemetryPopover.sessionReasoning, /~200 tok/);
+      assert.match(telemetryPopover.sessionTime, /4\.4 s/);
+      await page.click('#btn-close-context-popover');
     });
   });
 });

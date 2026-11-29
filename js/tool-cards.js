@@ -585,15 +585,21 @@
       });
       cmdHeaderEl.insertAdjacentElement('afterend', cmdHeaderInspectBtn);
     }
+    let headerInspectRaf = 0;
     const syncHeaderInspect = () => {
-      if (!cmdHeaderEl || !cmdHeaderInspectBtn) return;
+      headerInspectRaf = 0;
+      if (!cmdHeaderEl || !cmdHeaderInspectBtn || !cmdHeaderInspectBtn.isConnected) return;
       cmdHeaderInspectBtn.hidden = cmdHeaderEl.scrollHeight <= cmdHeaderEl.clientHeight + 1;
     };
+    const scheduleHeaderInspect = () => {
+      if (headerInspectRaf) return;
+      headerInspectRaf = requestAnimationFrame(syncHeaderInspect);
+    };
     const cmdHeaderObserver = cmdHeaderEl && typeof ResizeObserver === 'function'
-      ? new ResizeObserver(syncHeaderInspect)
+      ? new ResizeObserver(scheduleHeaderInspect)
       : null;
     cmdHeaderObserver?.observe(cmdHeaderEl);
-    requestAnimationFrame(() => requestAnimationFrame(syncHeaderInspect));
+    requestAnimationFrame(scheduleHeaderInspect);
 
     const badge = card.querySelector('.tool-card-badge');
     renderPendingAuthBadge(badge);
@@ -684,6 +690,8 @@
       const cleanup = () => {
         authPromptEl.remove();
         cardEl.classList.remove('tool-card-auth-active');
+        if (headerInspectRaf) cancelAnimationFrame(headerInspectRaf);
+        headerInspectRaf = 0;
         cmdHeaderObserver?.disconnect();
         cmdHeaderInspectBtn?.remove();
         if (cmdHeaderEl && cmdHeaderPrevText !== null) cmdHeaderEl.textContent = cmdHeaderPrevText;

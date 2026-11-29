@@ -29,4 +29,7 @@ Done when: Las tareas abiertas de M100 quedan resueltas o descartadas con el usu
 - [x] M100-T3 Publicar auditoría de madurez funcional, madurez de código, seguridad práctica y comparativa (Claude y ChatGPT) en 3 páginas HTML bilingües enlazadas desde arquitectura (2026-11-29)
 - [x] M100-T4 Estimar reasoningTokens cuando el proveedor omite el contador, persistir usage compacto por mensaje assistant (sin enviarlo al modelo) e incluirlo en exportación JSON (2026-11-29)
 - [x] M100-T5 Mostrar tokens de razonamiento en el pie de mensaje (vivo e historial) y resumen de consumo en el aviso de supervisión de agentes (ES/EN, ayuda y pruebas) (2026-11-29)
+- [x] M100-T6 Resaltar con borde de contraste de tema las zonas desplegadas del panel MCP (2026-11-29)
+- [x] M100-T7 Rebajar ResizeObserver loop a warning en debug.js y diferir con requestAnimationFrame los ResizeObserver síncronos (tool-cards.js y ui-conversation.js) (2026-11-29)
+- [x] M100-T8 Simplificar pie de mensaje en turnos multi-llamada (N llam. solo totales, simétrico vivo/historial) y añadir razonamiento y totales de conversación al panel de telemetría (2026-11-29)
 

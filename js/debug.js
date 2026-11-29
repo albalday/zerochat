@@ -261,14 +261,21 @@
   /** Registra en el panel los errores y las promesas rechazadas sin capturar; ignora las cancelaciones. */
   function registerGlobalErrorHandlers(targetWindow) {
     const isAbort = error => error?.name === 'AbortError' || (typeof error?.message === 'string' && error.message.includes('aborted'));
+    const isResizeObserverLoop = message => typeof message === 'string'
+      && /^ResizeObserver loop (completed with undelivered notifications|limit exceeded)\.?$/i.test(message.trim());
     targetWindow.addEventListener('unhandledrejection', event => {
       if (isAbort(event.reason)) return;
       addLog('error', `[Unhandled Promise] ${event.reason?.stack || event.reason?.message || String(event.reason || 'Unknown unhandled rejection')}`);
     });
     targetWindow.addEventListener('error', event => {
       if (isAbort(event.error)) return;
+      const message = event.message || event.error?.message || 'Runtime error';
       const source = event.filename ? ` at ${event.filename}:${event.lineno || 0}` : '';
-      addLog('error', `[Runtime Error] ${event.message || event.error?.message || 'Runtime error'}${source}`);
+      if (isResizeObserverLoop(message)) {
+        addLog('warning', `[Runtime Warning] ${message}${source}`);
+        return;
+      }
+      addLog('error', `[Runtime Error] ${message}${source}`);
     });
   }
 

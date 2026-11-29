@@ -353,6 +353,17 @@
   overflow-wrap: anywhere;
 }
 
+.settings-collapsible-card {
+  padding: 0.7rem 0.85rem;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-md);
+  transition: border-color var(--transition-fast);
+}
+
+.settings-collapsible-card[open] {
+  border-color: var(--border-strong);
+}
+
 .settings-collapsible-summary {
   cursor: pointer;
   list-style: none;
@@ -1119,6 +1130,12 @@
   border: 1px solid var(--border-color);
   border-radius: var(--radius-md);
   overflow: hidden;
+  transition: border-color var(--transition-fast);
+}
+
+.mcp-server-item[open] {
+  border-color: var(--border-strong);
+  box-shadow: var(--shadow-sm);
 }
 
 .mcp-server-summary {
@@ -1164,6 +1181,12 @@
   margin-top: 0.45rem;
   border-top: 1px solid var(--border-color);
   padding-top: 0.45rem;
+}
+
+.mcp-server-tools-details[open] {
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  padding: 0.5rem 0.65rem 0.65rem;
 }
 
 .mcp-server-tools-summary {
