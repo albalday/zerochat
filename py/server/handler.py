@@ -5,7 +5,9 @@ from __future__ import annotations
 import json
 import re
 import socketserver
+import sys
 import time
+import traceback
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -14,11 +16,11 @@ from auth.login import LOGIN_MAX_BODY_BYTES
 from auth.tokens import TokenGrant, resolve_token
 from core.environment import get_static_root, is_loopback_host
 from core.limits import MAX_HTTP_BODY_BYTES, MAX_RPC_METHOD_LENGTH, MAX_TOOL_NAME_LENGTH
-from core.logging import format_log_error, log_event
+from core.logging import console_error, format_log_error, log_event
 from core.version import VERSION
 from run_mode.state import current_run_session, http_body_limit
 from security.context import PROJECT_GONE_CODE, ProjectGoneError, SecurityContext, request_project_context
-from server.state import mark_browser_active
+from server.state import _SERVER_SHUTTING_DOWN, mark_browser_active
 from server.rpc import dispatch_local, rpc_login
 from storage.db import MAX_BLOB_HTTP_BYTES
 from tools.registry import validate_local_tool_arguments
@@ -207,11 +209,11 @@ class ZeroChatServerHandler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
         self.send_cors_headers()
-        self.end_headers()
         try:
+            self.end_headers()
             self.wfile.write(body)
             return True
-        except (BrokenPipeError, ConnectionResetError):
+        except ConnectionError:
             self.close_connection = True
             return False
 
@@ -470,4 +472,12 @@ class ZeroChatHTTPServer(ThreadingHTTPServer):
         host, port = self.server_address[:2]
         self.server_name = str(host)
         self.server_port = port
+
+    def handle_error(self, request, client_address):
+        """Enruta los errores de conexión por console_error (respetando mute_console al cerrar el intérprete)
+        y silencia cierres del cliente o errores durante la parada del servidor."""
+        exc = sys.exc_info()[1]
+        if _SERVER_SHUTTING_DOWN.is_set() or isinstance(exc, ConnectionError):
+            return
+        console_error(f"Error atendiendo petición de {client_address}: {exc}\n{traceback.format_exc().rstrip()}")
 

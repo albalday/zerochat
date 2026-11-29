@@ -36,4 +36,5 @@ Done when: Las tareas abiertas de M100 quedan resueltas o descartadas con el usu
 - [x] M100-T10 update_plan: description says statuses are tracked per step (notes if not tracking), toModel returns the current/next step, and a one-shot stale-plan notice after K tool calls without update while items stay open (2026-11-29)
 - [x] M100-T11 Sustituir el selector de perfil en cabecera por una pastilla fija «Solo lectura» al abrir una conversación de agente (con el agente y su perfil en el tooltip) (2026-11-29)
 - [x] M100-T12 Patrones de comando en sh: comillas simples literales y la \ no abre ruta (grep con regex autorizable) (2026-11-29)
+- [x] M100-T13 Evitar escritura sin cerrojo en stderr desde ZeroChatHTTPServer.handle_error al cerrar el servidor (carrera en Windows CI) (2026-11-29)
 

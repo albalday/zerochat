@@ -13126,11 +13126,11 @@ class ZeroChatServerHandler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
         self.send_cors_headers()
-        self.end_headers()
         try:
+            self.end_headers()
             self.wfile.write(body)
             return True
-        except (BrokenPipeError, ConnectionResetError):
+        except ConnectionError:
             self.close_connection = True
             return False
 
@@ -13389,6 +13389,14 @@ class ZeroChatHTTPServer(ThreadingHTTPServer):
         host, port = self.server_address[:2]
         self.server_name = str(host)
         self.server_port = port
+
+    def handle_error(self, request, client_address):
+        """Enruta los errores de conexión por console_error (respetando mute_console al cerrar el intérprete)
+        y silencia cierres del cliente o errores durante la parada del servidor."""
+        exc = sys.exc_info()[1]
+        if _SERVER_SHUTTING_DOWN.is_set() or isinstance(exc, ConnectionError):
+            return
+        console_error(f"Error atendiendo petición de {client_address}: {exc}\n{traceback.format_exc().rstrip()}")
 
 # --- cli.main ---
 """Punto de entrada de zerochat: argumentos de la línea de órdenes, arranque del servidor, interfaz, ejecución desatendida y cierre."""

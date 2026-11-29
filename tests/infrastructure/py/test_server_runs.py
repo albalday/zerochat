@@ -1944,3 +1944,27 @@ class FinishRunOutputTest(unittest.TestCase):
         self.assertEqual((marked.get("serverRun"), marked.get("profileId")), (True, "oficina"))
         # Una nueva con id del servidor no la sigue nadie: queda como la dejó la interfaz.
         self.assertNotIn("serverRun", zerochat.get_conversation(from_server.new_conversation_id))
+
+    def test_handle_error_respeta_mute_console_parada_y_errores_de_conexion(self):
+        server = zerochat.ZeroChatHTTPServer(("127.0.0.1", 0), zerochat.ZeroChatServerHandler)
+        self.addCleanup(server.server_close)
+
+        def capture(exc, *, muted=False, shutting_down=False):
+            err = io.StringIO()
+            zerochat._SERVER_SHUTTING_DOWN.clear()
+            if shutting_down:
+                zerochat._SERVER_SHUTTING_DOWN.set()
+            try:
+                with mock.patch.object(zerochat, "_MUTED", muted), mock.patch.object(sys, "stderr", err):
+                    try:
+                        raise exc
+                    except BaseException:
+                        server.handle_error(None, ("127.0.0.1", 12345))
+            finally:
+                zerochat._SERVER_SHUTTING_DOWN.clear()
+            return err.getvalue()
+
+        self.assertIn("fallo interno", capture(RuntimeError("fallo interno")))
+        self.assertEqual(capture(RuntimeError("fallo interno"), muted=True), "")
+        self.assertEqual(capture(RuntimeError("fallo interno"), shutting_down=True), "")
+        self.assertEqual(capture(ConnectionAbortedError("WinError 10053")), "")
