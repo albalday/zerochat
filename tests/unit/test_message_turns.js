@@ -106,3 +106,68 @@ test('Turns.sanitizeTurnBoundaries - sanea huérfanos, llamadas no respondidas y
   ]);
   assert.deepEqual(parallel[1].tool_calls.map(c => c.id), ['call_a', 'call_b']);
 });
+
+test('Turns.compactStepStats, addStepUsage, summarizeHistoryUsage y normalizeUsageSummary', () => {
+  assert.equal(Turns.compactStepStats(null), null);
+  assert.equal(Turns.compactStepStats({ promptTokens: 0, reasoningEstimated: true }), null);
+  assert.deepEqual(Turns.compactStepStats({
+    promptTokens: 400.4,
+    completionTokens: 80,
+    tokens: 80,
+    reasoningTokens: 60,
+    reasoningEstimated: true,
+    cachedTokens: 100,
+    ttftSec: 0.456,
+    tokensPerSec: 32.54,
+    totalSec: 1.2,
+    isEstimated: true,
+    reasoningText: 'no debe guardarse'
+  }), {
+    promptTokens: 400,
+    completionTokens: 80,
+    tokens: 80,
+    reasoningTokens: 60,
+    reasoningEstimated: true,
+    cachedTokens: 100,
+    ttftSec: '0.46',
+    tokensPerSec: '32.5',
+    totalSec: '1.20',
+    estimated: true
+  });
+
+  // Acumulador en vivo (assumeEstimated) frente a historial persistido.
+  const live = Turns.createUsageAccumulator();
+  Turns.addStepUsage(live, { promptTokens: 500, completionTokens: 20, cachedTokens: 300, reasoningTokens: 10, isEstimated: false }, { assumeEstimated: true });
+  assert.equal(live.estimated, false);
+  Turns.addStepUsage(live, null, { assumeEstimated: true });
+  assert.deepEqual(live, { modelCalls: 2, promptTokens: 500, completionTokens: 20, cachedTokens: 300, reasoningTokens: 10, estimated: true });
+
+  assert.equal(Turns.summarizeHistoryUsage([]), null);
+  assert.equal(Turns.summarizeHistoryUsage([{ role: 'assistant', content: 'sin métricas' }]), null);
+  const summary = Turns.summarizeHistoryUsage([
+    { role: 'user', content: 'Hola' },
+    { role: 'assistant', content: null, stats: { promptTokens: 800, completionTokens: 120, reasoningTokens: 90, reasoningEstimated: true, cachedTokens: 400, totalSec: '1.10' } },
+    { role: 'assistant', content: 'Fin.', stats: { promptTokens: 1200, completionTokens: 200, reasoningTokens: 110, cachedTokens: 600, ttftSec: '0.45', tokensPerSec: '40.0', totalSec: '2.40' } }
+  ]);
+  assert.deepEqual(summary, {
+    modelCalls: 2,
+    promptTokens: 2000,
+    completionTokens: 320,
+    tokens: 320,
+    cachedTokens: 1000,
+    reasoningTokens: 200,
+    reasoningEstimated: true,
+    estimated: false,
+    ttftSec: '0.45',
+    tokensPerSec: '40.0',
+    totalSec: '3.50'
+  });
+
+  // normalizeUsageSummary acepta snake_case de runs.usage y descarta objetos vacíos.
+  assert.equal(Turns.normalizeUsageSummary({ model_calls: 0 }), null);
+  assert.deepEqual(Turns.normalizeUsageSummary({
+    model_calls: 3, prompt_tokens: 1500, completion_tokens: 200, cached_tokens: 900, reasoning_tokens: 50, estimated: true
+  }), {
+    modelCalls: 3, promptTokens: 1500, completionTokens: 200, cachedTokens: 900, reasoningTokens: 50, reasoningEstimated: false, estimated: true
+  });
+});

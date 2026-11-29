@@ -99,3 +99,12 @@ test('Utils.matchesToolDecision solo acepta la llamada aprobada, con los argumen
   assert.strictEqual(ChatUtils.matchesToolDecision(null, 'run_command', {}), false);
   assert.strictEqual(ChatUtils.canonicalJson({ b: [{ d: 1, c: 2 }], a: 1 }), '{"a":1,"b":[{"c":2,"d":1}]}');
 });
+
+test('Utils.formatDuration y formatEstimatedCount normalizan duraciones y recuentos estimados', () => {
+  for (const [seconds, expected] of [[3.14, '3.1 s'], [-1, '0.0 s'], [42.7, '42 s'], [72, '1:12'], [3725, '1:02:05'], ['x', '0.0 s']]) {
+    assert.equal(ChatUtils.formatDuration(seconds), expected, String(seconds));
+  }
+  assert.equal(ChatUtils.formatEstimatedCount(1500, true), '~1.5k');
+  assert.equal(ChatUtils.formatEstimatedCount(1500, false), '1.5k');
+  assert.equal(ChatUtils.formatEstimatedCount(42, true, String), '~42');
+});

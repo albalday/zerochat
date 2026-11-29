@@ -719,7 +719,7 @@
       // KV); es de esta ejecución y se descarta al compactar o cambiar de modelo.
       const activeTurnCut = { cut: null };
       // Consumo acumulado de todas las llamadas al modelo del turno (callbacks.onUsage tras cada una).
-      const usage = { modelCalls: 0, promptTokens: 0, completionTokens: 0, cachedTokens: 0, reasoningTokens: 0, estimated: false };
+      const usage = getMessageTurns().createUsageAccumulator();
       let toolCallCount = 0;
       const trackToolBatch = this.createLoopGuard();
       let compressionUnavailable = false;
@@ -874,7 +874,7 @@
           if (step.stats && Number.isFinite(step.stats.promptTokens) && step.stats.promptTokens > 0) {
             calibratedInputOffset = Math.max(0, Math.round(step.stats.promptTokens - estimatedStepInput));
           }
-          addStepUsage(usage, step.stats);
+          getMessageTurns().addStepUsage(usage, step.stats, { assumeEstimated: true });
           callbacks.onUsage?.({ ...usage });
 
           // Sin llamadas a herramientas, el paso es la respuesta final.
@@ -959,20 +959,6 @@
         error: executionError
       };
     }
-  }
-
-  /**
-   * Suma a `usage` los tokens de una llamada al modelo. `promptTokens` ya incluye los de caché; sin cifras del
-   * servidor la llamada cuenta igual y el total queda como estimado.
-   */
-  function addStepUsage(usage, stats) {
-    const count = value => (Number.isFinite(value) && value > 0 ? Math.round(value) : 0);
-    usage.modelCalls += 1;
-    usage.promptTokens += count(stats?.promptTokens);
-    usage.completionTokens += count(stats?.completionTokens || stats?.tokens);
-    usage.cachedTokens += count(stats?.cachedTokens);
-    usage.reasoningTokens += count(stats?.reasoningTokens);
-    if (!stats || stats.isEstimated !== false) usage.estimated = true;
   }
 
   const registry = new ToolRegistry();

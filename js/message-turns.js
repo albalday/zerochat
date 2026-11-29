@@ -149,8 +149,49 @@
     if (ttftSec) out.ttftSec = ttftSec;
     if (tokensPerSec) out.tokensPerSec = tokensPerSec;
     if (totalSec) out.totalSec = totalSec;
-    if (stats.isEstimated === true) out.isEstimated = true;
+    if (stats.estimated === true || stats.isEstimated === true) out.estimated = true;
     return Object.keys(out).length > 0 ? out : null;
+  }
+
+  /** Acumulador inicial de consumo por llamadas al modelo (compartido por AgentRuntime e historial). */
+  function createUsageAccumulator() {
+    return {
+      modelCalls: 0,
+      promptTokens: 0,
+      completionTokens: 0,
+      cachedTokens: 0,
+      reasoningTokens: 0,
+      estimated: false
+    };
+  }
+
+  /**
+   * Suma a `usage` los tokens de una llamada al modelo. `promptTokens` ya incluye los de caché.
+   * Con `assumeEstimated: true` (paso vivo en AgentRuntime), una llamada sin `isEstimated: false`
+   * marca el total como estimado; en el historial solo lo marca un `estimated`/`isEstimated` explícito.
+   */
+  function addStepUsage(usage, stats, { assumeEstimated = false } = {}) {
+    usage.modelCalls += 1;
+    if (!stats || typeof stats !== 'object') {
+      usage.estimated = true;
+      return usage;
+    }
+    usage.promptTokens += positiveInt(stats.promptTokens);
+    const stepCompletion = positiveInt(stats.completionTokens);
+    const stepTokens = positiveInt(stats.tokens);
+    usage.completionTokens += stepCompletion || stepTokens;
+    if ('tokens' in usage) usage.tokens += stepTokens || stepCompletion;
+    usage.cachedTokens += positiveInt(stats.cachedTokens);
+    const stepReasoning = positiveInt(stats.reasoningTokens);
+    usage.reasoningTokens += stepReasoning;
+    if ('reasoningEstimated' in usage && stats.reasoningEstimated === true && stepReasoning > 0) {
+      usage.reasoningEstimated = true;
+    }
+    const isEst = assumeEstimated
+      ? (stats.isEstimated !== false && stats.estimated !== false)
+      : (stats.estimated === true || stats.isEstimated === true);
+    if (isEst) usage.estimated = true;
+    return usage;
   }
 
   /**
@@ -159,14 +200,7 @@
    */
   function summarizeHistoryUsage(messages) {
     if (!Array.isArray(messages) || messages.length === 0) return null;
-    let modelCalls = 0;
-    let promptTokens = 0;
-    let completionTokens = 0;
-    let tokens = 0;
-    let cachedTokens = 0;
-    let reasoningTokens = 0;
-    let reasoningEstimated = false;
-    let estimated = false;
+    const summary = { ...createUsageAccumulator(), tokens: 0, reasoningEstimated: false };
     let totalSecSum = 0;
     let lastTtftSec = '';
     let lastTokensPerSec = '';
@@ -174,34 +208,14 @@
     for (const message of messages) {
       if (message?.role !== 'assistant' || !message.stats || typeof message.stats !== 'object') continue;
       const st = message.stats;
-      modelCalls += 1;
-      promptTokens += positiveInt(st.promptTokens);
-      const stepCompletion = positiveInt(st.completionTokens);
-      const stepTokens = positiveInt(st.tokens);
-      completionTokens += stepCompletion || stepTokens;
-      tokens += stepTokens || stepCompletion;
-      cachedTokens += positiveInt(st.cachedTokens);
-      const stepReasoning = positiveInt(st.reasoningTokens);
-      reasoningTokens += stepReasoning;
-      if (st.reasoningEstimated === true && stepReasoning > 0) reasoningEstimated = true;
-      if (st.isEstimated === true) estimated = true;
+      addStepUsage(summary, st);
       const sec = Number(st.totalSec);
       if (Number.isFinite(sec) && sec > 0) totalSecSum += sec;
       if (st.ttftSec && Number(st.ttftSec) > 0) lastTtftSec = String(st.ttftSec);
       if (st.tokensPerSec && Number(st.tokensPerSec) > 0) lastTokensPerSec = String(st.tokensPerSec);
     }
 
-    if (modelCalls === 0) return null;
-    const summary = {
-      modelCalls,
-      promptTokens,
-      completionTokens,
-      tokens,
-      cachedTokens,
-      reasoningTokens,
-      reasoningEstimated,
-      estimated
-    };
+    if (summary.modelCalls === 0) return null;
     if (lastTtftSec) summary.ttftSec = lastTtftSec;
     if (lastTokensPerSec) summary.tokensPerSec = lastTokensPerSec;
     if (totalSecSum > 0) summary.totalSec = totalSecSum.toFixed(2);
@@ -236,6 +250,8 @@
     getLastUserPrompt,
     sanitizeTurnBoundaries,
     compactStepStats,
+    createUsageAccumulator,
+    addStepUsage,
     summarizeHistoryUsage,
     normalizeUsageSummary
   };

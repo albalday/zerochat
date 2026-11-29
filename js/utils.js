@@ -765,6 +765,22 @@
     return String(Math.round(val));
   }
 
+  /** Formatea un recuento anteponiendo `~` cuando es estimado. */
+  function formatEstimatedCount(count, estimated, formatter = formatTokenCount) {
+    return `${estimated ? '~' : ''}${formatter(count)}`;
+  }
+
+  /** Formatea una duración en segundos (ej: 4.5 s, 42 s, 6:05, 1:02:15). */
+  function formatDuration(seconds) {
+    const total = Math.max(0, Number(seconds) || 0);
+    if (total < 60) return `${total < 10 ? total.toFixed(1) : Math.floor(total)} s`;
+    const whole = Math.floor(total);
+    const h = Math.floor(whole / 3600);
+    const m = Math.floor((whole % 3600) / 60);
+    const s = String(whole % 60).padStart(2, '0');
+    return h ? `${h}:${String(m).padStart(2, '0')}:${s}` : `${m}:${s}`;
+  }
+
   /**
    * Resuelve un módulo en tiempo de llamada: el global del navegador o, en Node.js, require().
    * Si no existe, el error se propaga: ningún módulo de ZeroChat es opcional.
@@ -820,6 +836,8 @@
     formatShortValue,
     formatBytes,
     formatTokenCount,
+    formatEstimatedCount,
+    formatDuration,
     bytesToBase64,
     encodeImageAsJpeg,
     toVisionImage,

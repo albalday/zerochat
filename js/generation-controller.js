@@ -316,8 +316,9 @@
 
       if (loopResult.stats) {
         const MessageTurns = resolveDep('ChatMessageTurns', './message-turns.js');
+        const ContextManager = resolveDep('ChatContextManager', './context-manager.js');
         const history = Array.isArray(loopResult.chatHistory) ? loopResult.chatHistory : [];
-        const lastUserIdx = history.findLastIndex(msg => msg?.role === 'user' && !msg._toolEvidence);
+        const lastUserIdx = ContextManager.findActiveTurnStartIndex(history);
         const turnMessages = lastUserIdx >= 0 ? history.slice(lastUserIdx + 1) : history;
         const turnStats = MessageTurns.summarizeHistoryUsage(turnMessages) || loopResult.stats;
         UIConversation.renderMessageStats(statsContainer, turnStats);

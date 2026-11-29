@@ -11,12 +11,11 @@
 })(typeof self !== 'undefined' ? self : this, function (Utils, I18n) {
   'use strict';
 
-  const { resolveDep, formatTokenCount } = Utils;
+  const { resolveDep, formatTokenCount, formatEstimatedCount, formatDuration } = Utils;
   const { t } = I18n;
 
   const getContextManager = () => resolveDep('ChatContextManager', './context-manager.js');
   const getMessageTurns = () => resolveDep('ChatMessageTurns', './message-turns.js');
-  const getCommandCard = () => resolveDep('ChatCommandCard', './command-card.js');
   const STATUS_CLASSES = ['status-warning', 'status-critical'];
   const LIMIT_SOURCE_KEYS = { server: 'context_limit_source_server', assumed: 'context_limit_source_assumed' };
   const HEALTH_KEYS = { ok: 'context_status_ok', warning: 'context_status_warning', critical: 'context_status_critical' };
@@ -105,8 +104,8 @@
   }
 
   const tokens = value => `${value.toLocaleString()} tok`;
-  const formatReasoningTokens = (count, estimated) => (count > 0 ? `${estimated ? '~' : ''}${tokens(count)}` : '-');
-  const formatSeconds = sec => (sec && Number(sec) > 0 ? getCommandCard().formatDuration(sec) : '-');
+  const formatReasoningTokens = (count, estimated) => (count > 0 ? formatEstimatedCount(count, estimated, tokens) : '-');
+  const formatSeconds = sec => (sec && Number(sec) > 0 ? formatDuration(sec) : '-');
 
   function setHealthClass(element, healthStatus) {
     element.classList.remove(...STATUS_CLASSES);

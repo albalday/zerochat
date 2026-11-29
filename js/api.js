@@ -582,7 +582,7 @@
 
         if (onLog) {
           const { reasoningTokens, reasoningEstimated } = resolveReasoningMetrics();
-          const reasoningLog = reasoningTokens > 0 ? ` (Reasoning: ${reasoningEstimated ? '~' : ''}${reasoningTokens})` : '';
+          const reasoningLog = reasoningTokens > 0 ? ` (Reasoning: ${Utils.formatEstimatedCount(reasoningTokens, reasoningEstimated, String)})` : '';
           const cacheLog = serverCachedTokens > 0 ? ` (⚡ Cache: ${serverCachedTokens} tok)` : '';
           onLog({
             type: 'stats',

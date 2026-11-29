@@ -566,9 +566,8 @@
     }
     const reasoningCount = Number(stats.reasoningTokens) || 0;
     if (reasoningCount > 0) {
-      const prefix = stats.reasoningEstimated ? '~' : '';
       const titleKey = stats.reasoningEstimated ? 'stat_reasoning_estimated_title' : 'stat_reasoning_title';
-      parts.push(`<span class="stat-item stat-item-reasoning" title="${escapeHtml(t(titleKey))}">${Icons.get('brain', { size: 11 })} <span>${escapeHtml(t('stat_reasoning_tokens', { tokens: `${prefix}${Utils.formatTokenCount(reasoningCount)}` }))}</span></span>`);
+      parts.push(`<span class="stat-item stat-item-reasoning" title="${escapeHtml(t(titleKey))}">${Icons.get('brain', { size: 11 })} <span>${escapeHtml(t('stat_reasoning_tokens', { tokens: Utils.formatEstimatedCount(reasoningCount, stats.reasoningEstimated) }))}</span></span>`);
     }
     const cachedCount = Number(stats.cachedTokens) || 0;
     if (cachedCount > 0) {

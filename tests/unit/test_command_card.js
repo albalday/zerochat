@@ -6,15 +6,12 @@ const NOW = 1_800_000_000_000;
 const useClock = t => t.mock.timers.enable({ apis: ['Date'], now: NOW });
 const badge = state => CommandCard.getBadgeView(state).text;
 
-test('CommandCard - parseResult y formatDuration normalizan resultados de run_command y duraciones', () => {
+test('CommandCard - parseResult normaliza resultados de run_command', () => {
   const data = { status: 'exited', exit_code: 0 };
   assert.deepEqual(CommandCard.parseResult(JSON.stringify(data)), data);
   assert.deepEqual(CommandCard.parseResult({ content: JSON.stringify(data) }), data);
   for (const raw of ['', 'Permiso denegado', '{"exit_code":0}', 'null', { content: 3 }, null]) {
     assert.equal(CommandCard.parseResult(raw), null, JSON.stringify(raw));
-  }
-  for (const [seconds, expected] of [[3.14, '3.1 s'], [-1, '0.0 s'], [42.7, '42 s'], [72, '1:12'], [3725, '1:02:05'], ['x', '0.0 s']]) {
-    assert.equal(CommandCard.formatDuration(seconds), expected, String(seconds));
   }
 });
 

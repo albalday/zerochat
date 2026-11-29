@@ -42,7 +42,7 @@
   /** Tarjeta con los comandos en marcha y el tiempo que llevaban al crearla. */
   function createSummaryCard(jobs, messagesList) {
     const now = Date.now();
-    const format = getCommandCard().formatDuration;
+    const format = Utils.formatDuration;
     // Plegada por defecto: con varios comandos, la lista no debe ocupar la respuesta.
     const card = document.createElement('details');
     card.className = CARD_CLASS;

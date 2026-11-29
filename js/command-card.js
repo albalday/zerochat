@@ -16,7 +16,7 @@
 }(typeof self !== 'undefined' ? self : this, function (Utils, I18n, Icons) {
   'use strict';
 
-  const { resolveDep, escapeHtml, openTextInNewTab, delay, runLongPoll, LONG_POLL_WAIT_MS, LONG_POLL_MARGIN_MS } = Utils;
+  const { resolveDep, escapeHtml, openTextInNewTab, delay, runLongPoll, formatDuration, LONG_POLL_WAIT_MS, LONG_POLL_MARGIN_MS } = Utils;
 
   // Solo una tarjeta desplegada sigue su log, con long-poll (wait_ms); si una lectura falla o vuelve
   // enseguida sin nada nuevo, esta pausa evita repetirla en vacío.
@@ -53,16 +53,6 @@
     } catch (_) {
       return null;
     }
-  }
-
-  function formatDuration(seconds) {
-    const total = Math.max(0, Number(seconds) || 0);
-    if (total < 60) return `${total < 10 ? total.toFixed(1) : Math.floor(total)} s`;
-    const whole = Math.floor(total);
-    const h = Math.floor(whole / 3600);
-    const m = Math.floor((whole % 3600) / 60);
-    const s = String(whole % 60).padStart(2, '0');
-    return h ? `${h}:${String(m).padStart(2, '0')}:${s}` : `${m}:${s}`;
   }
 
   function isFailure(state) {
@@ -856,7 +846,6 @@
     waitRequest,
     getWaitBadgeView,
     parseResult,
-    formatDuration,
     buildCommandNotes,
     initialState,
     withDetails,

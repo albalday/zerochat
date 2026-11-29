@@ -1067,6 +1067,7 @@
     buildOptimizedContext,
     TOOL_EVIDENCE_FLAG,
     TURN_CONTINUATION_FLAG,
+    findActiveTurnStartIndex,
     getContextDiagnostics,
     shouldCompress,
     hasCompactableHistory,

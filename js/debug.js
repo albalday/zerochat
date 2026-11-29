@@ -58,12 +58,17 @@
 
   function togglePanel(forceOpen) {
     const shouldOpen = forceOpen !== undefined ? forceOpen : dom.debugPanel.hidden;
+    const activeEl = dom.debugPanel.ownerDocument?.activeElement;
+    const focusOnToggle = shouldOpen && activeEl === dom.btnToggleDebug;
+    const focusInPanel = !shouldOpen && dom.debugPanel.contains(activeEl);
     dom.debugPanel.hidden = !shouldOpen;
     dom.btnToggleDebug.hidden = shouldOpen;
-    dom.btnToggleDebug.setAttribute('aria-expanded', String(shouldOpen));
     if (shouldOpen) {
       dom.btnToggleDebug.classList.remove('has-error');
       scrollLogToBottom(true);
+      if (focusOnToggle) dom.btnCloseDebug?.focus();
+    } else if (focusInPanel) {
+      dom.btnToggleDebug.focus();
     }
   }
 
