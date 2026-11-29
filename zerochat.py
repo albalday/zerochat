@@ -516,6 +516,7 @@ RUNNER_ALLOWED_METHODS = frozenset({
     "tools/call",
     "zerochat/run/prompt",
     "zerochat/run/profile",
+    "zerochat/run/fallback",
     "zerochat/run/progress",
     "zerochat/run/usage",
     "zerochat/run/export",
@@ -5581,20 +5582,22 @@ RUN_EXPORT_FORMATS = {".md": "markdown", ".json": "json", ".html": "html"}
 RUN_EXPORT_MAX_BODY_BYTES = 64 * 1024 * 1024
 # Petición de --run-file: lo que quien lanza la ejecución fija en ella. Nunca lleva permisos, herramientas ni servicios
 # MCP, que salen siempre del entorno guardado del proyecto, así que no puede ampliarlos.
-RUN_FILE_TEXT_KEYS = ("conversation_id", "prompt", "profile", "agent")
+# fallbackProfile: el perfil de respaldo, que se usa solo si el modelo del principal (profile) no está listo al arrancar.
+RUN_FILE_TEXT_KEYS = ("conversation_id", "prompt", "profile", "fallbackProfile", "agent")
 # Límites opcionales de la ejecución: llamadas al modelo y segundos desde el arranque del proceso, con su máximo.
 RUN_FILE_LIMIT_KEYS = {"maxSteps": 1000, "timeout": 24 * 60 * 60}
 # El run-file es Markdown: una cabecera fija entre dos líneas '---' con estas claves (`clave: valor`) y un cuerpo con las
 # secciones <!-- system --> (systemDataPrompt, el manual del agente) y <!-- prompt --> (la tarea). El texto del cuerpo
 # que no va tras ningún marcador es el system.
-RUN_FILE_HEADER_KEYS = ("agent", "conversation_id", "profile", "controller", "projectMode", "reasoning", "disabledTools", "browserSession") + tuple(RUN_FILE_LIMIT_KEYS)
+RUN_FILE_HEADER_KEYS = ("agent", "conversation_id", "profile", "fallbackProfile", "controller", "projectMode", "reasoning", "disabledTools", "browserSession") + tuple(RUN_FILE_LIMIT_KEYS)
 RUN_FILE_SECTIONS = {"system": "systemDataPrompt", "prompt": "prompt"}
 _RUN_FILE_BOOLEAN_KEYS = ("controller", "projectMode")
 _RUN_FILE_SECTION = re.compile(r"<!--[ \t]*(system|prompt)[ \t]*-->[ \t]*")
 _MARKDOWN_FENCE = re.compile(r"[ ]{0,3}(`{3,}|~{3,})(.*)")
 _MARKDOWN_FENCE_CLOSE = re.compile(r"[ ]{0,3}(`{3,}|~{3,})[ \t]*")
-# Lo que una conversación de agente guarda de su lanzamiento (además del perfil) y repite al continuarla.
-RUN_LAUNCH_KEYS = ("systemDataPrompt", "projectMode", "controller", "reasoning", "disabledTools", "browserSession") + tuple(RUN_FILE_LIMIT_KEYS)
+# Lo que una conversación de agente guarda de su lanzamiento (además del perfil) y repite al continuarla: con
+# fallbackProfile, cada continuación vuelve a probar primero el principal.
+RUN_LAUNCH_KEYS = ("fallbackProfile", "systemDataPrompt", "projectMode", "controller", "reasoning", "disabledTools", "browserSession") + tuple(RUN_FILE_LIMIT_KEYS)
 # disabledTools: lo que se le quita a este agente del entorno guardado de su proyecto, separado por comas en la cabecera.
 # Cada nombre es una herramienta, un servicio MCP (todas sus herramientas, sin arrancarlo) o el navegador (browser_action
 # o playwright). Solo resta: lo que no está en el entorno no se añade.
@@ -6241,7 +6244,8 @@ class RunSession(ControllerState):
                  new_conversation_id: str | None = None, system_data_prompt: str | None = None,
                  max_steps: int | None = None, timeout_seconds: int | None = None, project_mode: bool | None = None,
                  agent: str | None = None, launch: dict | None = None, controller: bool = False, disabled_tools: tuple[str, ...] = (),
-                 track_run: bool = False, reasoning: str | None = None, subagents: bool = False, browser_session: str | None = None):
+                 track_run: bool = False, reasoning: str | None = None, subagents: bool = False, browser_session: str | None = None,
+                 fallback_profile: str | None = None):
         super().__init__()
         env_run_id = os.environ.get("ZEROCHAT_RUN_ID", "").strip()
         self.run_id = run_id.strip() if (run_id and isinstance(run_id, str) and run_id.strip()) else (env_run_id or secrets.token_urlsafe(24))
@@ -6280,6 +6284,10 @@ class RunSession(ControllerState):
         # Perfil (nombre o id) que la interfaz usa solo en esta ejecución; por defecto, local del servidor.
         self.profile = profile
         self.profile_data = profile_data
+        # Perfil de respaldo de --run-file (nombre) y el que la ejecución usa de verdad: el principal salvo que el
+        # runner pase al de respaldo (zerochat/run/fallback). La conversación queda con el usado en profileId.
+        self.fallback_profile = fallback_profile
+        self.used_profile = profile
         # Fichero donde se escribe la conversación exportada (formato por su extensión); None, sin exportar.
         self.export_path = export_path
         self.exported = False
@@ -6399,7 +6407,8 @@ def run_project_environment(env: dict) -> dict:
 
 def run_conversation_meta(session_meta):
     """La cabecera de una conversación que se guarda en una ejecución: añade `agent` a la nueva y, si tiene `launch`
-    (--run-file con agente, nueva o continuada), incluye `launch`, `serverRun` y `profileId` desde el primer guardado."""
+    (--run-file con agente, nueva o continuada), incluye `launch`, `serverRun` y `profileId` (el perfil usado) desde el
+    primer guardado."""
     session = RUN_SESSION
     if session is None or not isinstance(session_meta, dict):
         return session_meta
@@ -6412,8 +6421,8 @@ def run_conversation_meta(session_meta):
     if session.launch:
         patched["launch"] = session.launch
         patched["serverRun"] = True
-        if session.profile:
-            patched["profileId"] = session.profile
+        if session.used_profile:
+            patched["profileId"] = session.used_profile
     return patched
 
 
@@ -6458,7 +6467,7 @@ def _rpc_prompt(params: dict, session: RunSession) -> RpcOutcome:
     # tarjeta pausada (take_approved_call), así que el runner no recibe nada de él.
     return rpc_result({"prompt": session.prompt, "conversation_id": session.conversation_id,
                        "new_conversation_id": session.new_conversation_id, "profile": session.profile,
-                       "profile_data": session.profile_data,
+                       "profile_data": session.profile_data, "fallback_profile": session.fallback_profile,
                        # Para switch_model, que busca por nombre: el runner no puede listar los perfiles con su credencial.
                        # El listado no lleva API keys; la del que active la pide con zerochat/run/profile.
                        "profiles": list_general_profiles(),
@@ -6474,6 +6483,21 @@ def _rpc_profile(params: dict, session: RunSession) -> RpcOutcome:
         return rpc_error(INVALID_PARAMS, "Perfil del servidor no encontrado.")
     log_event(f"[run] Se entrega al runner el perfil {profile['name']} con su clave")
     return rpc_result({"profile": profile})
+
+
+def _rpc_fallback(params: dict, session: RunSession) -> RpcOutcome:
+    """El modelo del perfil principal no está listo al arrancar (reason, el motivo de la comprobación del perfil): el
+    runner pasa, una sola vez, al de respaldo de la ejecución, que queda como el perfil usado y en sus avisos."""
+    reason = params.get("reason")
+    if not isinstance(reason, str) or not RUN_PROGRESS_KIND_PATTERN.fullmatch(reason):
+        return rpc_error(INVALID_PARAMS, "Motivo no válido.")
+    with session.lock:
+        if not session.fallback_profile or session.used_profile == session.fallback_profile:
+            return rpc_error(INVALID_PARAMS, "La ejecución no tiene un perfil de respaldo al que pasar.")
+        session.used_profile = session.fallback_profile
+    session.add_warning(f"El perfil {session.profile} no está listo ({reason}): se usa el de respaldo {session.fallback_profile}",
+                        label="Aviso")
+    return rpc_result({"profile": session.fallback_profile})
 
 
 def _capped(text: str, limit: int) -> str:
@@ -6575,6 +6599,7 @@ RUN_CONTROL_METHODS = {"zerochat/run/start": _rpc_start, "zerochat/run/cancel": 
 RUN_SESSION_METHODS = {
     "zerochat/run/prompt": _rpc_prompt,
     "zerochat/run/profile": _rpc_profile,
+    "zerochat/run/fallback": _rpc_fallback,
     "zerochat/run/progress": _rpc_progress,
     "zerochat/run/usage": _rpc_usage,
     "zerochat/run/export": _rpc_export,
@@ -9671,7 +9696,8 @@ def _detail(conv: dict, run: dict, controller: ControllerState, offset: int, inc
                       ensure_ascii=False)
 
 # Lo que launch_agent acepta en línea, en lugar de run_file, y el campo del run-file que ocupa cada argumento.
-INLINE_LAUNCH_FIELDS = {"agent": "agent", "system_prompt": "systemDataPrompt", "profile": "profile", "reasoning": "reasoning",
+INLINE_LAUNCH_FIELDS = {"agent": "agent", "system_prompt": "systemDataPrompt", "profile": "profile",
+                        "fallback_profile": "fallbackProfile", "reasoning": "reasoning",
                         "max_steps": "maxSteps", "timeout": "timeout", "conversation_id": "conversation_id",
                         "disabled_tools": "disabledTools", "browser_session": "browserSession"}
 _RUN_TO_INLINE_FIELDS = {run_key: inline_key for inline_key, run_key in INLINE_LAUNCH_FIELDS.items()}
@@ -9726,7 +9752,8 @@ def _inline_request(fields: dict, prompt: str | None) -> dict:
     if not fields.get("agent") or (prompt is None and not fields.get("conversation_id")):
         raise ValueError("Without run_file, give the agent inline: agent and prompt (or conversation_id to continue one).")
     if not all(isinstance(value, str) for key, value in fields.items() if key not in ("max_steps", "timeout")):
-        raise ValueError("agent, system_prompt, profile, reasoning, conversation_id, disabled_tools and browser_session must be texts.")
+        raise ValueError("agent, system_prompt, profile, fallback_profile, reasoning, conversation_id, disabled_tools and "
+                         "browser_session must be texts.")
     if prompt is not None and (not isinstance(prompt, str) or not prompt.strip()):
         raise ValueError("prompt must be a non-empty text.")
     run_fields = {INLINE_LAUNCH_FIELDS[key]: value for key, value in fields.items()}
@@ -9740,15 +9767,17 @@ def _inline_request(fields: dict, prompt: str | None) -> dict:
 
 def launch_agent(run_file: str | None = None, prompt: str | None = None, project: str | None = None,
                  agent: str | None = None, system_prompt: str | None = None, profile: str | None = None,
-                 reasoning: str | None = None, max_steps: int | None = None, timeout: int | None = None,
-                 conversation_id: str | None = None, disabled_tools: str | None = None,
+                 fallback_profile: str | None = None, reasoning: str | None = None, max_steps: int | None = None,
+                 timeout: int | None = None, conversation_id: str | None = None, disabled_tools: str | None = None,
                  browser_session: str | None = None, ctx: SecurityContext | None = None) -> str:
     """Lanza un agente separado de este controlador y devuelve su conversation_id y run_id: el de su run-file
     `run_file` (ruta dentro del proyecto) o, sin él, el que se da en línea (agent, system_prompt y prompt, con profile,
-    reasoning, max_steps, timeout, conversation_id, disabled_tools y browser_session opcionales). Con prompt sustituye el del fichero; con project, el
-    agente se lanza en esa carpeta, con su entorno guardado y sus permisos."""
+    fallback_profile, reasoning, max_steps, timeout, conversation_id, disabled_tools y browser_session opcionales).
+    Con prompt sustituye el del fichero; con project, el agente se lanza en esa carpeta, con su entorno guardado y sus
+    permisos."""
     fields = {key: value for key, value in (("agent", agent), ("system_prompt", system_prompt), ("profile", profile),
-              ("reasoning", reasoning), ("max_steps", max_steps), ("timeout", timeout), ("conversation_id", conversation_id),
+              ("fallback_profile", fallback_profile), ("reasoning", reasoning), ("max_steps", max_steps),
+              ("timeout", timeout), ("conversation_id", conversation_id),
               ("disabled_tools", disabled_tools), ("browser_session", browser_session))
               if value is not None}
     # Lanzar en otra carpeta es ejecutar en ella: el agente corre con su entorno y sus permisos, y prompt sustituye
@@ -9836,9 +9865,10 @@ def _launch(request: dict, prompt: str | None, target: SecurityContext, own_id: 
         for key in ("profile", *RUN_LAUNCH_KEYS):
             if key not in inline_keys and key in stored and (key != "disabledTools" or stored[key]):
                 request[key] = stored[key]
-    profile = request.get("profile")
-    if isinstance(profile, str) and profile.strip() and not (get_general_profile(profile) or get_general_profile_by_name(profile)):
-        raise ValueError(f"The profile {profile} does not exist on this server: use the name of one of its connection profiles.")
+    for key in ("profile", "fallbackProfile"):
+        profile = request.get(key)
+        if isinstance(profile, str) and profile.strip() and not (get_general_profile(profile) or get_general_profile_by_name(profile)):
+            raise ValueError(f"The profile {profile} does not exist on this server: use the name of one of its connection profiles.")
     request["conversation_id"] = conv_id or f"session_{uuid.uuid4()}"
     try:
         check_no_active_run(request["conversation_id"])
@@ -12223,7 +12253,7 @@ LAUNCH_AGENT_DEFINITION = {
     "description": (
         "Start an agent as a separate run that keeps going on its own after your turn ends, and return its conversation_id and "
         "run_id: either from its run-file (run_file, for example agents/report.md, which must set an agent) or given "
-        "inline without a file (agent, system_prompt with its manual, prompt, and optionally profile, reasoning, "
+        "inline without a file (agent, system_prompt with its manual, prompt, and optionally profile, fallback_profile, reasoning, "
         "max_steps, timeout, conversation_id, disabled_tools and browser_session). It runs with the saved environment and permissions of its project and "
         "is never a controller; the answer also gives runs (running and max at a time on the machine). In the task, ask the agent to "
         "end with its result or the exact path of the output file you assign it (its own, never one another agent writes). "
@@ -12239,6 +12269,7 @@ LAUNCH_AGENT_DEFINITION = {
             "agent": {"type": "string", "maxLength": MAX_AGENT_ID_LENGTH, "description": "Inline: agent id (<name> or <set>.<name>)"},
             "system_prompt": {"type": "string", "maxLength": MAX_PROJECT_PROMPT_LENGTH, "description": "Inline: the agent's manual, instead of the project's system data prompt"},
             "profile": {"type": "string", "maxLength": MAX_PROFILE_NAME_LENGTH, "description": "Inline: server profile name or id (default: local)"},
+            "fallback_profile": {"type": "string", "maxLength": MAX_PROFILE_NAME_LENGTH, "description": "Inline: server profile used instead only if the model of profile is not ready when the run starts"},
             "reasoning": {"type": "string", "enum": list(RUN_REASONING_LEVELS), "description": f"Inline: reasoning level (default {DEFAULT_RUN_REASONING})"},
             "max_steps": {"type": "integer", "description": f"Inline: at most this many model calls (1 to {RUN_FILE_LIMIT_KEYS['maxSteps']})"},
             "timeout": {"type": "integer", "description": f"Inline: seconds from the start before it stops (1 to {RUN_FILE_LIMIT_KEYS['timeout']})"},
@@ -13389,6 +13420,19 @@ def _run_profile(parser: ZeroChatArgumentParser, raw_profile: str | None, conv: 
     return match["name"], get_general_profile_with_key(match["id"])
 
 
+def _run_fallback_profile(parser: ZeroChatArgumentParser, raw_fallback: str | None, profile_name: str) -> str | None:
+    """El nombre del perfil de respaldo de --run-file (o de su lanzamiento al continuarla): tiene que existir en el
+    servidor y ser otro que el principal."""
+    if raw_fallback is None:
+        return None
+    match = get_general_profile_by_name(raw_fallback) or get_general_profile(raw_fallback)
+    if not match:
+        parser.error(f"no existe el perfil de respaldo '{raw_fallback}' en el servidor")
+    if match["name"] == profile_name:
+        parser.error(f"el perfil de respaldo '{raw_fallback}' es el mismo que el principal")
+    return match["name"]
+
+
 def _run_export_path(parser: ZeroChatArgumentParser, args) -> Path | None:
     if args.export is None:
         return None
@@ -13435,12 +13479,15 @@ def run_session_from_args(parser: ZeroChatArgumentParser, args) -> RunSession | 
     _check_run_flags(parser, args)
     _require_no_active_run(conversation_id or new_conversation_id)
     profile_name, profile_data = _run_profile(parser, raw_profile, conv)
+    fallback_profile = _run_fallback_profile(parser, options.get("fallbackProfile"), profile_name)
     export_path = _run_export_path(parser, args)
     if conversation_id and args.run_file is None:
         mark_conversation_server_run(conversation_id, profile_name)
     launch = None
     if args.run_file is not None and request.get("agent"):
         launch = {"profile": profile_name, **{key: request[key] for key in RUN_LAUNCH_KEYS if key in request}}
+        if fallback_profile:
+            launch["fallbackProfile"] = fallback_profile
     subagents_env = os.environ.pop(ZEROCHAT_RUN_SUBAGENTS_ENV, None)
     subagents = (args.run_file is None and conversation_id is not None and not (conv and conv.get("agent"))
                  and subagents_env == "1")
@@ -13449,7 +13496,8 @@ def run_session_from_args(parser: ZeroChatArgumentParser, args) -> RunSession | 
                       max_steps=options.get("maxSteps"), timeout_seconds=options.get("timeout"),
                       project_mode=options.get("projectMode"), agent=options.get("agent"), launch=launch,
                       controller=bool(options.get("controller")), disabled_tools=tuple(options.get("disabledTools") or ()), track_run=args.run_file is not None,
-                      reasoning=options.get("reasoning"), subagents=subagents, browser_session=options.get("browserSession"))
+                      reasoning=options.get("reasoning"), subagents=subagents, browser_session=options.get("browserSession"),
+                      fallback_profile=fallback_profile)
 
 
 def _require_no_active_run(conversation_id: str | None):
@@ -13668,10 +13716,10 @@ def serve(server: ThreadingHTTPServer):
 def finish_run(result_out):
     """Modo ejecución: escribe la respuesta final en el stdout original y sale con su código."""
     session = current_run_session()
-    # Una conversación nueva de --run-file (ya guardada por el runner) la continúa la interfaz en el servidor con su
-    # perfil, como las de --conversation, que se marcan al empezar porque ya existen.
+    # Una conversación nueva de --run-file (ya guardada por el runner) la continúa la interfaz en el servidor con el
+    # perfil que usó, como las de --conversation, que se marcan al empezar porque ya existen.
     if session.new_conversation_id == session.state_conversation_id:
-        mark_conversation_server_run(session.new_conversation_id, session.profile)
+        mark_conversation_server_run(session.new_conversation_id, session.used_profile)
     code, text = run_outcome(session)
     # El registro sigue donde estaba (stderr o nada): result_out solo recibe la respuesta.
     mute_console()

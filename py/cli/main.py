@@ -204,6 +204,19 @@ def _run_profile(parser: ZeroChatArgumentParser, raw_profile: str | None, conv: 
     return match["name"], get_general_profile_with_key(match["id"])
 
 
+def _run_fallback_profile(parser: ZeroChatArgumentParser, raw_fallback: str | None, profile_name: str) -> str | None:
+    """El nombre del perfil de respaldo de --run-file (o de su lanzamiento al continuarla): tiene que existir en el
+    servidor y ser otro que el principal."""
+    if raw_fallback is None:
+        return None
+    match = get_general_profile_by_name(raw_fallback) or get_general_profile(raw_fallback)
+    if not match:
+        parser.error(f"no existe el perfil de respaldo '{raw_fallback}' en el servidor")
+    if match["name"] == profile_name:
+        parser.error(f"el perfil de respaldo '{raw_fallback}' es el mismo que el principal")
+    return match["name"]
+
+
 def _run_export_path(parser: ZeroChatArgumentParser, args) -> Path | None:
     if args.export is None:
         return None
@@ -250,12 +263,15 @@ def run_session_from_args(parser: ZeroChatArgumentParser, args) -> RunSession | 
     _check_run_flags(parser, args)
     _require_no_active_run(conversation_id or new_conversation_id)
     profile_name, profile_data = _run_profile(parser, raw_profile, conv)
+    fallback_profile = _run_fallback_profile(parser, options.get("fallbackProfile"), profile_name)
     export_path = _run_export_path(parser, args)
     if conversation_id and args.run_file is None:
         mark_conversation_server_run(conversation_id, profile_name)
     launch = None
     if args.run_file is not None and request.get("agent"):
         launch = {"profile": profile_name, **{key: request[key] for key in RUN_LAUNCH_KEYS if key in request}}
+        if fallback_profile:
+            launch["fallbackProfile"] = fallback_profile
     subagents_env = os.environ.pop(ZEROCHAT_RUN_SUBAGENTS_ENV, None)
     subagents = (args.run_file is None and conversation_id is not None and not (conv and conv.get("agent"))
                  and subagents_env == "1")
@@ -264,7 +280,8 @@ def run_session_from_args(parser: ZeroChatArgumentParser, args) -> RunSession | 
                       max_steps=options.get("maxSteps"), timeout_seconds=options.get("timeout"),
                       project_mode=options.get("projectMode"), agent=options.get("agent"), launch=launch,
                       controller=bool(options.get("controller")), disabled_tools=tuple(options.get("disabledTools") or ()), track_run=args.run_file is not None,
-                      reasoning=options.get("reasoning"), subagents=subagents, browser_session=options.get("browserSession"))
+                      reasoning=options.get("reasoning"), subagents=subagents, browser_session=options.get("browserSession"),
+                      fallback_profile=fallback_profile)
 
 
 def _require_no_active_run(conversation_id: str | None):
@@ -483,10 +500,10 @@ def serve(server: ThreadingHTTPServer):
 def finish_run(result_out):
     """Modo ejecución: escribe la respuesta final en el stdout original y sale con su código."""
     session = current_run_session()
-    # Una conversación nueva de --run-file (ya guardada por el runner) la continúa la interfaz en el servidor con su
-    # perfil, como las de --conversation, que se marcan al empezar porque ya existen.
+    # Una conversación nueva de --run-file (ya guardada por el runner) la continúa la interfaz en el servidor con el
+    # perfil que usó, como las de --conversation, que se marcan al empezar porque ya existen.
     if session.new_conversation_id == session.state_conversation_id:
-        mark_conversation_server_run(session.new_conversation_id, session.profile)
+        mark_conversation_server_run(session.new_conversation_id, session.used_profile)
     code, text = run_outcome(session)
     # El registro sigue donde estaba (stderr o nada): result_out solo recibe la respuesta.
     mute_console()

@@ -463,7 +463,8 @@ def _detail(conv: dict, run: dict, controller: ControllerState, offset: int, inc
                       ensure_ascii=False)
 
 # Lo que launch_agent acepta en línea, en lugar de run_file, y el campo del run-file que ocupa cada argumento.
-INLINE_LAUNCH_FIELDS = {"agent": "agent", "system_prompt": "systemDataPrompt", "profile": "profile", "reasoning": "reasoning",
+INLINE_LAUNCH_FIELDS = {"agent": "agent", "system_prompt": "systemDataPrompt", "profile": "profile",
+                        "fallback_profile": "fallbackProfile", "reasoning": "reasoning",
                         "max_steps": "maxSteps", "timeout": "timeout", "conversation_id": "conversation_id",
                         "disabled_tools": "disabledTools", "browser_session": "browserSession"}
 _RUN_TO_INLINE_FIELDS = {run_key: inline_key for inline_key, run_key in INLINE_LAUNCH_FIELDS.items()}
@@ -518,7 +519,8 @@ def _inline_request(fields: dict, prompt: str | None) -> dict:
     if not fields.get("agent") or (prompt is None and not fields.get("conversation_id")):
         raise ValueError("Without run_file, give the agent inline: agent and prompt (or conversation_id to continue one).")
     if not all(isinstance(value, str) for key, value in fields.items() if key not in ("max_steps", "timeout")):
-        raise ValueError("agent, system_prompt, profile, reasoning, conversation_id, disabled_tools and browser_session must be texts.")
+        raise ValueError("agent, system_prompt, profile, fallback_profile, reasoning, conversation_id, disabled_tools and "
+                         "browser_session must be texts.")
     if prompt is not None and (not isinstance(prompt, str) or not prompt.strip()):
         raise ValueError("prompt must be a non-empty text.")
     run_fields = {INLINE_LAUNCH_FIELDS[key]: value for key, value in fields.items()}
@@ -532,15 +534,17 @@ def _inline_request(fields: dict, prompt: str | None) -> dict:
 
 def launch_agent(run_file: str | None = None, prompt: str | None = None, project: str | None = None,
                  agent: str | None = None, system_prompt: str | None = None, profile: str | None = None,
-                 reasoning: str | None = None, max_steps: int | None = None, timeout: int | None = None,
-                 conversation_id: str | None = None, disabled_tools: str | None = None,
+                 fallback_profile: str | None = None, reasoning: str | None = None, max_steps: int | None = None,
+                 timeout: int | None = None, conversation_id: str | None = None, disabled_tools: str | None = None,
                  browser_session: str | None = None, ctx: SecurityContext | None = None) -> str:
     """Lanza un agente separado de este controlador y devuelve su conversation_id y run_id: el de su run-file
     `run_file` (ruta dentro del proyecto) o, sin él, el que se da en línea (agent, system_prompt y prompt, con profile,
-    reasoning, max_steps, timeout, conversation_id, disabled_tools y browser_session opcionales). Con prompt sustituye el del fichero; con project, el
-    agente se lanza en esa carpeta, con su entorno guardado y sus permisos."""
+    fallback_profile, reasoning, max_steps, timeout, conversation_id, disabled_tools y browser_session opcionales).
+    Con prompt sustituye el del fichero; con project, el agente se lanza en esa carpeta, con su entorno guardado y sus
+    permisos."""
     fields = {key: value for key, value in (("agent", agent), ("system_prompt", system_prompt), ("profile", profile),
-              ("reasoning", reasoning), ("max_steps", max_steps), ("timeout", timeout), ("conversation_id", conversation_id),
+              ("fallback_profile", fallback_profile), ("reasoning", reasoning), ("max_steps", max_steps),
+              ("timeout", timeout), ("conversation_id", conversation_id),
               ("disabled_tools", disabled_tools), ("browser_session", browser_session))
               if value is not None}
     # Lanzar en otra carpeta es ejecutar en ella: el agente corre con su entorno y sus permisos, y prompt sustituye
@@ -628,9 +632,10 @@ def _launch(request: dict, prompt: str | None, target: SecurityContext, own_id: 
         for key in ("profile", *RUN_LAUNCH_KEYS):
             if key not in inline_keys and key in stored and (key != "disabledTools" or stored[key]):
                 request[key] = stored[key]
-    profile = request.get("profile")
-    if isinstance(profile, str) and profile.strip() and not (get_general_profile(profile) or get_general_profile_by_name(profile)):
-        raise ValueError(f"The profile {profile} does not exist on this server: use the name of one of its connection profiles.")
+    for key in ("profile", "fallbackProfile"):
+        profile = request.get(key)
+        if isinstance(profile, str) and profile.strip() and not (get_general_profile(profile) or get_general_profile_by_name(profile)):
+            raise ValueError(f"The profile {profile} does not exist on this server: use the name of one of its connection profiles.")
     request["conversation_id"] = conv_id or f"session_{uuid.uuid4()}"
     try:
         check_no_active_run(request["conversation_id"])

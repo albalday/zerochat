@@ -1043,6 +1043,7 @@ class ServerRunsInfrastructureTest(unittest.TestCase):
                                     ({"agent": "a.b.c", "prompt": "x"}, "agent must be"), ({"agent": "x", "prompt": "x", "reasoning": "max"}, "reasoning must be"),
                                     ({"agent": "x", "prompt": "x", "max_steps": 0}, "max_steps must be an integer"),
                                     ({"agent": "x", "prompt": "x", "profile": "a\nb"}, "line breaks"),
+                                    ({"agent": "x", "prompt": "x", "fallback_profile": "no_existe"}, "does not exist on this server"),
                                     ({"agent": "x", "prompt": "x", "system_prompt": "a\n<!-- prompt -->\nb"}, "section marker"),
                                     ({"agent": "jefe", "prompt": "x", "conversation_id": "jefe_fija"}, "not controllers")):
                 self.assertIn(reason, launch(**invalid)["error"], invalid)
@@ -1834,6 +1835,64 @@ class FinishRunOutputTest(unittest.TestCase):
         self.assertEqual(answer.getvalue(), "respuesta\n")
         self.assertIn("Ejecución terminada", log.getvalue())
         self.assertNotIn("tardía", log.getvalue())
+
+    def test_el_perfil_de_respaldo_se_valida_se_conserva_al_reanudar_y_queda_como_perfil_usado_solo_si_se_pasa_a_el(self):
+        run_id = mock.patch.dict(os.environ, {"ZEROCHAT_RUN_ID": "run_respaldo"})
+        run_id.start()
+        self.addCleanup(run_id.stop)
+        for name in ("local", "respaldo"):
+            zerochat.save_general_profile({"name": name, "settings": {}})
+        parser = zerochat.build_parser()
+        folder = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, folder, True)
+        request_path = folder / "agente.md"
+
+        def session_from(fields):
+            request_path.write_text(run_md(fields), encoding="utf-8")
+            return zerochat.run_session_from_args(parser, parser.parse_args(["--run-file", str(request_path)]))
+
+        # Tiene que existir en el servidor y ser otro que el principal.
+        base = {"agent": "informes.diario", "conversation_id": "session_respaldo", "profile": "local", "prompt": "Hola"}
+        for fallback in ("no_existe", "local"):
+            with self.assertRaises(SystemExit) as cm, mock.patch("sys.stderr", io.StringIO()):
+                session_from({**base, "fallbackProfile": fallback})
+            self.assertEqual(cm.exception.code, zerochat.RUN_EXIT_ARGS, fallback)
+
+        session = session_from({**base, "fallbackProfile": "respaldo"})
+        self.assertEqual((session.profile, session.fallback_profile, session.used_profile), ("local", "respaldo", "local"))
+        self.assertEqual(session.launch, {"profile": "local", "fallbackProfile": "respaldo", "projectMode": False, "reasoning": "medium"})
+        zerochat.RUN_SESSION = session
+        delivered, err, _ = dispatch_run("zerochat/run/prompt", {"run_id": session.run_id})
+        self.assertEqual((err, delivered["profile"], delivered["fallback_profile"]), (None, "local", "respaldo"))
+        save_conversation = lambda: zerochat.dispatch_conversations("zerochat/conversations/save", {
+            "conversation": {"id": "session_respaldo"}, "messages": [{"id": "u1", "role": "user", "content": "Hola"}]})
+        saved, err, _ = save_conversation()
+        self.assertEqual((err, saved["conversation"]["profileId"]), (None, "local"), "Sin pasar al respaldo queda el principal")
+
+        # El runner pasa al de respaldo una sola vez, con un motivo válido: queda como perfil usado y en los avisos.
+        self.assertIn("zerochat/run/fallback", zerochat.RUNNER_ALLOWED_METHODS)
+        _, err, _ = dispatch_run("zerochat/run/fallback", {"run_id": session.run_id, "reason": "no listo"})
+        self.assertEqual(err["code"], zerochat.INVALID_PARAMS)
+        switched, err, _ = dispatch_run("zerochat/run/fallback", {"run_id": session.run_id, "reason": "unreachable"})
+        self.assertEqual((err, switched), (None, {"profile": "respaldo"}))
+        _, err, _ = dispatch_run("zerochat/run/fallback", {"run_id": session.run_id, "reason": "unreachable"})
+        self.assertEqual(err["code"], zerochat.INVALID_PARAMS, "Solo una vez")
+        self.assertEqual(zerochat.get_run_state("session_respaldo")["warnings"],
+                         ["El perfil local no está listo (unreachable): se usa el de respaldo respaldo"])
+        saved, err, _ = save_conversation()
+        self.assertEqual((err, saved["conversation"]["profileId"]), (None, "respaldo"))
+        self.assertEqual(zerochat.get_conversation_launch("session_respaldo")["profile"], "local")
+        zerochat.RUN_SESSION = None
+        zerochat.remove_run_state("session_respaldo")
+
+        # Continuarla (la interfaz o --conversation) vuelve a probar primero el principal con el mismo respaldo.
+        resumed = zerochat.run_session_from_args(parser, parser.parse_args(["--conversation", "session_respaldo"]))
+        self.assertEqual((resumed.profile, resumed.fallback_profile, resumed.used_profile), ("local", "respaldo", "local"))
+        zerochat.remove_run_state("session_respaldo")
+        # Sin perfil de respaldo, el runner no puede pasar a ninguno.
+        zerochat.RUN_SESSION = zerochat.RunSession("Hola", "local")
+        _, err, _ = dispatch_run("zerochat/run/fallback", {"run_id": zerochat.RUN_SESSION.run_id, "reason": "auth"})
+        self.assertEqual(err["code"], zerochat.INVALID_PARAMS)
 
     def test_la_conversacion_nueva_de_run_file_queda_como_ejecucion_en_servidor_con_su_perfil(self):
         use_data_dir(self)

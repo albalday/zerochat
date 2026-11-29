@@ -140,6 +140,7 @@
         prompt,
         profile,
         profile_data: profileData,
+        fallback_profile: fallbackProfile = null,
         profiles: serverProfiles,
         export: exportFormat,
         conversation_id: conversationId,
@@ -174,20 +175,31 @@
       }
       if (profileData) getProfiles().registerSessionProfile(profileData);
 
-      if (profile) {
-        const match = getProfiles().findByName(profile) || getProfiles().get(profile);
-        if (!match) throw new Error(`Profile not found: ${profile}`);
+      const activateNamed = async name => {
+        const match = getProfiles().findByName(name) || getProfiles().get(name);
+        if (!match) throw new Error(`Profile not found: ${name}`);
         await activateSessionProfile(match.id);
         report({ kind: 'profile', text: match.name });
-      }
-      // El razonamiento de --run-file va después del perfil, que trae el suyo; sin él (null) queda el del perfil.
-      if (typeof reasoning === 'string') getConfig().updateRuntime({ reasoningEffort: reasoning });
+      };
+      if (profile) await activateNamed(profile);
 
       // La comprobación del perfil, como en la interfaz: da el límite de contexto real y avisa si el modelo no está listo.
+      // Vuelve a comprobar sola al cambiar de perfil, así que settled() espera también la del de respaldo.
       getProfileCheck().start();
       await getProfileCheck().settled();
-      const check = getState().get('ui').profileCheck;
+      let check = getState().get('ui').profileCheck;
+      // Solo si el modelo del principal no está listo (unchecked cuenta como listo), y una vez: el servidor lo anota
+      // como el perfil usado de la ejecución y de su conversación.
+      if (check.status === 'error' && fallbackProfile) {
+        console.warn(`[RunMode] The model of ${profile} is not ready (${check.reason}): using the fallback profile ${fallbackProfile}`);
+        await activateNamed(fallbackProfile);
+        await send('zerochat/run/fallback', { reason: check.reason });
+        await getProfileCheck().settled();
+        check = getState().get('ui').profileCheck;
+      }
       if (check.status === 'error') console.warn(`[RunMode] The model is not ready (${check.reason}): ${check.message}`);
+      // El razonamiento de --run-file va después del perfil, que trae el suyo; sin él (null) queda el del perfil.
+      if (typeof reasoning === 'string') getConfig().updateRuntime({ reasoningEffort: reasoning });
 
       if (isConversationMode) {
         await switchToSession(conversationId);

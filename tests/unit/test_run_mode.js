@@ -200,3 +200,64 @@ test('RunMode.start - ciclo completo: nueva conversación, límites, needs_input
   });
   assert.equal(closedCount, 4);
 });
+
+test('RunMode.start - pasa al perfil de respaldo solo si el modelo del principal no está listo y aplica después el razonamiento', async t => {
+  const prevWindow = globalThis.window;
+  globalThis.window = { close: () => {} };
+  t.after(() => {
+    if (prevWindow === undefined) delete globalThis.window;
+    else globalThis.window = prevWindow;
+    Profiles.clearSessionProfile();
+    State.replaceConversation({ sessionId: 'reset', messages: [], sessions: [] });
+  });
+  const settings = (apiUrl, model, reasoningEffort) => ({ apiType: 'openai', apiUrl, model, reasoningEffort });
+  const profiles = [
+    { id: 'p_principal', name: 'principal', settings: settings('http://principal:1234/v1', 'gemma', 'low') },
+    { id: 'p_respaldo', name: 'respaldo', settings: settings('http://respaldo:1234/v1', 'qwen', 'low') }
+  ];
+  // El servidor del principal no responde, salvo en el segundo escenario; el del respaldo tiene su modelo.
+  let principalUp = false;
+  t.mock.method(API, 'fetchServerModels', async url => (url.startsWith('http://respaldo') || principalUp
+    ? { success: true, models: [{ id: 'gemma' }, { id: 'qwen' }] }
+    : { success: false, error: 'fetch failed' }));
+  t.mock.method(MCP.manager, 'reconcileProjectServers', async () => {});
+
+  async function run() {
+    const calls = [];
+    let submittedWith = null;
+    t.mock.method(MCP.manager, 'requestExternalControl', async (method, params) => {
+      calls.push({ method, params });
+      if (method === 'zerochat/run/prompt') {
+        return { prompt: 'Hola', profile: 'principal', fallback_profile: 'respaldo', profiles, new_conversation_id: 'session_r', reasoning: 'high' };
+      }
+      if (method === 'zerochat/run/profile') return { profile: { ...profiles.find(p => p.id === params.id), apiKey: 'sk' } };
+      return { ok: true };
+    });
+    await RunMode.start('run_respaldo_123456', {
+      startupConnection: Promise.resolve({ success: true }),
+      connectBackend: async () => ({ success: true }),
+      activateSessionProfile: async id => { Config.activateProfile(id, { sessionOnly: true }); },
+      submitComposerText: async () => {
+        const active = Config.getActive();
+        submittedWith = { profile: active.activeProfile.name, reasoning: active.reasoningEffort, check: State.get('ui').profileCheck.status };
+        return { text: 'Listo' };
+      },
+      exportConversation: async () => '',
+      switchToSession: async () => {},
+      startNewSession: async () => {}
+    });
+    return { calls, submittedWith };
+  }
+
+  const fallback = await run();
+  assert.deepEqual(fallback.submittedWith, { profile: 'respaldo', reasoning: 'high', check: 'ready' },
+    'El turno va con el respaldo comprobado y el razonamiento de la ejecución por encima del de su perfil');
+  assert.deepEqual(fallback.calls.filter(c => c.method === 'zerochat/run/fallback').map(c => c.params.reason), ['unreachable']);
+  assert.deepEqual(fallback.calls.filter(c => c.method === 'zerochat/run/progress' && c.params.kind === 'profile').map(c => c.params.text),
+    ['principal', 'respaldo']);
+
+  principalUp = true;
+  const primary = await run();
+  assert.deepEqual(primary.submittedWith, { profile: 'principal', reasoning: 'high', check: 'ready' });
+  assert.equal(primary.calls.some(c => c.method === 'zerochat/run/fallback'), false, 'Con el principal listo no se pasa al respaldo');
+});
