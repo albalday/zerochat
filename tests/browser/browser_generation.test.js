@@ -474,9 +474,13 @@ describe('Browser UI - generación, estado y paneles auxiliares', { concurrency:
           { onBranch: () => {}, onDelete: () => {}, onReuse: () => {}, onToolAuthorization: null, resetTelemetry: () => {}, updateTelemetry: () => {} }
         );
         window.ChatUIComposer.renderAgentSupervisionNotice(
-          { agentSupervisionNotice: document.getElementById('agent-supervision-notice'), agentSupervisionText: document.getElementById('agent-supervision-text') },
+          {
+            agentSupervisionNotice: document.getElementById('agent-supervision-notice'),
+            agentSupervisionText: document.getElementById('agent-supervision-text'),
+            btnStopAgent: document.getElementById('btn-stop-agent')
+          },
           session.agent,
-          window.ChatMessageTurns.summarizeHistoryUsage(history)
+          { usage: window.ChatMessageTurns.summarizeHistoryUsage(history) }
         );
       });
       const footers = await page.$$eval('.message-stats', els => els.map(el => ({
@@ -500,6 +504,12 @@ describe('Browser UI - generación, estado y paneles auxiliares', { concurrency:
       assert.match(supervisionText, /~/);
 
       // Abrir el panel de telemetría: muestra razonamiento del último paso y la sección de totales rellena.
+      // El panel vive en el compositor, oculto al supervisar un agente: se abre con la misma conversación como humana.
+      await page.evaluate(() => {
+        const sessions = window.ChatState.get('sessions');
+        window.ChatState.set('sessions', { ...sessions, list: sessions.list.map(({ agent: _agent, ...session }) => session) });
+        window.ChatState.replaceMessages([...window.ChatState.get('messages')]);
+      });
       await page.click('#connection-tokens-badge');
       assert.equal(await page.isHidden('#context-hub-popover'), false);
       assert.equal(await page.isHidden('#context-session-section'), false);

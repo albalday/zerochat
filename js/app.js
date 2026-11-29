@@ -124,6 +124,7 @@
     userInput: 'user-input',
     btnSend: 'btn-send',
     btnStopStream: 'btn-stop-stream',
+    btnStopAgent: 'btn-stop-agent',
     generationStatus: 'generation-status',
     btnAttachFile: 'btn-attach-file',
     planCard: 'plan-card',
@@ -368,8 +369,8 @@
   const isAgentServerBlocked = () => Boolean(activeAgentSession()) && !ServerRun.isAvailable();
 
   /**
-   * Una conversación de agente es de solo lectura: el compositor solo se abre para contestar su ask_user pendiente,
-   * con el servidor conectado para reanudarla allí. Los retos de herramienta se responden en su tarjeta.
+   * Una conversación de agente es de solo lectura: el compositor se oculta y solo aparece para contestar su ask_user
+   * pendiente, con el servidor conectado para reanudarla allí. Los retos de herramienta se responden en su tarjeta.
    */
   const isAgentComposerLocked = () => Boolean(activeAgentSession())
     && !(ServerRun.isAvailable() && RunMode.pendingAskUserQuestion(getChatHistory()));
@@ -377,22 +378,26 @@
   function syncComposerBusyControls() {
     const agent = activeAgentSession();
     const locked = isAgentComposerLocked();
+    const wasLocked = elements.chatContainer.classList.contains('composer-locked');
     elements.chatContainer.classList.toggle('agent-supervision', Boolean(agent));
+    elements.chatContainer.classList.toggle('composer-locked', locked);
+    // La pregunta del agente abre el compositor: el foco va a él para contestarla.
+    if (agent && wasLocked && !locked) elements.userInput.focus();
     UIProfiles.syncHeaderReadOnly(elements, agent);
     const focusRun = State.get('mcp')?.focusRun;
     const historyUsage = agent ? MessageTurns.summarizeHistoryUsage(getChatHistory()) : null;
     const liveRunUsage = agent && !historyUsage && focusRun && focusRun.conversation_id === agent.id && focusRun.status === 'running'
       ? focusRun.usage
       : null;
-    UIComposer.renderAgentSupervisionNotice(elements, agent ? agent.agent : '', historyUsage || liveRunUsage);
+    UIComposer.renderAgentSupervisionNotice(elements, agent ? agent.agent : '', {
+      usage: historyUsage || liveRunUsage,
+      running: Boolean(agent) && ServerRun.isActiveSessionRunning(),
+      needsServer: Boolean(agent) && !ServerRun.isAvailable() && Boolean(RunMode.pendingAskUserQuestion(getChatHistory()))
+    });
     UIComposer.renderPlanCard(elements, getChatHistory(), {
       editable: GenerationController.isGenerating() && !agent
     });
-    elements.userInput.readOnly = locked;
-    elements.userInput.placeholder = locked ? t('agent_supervision_placeholder') : t('input_placeholder');
-    elements.btnAttachFile.disabled = locked;
     UIComposer.syncGenerationControls(elements, ServerRun.isComposerBusy());
-    if (locked) elements.btnSend.disabled = true;
   }
 
   function handleStopCurrentGeneration() {

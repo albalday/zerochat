@@ -113,6 +113,23 @@
   color: inherit;
 }
 
+.composer-card .composer-card-stop {
+  flex-shrink: 0;
+  margin-left: auto;
+  padding: 0.2rem 0.6rem;
+  font-size: 0.78rem;
+}
+
+.composer-card .composer-card-stop[hidden] {
+  display: none;
+}
+
+/* Conversación de agente sin pregunta que contestar: solo quedan las tarjetas de estado */
+.composer-locked .attachments-container,
+.composer-locked .chat-input-container {
+  display: none;
+}
+
 /* Tarjeta plegable del plan vigente (update_plan) */
 .composer-card-plan {
   flex-direction: column;

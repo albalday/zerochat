@@ -179,6 +179,7 @@
       if (removeButton) removeAttachedFile(elements, Number(removeButton.dataset.index));
     });
     listen(elements.btnStopStream, 'click', () => onStopGeneration());
+    listen(elements.btnStopAgent, 'click', () => onStopGeneration());
     listen(elements.btnDismissAttention, 'click', () => {
       attentionKeys.dismissed = attentionKeys.shown;
       elements.attentionNotice.hidden = true;
@@ -221,17 +222,20 @@
   }
 
   /**
-   * Aviso pasivo sobre el compositor cuando se abre una conversación de agente en modo supervisión.
+   * Aviso sobre el compositor cuando se abre una conversación de agente en modo supervisión. Con el compositor oculto
+   * lleva el botón de detener mientras el agente se ejecuta, y pide conectar el servidor si su pregunta espera respuesta.
    */
-  function renderAgentSupervisionNotice(elements, agentName, rawUsage = null) {
+  function renderAgentSupervisionNotice(elements, agentName, { usage = null, running = false, needsServer = false } = {}) {
     elements.agentSupervisionNotice.hidden = !agentName;
+    elements.btnStopAgent.hidden = !agentName || !running;
     if (!agentName) {
       elements.agentSupervisionText.textContent = '';
       return;
     }
     const base = t('agent_supervision_notice', { agent: agentName });
-    const usageText = formatSupervisionUsage(rawUsage);
-    elements.agentSupervisionText.textContent = usageText ? `${base} (${usageText})` : base;
+    const usageText = formatSupervisionUsage(usage);
+    const text = usageText ? `${base} (${usageText})` : base;
+    elements.agentSupervisionText.textContent = needsServer ? `${text} ${t('agent_supervision_reconnect')}` : text;
   }
 
   function formatPlanHeaderSummary(items) {

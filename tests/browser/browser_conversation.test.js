@@ -663,7 +663,6 @@ test('Browser UI - la conversación de un agente se supervisa en solo lectura si
       await window.ChatStorage.saveConversation({ id: 'h1', title: 'Humana', createdAt: now - 1000, updatedAt: now - 1000 }, [{ id: 'hu', role: 'user', content: 'Hola' }]);
     });
     const composer = () => page.evaluate(() => {
-      const input = document.getElementById('user-input');
       const badge = document.getElementById('header-readonly-badge');
       const shown = selector => [...document.querySelectorAll(`#messages-list ${selector}`)].some(el => getComputedStyle(el).display !== 'none');
       return {
@@ -672,10 +671,8 @@ test('Browser UI - la conversación de un agente se supervisa en solo lectura si
         readonlyBadgeHidden: badge.hidden,
         readonlyTitle: badge.title,
         notice: document.getElementById('agent-supervision-notice').hidden ? '' : document.getElementById('agent-supervision-text').textContent,
-        readOnly: input.readOnly,
-        placeholder: input.placeholder,
-        send: document.getElementById('btn-send').disabled,
-        attach: document.getElementById('btn-attach-file').disabled,
+        form: getComputedStyle(document.getElementById('chat-form')).display !== 'none',
+        stop: !document.getElementById('btn-stop-agent').hidden,
         reuse: shown('.btn-reuse'),
         branch: shown('.btn-branch-conversation')
       };
@@ -693,8 +690,9 @@ test('Browser UI - la conversación de un agente se supervisa en solo lectura si
       profileMenuHidden: true,
       readonlyBadgeHidden: false,
       readonlyTitle: await page.evaluate(() => window.ChatI18n.t('agent_supervision_header_title_profile', { agent: 'informes.diario', profile: 'Remoto chat' })),
-      notice: await page.evaluate(() => window.ChatI18n.t('agent_supervision_notice', { agent: 'informes.diario' })), readOnly: true, placeholder: 'Solo lectura',
-      send: true, attach: true, reuse: false, branch: true
+      // Sin servidor el compositor sigue oculto aunque haya pregunta: el aviso pide conectarlo para contestarla.
+      notice: await page.evaluate(() => `${window.ChatI18n.t('agent_supervision_notice', { agent: 'informes.diario' })} ${window.ChatI18n.t('agent_supervision_reconnect')}`),
+      form: false, stop: false, reuse: false, branch: true
     });
     assert.equal(await page.evaluate(() => window.ChatConfig.getActive().activeProfile?.id), 'profile:local');
     assert.equal(await page.locator('.ask-user-card [data-ask-option="Octubre"]').isDisabled(), true);
@@ -702,7 +700,9 @@ test('Browser UI - la conversación de un agente se supervisa en solo lectura si
     // Con el servidor conectado, el ask_user pendiente abre el compositor y habilita sus opciones.
     await page.evaluate(() => window.ChatState.set('mcp', { ...window.ChatState.get('mcp'), status: 'connected' }));
     await page.waitForFunction(() => !document.querySelector('.ask-user-card [data-ask-option="Octubre"]')?.disabled);
-    assert.deepEqual(await page.evaluate(() => [document.getElementById('user-input').readOnly, document.getElementById('btn-attach-file').disabled]), [false, false]);
+    assert.deepEqual(await page.evaluate(() => [
+      getComputedStyle(document.getElementById('chat-form')).display !== 'none', document.activeElement?.id
+    ]), [true, 'user-input']);
     // Contestar reanuda en el servidor con el perfil de la conversación, no con el de la pestaña.
     await page.evaluate(() => {
       window.__runs = [];
@@ -713,6 +713,17 @@ test('Browser UI - la conversación de un agente se supervisa en solo lectura si
     await page.click('#btn-send');
     await page.waitForFunction(() => window.__runs.length === 1);
     assert.deepEqual(await page.evaluate(() => window.__runs[0]), { conversationId: 'ag1', profile: 'Remoto chat', toolDecision: undefined });
+    // Contestada la pregunta, el compositor se oculta; mientras el agente se ejecuta, el aviso lleva el botón de detener.
+    await page.evaluate(() => {
+      window.__cancelled = [];
+      window.ChatMCP.manager.cancelServerRun = async id => { window.__cancelled.push(id); };
+      window.ChatState.set('mcp', { ...window.ChatState.get('mcp'), serverRuns: [{ conversationId: 'ag1', status: 'running' }] });
+    });
+    assert.deepEqual(await page.evaluate(() => [
+      getComputedStyle(document.getElementById('chat-form')).display !== 'none', document.getElementById('btn-stop-agent').hidden
+    ]), [false, false]);
+    await page.click('#btn-stop-agent');
+    assert.deepEqual(await page.evaluate(() => window.__cancelled), ['ag1']);
     await page.evaluate(() => window.ChatState.set('mcp', { ...window.ChatState.get('mcp'), status: 'disconnected' }));
 
     // Sin servidor conectado, un reto de herramienta pendiente de agente no muta el historial al pulsar denegar.
@@ -731,7 +742,7 @@ test('Browser UI - la conversación de un agente se supervisa en solo lectura si
     await page.waitForFunction(() => window.ChatState.get('sessions').activeId === 'h1');
     assert.deepEqual(await composer(), {
       supervision: false, profileMenuHidden: false, readonlyBadgeHidden: true, readonlyTitle: '',
-      notice: '', readOnly: false, placeholder: 'Escribe un mensaje...', send: false, attach: false, reuse: true, branch: false
+      notice: '', form: true, stop: false, reuse: true, branch: false
     });
   } finally {
     await browser.close();
