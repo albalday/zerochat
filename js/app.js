@@ -70,6 +70,8 @@
     btnExportHtml: 'btn-export-html',
     btnExportPrint: 'btn-export-print',
     // Perfil activo e inspector
+    headerProfileMenu: 'header-profile-menu',
+    headerReadonlyBadge: 'header-readonly-badge',
     activeProfileTrigger: 'active-profile-trigger',
     activeProfileName: 'active-profile-name',
     activeProfilePopover: 'active-profile-popover',
@@ -376,6 +378,7 @@
     const agent = activeAgentSession();
     const locked = isAgentComposerLocked();
     elements.chatContainer.classList.toggle('agent-supervision', Boolean(agent));
+    UIProfiles.syncHeaderReadOnly(elements, agent);
     const focusRun = State.get('mcp')?.focusRun;
     const historyUsage = agent ? MessageTurns.summarizeHistoryUsage(getChatHistory()) : null;
     const liveRunUsage = agent && !historyUsage && focusRun && focusRun.conversation_id === agent.id && focusRun.status === 'running'

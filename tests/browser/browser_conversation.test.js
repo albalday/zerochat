@@ -653,7 +653,7 @@ test('Browser UI - la conversación de un agente se supervisa en solo lectura si
         { id: 't1', role: 'tool', tool_call_id: 'call_q', name: 'ask_user', content: '{"status":"shown_to_user"}' }
       ]);
       // La llamada pausada repite herramienta con una anterior del mismo turno que sí se ejecutó: su tarjeta es la suya.
-      await window.ChatStorage.saveConversation({ id: 'ag_auth', title: 'Permiso', agent: 'informes.diario', profileId: 'Remoto chat', serverRun: true, createdAt: now - 500, updatedAt: now - 500 }, [
+      await window.ChatStorage.saveConversation({ id: 'ag_auth', title: 'Permiso', agent: 'informes.diario', serverRun: true, createdAt: now - 500, updatedAt: now - 500 }, [
         { id: 'u1', role: 'user', content: 'Ejecuta' },
         { id: 'a0', role: 'assistant', content: null, tool_calls: [{ id: 'call_ok', type: 'function', function: { name: 'run_command', arguments: '{"command":"date"}' } }] },
         { id: 't0', role: 'tool', tool_call_id: 'call_ok', name: 'run_command', content: '{"success":true,"status":"exited","exit_code":0,"output":"2026-11-25"}' },
@@ -664,9 +664,13 @@ test('Browser UI - la conversación de un agente se supervisa en solo lectura si
     });
     const composer = () => page.evaluate(() => {
       const input = document.getElementById('user-input');
+      const badge = document.getElementById('header-readonly-badge');
       const shown = selector => [...document.querySelectorAll(`#messages-list ${selector}`)].some(el => getComputedStyle(el).display !== 'none');
       return {
         supervision: document.getElementById('chat-container').classList.contains('agent-supervision'),
+        profileMenuHidden: document.getElementById('header-profile-menu').hidden,
+        readonlyBadgeHidden: badge.hidden,
+        readonlyTitle: badge.title,
         notice: document.getElementById('agent-supervision-notice').hidden ? '' : document.getElementById('agent-supervision-text').textContent,
         readOnly: input.readOnly,
         placeholder: input.placeholder,
@@ -685,7 +689,11 @@ test('Browser UI - la conversación de un agente se supervisa en solo lectura si
     await page.locator('.sidebar-chat-item[data-session-id="ag1"]').evaluate(item => item.click());
     await page.waitForFunction(() => window.ChatState.get('sessions').activeId === 'ag1');
     assert.deepEqual(await composer(), {
-      supervision: true, notice: await page.evaluate(() => window.ChatI18n.t('agent_supervision_notice', { agent: 'informes.diario' })), readOnly: true, placeholder: 'Solo lectura',
+      supervision: true,
+      profileMenuHidden: true,
+      readonlyBadgeHidden: false,
+      readonlyTitle: await page.evaluate(() => window.ChatI18n.t('agent_supervision_header_title_profile', { agent: 'informes.diario', profile: 'Remoto chat' })),
+      notice: await page.evaluate(() => window.ChatI18n.t('agent_supervision_notice', { agent: 'informes.diario' })), readOnly: true, placeholder: 'Solo lectura',
       send: true, attach: true, reuse: false, branch: true
     });
     assert.equal(await page.evaluate(() => window.ChatConfig.getActive().activeProfile?.id), 'profile:local');
@@ -710,6 +718,10 @@ test('Browser UI - la conversación de un agente se supervisa en solo lectura si
     // Sin servidor conectado, un reto de herramienta pendiente de agente no muta el historial al pulsar denegar.
     await page.locator('.sidebar-chat-item[data-session-id="ag_auth"]').evaluate(item => item.click());
     await page.waitForFunction(() => window.ChatState.get('sessions').activeId === 'ag_auth');
+    assert.equal(
+      await page.getAttribute('#header-readonly-badge', 'title'),
+      await page.evaluate(() => window.ChatI18n.t('agent_supervision_header_title', { agent: 'informes.diario' }))
+    );
     await page.click('.tool-auth-actions .btn-auth-deny');
     assert.equal(await page.evaluate(() => JSON.parse(window.ChatState.get('messages').at(-1).content).awaitingApproval), true);
 
@@ -718,7 +730,8 @@ test('Browser UI - la conversación de un agente se supervisa en solo lectura si
     await page.locator('.sidebar-chat-item[data-session-id="h1"]').evaluate(item => item.click());
     await page.waitForFunction(() => window.ChatState.get('sessions').activeId === 'h1');
     assert.deepEqual(await composer(), {
-      supervision: false, notice: '', readOnly: false, placeholder: 'Escribe un mensaje...', send: false, attach: false, reuse: true, branch: false
+      supervision: false, profileMenuHidden: false, readonlyBadgeHidden: true, readonlyTitle: '',
+      notice: '', readOnly: false, placeholder: 'Escribe un mensaje...', send: false, attach: false, reuse: true, branch: false
     });
   } finally {
     await browser.close();

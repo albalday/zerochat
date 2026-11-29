@@ -34,4 +34,5 @@ Done when: Las tareas abiertas de M100 quedan resueltas o descartadas con el usu
 - [x] M100-T8 Simplificar pie de mensaje en turnos multi-llamada (N llam. solo totales, simétrico vivo/historial) y añadir razonamiento y totales de conversación al panel de telemetría (2026-11-29)
 - [x] M100-T9 Consolidar revisión post-M100: unificar suma de consumo y fuente de supervisión, reutilizar findActiveTurnStartIndex/formatDuration/stat_calls, gestionar foco en debug.js y evitar pruebas duplicadas (2026-11-29)
 - [x] M100-T10 update_plan: description says statuses are tracked per step (notes if not tracking), toModel returns the current/next step, and a one-shot stale-plan notice after K tool calls without update while items stay open (2026-11-29)
+- [x] M100-T11 Sustituir el selector de perfil en cabecera por una pastilla fija «Solo lectura» al abrir una conversación de agente (con el agente y su perfil en el tooltip) (2026-11-29)
 

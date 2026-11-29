@@ -1199,6 +1199,34 @@
   max-width: 100%;
 }
 
+.header-readonly-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  height: 32px;
+  min-width: 0;
+  max-width: 100%;
+  padding: 0 0.75rem;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-full);
+  background-color: var(--bg-surface);
+  color: var(--text-muted);
+  font-size: 0.8125rem;
+  font-weight: 500;
+  cursor: default;
+}
+
+.header-readonly-badge .ui-icon {
+  flex-shrink: 0;
+  color: var(--primary);
+}
+
+.header-readonly-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .header-profile-trigger {
   display: inline-flex;
   align-items: center;

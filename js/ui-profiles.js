@@ -426,6 +426,28 @@
     syncBackgroundToggle();
   }
 
+  /**
+   * En conversaciones de agente en solo lectura oculta el selector de perfil de la pestaña y muestra
+   * la pastilla fija con el agente y su perfil en el tooltip, sin alterar el perfil activo de la pestaña.
+   */
+  function syncHeaderReadOnly(elements, agentSession) {
+    const isAgent = Boolean(agentSession);
+    elements.headerProfileMenu.hidden = isAgent;
+    elements.headerReadonlyBadge.hidden = !isAgent;
+    if (!isAgent) {
+      elements.headerReadonlyBadge.removeAttribute('title');
+      return;
+    }
+    if (elements.activeProfilePopover.open || !elements.activeProfilePopover.hidden) {
+      closeProfileMenu();
+    }
+    const rawProfile = String(agentSession.profileId || '').trim();
+    const resolvedProfile = rawProfile ? (formatProfileDisplayName(getProfiles().get(rawProfile)) || rawProfile) : '';
+    elements.headerReadonlyBadge.title = resolvedProfile
+      ? t('agent_supervision_header_title_profile', { agent: agentSession.agent, profile: resolvedProfile })
+      : t('agent_supervision_header_title', { agent: agentSession.agent });
+  }
+
   function syncPopoverPosition() {
     if (!els.activeProfilePopover || !els.activeProfileTrigger) return;
     if (window.innerWidth <= 640) {
@@ -850,6 +872,7 @@
     isServerMode,
     setServerMode,
     syncActiveProfileTrigger,
+    syncHeaderReadOnly,
     confirmServerProfileSync
   };
 }));
