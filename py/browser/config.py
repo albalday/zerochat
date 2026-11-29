@@ -139,7 +139,7 @@ def load_browser_config() -> dict:
         stored = get_setting(BROWSER_CONFIG_KEY)
         return dict(BROWSER_CONFIG_DEFAULTS) if stored is None else validate_browser_config(stored)
     except (OSError, ValueError, TypeError) as err:
-        log_event(f"[zerochat] Configuración del navegador no válida en SQLite, se usan los valores por defecto: {err}")
+        log_event(f"[zerochat] Configuración del navegador no válida en SQLite, se usan los valores por defecto: {err}", level="warning")
         return dict(BROWSER_CONFIG_DEFAULTS)
 
 
@@ -225,6 +225,11 @@ def playwright_launch_env(config: dict) -> dict[str, str]:
     return {"PLAYWRIGHT_MCP_EXTENSION_TOKEN": token} if token else {}
 
 
+def has_graphical_display() -> bool:
+    """Indica si el proceso dispone de sesión gráfica para abrir una ventana del navegador."""
+    return sys.platform != "linux" or bool(os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY"))
+
+
 def _playwright_launch(service_user_agent: str | None = None) -> tuple[list[str], dict[str, str]]:
     """Argumentos y entorno de Playwright MCP según la configuración guardada y la sesión nombrada activa."""
     config = load_browser_config()
@@ -232,6 +237,11 @@ def _playwright_launch(service_user_agent: str | None = None) -> tuple[list[str]
     session = active_browser_session()
     if config["mode"] == "own" and session is not None:
         ensure_browser_session_dir(browser_session_dir(session[0], config["engine"], session[1]))
+    if config["mode"] == "own" and not config["headless"] and not has_graphical_display():
+        log_event(
+            "Aviso: Playwright MCP arrancado con «Mostrar la ventana» sin DISPLAY ni WAYLAND_DISPLAY; funcionará en modo headless.",
+            level="warning",
+        )
     return playwright_launch_args(config, effective_ua, session), playwright_launch_env(config)
 
 

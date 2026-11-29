@@ -1,5 +1,5 @@
 /**
- * Panel de depuración (ChatDebug): registro filtrable por pestañas (todo, razonamiento, herramientas,
+ * Panel de depuración (ChatDebug): registro filtrable por pestañas (todo, errores, herramientas,
  * red y crudo), estado de la generación y diálogo que intercepta el payload antes de enviarlo.
  */
 (function (root, factory) {
@@ -25,6 +25,7 @@
   };
   const STATUS_KEYS = { streaming: 'debug_status_streaming', done: 'debug_status_done', error: 'debug_status_error' };
   // Tipos de entrada que muestra cada pestaña; «todo» muestra todos salvo los crudos.
+  const ERROR_TYPES = new Set(['error', 'warning']);
   const NETWORK_TYPES = new Set(['network', 'stats', 'error', 'warning']);
 
   // Elementos de la aplicación, fijados con setElements().
@@ -50,6 +51,7 @@
 
   function isVisibleIn(filter, type) {
     if (filter === 'all') return type !== 'raw';
+    if (filter === 'errors') return ERROR_TYPES.has(type);
     if (filter === 'network') return NETWORK_TYPES.has(type);
     return filter === type;
   }
@@ -59,7 +61,10 @@
     dom.debugPanel.hidden = !shouldOpen;
     dom.btnToggleDebug.classList.toggle('active', shouldOpen);
     dom.btnToggleDebug.setAttribute('aria-expanded', String(shouldOpen));
-    if (shouldOpen) scrollLogToBottom(true);
+    if (shouldOpen) {
+      dom.btnToggleDebug.classList.remove('has-error');
+      scrollLogToBottom(true);
+    }
   }
 
   function setStatus(status, text) {
@@ -76,6 +81,7 @@
       </div>
     `;
     activeThinkingBlock = null;
+    dom.btnToggleDebug?.classList.remove('has-error');
   }
 
   function copyLogs() {
@@ -103,6 +109,7 @@
    * siguiente entrada de otro tipo; las crudas ('raw') solo se guardan si están activadas.
    */
   function addLog(type, text, rawData) {
+    if (!dom.debugLogContent) return;
     if (type === 'raw') {
       if (!rawLogsEnabled) return;
       const isOutgoing = rawData?.subtype === 'outgoing' || String(text).startsWith('>>>');
@@ -119,6 +126,9 @@
       activeThinkingBlock = null;
       const entryType = type || 'info';
       createEntry(entryType, `<span class="debug-tag ${escapeHtml(entryType)}">[${escapeHtml(t(TAG_KEYS[entryType] || 'debug_tag_info'))}]</span>`, escapeHtml(text));
+      if (entryType === 'error' && dom.debugPanel?.hidden) {
+        dom.btnToggleDebug?.classList.add('has-error');
+      }
     }
     scrollLogToBottom();
   }

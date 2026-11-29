@@ -32,6 +32,18 @@
   const getTabAlert = () => resolveDep('ChatTabAlert', './tab-alert.js');
 
   let currentAbortController = null;
+  let pendingTurnNotices = [];
+
+  function queueTurnNotice(text) {
+    if (currentAbortController && text) pendingTurnNotices.push(text);
+  }
+
+  function consumeTurnNotices() {
+    if (!pendingTurnNotices.length) return [];
+    const batch = pendingTurnNotices;
+    pendingTurnNotices = [];
+    return batch;
+  }
 
   function isGenerating() {
     return getState().isConversationBusy() || currentAbortController !== null;
@@ -238,6 +250,7 @@
     let stepSave = Promise.resolve();
 
     let cancelled = false;
+    pendingTurnNotices = [];
     try {
       const activeProfile = await resolveDep('ChatProfileRepository', './profile-repository.js').load(config.activeProfile?.id);
       const loopResult = await getEngine().executeAgentTurnLoop({
@@ -251,6 +264,7 @@
         projectContext,
         projectDirectory,
         signal: currentAbortController.signal,
+        consumeTurnNotices,
         view: UIConversation.createTurnView(content, { scrollToBottom }),
         onBeforeRequest: config.enableDebugMessages ? options.openDebugInterceptorModal : null,
         onReasoningChunk: chunk => {
@@ -337,6 +351,7 @@
       UIConversation.renderConnectionError(parts, generationError, config.apiUrl);
       return { error: generationError };
     } finally {
+      pendingTurnNotices = [];
       if (toolDecision) resolveDep('ChatToolCards', './tool-cards.js').setAuthorizationResponder(null);
       await stepSave;
       await finishGeneration(elements, {
@@ -351,6 +366,7 @@
     handleSendMessage,
     handleStopGeneration,
     runCancellableTask,
+    queueTurnNotice,
     isGenerating
   };
 }));

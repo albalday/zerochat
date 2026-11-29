@@ -92,7 +92,7 @@ def get_daily_token() -> str:
     try:
         _write_private_text(token_file, json.dumps({"token": token, "date": today}, indent=2))
     except OSError as err:
-        log_event(f"[zerochat] Advertencia: no se pudo guardar el token diario en {token_file}: {err}")
+        log_event(f"[zerochat] Advertencia: no se pudo guardar el token diario en {token_file}: {err}", level="warning")
     return token
 
 

@@ -690,6 +690,7 @@
         // Llamadas al modelo de este turno como mucho (maxSteps de --run-file); null, sin tope.
         maxSteps = null,
         onBeforeRequest = null,
+        consumeTurnNotices = null,
         callbacks = {}
       } = params;
 
@@ -729,13 +730,25 @@
       // primer rechazo, el resto del turno se envía sin él.
       let stepReasoningEffort = reasoningEffort;
 
-      // Mensajes tras los que se cambió de modelo: a continuación se envía MODEL_SWITCH_NOTE, que no se guarda. Para
-      // prepareMessages (ContextManager) la nota no abre turno: el turno en curso sigue siendo el del último mensaje
-      // de la persona, que no puede quedar fuera de la ventana.
-      const switchBoundaries = new Set();
-      const withSwitchBoundaries = (messages, note) => (switchBoundaries.size === 0
-        ? messages
-        : messages.flatMap(message => (switchBoundaries.has(message) ? [message, note] : [message])));
+      // Avisos efímeros de mitad de turno anclados tras un mensaje (cambio de modelo con switch_model o
+      // ítems quitados del plan por el usuario): no se persisten ni tocan el system prompt; llevan
+      // TURN_CONTINUATION_FLAG para que ContextManager mantenga abierto el mismo turno.
+      const boundaryNotices = new Map();
+      const addBoundaryNotice = (message, text) => {
+        if (!message || !text) return;
+        const list = boundaryNotices.get(message) || [];
+        list.push(text);
+        boundaryNotices.set(message, list);
+      };
+      const withBoundaryNotices = (msgs, withFlag) => (boundaryNotices.size === 0
+        ? msgs
+        : msgs.flatMap(message => {
+          const notices = boundaryNotices.get(message);
+          if (!notices) return [message];
+          return [message, ...notices.map(content => (
+            withFlag ? { role: 'user', content, [ContextManager.TURN_CONTINUATION_FLAG]: true } : { role: 'user', content }
+          ))];
+        }));
 
       /** Toma la conexión vigente: otro modelo, u otro nivel de razonamiento, vale desde este paso. */
       const refreshConnection = async () => {
@@ -751,7 +764,7 @@
           // Para el modelo nuevo, lo anterior es un turno cerrado (como al cambiar en el selector): un
           // proveedor que valida las llamadas del turno en curso (las firmas de Gemini 3) no recibe como
           // suyas las del otro modelo.
-          if (workingMessages.length > 0) switchBoundaries.add(workingMessages.at(-1));
+          if (workingMessages.length > 0) addBoundaryNotice(workingMessages.at(-1), MODEL_SWITCH_NOTE);
         }
         if (!sameModel || next.reasoningEffort !== connection.reasoningEffort) stepReasoningEffort = next.reasoningEffort;
         connection = next;
@@ -774,14 +787,20 @@
             break;
           }
           await refreshConnection();
+          if (stepIndex > 0 && typeof consumeTurnNotices === 'function' && workingMessages.length > 0) {
+            const pendingNotices = consumeTurnNotices();
+            if (Array.isArray(pendingNotices) && pendingNotices.length > 0) {
+              addBoundaryNotice(workingMessages.at(-1), pendingNotices.join('\n'));
+            }
+          }
           callbacks.onStepStart?.(stepIndex);
 
           const stepToolDefinitions = resolveToolDefinitions ? await resolveToolDefinitions() : [];
           const prepareStepMessages = msgs => (prepareMessages
             ? prepareMessages(
-              withSwitchBoundaries(msgs, { role: 'user', content: MODEL_SWITCH_NOTE, [ContextManager.TURN_CONTINUATION_FLAG]: true }),
+              withBoundaryNotices(msgs, true),
               { toolDefinitions: stepToolDefinitions, extraInputTokens: calibratedInputOffset, activeTurnCut })
-            : withSwitchBoundaries(msgs, { role: 'user', content: MODEL_SWITCH_NOTE }));
+            : withBoundaryNotices(msgs, false));
 
           // Evaluar shouldCompress sobre workingMessages (sin evidencia visual desmarcada) sumando el coste real
           // del prompt de sistema efectivo, las definiciones de herramientas y la calibración con promptTokens.

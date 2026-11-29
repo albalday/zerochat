@@ -78,7 +78,7 @@ def _reset_browser(browser: str) -> None:
     except ValueError:
         pass  # Playwright MCP detenido: no queda nada de la conversación anterior.
     except Exception as exc:  # noqa: BLE001 - la conversación nueva sigue; queda en el registro
-        log_event(f"[Browser] Could not reset the {browser} browser for another conversation: {exc}")
+        log_event(f"[Browser] Could not reset the {browser} browser for another conversation: {exc}", level="warning")
 
 
 def run_tool(origin: str, tool_name: str, args: dict, ctx: SecurityContext) -> tuple[dict | None, dict | None, str]:

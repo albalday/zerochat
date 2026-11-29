@@ -335,4 +335,27 @@ class BrowserEnginesTest(unittest.TestCase):
             "engines": [],
             "config": zerochat.load_browser_config(),
             "extensionTokenConfigured": False,
+            "displayAvailable": zerochat.has_graphical_display(),
         })
+
+    def test_mostrar_ventana_sin_display_en_linux_registra_aviso_y_expone_display_available(self):
+        zerochat.save_browser_config({"mode": "own", "engine": "chromium", "headless": False})
+        warnings: list[tuple] = []
+        base_env = {k: v for k, v in os.environ.items() if k not in ("DISPLAY", "WAYLAND_DISPLAY")}
+        with patch.object(zerochat.sys, "platform", "linux"), \
+             patch.dict(os.environ, base_env, clear=True), \
+             patch.object(zerochat, "log_event", side_effect=lambda *a, **kw: warnings.append((a, kw))):
+            self.assertIs(zerochat.has_graphical_display(), False)
+            self.assertIs(self.engines.list()["displayAvailable"], False)
+            args, _env = zerochat._playwright_launch(None)
+            self.assertNotIn("--headless", args)
+            self.assertEqual(len(warnings), 1)
+            self.assertIn("DISPLAY", warnings[0][0][0])
+
+        warnings.clear()
+        with patch.object(zerochat.sys, "platform", "linux"), \
+             patch.dict(os.environ, {**base_env, "WAYLAND_DISPLAY": "wayland-0"}, clear=True), \
+             patch.object(zerochat, "log_event", side_effect=lambda *a, **kw: warnings.append((a, kw))):
+            self.assertIs(zerochat.has_graphical_display(), True)
+            zerochat._playwright_launch(None)
+            self.assertEqual(warnings, [])

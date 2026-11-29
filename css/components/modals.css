@@ -416,6 +416,12 @@ input:checked + .slider:before {
   color: var(--danger-text);
 }
 
+.server-query-status.status-warning {
+  background-color: var(--warning-soft);
+  border: 1px solid var(--warning-border);
+  color: var(--warning-text);
+}
+
 .webllm-info-bar {
   display: flex;
   align-items: center;

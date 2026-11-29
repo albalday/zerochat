@@ -153,4 +153,4 @@ def ensure_virtual_environment():
         venv.create(venv_dir, with_pip=True, clear=False)
         log_event("[zerochat] Entorno virtual preparado con éxito.")
     except Exception as err:
-        log_event(f"[zerochat] Advertencia al crear venv: {err}. Continuando con intérprete actual.")
+        log_event(f"[zerochat] Advertencia al crear venv: {err}. Continuando con intérprete actual.", level="warning")

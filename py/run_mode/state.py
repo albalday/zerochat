@@ -393,7 +393,7 @@ def remove_run_state(conversation_id: str | None) -> None:
     except ValueError:
         pass  # Un identificador no válido nunca tuvo estado guardado.
     except (sqlite3.Error, OSError) as err:
-        log_event(f"[zerochat] No se pudo borrar el estado de la ejecución de '{conversation_id}': {err}")
+        log_event(f"[zerochat] No se pudo borrar el estado de la ejecución de '{conversation_id}': {err}", level="warning")
 
 
 def list_server_runs(focus_conversation_id: str | None = None) -> tuple[list[dict], dict | None]:
@@ -429,7 +429,7 @@ def list_server_runs(focus_conversation_id: str | None = None) -> tuple[list[dic
             try:
                 upsert_run_state(data)
             except (sqlite3.Error, OSError) as err:
-                log_event(f"[zerochat] No se pudo marcar en error la ejecución de '{conv_id}': {err}")
+                log_event(f"[zerochat] No se pudo marcar en error la ejecución de '{conv_id}': {err}", level="warning")
 
         light = {
             "conversation_id": conv_id,
@@ -443,7 +443,7 @@ def list_server_runs(focus_conversation_id: str | None = None) -> tuple[list[dic
     try:
         orphans = set(delete_orphan_run_states())
     except (sqlite3.Error, OSError) as err:
-        log_event(f"[zerochat] No se pudieron limpiar las ejecuciones sin conversación: {err}")
+        log_event(f"[zerochat] No se pudieron limpiar las ejecuciones sin conversación: {err}", level="warning")
         orphans = set()
     entries = [entry for entry in entries if entry[1]["conversation_id"] not in orphans]
     entries.sort(key=lambda item: item[0])

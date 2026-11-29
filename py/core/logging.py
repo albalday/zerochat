@@ -1,15 +1,29 @@
-"""Registro en consola con la hora local; la consola interactiva, si existe, recibe las líneas."""
+"""Registro en consola con la hora local; la consola interactiva, si existe, recibe las líneas.
+
+Las entradas de nivel ``warning`` y ``error`` se guardan además en un buffer circular acotado
+para que la interfaz web las reciba a través del latido (``zerochat/heartbeat``).
+"""
 
 from __future__ import annotations
 
+from collections import deque
 import sys
 import threading
 import time
+
+from core.live_events import notify_live_change
 
 CONSOLE_CONTROL = None
 # Una línea del registro se escribe entera o no se escribe: al salir, mute_console espera a la que esté en curso.
 _WRITE_LOCK = threading.Lock()
 _MUTED = False
+
+MAX_SERVER_LOG_ENTRIES = 100
+MAX_SERVER_LOG_CHARS = 300
+SERVER_LOG_LEVELS = ("warning", "error")
+_SERVER_LOG_LOCK = threading.Lock()
+_SERVER_LOGS: deque[dict] = deque(maxlen=MAX_SERVER_LOG_ENTRIES)
+_SERVER_LOG_SEQ = 0
 
 
 def set_console_control(control):
@@ -57,11 +71,6 @@ def timestamp_message(message: str) -> str:
     return f"[{time.strftime('%H:%M:%S')}] {message}"
 
 
-def log_event(message: str):
-    """Registra en consola un evento con la hora local."""
-    console_log(timestamp_message(message))
-
-
 def format_log_error(msg: str, max_len: int = 160) -> str:
     """Limpia y trunca mensajes de error para mantener el log en una sola línea legible."""
     if not msg:
@@ -70,3 +79,34 @@ def format_log_error(msg: str, max_len: int = 160) -> str:
     if len(cleaned) > max_len:
         return cleaned[:max_len - 3] + "..."
     return cleaned
+
+
+def log_event(message: str, *, level: str = "info"):
+    """Registra en consola un evento con la hora local; los avisos y errores entran al buffer para la UI."""
+    global _SERVER_LOG_SEQ
+    console_log(timestamp_message(message))
+    if level in SERVER_LOG_LEVELS:
+        text = format_log_error(message, max_len=MAX_SERVER_LOG_CHARS)
+        with _SERVER_LOG_LOCK:
+            _SERVER_LOG_SEQ += 1
+            _SERVER_LOGS.append({
+                "seq": _SERVER_LOG_SEQ,
+                "time": time.strftime("%H:%M:%S"),
+                "level": level,
+                "text": text,
+            })
+        if level == "error":
+            notify_live_change()
+
+
+def latest_server_log_seq() -> int:
+    """Última secuencia de aviso/error del servidor registrada en el buffer circular."""
+    with _SERVER_LOG_LOCK:
+        return _SERVER_LOG_SEQ
+
+
+def get_server_logs(since_seq: int = 0) -> tuple[list[dict], int]:
+    """Devuelve las entradas del buffer con ``seq > since_seq`` y la secuencia más reciente."""
+    with _SERVER_LOG_LOCK:
+        entries = [dict(entry) for entry in _SERVER_LOGS if entry["seq"] > since_seq]
+        return entries, _SERVER_LOG_SEQ

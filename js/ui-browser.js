@@ -166,6 +166,9 @@
         </div>` : ''}
         ${customUaField}
         <label class="browser-check"><input type="checkbox" name="browser-show-window"${section.config.headless ? '' : ' checked'}>${escapeHtml(t('browser_show_window'))}</label>
+        ${!section.config.headless && section.engines.displayAvailable === false
+          ? `<p class="server-query-status status-warning" role="status">${escapeHtml(t('browser_show_window_no_display'))}</p>`
+          : ''}
       </div>`;
   }
 

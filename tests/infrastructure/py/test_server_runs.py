@@ -1438,6 +1438,42 @@ class ServerRunsInfrastructureTest(unittest.TestCase):
         self.assertIsNone(hb_err)
         self.assertEqual(hb_res["focus_run"]["conversation_id"], "conv_1")
 
+    def test_server_logs_ring_buffer_y_entrega_en_heartbeat(self):
+        use_data_dir(self)
+        start_seq = zerochat.latest_server_log_seq()
+        # Las entradas info no entran al buffer de la UI.
+        zerochat.log_event("traza normal")
+        self.assertEqual(zerochat.latest_server_log_seq(), start_seq)
+
+        # warning y error entran y se truncan en MAX_SERVER_LOG_CHARS (borde N y N+1).
+        exact_text = "w" * zerochat.MAX_SERVER_LOG_CHARS
+        over_text = "e" * (zerochat.MAX_SERVER_LOG_CHARS + 1)
+        zerochat.log_event(exact_text, level="warning")
+        zerochat.log_event(over_text, level="error")
+
+        hb_res, hb_err, _ = zerochat.dispatch_local("zerochat/heartbeat", {"log_seq": start_seq}, zerochat.project_context())
+        self.assertIsNone(hb_err)
+        logs = hb_res["server_logs"]
+        self.assertEqual(len(logs), 2)
+        self.assertEqual(logs[0]["level"], "warning")
+        self.assertEqual(logs[0]["text"], exact_text)
+        self.assertEqual(logs[1]["level"], "error")
+        self.assertEqual(len(logs[1]["text"]), zerochat.MAX_SERVER_LOG_CHARS)
+        self.assertTrue(logs[1]["text"].endswith("..."))
+
+        # Al pedir con la secuencia más reciente ya no se reenvían.
+        hb_again, hb_err2, _ = zerochat.dispatch_local("zerochat/heartbeat", {"log_seq": logs[-1]["seq"]}, zerochat.project_context())
+        self.assertIsNone(hb_err2)
+        self.assertNotIn("server_logs", hb_again)
+
+        # Tope del buffer circular (MAX_SERVER_LOG_ENTRIES + 1): conserva exactamente las N más recientes.
+        for i in range(zerochat.MAX_SERVER_LOG_ENTRIES + 1):
+            zerochat.log_event(f"aviso-{i}", level="warning")
+        all_entries, _ = zerochat.get_server_logs(0)
+        self.assertEqual(len(all_entries), zerochat.MAX_SERVER_LOG_ENTRIES)
+        self.assertEqual(all_entries[0]["text"], "aviso-1")
+        self.assertEqual(all_entries[-1]["text"], f"aviso-{zerochat.MAX_SERVER_LOG_ENTRIES}")
+
     def test_disabled_tools_solo_quita_del_entorno_del_proyecto_y_un_aviso_del_runner_va_a_los_avisos(self):
         use_data_dir(self)
         env = {"systemDataPrompt": "Del proyecto", "mcpServers": ["imap", "calendario"], "browser": "playwright",

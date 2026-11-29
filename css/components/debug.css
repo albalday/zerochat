@@ -3,8 +3,20 @@
    ========================================================================== */
 
 .btn-debug-toggle {
+  position: relative;
   background-color: transparent;
   color: var(--text-muted);
+}
+
+.btn-debug-toggle.has-error::after {
+  content: '';
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background-color: var(--danger);
 }
 
 .btn-debug-toggle.active {

@@ -62,6 +62,7 @@ import uuid
 import venv
 import webbrowser
 import zlib
+from collections import deque
 from collections.abc import Iterator
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -128,7 +129,12 @@ def wait_live_change(seq: int, timeout: float) -> int:
         return _LIVE_CHANGE_SEQ
 
 # --- core.logging ---
-"""Registro en consola con la hora local; la consola interactiva, si existe, recibe las líneas."""
+"""Registro en consola con la hora local; la consola interactiva, si existe, recibe las líneas.
+
+Las entradas de nivel ``warning`` y ``error`` se guardan además en un buffer circular acotado
+para que la interfaz web las reciba a través del latido (``zerochat/heartbeat``).
+"""
+
 
 
 
@@ -136,6 +142,13 @@ CONSOLE_CONTROL = None
 # Una línea del registro se escribe entera o no se escribe: al salir, mute_console espera a la que esté en curso.
 _WRITE_LOCK = threading.Lock()
 _MUTED = False
+
+MAX_SERVER_LOG_ENTRIES = 100
+MAX_SERVER_LOG_CHARS = 300
+SERVER_LOG_LEVELS = ("warning", "error")
+_SERVER_LOG_LOCK = threading.Lock()
+_SERVER_LOGS: deque[dict] = deque(maxlen=MAX_SERVER_LOG_ENTRIES)
+_SERVER_LOG_SEQ = 0
 
 
 def set_console_control(control):
@@ -183,11 +196,6 @@ def timestamp_message(message: str) -> str:
     return f"[{time.strftime('%H:%M:%S')}] {message}"
 
 
-def log_event(message: str):
-    """Registra en consola un evento con la hora local."""
-    console_log(timestamp_message(message))
-
-
 def format_log_error(msg: str, max_len: int = 160) -> str:
     """Limpia y trunca mensajes de error para mantener el log en una sola línea legible."""
     if not msg:
@@ -196,6 +204,37 @@ def format_log_error(msg: str, max_len: int = 160) -> str:
     if len(cleaned) > max_len:
         return cleaned[:max_len - 3] + "..."
     return cleaned
+
+
+def log_event(message: str, *, level: str = "info"):
+    """Registra en consola un evento con la hora local; los avisos y errores entran al buffer para la UI."""
+    global _SERVER_LOG_SEQ
+    console_log(timestamp_message(message))
+    if level in SERVER_LOG_LEVELS:
+        text = format_log_error(message, max_len=MAX_SERVER_LOG_CHARS)
+        with _SERVER_LOG_LOCK:
+            _SERVER_LOG_SEQ += 1
+            _SERVER_LOGS.append({
+                "seq": _SERVER_LOG_SEQ,
+                "time": time.strftime("%H:%M:%S"),
+                "level": level,
+                "text": text,
+            })
+        if level == "error":
+            notify_live_change()
+
+
+def latest_server_log_seq() -> int:
+    """Última secuencia de aviso/error del servidor registrada en el buffer circular."""
+    with _SERVER_LOG_LOCK:
+        return _SERVER_LOG_SEQ
+
+
+def get_server_logs(since_seq: int = 0) -> tuple[list[dict], int]:
+    """Devuelve las entradas del buffer con ``seq > since_seq`` y la secuencia más reciente."""
+    with _SERVER_LOG_LOCK:
+        entries = [dict(entry) for entry in _SERVER_LOGS if entry["seq"] > since_seq]
+        return entries, _SERVER_LOG_SEQ
 
 # --- browser.launch ---
 """Apertura de la interfaz en el navegador del usuario o en Termux."""
@@ -499,7 +538,7 @@ def ensure_virtual_environment():
         venv.create(venv_dir, with_pip=True, clear=False)
         log_event("[zerochat] Entorno virtual preparado con éxito.")
     except Exception as err:
-        log_event(f"[zerochat] Advertencia al crear venv: {err}. Continuando con intérprete actual.")
+        log_event(f"[zerochat] Advertencia al crear venv: {err}. Continuando con intérprete actual.", level="warning")
 
 # --- auth.tokens ---
 """Gestión de tokens de sesión y credenciales de ejecución: token local diario, sesiones remotas (login) y tokens acotados del runner."""
@@ -584,7 +623,7 @@ def get_daily_token() -> str:
     try:
         _write_private_text(token_file, json.dumps({"token": token, "date": today}, indent=2))
     except OSError as err:
-        log_event(f"[zerochat] Advertencia: no se pudo guardar el token diario en {token_file}: {err}")
+        log_event(f"[zerochat] Advertencia: no se pudo guardar el token diario en {token_file}: {err}", level="warning")
     return token
 
 
@@ -4265,7 +4304,7 @@ def load_browser_config() -> dict:
         stored = get_setting(BROWSER_CONFIG_KEY)
         return dict(BROWSER_CONFIG_DEFAULTS) if stored is None else validate_browser_config(stored)
     except (OSError, ValueError, TypeError) as err:
-        log_event(f"[zerochat] Configuración del navegador no válida en SQLite, se usan los valores por defecto: {err}")
+        log_event(f"[zerochat] Configuración del navegador no válida en SQLite, se usan los valores por defecto: {err}", level="warning")
         return dict(BROWSER_CONFIG_DEFAULTS)
 
 
@@ -4351,6 +4390,11 @@ def playwright_launch_env(config: dict) -> dict[str, str]:
     return {"PLAYWRIGHT_MCP_EXTENSION_TOKEN": token} if token else {}
 
 
+def has_graphical_display() -> bool:
+    """Indica si el proceso dispone de sesión gráfica para abrir una ventana del navegador."""
+    return sys.platform != "linux" or bool(os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY"))
+
+
 def _playwright_launch(service_user_agent: str | None = None) -> tuple[list[str], dict[str, str]]:
     """Argumentos y entorno de Playwright MCP según la configuración guardada y la sesión nombrada activa."""
     config = load_browser_config()
@@ -4358,6 +4402,11 @@ def _playwright_launch(service_user_agent: str | None = None) -> tuple[list[str]
     session = active_browser_session()
     if config["mode"] == "own" and session is not None:
         ensure_browser_session_dir(browser_session_dir(session[0], config["engine"], session[1]))
+    if config["mode"] == "own" and not config["headless"] and not has_graphical_display():
+        log_event(
+            "Aviso: Playwright MCP arrancado con «Mostrar la ventana» sin DISPLAY ni WAYLAND_DISPLAY; funcionará en modo headless.",
+            level="warning",
+        )
     return playwright_launch_args(config, effective_ua, session), playwright_launch_env(config)
 
 
@@ -4582,7 +4631,13 @@ class BrowserEngines:
         with self._lock:
             rev = self._rev
             jobs = {engine: dict(job) for engine, job in self._jobs.items()}
-        result: dict = {"rev": rev, "engines": [], "config": load_browser_config(), "extensionTokenConfigured": extension_token_configured()}
+        result: dict = {
+            "rev": rev,
+            "engines": [],
+            "config": load_browser_config(),
+            "extensionTokenConfigured": extension_token_configured(),
+            "displayAvailable": has_graphical_display(),
+        }
         if not engines_only:
             result["systemBrowsers"] = system_browsers()
             result["extensions"] = user_browser_extensions()
@@ -4648,7 +4703,7 @@ class BrowserEngines:
             with self._lock:
                 self._jobs[engine] = {"status": "error", "error": format_log_error(str(err), 500)}
                 self._notify_locked()
-            log_event(f"[zerochat] Fallo instalando el motor {engine} de Playwright: {format_log_error(str(err))}")
+            log_event(f"[zerochat] Fallo instalando el motor {engine} de Playwright: {format_log_error(str(err))}", level="error")
         notify_live_change()
 
     def remove(self, engine) -> dict:
@@ -4892,14 +4947,14 @@ class McpServiceManager:
             stored = get_setting("mcp_services")
             return stored if isinstance(stored, dict) else {}
         except (OSError, ValueError) as err:
-            log_event(f"[zerochat] Advertencia al leer preferencias MCP en SQLite: {err}")
+            log_event(f"[zerochat] Advertencia al leer preferencias MCP en SQLite: {err}", level="warning")
             return {}
 
     def _save_preferences(self):
         try:
             set_setting("mcp_services", self.preferences)
         except (OSError, ValueError) as err:
-            log_event(f"[zerochat] Advertencia al guardar preferencias MCP en SQLite: {err}")
+            log_event(f"[zerochat] Advertencia al guardar preferencias MCP en SQLite: {err}", level="warning")
 
     def _service_files_signature(self) -> tuple:
         """Nombre, mtime y tamaño de cada service.json: cambia al instalar, actualizar, añadir o quitar un servicio."""
@@ -5426,7 +5481,7 @@ class McpServiceManager:
         try:
             catalog = parse_catalog(download(urllib.parse.urljoin(base, CATALOG_PATH)))
         except Exception as exc:
-            log_event(f"[MCP catalog] {base}{CATALOG_PATH} no disponible; se usan los servicios instalados: {exc}")
+            log_event(f"[MCP catalog] {base}{CATALOG_PATH} no disponible; se usan los servicios instalados: {exc}", level="warning")
             return []
         downloads = {}
         for server_id, entry in catalog.items():
@@ -5435,7 +5490,7 @@ class McpServiceManager:
             try:
                 downloads[server_id] = download_service(base, server_id, entry)
             except Exception as exc:
-                log_event(f"[MCP catalog] {server_id} {entry['version']} no se pudo descargar; se mantiene el instalado: {exc}")
+                log_event(f"[MCP catalog] {server_id} {entry['version']} no se pudo descargar; se mantiene el instalado: {exc}", level="warning")
         if downloads:
             self._install_updates(downloads, catalog)
         return sorted(downloads)
@@ -5901,7 +5956,7 @@ def remove_run_state(conversation_id: str | None) -> None:
     except ValueError:
         pass  # Un identificador no válido nunca tuvo estado guardado.
     except (sqlite3.Error, OSError) as err:
-        log_event(f"[zerochat] No se pudo borrar el estado de la ejecución de '{conversation_id}': {err}")
+        log_event(f"[zerochat] No se pudo borrar el estado de la ejecución de '{conversation_id}': {err}", level="warning")
 
 
 def list_server_runs(focus_conversation_id: str | None = None) -> tuple[list[dict], dict | None]:
@@ -5937,7 +5992,7 @@ def list_server_runs(focus_conversation_id: str | None = None) -> tuple[list[dic
             try:
                 upsert_run_state(data)
             except (sqlite3.Error, OSError) as err:
-                log_event(f"[zerochat] No se pudo marcar en error la ejecución de '{conv_id}': {err}")
+                log_event(f"[zerochat] No se pudo marcar en error la ejecución de '{conv_id}': {err}", level="warning")
 
         light = {
             "conversation_id": conv_id,
@@ -5951,7 +6006,7 @@ def list_server_runs(focus_conversation_id: str | None = None) -> tuple[list[dic
     try:
         orphans = set(delete_orphan_run_states())
     except (sqlite3.Error, OSError) as err:
-        log_event(f"[zerochat] No se pudieron limpiar las ejecuciones sin conversación: {err}")
+        log_event(f"[zerochat] No se pudieron limpiar las ejecuciones sin conversación: {err}", level="warning")
         orphans = set()
     entries = [entry for entry in entries if entry[1]["conversation_id"] not in orphans]
     entries.sort(key=lambda item: item[0])
@@ -8960,7 +9015,7 @@ class AccessController:
         try:
             checked = self._checked_decision(dec_type, raw_pattern, raw_dir_rule, challenge)
         except ValueError as exc:
-            log_event(f"[security] Decisión de {tool_name} al reanudar no aplicada: {exc}")
+            log_event(f"[security] Decisión de {tool_name} al reanudar no aplicada: {exc}", level="warning")
             return
         if checked is not None:
             self._record_decision(challenge, dec_type, *checked, context)
@@ -11628,17 +11683,18 @@ def _live_state_rev(state: dict) -> str:
     return hashlib.sha256(encoded).hexdigest()[:16]
 
 
-def live_state(ctx: SecurityContext, focus_conversation_id: str | None = None) -> dict:
+def live_state(ctx: SecurityContext, focus_conversation_id: str | None = None, log_seq: int | None = None) -> dict:
     """
     Estado del servidor que la interfaz sigue en vivo, en initialize y en cada zerochat/heartbeat:
     cwd, el proyecto de la pestaña que pregunta (su cabecera X-ZeroChat-Project); jobs, los comandos en
     marcha con su última línea de salida, para mostrarlos y avisar antes de cerrar si se detendrían; exit_on_close; playwright, si
     se puede navegar aunque se haya instalado o quitado durante la sesión; servers, los servicios
     MCP externos aunque otra pestaña los cambie o su proceso muera; runs, lista ligera de ejecuciones
-    en segundo plano; y focus_run, estado detallado de la ejecución enfocada por el usuario.
+    en segundo plano; focus_run, estado detallado de la ejecución enfocada por el usuario; y server_logs
+    (avisos y errores nuevos del servidor cuando se indica log_seq).
     """
     runs, focus_run = list_server_runs(focus_conversation_id)
-    state = {
+    state: dict = {
         "serverId": get_server_id(),
         "cwd": str(ctx.workspace_dir),
         "jobs": JOBS.running_summaries(ctx.key),
@@ -11648,9 +11704,14 @@ def live_state(ctx: SecurityContext, focus_conversation_id: str | None = None) -
         "externalTools": GLOBAL_MCP_MANAGER.tools(),
         "runs": runs,
         "focus_run": focus_run,
-        "conversations_rev": conversations_revision()
+        "conversations_rev": conversations_revision(),
+        "server_log_seq": latest_server_log_seq(),
     }
     state["rev"] = _live_state_rev(state)
+    if log_seq is not None:
+        entries, _ = get_server_logs(log_seq)
+        if entries:
+            state["server_logs"] = entries
     return state
 
 
@@ -11659,14 +11720,15 @@ def wait_live_state(
     focus_conversation_id: str | None = None,
     since_rev: str | None = None,
     wait_ms: int = 0,
+    log_seq: int | None = None,
 ) -> dict:
     """Devuelve el estado vivo; con since_rev y wait_ms espera a que cambie su firma sin sondeo activo."""
     deadline = time.monotonic() + min(max(0, wait_ms), LONG_POLL_MAX_WAIT_MS) / 1000.0
     while True:
         with _LIVE_STATE_COND:
             seq = _LIVE_STATE_SEQ
-        state = live_state(ctx, focus_conversation_id)
-        if not since_rev or state["rev"] != since_rev or _SERVER_SHUTTING_DOWN.is_set():
+        state = live_state(ctx, focus_conversation_id, log_seq=log_seq)
+        if not since_rev or state["rev"] != since_rev or state.get("server_logs") or _SERVER_SHUTTING_DOWN.is_set():
             return state
         remaining = deadline - time.monotonic()
         if remaining <= 0:
@@ -12407,7 +12469,7 @@ def _reset_browser(browser: str) -> None:
     except ValueError:
         pass  # Playwright MCP detenido: no queda nada de la conversación anterior.
     except Exception as exc:  # noqa: BLE001 - la conversación nueva sigue; queda en el registro
-        log_event(f"[Browser] Could not reset the {browser} browser for another conversation: {exc}")
+        log_event(f"[Browser] Could not reset the {browser} browser for another conversation: {exc}", level="warning")
 
 
 def run_tool(origin: str, tool_name: str, args: dict, ctx: SecurityContext) -> tuple[dict | None, dict | None, str]:
@@ -12657,9 +12719,11 @@ def _heartbeat(params: dict, ctx: SecurityContext) -> RpcOutcome:
         return rpc_error(INVALID_PARAMS, "since_rev debe ser texto")
     try:
         wait_ms = parse_nonneg_int(params.get("wait_ms"), "wait_ms")
+        raw_log_seq = params.get("log_seq")
+        log_seq = parse_nonneg_int(raw_log_seq, "log_seq") if raw_log_seq is not None else None
     except ValueError as exc:
         return rpc_error(INVALID_PARAMS, str(exc))
-    return rpc_result(wait_live_state(ctx, params.get("focus_conversation_id"), since_rev=since_rev, wait_ms=wait_ms))
+    return rpc_result(wait_live_state(ctx, params.get("focus_conversation_id"), since_rev=since_rev, wait_ms=wait_ms, log_seq=log_seq))
 
 
 def _set_project_directory(params: dict, ctx: SecurityContext) -> RpcOutcome:

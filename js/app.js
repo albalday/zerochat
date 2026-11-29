@@ -117,6 +117,7 @@
     btnAttachFile: 'btn-attach-file',
     planCard: 'plan-card',
     btnTogglePlan: 'btn-toggle-plan',
+    planCardTitle: 'plan-card-title',
     planCardSummary: 'plan-card-summary',
     planCardList: 'plan-card-list',
     agentSupervisionNotice: 'agent-supervision-notice',
@@ -367,7 +368,9 @@
     const locked = isAgentComposerLocked();
     elements.chatContainer.classList.toggle('agent-supervision', Boolean(agent));
     UIComposer.renderAgentSupervisionNotice(elements, agent ? agent.agent : '');
-    UIComposer.renderPlanCard(elements, getChatHistory());
+    UIComposer.renderPlanCard(elements, getChatHistory(), {
+      editable: GenerationController.isGenerating() && !agent
+    });
     elements.userInput.readOnly = locked;
     elements.userInput.placeholder = locked ? t('agent_supervision_placeholder') : t('input_placeholder');
     elements.btnAttachFile.disabled = locked;
@@ -662,7 +665,8 @@
     UIComposer.mount(elements, {
       onSendMessage: handleSendMessage,
       onStopGeneration: handleStopCurrentGeneration,
-      getLastPrompt: () => MessageTurns.getLastUserPrompt(getChatHistory())
+      getLastPrompt: () => MessageTurns.getLastUserPrompt(getChatHistory()),
+      onRemovePlanItem: GenerationController.queueTurnNotice
     });
     UICommandJobs.mount({ messagesList: elements.messagesList });
     UIConversation.mountScrollToBottomButton(elements.messagesList, elements.btnScrollBottom);

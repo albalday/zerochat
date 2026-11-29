@@ -345,6 +345,7 @@
       signal: params.signal,
       onBeforeRequest,
       onGenerationStatus,
+      consumeTurnNotices: params.consumeTurnNotices || null,
       loopNotice: `> ⚠️ *${I18n.t('agent_loop_warning_notice')}*`,
       maxSteps,
       createMessageId: (kind, info) => {

@@ -33,7 +33,7 @@ const REVIEWED_USES = {
   'js/tools/builtin/wait.tool.js': 2,
   'js/ui-browser.js': 1,
   'js/ui-command-jobs.js': 1,
-  'js/ui-composer.js': 2,
+  'js/ui-composer.js': 3,
   'js/ui-conversation.js': 11,
   'js/ui-dialogs.js': 1,
   'js/ui-folder-picker.js': 2,

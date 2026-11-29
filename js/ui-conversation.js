@@ -265,6 +265,13 @@
         scrollToBottom(container);
       }
     }, true);
+    if (typeof ResizeObserver === 'function') {
+      new ResizeObserver(() => {
+        if (!state.stick) return;
+        scrollToBottom(container);
+        state.lastTop = container.scrollTop;
+      }).observe(container);
+    }
     return state;
   }
 
@@ -293,6 +300,7 @@
     };
     container.addEventListener('scroll', schedule, { passive: true });
     window.addEventListener('resize', schedule);
+    if (typeof ResizeObserver === 'function') new ResizeObserver(schedule).observe(container);
     new MutationObserver(schedule).observe(container, {
       childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['class', 'open', 'hidden']
     });

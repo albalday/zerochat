@@ -28,6 +28,8 @@
   const attentionKeys = { shown: '', dismissed: '' };
   let planCollapsed = false;
   let lastPlanItems = [];
+  let lastPlanState = { key: '', goal: '', items: [], editable: false };
+  const dismissedPlanIndices = new Set();
 
   const listeners = Utils.createListenerGroup();
   const { listen } = listeners;
@@ -136,7 +138,7 @@
     if (!isGenerating) getGenerationStatus().clearStatus(elements.generationStatus);
   }
 
-  function mount(elements, { onSendMessage, onStopGeneration, getLastPrompt }) {
+  function mount(elements, { onSendMessage, onStopGeneration, getLastPrompt, onRemovePlanItem }) {
     listeners.dispose();
     const { chatForm, userInput } = elements;
 
@@ -187,6 +189,16 @@
       planCollapsed = !planCollapsed;
       syncPlanCardVisibility(elements);
     });
+    listen(elements.planCardList, 'click', event => {
+      const btn = event.target.closest('.plan-item-remove');
+      if (!btn || !lastPlanState.editable) return;
+      const index = Number(btn.dataset.index);
+      const item = lastPlanState.items[index];
+      if (!item || (item.status && item.status !== 'pending')) return;
+      dismissedPlanIndices.add(index);
+      onRemovePlanItem?.(getUpdatePlanMeta().formatRemovedItemNotice(item.text));
+      paintPlanCard(elements);
+    });
     listen(elements.btnAttachFile, 'click', () => elements.fileInput.click());
     listen(elements.fileInput, 'change', event => {
       if (event.target.files.length) processFiles(elements, Array.from(event.target.files));
@@ -202,10 +214,12 @@
   }
 
   function formatPlanHeaderSummary(items) {
-    const done = items.filter(item => item.status === 'done').length;
-    const base = t('plan_card_summary', { done, total: items.length });
+    const tasks = items.filter(item => item.status);
+    const base = tasks.length
+      ? t('plan_card_summary', { done: tasks.filter(item => item.status === 'done').length, total: tasks.length })
+      : t('tool_update_plan_notes', { count: items.length });
     if (!planCollapsed) return base;
-    const active = items.find(item => item.status === 'in_progress');
+    const active = tasks.find(item => item.status === 'in_progress');
     return active ? `${base} · ${active.text}` : base;
   }
 
@@ -216,34 +230,54 @@
     if (lastPlanItems.length) elements.planCardSummary.textContent = formatPlanHeaderSummary(lastPlanItems);
   }
 
-  function createPlanItemNode(item) {
+  function createPlanItemNode(item, index, editable) {
     const planMeta = getUpdatePlanMeta();
     const li = document.createElement('li');
-    li.className = `plan-item ${planMeta.STATUS_CLASSES[item.status] || planMeta.STATUS_CLASSES.pending}`;
+    const removable = editable && (!item.status || item.status === 'pending');
 
-    const marker = document.createElement('span');
-    marker.className = 'plan-item-marker';
-    marker.setAttribute('aria-hidden', 'true');
+    if (!item.status) {
+      li.className = `plan-item ${planMeta.NOTE_CLASS}`;
+      const text = document.createElement('span');
+      text.className = 'plan-item-text';
+      text.textContent = item.text;
+      li.append(text);
+    } else {
+      li.className = `plan-item ${planMeta.STATUS_CLASSES[item.status]}`;
 
-    const statusLabel = document.createElement('span');
-    statusLabel.className = 'composer-visually-hidden';
-    statusLabel.textContent = `${t(planMeta.STATUS_LABEL_KEYS[item.status] || planMeta.STATUS_LABEL_KEYS.pending)}: `;
+      const marker = document.createElement('span');
+      marker.className = 'plan-item-marker';
+      marker.setAttribute('aria-hidden', 'true');
 
-    const text = document.createElement('span');
-    text.className = 'plan-item-text';
-    text.textContent = item.text;
+      const statusLabel = document.createElement('span');
+      statusLabel.className = 'composer-visually-hidden';
+      statusLabel.textContent = `${t(planMeta.STATUS_LABEL_KEYS[item.status])}: `;
 
-    li.append(marker, statusLabel, text);
+      const text = document.createElement('span');
+      text.className = 'plan-item-text';
+      text.textContent = item.text;
+
+      li.append(marker, statusLabel, text);
+    }
+
+    if (removable) {
+      const removeBtn = document.createElement('button');
+      removeBtn.type = 'button';
+      removeBtn.className = 'plan-item-remove';
+      removeBtn.dataset.index = String(index);
+      removeBtn.title = t('plan_item_remove');
+      removeBtn.setAttribute('aria-label', t('plan_item_remove'));
+      setTrustedHtml(removeBtn, Icons.get('close', { size: 12 }));
+      li.append(removeBtn);
+    }
+
     return li;
   }
 
-  /**
-   * Checklist fija sobre el compositor con el último plan válido de `update_plan` en la conversación.
-   * Se oculta si no hay plan o si la última llamada lo vació con `[]`.
-   */
-  function renderPlanCard(elements, messages) {
-    const plan = getUpdatePlanMeta().extractLatestPlan(messages);
-    const items = plan?.items || [];
+  function paintPlanCard(elements) {
+    const visible = lastPlanState.items
+      .map((item, index) => ({ item, index }))
+      .filter(({ index }) => !dismissedPlanIndices.has(index));
+    const items = visible.map(({ item }) => item);
     lastPlanItems = items;
     if (!items.length) {
       elements.planCard.hidden = true;
@@ -251,11 +285,28 @@
       elements.planCardSummary.textContent = '';
       return;
     }
-    const done = items.filter(item => item.status === 'done').length;
+    const titleText = lastPlanState.goal || t('plan_card_title');
+    elements.planCardTitle.textContent = titleText;
+    elements.planCardTitle.title = lastPlanState.goal || '';
+    const tasks = items.filter(item => item.status);
+    const done = tasks.filter(item => item.status === 'done').length;
     elements.planCard.hidden = false;
-    elements.planCard.classList.toggle('is-complete', done === items.length);
-    elements.planCardList.replaceChildren(...items.map(createPlanItemNode));
+    elements.planCard.classList.toggle('is-complete', tasks.length > 0 && done === tasks.length);
+    elements.planCardList.replaceChildren(...visible.map(({ item, index }) => createPlanItemNode(item, index, lastPlanState.editable)));
     syncPlanCardVisibility(elements);
+  }
+
+  /**
+   * Checklist fija sobre el compositor con el plan vigente de `update_plan` en el turno activo.
+   * Se oculta al terminar un turno normal o si la última llamada lo vació con `[]`.
+   */
+  function renderPlanCard(elements, messages, { editable = false } = {}) {
+    const plan = getUpdatePlanMeta().extractLatestPlan(messages);
+    const items = plan?.items || [];
+    const key = plan ? `${plan.assistantIndex}:${plan.callId || ''}` : '';
+    if (key !== lastPlanState.key || !items.length) dismissedPlanIndices.clear();
+    lastPlanState = { key, goal: plan?.goal || '', items, editable };
+    paintPlanCard(elements);
   }
 
   /**

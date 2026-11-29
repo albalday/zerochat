@@ -103,6 +103,7 @@
   const getMcpExternal = () => resolveDep('ChatMcpExternal', './mcp-external.js');
   const getProfiles = () => resolveDep('ChatProfileRepository', './profile-repository.js');
   const getConfig = () => resolveDep('ChatConfig', './config-store.js');
+  const getDebug = () => resolveDep('ChatDebug', './debug.js');
 
   /** Cabeceras del proxy inverso: X-ZeroChat-Proxy enruta hacia zerochat.py y Authorization lleva su clave. */
   const proxyHeaders = proxyKey => (proxyKey === null ? {} : { 'X-ZeroChat-Proxy': '1', Authorization: `Bearer ${proxyKey}` });
@@ -454,6 +455,7 @@
       this.heartbeatCheckInFlight = false;
       this.liveStateSeq = 0;
       this.liveStateRev = '';
+      this.serverLogSeq = 0;
       // Últimos servicios externos que informó el servidor, para no pisar en cada latido lo que la
       // interfaz muestra de una acción en curso, y cuáles estaban en marcha.
       this.liveServers = null;
@@ -540,6 +542,17 @@
       if (current.status !== 'connected' || !payload) return false;
       if (typeof payload.rev === 'string') {
         this.liveStateRev = payload.rev;
+      }
+      if (Number.isInteger(payload.server_log_seq) && payload.server_log_seq < this.serverLogSeq) {
+        this.serverLogSeq = 0;
+      }
+      if (Array.isArray(payload.server_logs) && payload.server_logs.length > 0) {
+        const Debug = getDebug();
+        for (const entry of payload.server_logs) {
+          if (!entry || !Number.isInteger(entry.seq) || entry.seq <= this.serverLogSeq) continue;
+          this.serverLogSeq = entry.seq;
+          Debug.addLog(entry.level === 'error' ? 'error' : 'warning', `[server] ${entry.text || ''}`);
+        }
       }
       if (payload.policies) {
         getSecurity().manager.applyPolicies(payload.policies);
@@ -699,6 +712,7 @@
       const seq = ++this.liveStateSeq;
       const focusId = getState().get('sessions')?.activeId || null;
       const params = {
+        log_seq: this.serverLogSeq,
         ...(focusId ? { focus_conversation_id: focusId } : {}),
         ...(prevRev ? { since_rev: prevRev, wait_ms: HEARTBEAT_WAIT_MS } : {})
       };
@@ -811,6 +825,7 @@
     async disconnectProxy() {
       this.dropClient(PROXY_ID);
       this.restartLiveWait();
+      this.serverLogSeq = 0;
       this.projectSnapshot = null;
       getProfiles().clearSessionProfile();
       getState().set('mcp', { status: 'disconnected', latencyMs: null, error: null, ...LIVE_RESET });
@@ -824,7 +839,10 @@
     async readLiveState() {
       const seq = ++this.liveStateSeq;
       const focusId = getState().get('sessions')?.activeId || null;
-      const params = focusId ? { focus_conversation_id: focusId } : {};
+      const params = {
+        log_seq: this.serverLogSeq,
+        ...(focusId ? { focus_conversation_id: focusId } : {})
+      };
       const payload = await this.requestExternalControl('zerochat/heartbeat', params, { timeoutMs: HEARTBEAT_TIMEOUT_MS });
       if (seq !== this.liveStateSeq) return payload;
       // Otra pestaña, el modelo o una instalación pueden haber cambiado el estado del servidor.

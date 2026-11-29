@@ -313,11 +313,17 @@ describe('Browser UI - generación, estado y paneles auxiliares', { concurrency:
       assert.equal(await page.isHidden('#attention-notice'), true);
       assert.ok(!decodeURIComponent(await page.getAttribute('#app-favicon', 'href')).includes('<circle'));
 
-      // 5. Tarjeta de plan (update_plan) sobre el compositor: checklist, escape seguro, plegado y vaciado.
+      // 5. Tarjeta de plan (update_plan) sobre el compositor: goal en cabecera, tareas + notas sin casilla,
+      // eliminación en mitad del turno, ciclo de vida (se cierra al terminar turno y sobrevive a ask_user) y scroll.
       assert.equal(await page.isHidden('#plan-card'), true);
       const xssItem = '<img src=x onerror="window.__planXss=true">Paso seguro';
       await page.evaluate(text => {
+        const longHistory = Array.from({ length: 12 }, (_, idx) => ({
+          role: idx % 2 === 0 ? 'user' : 'assistant',
+          content: `Mensaje ${idx}\n${'Texto de relleno para llenar el chat. '.repeat(12)}`
+        }));
         window.ChatState.replaceMessages([
+          ...longHistory,
           { role: 'user', content: 'Planifica' },
           {
             role: 'assistant',
@@ -328,7 +334,9 @@ describe('Browser UI - generación, estado y paneles auxiliares', { concurrency:
               function: {
                 name: 'update_plan',
                 arguments: JSON.stringify({
+                  goal: 'Refactorizar módulo de pagos',
                   items: [
+                    { text: 'Hecho confirmado sin casilla' },
                     { text: 'Analizar', status: 'done' },
                     { text, status: 'in_progress' },
                     { text: 'Verificar', status: 'pending' }
@@ -337,36 +345,93 @@ describe('Browser UI - generación, estado y paneles auxiliares', { concurrency:
               }
             }]
           },
-          { role: 'tool', tool_call_id: 'p1', name: 'update_plan', content: '{"ok":true,"count":3}' }
+          { role: 'tool', tool_call_id: 'p1', name: 'update_plan', content: '{"ok":true,"count":4}' }
         ]);
       }, xssItem);
 
       assert.equal(await page.isHidden('#plan-card'), false);
+      assert.equal(await page.textContent('#plan-card-title'), 'Refactorizar módulo de pagos');
       assert.equal(await page.textContent('#plan-card-summary'), '1/3');
-      assert.equal(await page.locator('#plan-card-list .plan-item').count(), 3);
+      assert.equal(await page.locator('#plan-card-list .plan-item').count(), 4);
+      assert.equal(await page.locator('#plan-card-list .plan-item-note').count(), 1);
+      assert.equal(await page.locator('#plan-card-list .plan-item-note .plan-item-marker').count(), 0);
+      assert.equal(await page.locator('#plan-card-list .plan-item-remove').count(), 0, 'Sin turno en marcha no muestra botones de quitar');
       assert.equal(await page.evaluate(() => Boolean(window.__planXss)), false);
       assert.equal(await page.locator('#plan-card-list .plan-item-in-progress .plan-item-text').textContent(), xssItem);
 
-      // Plegar muestra el paso en curso en la cabecera de una línea y oculta la lista.
+      // Durante un turno en marcha, muestra × solo en notas y pasos pendientes y permite quitarlos al instante.
+      await page.evaluate(() => window.ChatState.set('streaming', { isGenerating: true }));
+      assert.equal(await page.locator('#plan-card-list .plan-item-remove').count(), 2);
+      await page.click('#plan-card-list .plan-item-pending .plan-item-remove');
+      assert.equal(await page.locator('#plan-card-list .plan-item').count(), 3);
+      assert.equal(await page.textContent('#plan-card-summary'), '1/2');
+      await page.evaluate(() => window.ChatState.set('streaming', { isGenerating: false }));
+
+      // Plegar muestra el paso en curso en la cabecera de una línea y oculta la lista; al desplegar de nuevo
+      // estando al final del chat, el scroll se mantiene pegado al final sin tapar el último mensaje.
       await page.click('#btn-toggle-plan');
       assert.equal(await page.isHidden('#plan-card-list'), true);
-      assert.ok((await page.textContent('#plan-card-summary')).includes('1/3 · '));
+      assert.ok((await page.textContent('#plan-card-summary')).includes('1/2 · '));
+      await page.evaluate(() => window.ChatUIConversation.scrollToBottom(document.getElementById('messages-list'), { force: true }));
       await page.click('#btn-toggle-plan');
       assert.equal(await page.isHidden('#plan-card-list'), false);
+      await page.waitForFunction(() => {
+        const list = document.getElementById('messages-list');
+        return (list.scrollHeight - list.scrollTop - list.clientHeight) <= 40;
+      });
 
-      // Vaciar con [] oculta la tarjeta.
+      // Solo notas (sin goal ni status): vuelve al título por defecto y muestra contador de notas.
       await page.evaluate(() => {
         window.ChatState.replaceMessages([
           ...window.ChatState.get('messages'),
           {
             role: 'assistant',
             content: '',
-            tool_calls: [{ id: 'p2', type: 'function', function: { name: 'update_plan', arguments: '{"items":[]}' } }]
+            tool_calls: [{ id: 'p_notes', type: 'function', function: { name: 'update_plan', arguments: JSON.stringify({ items: [{ text: 'Nota 1' }, { text: 'Nota 2' }] }) } }]
           },
-          { role: 'tool', tool_call_id: 'p2', name: 'update_plan', content: '{"ok":true,"count":0}' }
+          { role: 'tool', tool_call_id: 'p_notes', name: 'update_plan', content: '{"ok":true,"count":2}' }
         ]);
       });
+      assert.equal(await page.textContent('#plan-card-title'), await tr('plan_card_title'));
+      assert.equal(await page.textContent('#plan-card-summary'), await tr('tool_update_plan_notes', { count: 2 }));
+
+      // Pausa por ask_user conserva la tarjeta durante la espera y tras contestar; cerrar turno la oculta.
+      await page.evaluate(() => {
+        window.ChatState.replaceMessages([
+          ...window.ChatState.get('messages'),
+          { role: 'assistant', content: '', tool_calls: [{ id: 'a1', type: 'function', function: { name: 'ask_user', arguments: '{"question":"¿Sigo?"}' } }] },
+          { role: 'tool', tool_call_id: 'a1', name: 'ask_user', content: '{"status":"shown_to_user","endTurn":true}' }
+        ]);
+      });
+      assert.equal(await page.isHidden('#plan-card'), false);
+      await page.evaluate(() => {
+        window.ChatState.replaceMessages([...window.ChatState.get('messages'), { role: 'user', content: 'Sí' }]);
+      });
+      assert.equal(await page.isHidden('#plan-card'), false);
+      await page.evaluate(() => {
+        window.ChatState.replaceMessages([...window.ChatState.get('messages'), { role: 'assistant', content: 'Terminado.' }]);
+      });
       assert.equal(await page.isHidden('#plan-card'), true);
+
+      // 6. Panel de logs: puntito rojo solo en error con panel cerrado (se quita al abrir) y pestaña Errores (error + warning).
+      assert.equal(await page.$eval('#btn-toggle-debug', el => el.classList.contains('has-error')), false);
+      await page.evaluate(() => {
+        window.ChatDebug.addLog('thinking', 'pensando...');
+        window.ChatDebug.addLog('warning', 'aviso menor');
+      });
+      assert.equal(await page.$eval('#btn-toggle-debug', el => el.classList.contains('has-error')), false, 'Un warning no enciende el puntito rojo');
+      await page.evaluate(() => window.ChatDebug.addLog('error', 'fallo real'));
+      assert.equal(await page.$eval('#btn-toggle-debug', el => el.classList.contains('has-error')), true);
+
+      await page.click('#btn-toggle-debug');
+      assert.equal(await page.isHidden('#debug-panel'), false);
+      assert.equal(await page.$eval('#btn-toggle-debug', el => el.classList.contains('has-error')), false);
+
+      await page.click('[data-debug-tab="errors"]');
+      const visibleTypes = await page.$$eval('#debug-log-content .debug-entry', nodes => (
+        nodes.filter(node => !node.hidden).map(node => node.dataset.type)
+      ));
+      assert.deepEqual(visibleTypes, ['warning', 'error']);
     });
   });
 });

@@ -219,14 +219,14 @@ class McpServiceManager:
             stored = get_setting("mcp_services")
             return stored if isinstance(stored, dict) else {}
         except (OSError, ValueError) as err:
-            log_event(f"[zerochat] Advertencia al leer preferencias MCP en SQLite: {err}")
+            log_event(f"[zerochat] Advertencia al leer preferencias MCP en SQLite: {err}", level="warning")
             return {}
 
     def _save_preferences(self):
         try:
             set_setting("mcp_services", self.preferences)
         except (OSError, ValueError) as err:
-            log_event(f"[zerochat] Advertencia al guardar preferencias MCP en SQLite: {err}")
+            log_event(f"[zerochat] Advertencia al guardar preferencias MCP en SQLite: {err}", level="warning")
 
     def _service_files_signature(self) -> tuple:
         """Nombre, mtime y tamaño de cada service.json: cambia al instalar, actualizar, añadir o quitar un servicio."""
@@ -753,7 +753,7 @@ class McpServiceManager:
         try:
             catalog = parse_catalog(download(urllib.parse.urljoin(base, CATALOG_PATH)))
         except Exception as exc:
-            log_event(f"[MCP catalog] {base}{CATALOG_PATH} no disponible; se usan los servicios instalados: {exc}")
+            log_event(f"[MCP catalog] {base}{CATALOG_PATH} no disponible; se usan los servicios instalados: {exc}", level="warning")
             return []
         downloads = {}
         for server_id, entry in catalog.items():
@@ -762,7 +762,7 @@ class McpServiceManager:
             try:
                 downloads[server_id] = download_service(base, server_id, entry)
             except Exception as exc:
-                log_event(f"[MCP catalog] {server_id} {entry['version']} no se pudo descargar; se mantiene el instalado: {exc}")
+                log_event(f"[MCP catalog] {server_id} {entry['version']} no se pudo descargar; se mantiene el instalado: {exc}", level="warning")
         if downloads:
             self._install_updates(downloads, catalog)
         return sorted(downloads)

@@ -15,6 +15,7 @@ from browser.config import (
     USER_BROWSERS,
     chromium_install,
     extension_token_configured,
+    has_graphical_display,
     load_browser_config,
     save_browser_config,
 )
@@ -183,7 +184,13 @@ class BrowserEngines:
         with self._lock:
             rev = self._rev
             jobs = {engine: dict(job) for engine, job in self._jobs.items()}
-        result: dict = {"rev": rev, "engines": [], "config": load_browser_config(), "extensionTokenConfigured": extension_token_configured()}
+        result: dict = {
+            "rev": rev,
+            "engines": [],
+            "config": load_browser_config(),
+            "extensionTokenConfigured": extension_token_configured(),
+            "displayAvailable": has_graphical_display(),
+        }
         if not engines_only:
             result["systemBrowsers"] = system_browsers()
             result["extensions"] = user_browser_extensions()
@@ -249,7 +256,7 @@ class BrowserEngines:
             with self._lock:
                 self._jobs[engine] = {"status": "error", "error": format_log_error(str(err), 500)}
                 self._notify_locked()
-            log_event(f"[zerochat] Fallo instalando el motor {engine} de Playwright: {format_log_error(str(err))}")
+            log_event(f"[zerochat] Fallo instalando el motor {engine} de Playwright: {format_log_error(str(err))}", level="error")
         notify_live_change()
 
     def remove(self, engine) -> dict:

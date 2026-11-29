@@ -13,7 +13,7 @@ from browser.engines import BROWSER_ENGINES
 from core.limits import LONG_POLL_MAX_WAIT_MS
 from core.live_events import on_live_change
 from core.process import pid_exit_waitable
-from core.logging import console_log, log_event, timestamp_message
+from core.logging import console_log, get_server_logs, latest_server_log_seq, log_event, timestamp_message
 from mcp.manager import GLOBAL_MCP_MANAGER
 from run_mode.state import list_server_runs
 from security.context import SecurityContext
@@ -150,17 +150,18 @@ def _live_state_rev(state: dict) -> str:
     return hashlib.sha256(encoded).hexdigest()[:16]
 
 
-def live_state(ctx: SecurityContext, focus_conversation_id: str | None = None) -> dict:
+def live_state(ctx: SecurityContext, focus_conversation_id: str | None = None, log_seq: int | None = None) -> dict:
     """
     Estado del servidor que la interfaz sigue en vivo, en initialize y en cada zerochat/heartbeat:
     cwd, el proyecto de la pestaña que pregunta (su cabecera X-ZeroChat-Project); jobs, los comandos en
     marcha con su última línea de salida, para mostrarlos y avisar antes de cerrar si se detendrían; exit_on_close; playwright, si
     se puede navegar aunque se haya instalado o quitado durante la sesión; servers, los servicios
     MCP externos aunque otra pestaña los cambie o su proceso muera; runs, lista ligera de ejecuciones
-    en segundo plano; y focus_run, estado detallado de la ejecución enfocada por el usuario.
+    en segundo plano; focus_run, estado detallado de la ejecución enfocada por el usuario; y server_logs
+    (avisos y errores nuevos del servidor cuando se indica log_seq).
     """
     runs, focus_run = list_server_runs(focus_conversation_id)
-    state = {
+    state: dict = {
         "serverId": get_server_id(),
         "cwd": str(ctx.workspace_dir),
         "jobs": JOBS.running_summaries(ctx.key),
@@ -170,9 +171,14 @@ def live_state(ctx: SecurityContext, focus_conversation_id: str | None = None) -
         "externalTools": GLOBAL_MCP_MANAGER.tools(),
         "runs": runs,
         "focus_run": focus_run,
-        "conversations_rev": conversations_revision()
+        "conversations_rev": conversations_revision(),
+        "server_log_seq": latest_server_log_seq(),
     }
     state["rev"] = _live_state_rev(state)
+    if log_seq is not None:
+        entries, _ = get_server_logs(log_seq)
+        if entries:
+            state["server_logs"] = entries
     return state
 
 
@@ -181,14 +187,15 @@ def wait_live_state(
     focus_conversation_id: str | None = None,
     since_rev: str | None = None,
     wait_ms: int = 0,
+    log_seq: int | None = None,
 ) -> dict:
     """Devuelve el estado vivo; con since_rev y wait_ms espera a que cambie su firma sin sondeo activo."""
     deadline = time.monotonic() + min(max(0, wait_ms), LONG_POLL_MAX_WAIT_MS) / 1000.0
     while True:
         with _LIVE_STATE_COND:
             seq = _LIVE_STATE_SEQ
-        state = live_state(ctx, focus_conversation_id)
-        if not since_rev or state["rev"] != since_rev or _SERVER_SHUTTING_DOWN.is_set():
+        state = live_state(ctx, focus_conversation_id, log_seq=log_seq)
+        if not since_rev or state["rev"] != since_rev or state.get("server_logs") or _SERVER_SHUTTING_DOWN.is_set():
             return state
         remaining = deadline - time.monotonic()
         if remaining <= 0:

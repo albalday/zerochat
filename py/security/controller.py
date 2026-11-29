@@ -479,7 +479,7 @@ class AccessController:
         try:
             checked = self._checked_decision(dec_type, raw_pattern, raw_dir_rule, challenge)
         except ValueError as exc:
-            log_event(f"[security] Decisión de {tool_name} al reanudar no aplicada: {exc}")
+            log_event(f"[security] Decisión de {tool_name} al reanudar no aplicada: {exc}", level="warning")
             return
         if checked is not None:
             self._record_decision(challenge, dec_type, *checked, context)

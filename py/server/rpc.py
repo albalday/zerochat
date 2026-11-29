@@ -96,9 +96,11 @@ def _heartbeat(params: dict, ctx: SecurityContext) -> RpcOutcome:
         return rpc_error(INVALID_PARAMS, "since_rev debe ser texto")
     try:
         wait_ms = parse_nonneg_int(params.get("wait_ms"), "wait_ms")
+        raw_log_seq = params.get("log_seq")
+        log_seq = parse_nonneg_int(raw_log_seq, "log_seq") if raw_log_seq is not None else None
     except ValueError as exc:
         return rpc_error(INVALID_PARAMS, str(exc))
-    return rpc_result(wait_live_state(ctx, params.get("focus_conversation_id"), since_rev=since_rev, wait_ms=wait_ms))
+    return rpc_result(wait_live_state(ctx, params.get("focus_conversation_id"), since_rev=since_rev, wait_ms=wait_ms, log_seq=log_seq))
 
 
 def _set_project_directory(params: dict, ctx: SecurityContext) -> RpcOutcome:

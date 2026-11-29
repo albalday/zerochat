@@ -144,15 +144,19 @@
 .composer-card-title {
   font-weight: 600;
   color: var(--text-main);
-  flex-shrink: 0;
-}
-
-.composer-card-summary {
-  color: var(--text-muted);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   min-width: 0;
+}
+
+.composer-card-summary {
+  color: var(--text-muted);
+  flex-shrink: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 45%;
 }
 
 .composer-card-chevron {
@@ -182,8 +186,9 @@
 
 .composer-plan-list {
   padding: 0 0.75rem 0.5rem;
-  max-height: 11rem;
+  max-height: min(11rem, 25dvh);
   overflow-y: auto;
+  overscroll-behavior: contain;
   border-top: 1px solid var(--border-color);
   padding-top: 0.4rem;
 }
@@ -229,6 +234,43 @@
 .plan-item.plan-item-done .plan-item-text {
   text-decoration: line-through;
   opacity: 0.7;
+}
+
+.plan-item.plan-item-note {
+  color: var(--text-muted);
+  padding-left: 0.5rem;
+  border-left: 2px solid var(--border-color);
+}
+
+.plan-item-text {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.plan-item-remove {
+  margin-left: auto;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0.1rem;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.plan-item-remove:hover {
+  color: var(--text-main);
+  background-color: var(--bg-hover);
+}
+
+.plan-card-goal {
+  margin: 0 0 0.35rem;
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--text-main);
 }
 
 .plan-card-empty {

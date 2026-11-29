@@ -701,8 +701,8 @@
         : null;
     }
 
-    // Si la última llamada válida a update_plan quedó fuera de la ventana o del corte de exclusión,
-    // se adjunta su estado al user del turno activo (nunca al prompt de sistema, para no invalidar la caché KV).
+    // Si la última llamada válida a update_plan del turno activo (o pausado por ask_user) quedó fuera
+    // de la ventana o del corte de exclusión, se adjunta al user activo (nunca al prompt de sistema).
     let includedBlocks = window.included;
     let finalLastBlock = processedLastBlock;
     const planMeta = getUpdatePlanMeta();
@@ -711,7 +711,7 @@
       const planMsg = conversationMessages[latestPlan.assistantIndex];
       const planIncluded = includedBlocks.some(block => block.includes(planMsg)) || finalLastBlock.includes(planMsg);
       if (!planIncluded) {
-        const planNote = planMeta.formatPlanNote(latestPlan.items);
+        const planNote = planMeta.formatPlanNote(latestPlan.items, latestPlan.goal);
         if (hasActiveTurn) {
           const userIdx = includedBlocks.findLastIndex(opensTurn);
           if (userIdx !== -1) {
@@ -971,12 +971,25 @@
       // Si no es un JSON válido, el texto no representa una llamada a herramienta serializada.
     }
 
-    // 5. Construir el bloque de memoria sintético
+    // 5. Construir el bloque de memoria sintético.
+    // Si el plan activo (por ejemplo, puenteado por una pausa de ask_user) vivía en los turnos
+    // compactados sin una llamada más reciente en el turno activo, se conserva en el checkpoint.
+    const planMeta = getUpdatePlanMeta();
+    const activeTurnPlan = planMeta.extractLatestPlan(activeTurnMessages);
+    const latestPlan = activeTurnPlan ? null : planMeta.extractLatestPlan(messages);
+    const preservedPlan = latestPlan && latestPlan.items.length > 0
+      ? { ...(latestPlan.goal ? { goal: latestPlan.goal } : {}), items: latestPlan.items }
+      : null;
+    const summaryWithPlan = preservedPlan
+      ? `${trimmedSummary}\n\n${planMeta.formatPlanNote(preservedPlan.items, preservedPlan.goal)}`
+      : trimmedSummary;
+
     const memoryBlock = {
       id: `summary_${Date.now()}`,
       role: 'system',
-      content: trimmedSummary,
+      content: summaryWithPlan,
       _isSummaryBlock: true,
+      ...(preservedPlan ? { _plan: preservedPlan } : {}),
       _compressedMetadata: {
         timestamp: Date.now(),
         originalMessagesCount: (checkpoint ? 1 : 0) + dialogue.length,
