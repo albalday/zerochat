@@ -988,7 +988,7 @@ test('MCP - startServerRun, cancelServerRun y readLiveState con focus_conversati
     await manager.readLiveState();
     assert.deepEqual(calls[1], {
       method: 'zerochat/heartbeat',
-      params: { focus_conversation_id: 'conv_srv_1' }
+      params: { log_seq: 0, focus_conversation_id: 'conv_srv_1' }
     });
     assert.equal(ChatState.get('mcp').focusRun?.step_text, 'step 1');
     assert.equal(manager.liveStateRev, 'rev_1');
