@@ -2137,7 +2137,11 @@ COMMAND_PATTERN_FORBIDDEN = re.compile(r"[;&|<>$`'\"\\\n\r]")
 # Lo que nunca cubre un comodín: expansión de la shell (variables, llaves, comillas invertidas, ~ inicial),
 # un segmento '..' o un glob que lo alcance ('.?'), y en los argumentos del '*' final, una ruta absoluta.
 COMMAND_WILDCARD_UNSAFE = re.compile(r"[$`{}]|(?:^|[=:])~|(?:^|[/\\=:])\.\.(?:[/\\]|$)|(?:^|/)\.[^/]*[*?\[]")
-COMMAND_ABSOLUTE_ARG = re.compile(r"(?:^|[=:])(?:[/\\]|[A-Za-z]:[/\\])")
+# En sh la \ que queda en una palabra ya sin comillas es un carácter más ('^a:\|^b' en grep): solo / abre una ruta.
+COMMAND_ABSOLUTE_ARG = re.compile(r"(?:^|[=:])/")
+POWERSHELL_ABSOLUTE_ARG = re.compile(r"(?:^|[=:])(?:[/\\]|[A-Za-z]:[/\\])")
+# Lo que sh pasa literal entre comillas simples y fuera de ellas expandiría o sustituiría: $, `, llaves, <( y >(.
+_SINGLE_QUOTED_LITERAL = str.maketrans("$`{}<>", "______")
 SYSTEM_BIN_DIRS = ("/usr/bin/", "/bin/", "/usr/local/bin/")
 SUBCOMMAND_TOKEN = re.compile(r"[A-Za-z][A-Za-z0-9_.:-]*")
 # Cada redirección acaba donde acaba la palabra: '>/dev/null.txt', '2>&10' o '>$null.txt' son otra cosa.
@@ -2227,7 +2231,7 @@ def split_command(cmd: str) -> list[tuple[str, str]] | None:
         return None
     if powershell:
         cmd = cmd.translate(_POWERSHELL_QUOTES)
-    if (POWERSHELL_SPLIT_UNSUPPORTED if powershell else SHELL_SPLIT_UNSUPPORTED).search(cmd):
+    if (POWERSHELL_SPLIT_UNSUPPORTED if powershell else SHELL_SPLIT_UNSUPPORTED).search(_mask_single_quoted(cmd)):
         return None
     text = (POWERSHELL_SAFE_REDIRECTION_PATTERN if powershell else SAFE_REDIRECTION_PATTERN).sub(" ", cmd)
     segments, current, operator, quote, i = [], "", "", "", 0
@@ -2261,6 +2265,34 @@ def split_command(cmd: str) -> list[tuple[str, str]] | None:
     if quote or not all(_is_plain_segment(segment) for _, segment in segments):
         return None
     return segments
+
+
+def _mask_single_quoted(text: str) -> str:
+    """
+    El texto con lo que sh no expande entre comillas simples ($, `, llaves, <( y >() tapado por '_', en las mismas
+    posiciones y con las mismas palabras: así '\\$(' en un grep no es una sustitución de comando. Entre comillas
+    dobles y fuera de comillas queda tal cual. En PowerShell no cambia nada.
+    """
+    if COMMAND_SHELL == "powershell":
+        return text
+    out, quote, i = [], "", 0
+    while i < len(text):
+        ch = text[i]
+        if quote == "'":
+            # Entre comillas simples la \ no escapa: solo otra comilla simple las cierra.
+            quote = "" if ch == "'" else quote
+            ch = ch.translate(_SINGLE_QUOTED_LITERAL)
+        elif ch == "\\":
+            out.append(text[i:i + 2])
+            i += 2
+            continue
+        elif quote:
+            quote = "" if ch == quote else quote
+        elif ch in "'\"":
+            quote = ch
+        out.append(ch)
+        i += 1
+    return "".join(out)
 
 
 def _is_plain_segment(segment: str) -> bool:
@@ -2422,8 +2454,8 @@ def compile_command_pattern(pattern: str) -> tuple[tuple[tuple[re.Pattern, bool]
 def matches_command_pattern(command: str, pattern: str) -> bool:
     """
     Verifica si un comando cumple un patrón autorizado, argumento a argumento: sin `*` el texto es
-    exacto. Un argumento cubierto por un comodín no puede contener `..` ni lo que expande la shell, y
-    los del `*` final tampoco una ruta absoluta. Solo cubre un subcomando simple, nunca un cd.
+    exacto. Un argumento cubierto por un comodín no puede contener `..` ni lo que expande la shell (fuera de
+    comillas simples), y los del `*` final tampoco una ruta absoluta. Solo cubre un subcomando simple, nunca un cd.
     """
     segments = split_command(command)
     if not segments or len(segments) != 1 or cd_target(segments[0][1]) is not None:
@@ -2432,16 +2464,20 @@ def matches_command_pattern(command: str, pattern: str) -> bool:
     words, rest = compile_command_pattern(str(pattern))
     try:
         args = split_words(command)
+        # Las mismas palabras con lo literal entre comillas simples tapado: lo que de verdad expande la shell.
+        expanded = split_words(_mask_single_quoted(command))
     except ValueError:
         return False
     if not words or len(args) < len(words) or (len(args) > len(words) and not rest):
         return False
     first = next((args[0][len(d):] for d in SYSTEM_BIN_DIRS if args[0].startswith(d)), args[0])
-    for (regex, wildcard), arg in zip(words, [first, *args[1:]], strict=False):
-        if not regex.fullmatch(arg) or (wildcard and COMMAND_WILDCARD_UNSAFE.search(arg)):
+    for (regex, wildcard), arg, shell_arg in zip(words, [first, *args[1:]], expanded, strict=False):
+        if not regex.fullmatch(arg) or (wildcard and COMMAND_WILDCARD_UNSAFE.search(shell_arg)):
             return False
     # Los argumentos del '*' final no tienen texto fijo que los acote: tampoco pueden salir del proyecto.
-    return not any(COMMAND_WILDCARD_UNSAFE.search(arg) or COMMAND_ABSOLUTE_ARG.search(arg) for arg in args[len(words):])
+    absolute = POWERSHELL_ABSOLUTE_ARG if COMMAND_SHELL == "powershell" else COMMAND_ABSOLUTE_ARG
+    return not any(COMMAND_WILDCARD_UNSAFE.search(shell_arg) or absolute.search(arg)
+                   for arg, shell_arg in zip(args[len(words):], expanded[len(words):], strict=True))
 
 
 def normalize_command_pattern(raw: str) -> str:

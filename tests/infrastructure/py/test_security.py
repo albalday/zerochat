@@ -338,7 +338,7 @@ class PolicyEvaluationTest(ControllerTestCase):
     def test_compound_commands_are_validated_by_subcommand(self):
         set_patterns(self.controller, "git *", "npm run *")
         allowed = ("git status && git log", "npm run test:unit && npm run test:integration", "git log 2>&1 | git status",
-                   'git commit -m "a && b; c | d"')
+                   'git commit -m "a && b; c | d"', "git log --grep='$(x) `y` <(z)' && git status")
         for command in allowed:
             self.assertTrue(self.evaluate("run_command", {"command": command}).allowed, command)
         for command, offer in (("git status && cat /etc/passwd", "cat /etc/passwd"), ("git log | sh", "sh *"), ("sudo make; git status", "sudo make *")):
@@ -350,7 +350,8 @@ class PolicyEvaluationTest(ControllerTestCase):
             self.assertEqual(zerochat.split_command("git log >/dev/null 2>&1| git status"), [("", "git log"), ("|", "git status")])
         unsplittable = ("git log >/dev/null.txt", "git log 2>/dev/null-x", "git log 2>&10", "git log > out.txt", "git log $(rm x)", "git log `rm x`", "git status & rm x", "(git status)",
                         "if git status; then rm x; fi", "git status &&", "git log\nrm x", 'git log "a',
-                        "eval 'echo x > out'", "source evil.sh", ". evil.sh", "exec sh")
+                        "eval 'echo x > out'", "source evil.sh", ". evil.sh", "exec sh",
+                        'git log "$(rm x)"', "git log it\\'s $(rm x)")
         for command in unsplittable:
             dec = self.evaluate("run_command", {"command": command})
             self.assertEqual((dec.reason, dec.rule_offer), ("command_chaining_requires_approval", None), command)
@@ -771,6 +772,13 @@ class CommandPatternTest(HandlerTestCase):
             ("ls * *", "ls a ../x", False),
             ("git log *", "git log --output=/tmp/x", False),
             ("git log *", "git log HEAD~3 -- src/a.js", True),
+            # En sh la \ no abre una ruta y entre comillas simples nada se expande; entre dobles o escapada, sí
+            ("grep *", "grep -n '^agent:\\|^---' a.md", True),
+            ("grep *", "grep -n '$x' a.md", True),
+            ("grep *", 'grep -n "$x" a.md', False),
+            ("grep *", "grep -n \"'\" $x", False),
+            ("grep *", "grep -n it\\'s $x", False),
+            ("cat *", "cat '/etc/passwd'", False),
         ]
         for pattern, command, expected in cases:
             with self.subTest(pattern=pattern, command=command):
@@ -961,6 +969,9 @@ class PowerShellCommandTest(ControllerTestCase):
                         "Start-Process pwsh -Verb RunAs", "Format-Volume -DriveLetter D", "Stop-Service wuauserv",
                         "npm test; Restart-Computer"):
             self.assertEqual(self.evaluate("run_command", {"command": command}).status, "ask", command)
+        # En PowerShell la \ sí abre una ruta y las comillas simples no cambian nada
+        self.assertFalse(zerochat.matches_command_pattern("cat \\Windows\\win.ini", "cat *"))
+        self.assertFalse(zerochat.matches_command_pattern("echo '$x'", "echo *"))
         for command in ("Get-ChildItem src", "cat .\\src\\a.txt", "npm test 2>$null", "git status; git log"):
             self.assertTrue(self.evaluate("run_command", {"command": command}).allowed, command)
 
