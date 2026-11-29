@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Local Knowledge Base (RAG) · ZeroChat Help · 10.x</title>
+  <title>Local Knowledge Base (RAG) · ZeroChat Help · 11.x</title>
   <meta name="description" content="Loading, searching and limits of the documents consulted by the model.">
   <link rel="stylesheet" href="../help.css">
 </head>
@@ -36,14 +36,14 @@
       <ol><li>Open <strong>Settings → RAG → Branches</strong> to create a branch, choose its language and manage its documents.</li>
       <li>Load files and wait for processing to finish.</li>
       <li>Enable the branches you want to consult from <strong>Settings → RAG → Activate</strong> or with the <strong>RAG</strong> button in the composer.</li></ol>
-      <p>You can enable several. A warning appears if their languages differ; selections remain unchanged. Only active branches are available to retrieval tools.</p>
+      <p>You can enable several; active selection is saved per project. A warning appears if their languages differ and selections remain unchanged. Only active branches are available to retrieval tools. From <strong>Settings → RAG → Branches</strong> you can also save or move a branch with <strong>Backup</strong> and <strong>Restore</strong> (<code>.json.gz</code> or <code>.json</code> files, up to 512 MB decompressed).</p>
     </div>
 
     <div class="card">
       <h2>3. Loading and processing documents</h2>
       <p>Drag files into the RAG panel or select them from its upload area. Text is split into chunks so parts of a document can be searched and read.</p>
-      <ul><li><strong>PDF:</strong> extracts text and images where the format allows it. There is no general OCR for scanned documents; tables, columns and figures may lose information.</li>
-      <li><strong>Office documents:</strong> DOCX, XLSX, PPTX, ODT, ODS and ODP are indexed with their text, tables and embedded images; slides count as pages. Sheets are limited to 500 rows and EMF, WMF or linked images become text placeholders. The first upload downloads the reader library and caches it.</li>
+      <ul><li><strong>PDF:</strong> extracts text and images (up to 40 per document) where the format allows it. There is no general OCR for scanned documents; tables, columns and figures may lose information.</li>
+      <li><strong>Office documents:</strong> DOCX, XLSX, PPTX, ODT, ODS and ODP are indexed with their text, tables and embedded images (up to 40 images and 200 MB unpacked per file); slides count as pages. Sheets are limited to 500 rows by 50 columns and EMF, WMF or linked images become text placeholders. The first upload downloads the reader library and caches it.</li>
       <li><strong>Text, Markdown and code:</strong> processed as text. Splitting does not guarantee that a function, table or idea stays within a single chunk.</li>
       <li><strong>Duplicates:</strong> if a document name and path match an existing one in the branch, you can replace or skip it and apply the choice to other duplicates in that upload.</li>
       <li><strong>Stop:</strong> requests cancellation. Check which documents finished before loading the remaining ones again.</li></ul>
@@ -64,7 +64,7 @@
       <h3>Storage</h3>
       <p>Documents and chunks are kept in IndexedDB; Orama indexes are built in memory. Usable volume depends on browser memory and storage quota. Clearing site data deletes the document collection.</p>
       <h3>File access</h3>
-      <p>Selecting files allows that upload to be read, without granting general disk access. Keep the originals: exporting a conversation does not back up RAG branches.</p>
+      <p>Selecting files allows that upload to be read, without granting general disk access. Keep the originals: exporting a conversation does not back up RAG branches (use <strong>Backup / Restore</strong> in <strong>Settings → RAG → Branches</strong> instead).</p>
       <h3>Answer quality</h3>
       <p>A low temperature can reduce variation but does not guarantee accuracy. Check figures and quotations against the original, especially for PDFs with tables or scans.</p>
       <p>RAG was tuned against FinanceBench until a local model such as Qwen solved the first two and the last two tests. This does not guarantee that a small model will solve every question in the bench.</p>
@@ -83,7 +83,7 @@
       </a>
       <a href="mcp.html" class="nav-button next">
         <span class="nav-direction">Next →</span>
-        <span class="nav-title">MCP Protocol</span>
+        <span class="nav-title">Local server and MCP</span>
       </a>
     </nav>
 

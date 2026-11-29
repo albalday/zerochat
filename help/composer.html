@@ -26,14 +26,16 @@
 
     <div class="card">
       <h2>1. Cuadro de entrada</h2>
-      <p>El campo crece al escribir. La barra inferior reúne adjuntos, razonamiento, selección RAG y contexto; las herramientas y MCP se configuran desde Ajustes.</p>
-      <p>Pulsa Enviar para iniciar la respuesta. Durante la generación, el botón permite detenerla. Detener solicita la cancelación: no deshace una edición, un comando o una acción web que ya se haya ejecutado.</p>
+      <p>El campo crece al escribir. La barra inferior reúne adjuntos, razonamiento (con subagentes y modo proyecto), selección RAG y telemetría de contexto; las herramientas, los servicios MCP y el navegador se configuran por proyecto desde Ajustes.</p>
+      <p>Encima del cuadro pueden aparecer tarjetas de estado cuando están activas: el <strong>plan del turno</strong> (<code>update_plan</code>, plegable y con opción de descartar pasos pendientes o notas mientras el modelo trabaja), el <strong>aviso de atención</strong> cuando alguna ejecución en servidor espera respuesta o falló, y el aviso de <strong>modo supervisión</strong> al revisar una conversación de agente.</p>
+      <p>Pulsa Enviar para iniciar la respuesta (si activas <strong>Ejecución en segundo plano</strong> en el selector de perfiles, el turno corre en el servidor aunque cierres la pestaña). Durante la generación, el botón permite detenerla; detener cancela lo pendiente, pero no deshace una edición, un comando o una acción web ya ejecutados.</p>
     </div>
 
     <div class="card">
       <h2>2. Atajos de teclado</h2>
       <ul><li><code>Enter</code>: enviar el mensaje desde el cuadro de texto.</li>
       <li><code>Shift + Enter</code>: insertar un salto de línea.</li>
+      <li><code>↑</code> (con el cuadro vacío): recuperar el último mensaje enviado.</li>
       <li><code>Escape</code>: cerrar los diálogos o menús que admiten este atajo.</li>
       <li><code>↑ / ↓</code>: recorrer opciones del selector de perfiles.</li>
       <li><code>Ctrl / Cmd + V</code>: pegar texto; el pegado de imágenes depende del contenido y de los permisos del portapapeles.</li></ul>
@@ -53,7 +55,12 @@
 
     <div class="card">
       <h2>4. Presentación de mensajes, tablas y documentos</h2>
-      <p>Las respuestas admiten Markdown, tablas con desplazamiento horizontal y acciones de copia y descarga a CSV (RFC 4180), bloques de código con copia y vista previa, y notación matemática normalizada. Los bloques de código HTML o SVG y las tarjetas de herramientas que escriben archivos (como <code>write_file</code>) incluyen un botón de <strong>Vista previa</strong> que abre el documento o marcado en una nueva pestaña, dentro de un marco aislado: sus scripts se ejecutan, pero sin acceso a las cookies, al almacenamiento ni al servidor local de ZeroChat. Las tarjetas de modificación de archivos (<code>write_file</code> y <code>edit_file</code>) incluyen además el botón <strong>Diff</strong>, que abre en una ventana independiente del sistema operativo el visor gráfico de diferencias configurado en Git (<code>git difftool</code>) para comparar el archivo actual frente a <code>HEAD</code> (o consultar el último commit si no hay cambios pendientes). Si Git no tiene un visor gráfico configurado, propone el primero instalado (VS Code, Meld, KDiff3, Kompare o gVim) o, si no hay ninguno, instalar webdiff en el entorno local de ZeroChat, y muestra las órdenes <code>git config --global</code> antes de aplicarlas. Solo aparece en las herramientas del servidor local. Las imágenes mostradas en la conversación (adjuntos, páginas web, RAG o capturas de herramientas) pueden pulsarse para abrirlas a tamaño completo en una pestaña nueva. El razonamiento que expone el proveedor aparece en bloques plegables; las llamadas a herramientas tienen tarjetas con argumentos, resultados y estado.</p>
+      <p>Las respuestas admiten Markdown, notación matemática normalizada, bloques de código con copia y tablas con desplazamiento horizontal y descarga a CSV (RFC 4180). El razonamiento del proveedor aparece en bloques plegables y las llamadas a herramientas en tarjetas con argumentos, resultados y estado.</p>
+      <ul>
+        <li><strong>Vista previa aislada:</strong> los bloques HTML o SVG y las tarjetas que escriben archivos (como <code>write_file</code>) ofrecen <strong>Vista previa</strong> en una pestaña nueva dentro de un marco aislado (sus scripts se ejecutan sin acceso a cookies, almacenamiento ni servidor local).</li>
+        <li><strong>Visor de diferencias (Diff):</strong> con el servidor local, las tarjetas de <code>write_file</code> y <code>edit_file</code> incluyen <strong>Diff</strong> para abrir <code>git difftool</code> frente a <code>HEAD</code> (o el último commit). Si Git no tiene visor gráfico configurado, ZeroChat propone el primero instalado (VS Code, Meld, KDiff3, Kompare o gVim) o instalar <code>webdiff</code> en su entorno local, mostrando antes las órdenes <code>git config --global</code>.</li>
+        <li><strong>Imágenes y acciones de mensaje:</strong> cualquier imagen mostrada (adjuntos, web, RAG o capturas) se abre a tamaño completo al pulsarla. Los mensajes incluyen botones para copiar, reutilizar un envío, deshacer el último turno o ramificar la conversación.</li>
+      </ul>
       <p>El formato no valida el contenido: revisa código, cálculos y enlaces antes de utilizarlos.</p>
     </div>
 

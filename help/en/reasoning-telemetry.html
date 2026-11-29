@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Reasoning (Thinking) & Context Telemetry · ZeroChat Help · 10.x</title>
+  <title>Reasoning (Thinking) & Context Telemetry · ZeroChat Help · 11.x</title>
   <meta name="description" content="Reasoning settings and interpretation of context metrics.">
   <link rel="stylesheet" href="../help.css">
 </head>
@@ -29,29 +29,30 @@
       <p>Some providers return reasoning content or a summary that ZeroChat displays in a collapsible block. This is what the API exposes, not a complete view of the model's internal process.</p>
       <p>The composer's reasoning control lets you choose from None to Maximum. ZeroChat maps the level to parameters supported by each adapter. None asks to turn it off with each protocol's value (<code>reasoning_effort: "none"</code> or <code>thinking</code> disabled). If the server rejects it, because the model has a minimum reasoning level like some Gemini models, ZeroChat repeats the request without that parameter and the model reasons with its default; in a turn with tools, the remaining steps are sent without it. With Gemini, Maximum asks for its highest level, <code>high</code>. Some servers accept the value and reason anyway. Availability and effect depend on the model.</p>
       <p>While the agent chains tools within one answer, ZeroChat sends each step's reasoning back to the model so it keeps its plan from one call to the next. It only does so when the server sends reasoning in its own field (<code>reasoning_content</code> or <code>reasoning</code>, as llama.cpp, vLLM, Ollama or OpenRouter do) or in Messages API <code>thinking</code> blocks, which are sent back with their signature, and drops it when the answer ends: the next message does not include it and it is not saved in the conversation.</p>
-      <p>The same panel has the "Project mode" switch, and the dot on the button shows that a project is in use: see <a href="project-mode.html">Project management</a>.</p>
+      <p>The same panel includes the <strong>Subagents</strong> switch (see <a href="tools-agent.html">Agent Mode & Tools</a>), the <strong>Project mode</strong> switch and the working folder selector: the dot on the button shows that a project is active (see <a href="project-mode.html">Project management</a>).</p>
     </div>
 
     <div class="card">
       <h2>2. Context indicator</h2>
       <p>The indicator, for example <code>~1.4k / 128k*</code>, compares used tokens with the model's capacity. <code>~</code> marks estimated usage and <code>*</code> marks a calculated capacity.</p>
-      <p>When you choose a profile, at startup and when its model changes, ZeroChat queries the server's model list with its API key: this checks that the model is ready (a green dot next to the profile name; red, with the reason on hover, if the server does not respond, rejects the key or does not have the model) and takes the capacity it publishes. If the server does not publish it or does not respond, a calculated one is used. It is not saved in the profile: it is queried again each time. To check it again without changing anything (for example, after starting the server or loading the model), click the active profile in the menu or inspect it with the magnifier; if it stayed red, it is checked again automatically when you return to the tab and after each reply. WebLLM profiles use their context window.</p>
+      <p>At startup or when selecting a profile, ZeroChat queries the server's model list with its API key: a green dot next to the profile confirms it is ready (or red with the reason if the server is unreachable, rejects the key or lacks the model) and adopts the published capacity. If none is published, a calculated capacity is used; WebLLM profiles use their configured context window.</p>
+      <p>Capacity is not stored in the profile: it is checked every time. To recheck manually after starting a local server, click the active profile in the menu or use the magnifier; if it stayed red, it also rechecks automatically when returning to the tab and after each reply.</p>
       <ul><li><strong>Normal:</strong> below 60%.</li>
       <li><strong>Warning:</strong> from 60% to below 85%.</li>
       <li><strong>Critical:</strong> 85% and above.</li></ul>
       <p>These are UI guidance thresholds. Context includes instructions, history, tools and results, not just the last message. If it grows too large, reduce attachments or start a conversation with a checked summary. Branching while retaining all history does not free that context.</p>
-      <p>When the history reaches 70% of the input budget, ZeroChat automatically compacts it into a summary before the next request and shows the line “Compacting context.....” in the chat. The model itself writes the summary, which may leave out details.</p>
+      <p>When effective history reaches 70% of the input budget, ZeroChat automatically compacts closed past turns into a summary (“Compacting context.....”) while preserving the active turn and active plan (<code>update_plan</code>). If a single long tool-heavy turn exceeds the budget on its own, ZeroChat progressively trims older tool outputs inside that turn while keeping the latest steps intact.</p>
     </div>
 
     <div class="card">
       <h2>3. Telemetry details</h2>
       <h3>Context window</h3>
-      <p>Click the indicator to see usage, capacity and available space. Provider data is used when available, with estimates otherwise. Sent context may exclude older messages to fit the budget even while they remain visible in history.</p>
+      <p>Click the indicator to see usage, capacity and available space. The pill tracks prompt context against the model window (reasoning tokens are shown in each reply's collapsible block rather than here). Sent context may exclude older messages to fit the budget even while they remain visible in history.</p>
       <p><strong>Compact</strong> summarises the conversation history accumulated so far into a summary block right away. It uses the active profile's model; while it summarises, the stop button cancels it. It is disabled during a response or when there is no new dialogue since the last summary.</p>
       <h3>Cache</h3>
       <p>Cache read and write tokens appear when reported by the provider. They do not measure financial savings: rates and conditions depend on the service.</p>
-      <h3>Last turn</h3>
-      <p>The panel displays input and output tokens, generation speed and time to first token when data is available. Metrics may be missing or vary between providers; they are neither an invoice nor a controlled performance comparison.</p>
+      <h3>Last turn and per-message metrics</h3>
+      <p>The panel displays input and output tokens, generation speed and time to first token when data is available. Beneath each reply (including when reopening history) ZeroChat shows timing, speed, tokens, cache and, whenever the model reasoned, <strong>reasoning tokens</strong> (prefixed with <code>~</code> when estimated from exposed thinking text because the provider omitted a separate count). These compact metrics are saved per step in history, summarised in the agent supervision notice and included in JSON exports (never resent to the model). Metrics may be missing or vary between providers; they are neither an invoice nor a controlled performance comparison.</p>
     </div>
 
     <nav class="page-navigation" aria-label="Help navigation">

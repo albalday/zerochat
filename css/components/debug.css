@@ -19,13 +19,6 @@
   background-color: var(--danger);
 }
 
-.btn-debug-toggle.active {
-  background-color: var(--primary-soft);
-  color: var(--primary);
-  border-color: var(--primary-border);
-  font-weight: 600;
-}
-
 .debug-panel {
   width: 440px;
   max-width: 45vw;

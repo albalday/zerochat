@@ -205,12 +205,34 @@
     });
   }
 
+  function formatSupervisionUsage(rawUsage) {
+    const usage = resolveDep('ChatMessageTurns', './message-turns.js').normalizeUsageSummary(rawUsage);
+    if (!usage) return '';
+    const { formatTokenCount } = Utils;
+    const parts = [];
+    if (usage.modelCalls > 0) parts.push(t('agent_supervision_usage_calls', { count: usage.modelCalls }));
+    if (usage.promptTokens > 0) parts.push(t('agent_supervision_usage_in', { tokens: formatTokenCount(usage.promptTokens) }));
+    if (usage.completionTokens > 0) parts.push(t('agent_supervision_usage_out', { tokens: formatTokenCount(usage.completionTokens) }));
+    if (usage.reasoningTokens > 0) {
+      const prefix = usage.reasoningEstimated ? '~' : '';
+      parts.push(t('stat_reasoning_tokens', { tokens: `${prefix}${formatTokenCount(usage.reasoningTokens)}` }));
+    }
+    if (usage.cachedTokens > 0) parts.push(t('stat_cache_tokens', { tokens: formatTokenCount(usage.cachedTokens) }));
+    return parts.join(' · ');
+  }
+
   /**
    * Aviso pasivo sobre el compositor cuando se abre una conversación de agente en modo supervisión.
    */
-  function renderAgentSupervisionNotice(elements, agentName) {
+  function renderAgentSupervisionNotice(elements, agentName, rawUsage = null) {
     elements.agentSupervisionNotice.hidden = !agentName;
-    elements.agentSupervisionText.textContent = agentName ? t('agent_supervision_notice', { agent: agentName }) : '';
+    if (!agentName) {
+      elements.agentSupervisionText.textContent = '';
+      return;
+    }
+    const base = t('agent_supervision_notice', { agent: agentName });
+    const usageText = formatSupervisionUsage(rawUsage);
+    elements.agentSupervisionText.textContent = usageText ? `${base} (${usageText})` : base;
   }
 
   function formatPlanHeaderSummary(items) {

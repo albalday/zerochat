@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>WebLLM & WebGPU Setup Guide · ZeroChat Help · 10.x</title>
+  <title>WebLLM & WebGPU Setup Guide · ZeroChat Help · 11.x</title>
   <meta name="description" content="Preparing a browser model and understanding WebGPU limitations.">
   <link rel="stylesheet" href="../help.css">
   <style>
@@ -62,7 +62,7 @@
 
     <div class="card">
       <h2>What WebLLM does</h2>
-      <p>WebLLM runs a model inside the browser using WebGPU. Inference needs no remote API, but initial preparation downloads the runtime and weights. Web or MCP tools may still communicate with external services.</p>
+      <p>WebLLM runs a model inside the browser using WebGPU. Inference needs no remote API, but initial preparation downloads the engine (verifying its SHA-384 integrity hash before running it in a Web Worker) and the model weights. Web or MCP tools may still communicate with external services.</p>
       <p>Offline operation depends on all application and model resources being available in cache. Opening the page once does not guarantee it. See the <a href="https://webllm.mlc.ai/docs/user/basic_usage.html" target="_blank" rel="noopener noreferrer">WebLLM guide</a>.</p>
     </div>
 

@@ -43,7 +43,7 @@
       <ul>
         <li><strong>Escucha solo en el propio equipo:</strong> no uses <code>--host</code> con una dirección pública; la única entrada desde fuera es el proxy.</li>
         <li><strong>La cuenta importa:</strong> la cuenta con la que arranca zerochat es la que se identifica desde el navegador, y sus permisos son los de las herramientas.</li>
-        <li><strong>Sin latido:</strong> con <code>--keep-server</code> la página no envía latidos periódicos; relee el estado del servidor al volver a la pestaña.</li>
+        <li><strong>Siempre disponible:</strong> con <code>--keep-server</code> el servidor no se detiene al cerrar la pestaña; las pestañas abiertas siguen recibiendo el estado vivo (conversaciones, agentes y comandos) mediante el latido periódico y al volver a la pestaña.</li>
       </ul>
       <h3>El proxy inverso</h3>
       <p>El proxy tiene que hacer tres cosas:</p>
@@ -66,7 +66,7 @@
       <ul>
         <li><strong>Qué se guarda:</strong> la URL y la clave del proxy quedan en la configuración del navegador; el token del día, en su cookie de sesión. La contraseña nunca se guarda.</li>
         <li><strong>La clave solo va a su destino:</strong> se envía únicamente a la URL configurada. Si en el mismo navegador abres un zerochat local, esa conexión no la recibe.</li>
-        <li><strong>Configuración global:</strong> la conexión no forma parte de los perfiles; los perfiles siguen eligiendo el modelo, sus servicios MCP y su navegador.</li>
+        <li><strong>Configuración global:</strong> la conexión no forma parte de los perfiles; los perfiles eligen el modelo y se sincronizan con el servidor, mientras que herramientas, servicios MCP y navegador pertenecen al entorno de cada proyecto.</li>
       </ul>
     </div>
 

@@ -1,0 +1,110 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Functional and code maturity audit · ZeroChat Help · 11.x</title>
+  <meta name="description" content="Independent assessment of the functional and engineering maturity of ZeroChat 11.x as a personal agentic harness.">
+  <link rel="stylesheet" href="../help.css">
+</head>
+<body>
+  <div class="container">
+    <header>
+      <div class="header-top">
+        <a href="index.html" class="logo-badge">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 17l6-6-6-6M12 19h8"/></svg>
+          ZeroChat 11.x Docs
+        </a>
+        <div class="header-actions">
+          <a href="../audit-maturity.html" class="top-nav-link" lang="es">Español</a>
+          <a href="architecture.html" class="top-nav-link">← Infrastructure and data</a>
+        </div>
+      </div>
+      <h1>Functional and code maturity audit</h1>
+      <p class="subtitle">Assessment of ZeroChat 11.0 as a personal agentic harness: what is mature, where its limits sit and how the codebase holds up.</p>
+    </header>
+
+    <div class="card">
+      <h2>1. Executive verdict</h2>
+      <p>ZeroChat 11.0 has clearly moved past the experimental client stage to become a <strong>mature, operational personal agentic harness</strong>. Its strongest design achievement is scaling from a static browser chat to periodic task automation and multi-agent coordination without duplicating the agentic engine or introducing heavy infrastructure.</p>
+      <div class="table-responsive"><table>
+        <thead><tr><th>Dimension</th><th>Rating</th><th>Summary</th></tr></thead>
+        <tbody>
+          <tr><td><strong>Functional maturity (personal use)</strong></td><td><strong>High (8.5 / 10)</strong></td><td>Coherently covers multimodel chat, local projects, CLI/<code>cron</code>, browser with persistent sessions, MCP email and human supervision.</td></tr>
+          <tr><td><strong>Architecture and code maturity</strong></td><td><strong>High (8.5 / 10)</strong></td><td>Clean layer separation, zero backend dependencies, automated architecture contracts and a wide green test suite.</td></tr>
+          <tr><td><strong>Practical security (personal use)</strong></td><td><strong>Solid with clear boundaries</strong></td><td>Well-calibrated controls for single-user work; requires discipline on shell-enabled automations (<a href="audit-security.html">see security report</a>).</td></tr>
+        </tbody>
+      </table></div>
+      <p>It does not try to compete as a multi-tenant cloud SaaS or enterprise platform: judged by what it sets out to be—a private, sovereign, automatable personal tool—its level of finish is unusually high.</p>
+    </div>
+
+    <div class="card">
+      <h2>2. Functional maturity</h2>
+      <p>The five-level progressive model (web chat, local backend, CLI, background runs and agent orchestration) works seamlessly because every level executes the same loop (<code>AgentRuntime</code>) and shares SQLite persistence.</p>
+      <h3>Mature capabilities for daily use</h3>
+      <ul>
+        <li><strong>Context management built for long agent runs:</strong> dynamic budgeting using the model's real published limit, atomic grouping of tool calls and visual evidence, two-tier pruning (closed turns vs active turn), KV-cache-preserving hysteresis and an in-turn scratchpad (<code>update_plan</code>) that survives pauses and compaction.</li>
+        <li><strong>Reliable periodic automation:</strong> Markdown <code>--run-file</code> that can never widen project permissions, structured exit codes (<code>0</code> through <code>7</code>, including <code>cron</code> overlap and budget limits), step-by-step SQLite persistence, automatic backup profile (<code>fallbackProfile</code>) when a local model is down, and human supervision in the <strong>Agents</strong> inbox (<code>needs_input</code> and attention alerts).</li>
+        <li><strong>Practical tools for real workflows:</strong> foreground commands that hand off to the background instead of being killed on timeout, duplicate-command prevention, pure-Python IMAP/SMTP mail with <code>outbox</code> attachments, Playwright MCP with named persistent sessions (<code>browserSession</code>) and safe credential filling (<code>browser_fill_secret</code>).</li>
+        <li><strong>Multi-device continuity:</strong> the <code>Session = Project</code> model and bidirectional sync let you start or watch a task on desktop and answer or approve a challenge from an Android tablet without fragmenting state.</li>
+      </ul>
+      <h3>Honest functional limits</h3>
+      <ul>
+        <li><strong>No WebKit / iOS:</strong> Safari and every iPhone/iPad browser are unsupported due to WebKit's Private Network Access and web storage restrictions.</li>
+        <li><strong>No built-in scheduler UI:</strong> periodic scheduling relies on OS tools such as <code>cron</code> or <code>systemd</code>. This keeps the backend simple by design, at the cost of basic shell familiarity.</li>
+        <li><strong>Lexical-only RAG without OCR:</strong> in-browser Orama search is fast, deterministic and free, but does not offer semantic embeddings or OCR for scanned PDFs.</li>
+        <li><strong>No real-time voice or native mobile app:</strong> it remains a web/CLI harness focused on text, documents and automation.</li>
+      </ul>
+    </div>
+
+    <div class="card">
+      <h2>3. Code and engineering maturity</h2>
+      <p>The 11.0.0 codebase spans roughly <strong>59,600 lines of production code</strong> (91 JS modules / 35.6K lines, 58 Python modules / 14.5K lines compiled into a single zero-dependency <code>zerochat.py</code>, 16 CSS sheets and 6 bundled MCP services), backed by <strong>36.5K lines of tests</strong> across five levels.</p>
+      <h3>Engineering strengths</h3>
+      <ul>
+        <li><strong>One shared agentic engine:</strong> both the browser and the unattended Node.js runner execute the exact same JS modules, eliminating behavioral drift between interactive chat and scheduled <code>cron</code> agents.</li>
+        <li><strong>Extreme operational simplicity:</strong> zero-bundler static frontend, pure stdlib Python backend compiled into a single executable file, a single <code>POST /</code> JSON-RPC endpoint and a single SQLite database under <code>~/zerochat/</code>.</li>
+        <li><strong>Architecture contracts enforced by tests:</strong> the project genuinely practices “a rule without a test is a wish.” Beyond functional coverage, 43 automated architecture checks guard against dead code, <code>innerHTML</code> sinks, CSP regressions, CSS hygiene, AST parity between <code>py/</code> and <code>zerochat.py</code>, bilingual i18n and synced documentation.</li>
+        <li><strong>Reactive synchronization without blind polling:</strong> uses OS process primitives (<code>pidfd</code>, <code>kqueue</code>, handles) and event-driven long-polling rather than <code>sleep</code> loops.</li>
+        <li><strong>Clean validation signal:</strong> verification on this release passed <strong>756 of 756 automated tests</strong> (unit, integration, architecture, browser and JS/Python infrastructure), plus <code>ruff</code> and <code>pyright</code> with <strong>0 errors and 0 warnings</strong>.</li>
+      </ul>
+      <h3>Technical debt and conscious trade-offs</h3>
+      <ul>
+        <li><strong>Large core hub files:</strong> despite clear modularity, a few files exceed a thousand lines (<code>js/i18n.js</code> at 2,100, <code>py/storage/db.py</code> at 1,617, <code>js/file-parser.js</code> at 1,548, <code>js/providers.js</code> at 1,397 and <code>py/run_mode/state.py</code> at 1,186). Still maintainable today, though splitting backend hubs (<code>db.py</code> and <code>run_mode/state.py</code>) is worthwhile before adding more surface.</li>
+        <li><strong>Flat namespace in <code>zerochat.py</code>:</strong> compiling <code>py/</code> into one flat script simplifies distribution at the expense of guarding against name collisions and module-level globals (currently checked by the AST builder).</li>
+        <li><strong>Untyped UMD frontend:</strong> UMD modules and manual DOM keep the build step at zero across browser and Node, but unlike Python (checked by <code>pyright</code>), the frontend relies on tests rather than static type checking.</li>
+      </ul>
+    </div>
+
+    <div class="card" id="firma">
+      <h2>4. How this audit was conducted &amp; signature</h2>
+      <p>This assessment is based on <strong>direct source-code inspection</strong> (agent core, context manager, permission engine, SQLite storage, unattended runner, MCP services and the active decision log in <code>.zerochat/log.md</code>), real repository metrics and <strong>full execution of the test suites and linters</strong> (<code>ruff</code>, <code>pyright</code> and all five test levels).</p>
+      <ul>
+        <li><strong>Scope and conditions:</strong> review performed on <strong>29 November 2026</strong> against <code>zerochat@11.0.0</code> (<code>dev</code> branch) on Linux <code>x86_64</code> with Python 3.14 and Node.js 24. It does not include external penetration testing or live paid-API quality benchmarks.</li>
+        <li><strong>Report series:</strong> complemented by the <a href="audit-security.html">current security posture</a> and the <a href="audit-comparison.html">comparison against Claude and ChatGPT</a>.</li>
+      </ul>
+      <p><em>Signed: Technical AI &amp; agent-harness audit prepared with Antigravity (Gemini 4 Neon) on the local ZeroChat 11.0.0 repository.</em></p>
+    </div>
+
+    <nav class="page-navigation" aria-label="Help navigation">
+      <a href="architecture.html" class="nav-button prev">
+        <span class="nav-direction">← Back</span>
+        <span class="nav-title">Infrastructure and data</span>
+      </a>
+      <a href="index.html" class="nav-button index">
+        <span class="nav-direction">Index</span>
+        <span class="nav-title">View all topics</span>
+      </a>
+      <a href="audit-security.html" class="nav-button next">
+        <span class="nav-direction">Next →</span>
+        <span class="nav-title">Current security posture</span>
+      </a>
+    </nav>
+
+    <footer>
+      <p>ZeroChat 11.x · Personal use audit</p>
+    </footer>
+  </div>
+  <script src="../help.js"></script>
+</body>
+</html>

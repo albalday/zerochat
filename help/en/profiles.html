@@ -3,8 +3,8 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Profiles & AI Providers · ZeroChat Help · 10.x</title>
-  <meta name="description" content="Configuring connections, models, keys and profile backups.">
+  <title>Profiles & AI Providers · ZeroChat Help · 11.x</title>
+  <meta name="description" content="Configuring connections, models, API keys and server synchronization.">
   <link rel="stylesheet" href="../help.css">
 </head>
 <body>
@@ -21,15 +21,15 @@
         </div>
       </div>
       <h1>Profiles & AI Providers</h1>
-      <p class="subtitle">Configuring connections, models, keys and profile backups.</p>
+      <p class="subtitle">Configuring connections, models, API keys and server synchronization.</p>
     </header>
 
     <div class="card">
       <h2>1. Managing profiles</h2>
-      <p>A profile contains the provider, URL, API key, model and generation settings. The native tools offered to the model are shared by all profiles and chosen in Settings › Tools. Click the profile name in the header to select, create, edit or delete one. You can switch between messages; existing history is sent to the new provider on subsequent requests.</p>
-      <p>The editor is organised in collapsible chapters (Connection, WebGPU execution parameters only with WebLLM and Behaviour); each collapsed chapter shows a summary of its contents. MCP services and browser settings belong to the execution environment, not the connection profile.</p>
-      <p>The editor includes temperature, instructions and reasoning. With Google Gemini the temperature control is disabled and the model default is used, because Google is retiring custom sampling parameters. <strong>Save</strong> applies changes in both this browser and the connected local server (and on connect they sync keeping the most recent version; if you connect to a different server while holding profiles locally or from another server, ZeroChat asks whether to use the server's profiles or merge them); <strong>Lock changes</strong> prevents normal profile editing but is not computer access control.</p>
-      <p>API keys are stored obfuscated in the browser, as on the local server: they are not kept in plain text, but the application's key is known, so they are not protected from someone with access to browser storage. They are protected the same way as your server data: your browser profile folder is only accessible to your system user. To use your profiles in another browser or device, connect it to the same local server: profiles sync with their API keys. If the key stored in the browser is damaged, syncing drops it and gets the server's back; if the server has none either, the profile shows no key so you can enter it again.</p>
+      <p>A profile holds only the model connection: provider, URL, API key, model and generation settings (temperature, system instructions and reasoning). Enabled tools, MCP services and browser settings belong to the <strong>project environment</strong> (in Settings), not the profile. Click the profile name in the header to select, create, edit or delete one; you can switch profiles between messages and the history carries over to the new provider.</p>
+      <p>The editor is organised into collapsible sections (Connection, WebGPU execution parameters for WebLLM only, and Behaviour) that summarise their contents when collapsed. With Google Gemini, temperature is disabled because Google is retiring custom sampling parameters. The context limit is never stored in the profile: ZeroChat queries it automatically from the server whenever a profile is selected or edited.</p>
+      <p><strong>Save</strong> applies changes in both this browser and the connected local server. On connect, profiles sync keeping the most recent version; if you switch to another server that already has profiles, ZeroChat offers to merge both sets or cancel without deleting your local profiles (offline deletions are not remembered). <strong>Lock changes</strong> prevents accidental edits but is not computer access control.</p>
+      <p>API keys are stored obfuscated in both the browser and the local server: they are not kept in plain text, and real protection comes from your OS user permissions over the browser profile folder and <code>~/zerochat/</code>. To use your profiles in another browser or device, connect it to the same local server and they sync with their keys. If a local key becomes unreadable, syncing drops it and restores the server's copy (or leaves it blank so you can re-enter it).</p>
     </div>
 
     <div class="card">
@@ -82,7 +82,7 @@ ollama serve</code></pre></div>
     <nav class="page-navigation" aria-label="Help navigation">
       <a href="architecture.html" class="nav-button prev">
         <span class="nav-direction">← Previous</span>
-        <span class="nav-title">Architecture & Portability</span>
+        <span class="nav-title">Infrastructure and data</span>
       </a>
       <a href="index.html" class="nav-button index">
         <span class="nav-direction">Index</span>

@@ -753,6 +753,19 @@
   }
 
   /**
+   * Formatea recuentos compactos de tokens (ej: 850, 12.5k, 128k, 1.2M).
+   * @param {number} num
+   * @returns {string}
+   */
+  function formatTokenCount(num) {
+    const val = Number(num);
+    if (!Number.isFinite(val) || val <= 0) return '0';
+    if (val >= 1000000) return `${(val / 1000000).toFixed(1).replace(/\.0$/, '')}M`;
+    if (val >= 1000) return `${(val / 1000).toFixed(1).replace(/\.0$/, '')}k`;
+    return String(Math.round(val));
+  }
+
+  /**
    * Resuelve un módulo en tiempo de llamada: el global del navegador o, en Node.js, require().
    * Si no existe, el error se propaga: ningún módulo de ZeroChat es opcional.
    * @param {string} globalName - Nombre en globalThis.
@@ -806,6 +819,7 @@
     copyToClipboard,
     formatShortValue,
     formatBytes,
+    formatTokenCount,
     bytesToBase64,
     encodeImageAsJpeg,
     toVisionImage,

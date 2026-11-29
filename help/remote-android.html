@@ -48,7 +48,7 @@ AllowTcpForwarding local</code></pre></div>
       <div class="code-wrapper"><pre><code>cd ~/proyectos/mi-proyecto &amp;&amp; zerochat --no-browser --keep-server --port 6883</code></pre></div>
       <ul>
         <li><strong>Directorio de trabajo:</strong> el <code>cd</code> elige el directorio del proyecto, que aparece en la cabecera del servidor. Después puedes cambiarlo desde la interfaz, en el <a href="project-mode.html">modo proyecto</a>.</li>
-        <li><strong><code>--keep-server</code>:</strong> el navegador de Android deja de enviar latidos cuando la pestaña pasa a segundo plano; sin esta opción el servidor se cerraría al minuto de cambiar de aplicación. Con ella la página no envía latidos: relee el estado del servidor, o reconecta, al volver a la pestaña.</li>
+        <li><strong><code>--keep-server</code>:</strong> el navegador de Android detiene el envío de latidos cuando la pestaña pasa a segundo plano; sin esta opción el servidor se cerraría al minuto de cambiar de aplicación. Con ella el servidor sigue en marcha aunque no lleguen latidos, y al volver a la pestaña la página sincroniza de inmediato el estado (conversaciones, ejecuciones y comandos).</li>
         <li><strong>Vive con la sesión:</strong> al cerrar la sesión SSH, ZeroChat se detiene junto con los comandos que tenga en marcha. Al reconectar arranca de nuevo con el mismo token del día; vuelve a la pestaña y la página reconecta sola.</li>
         <li><strong>Ruta de <code>zerochat</code>:</strong> una sesión SSH con orden forzada o automatizada no carga tu <code>PATH</code> completo. Si <code>zerochat</code> no está en <code>/usr/bin</code>, usa la ruta completa que muestra <code>command -v zerochat</code>.</li>
       </ul>
@@ -81,7 +81,7 @@ AllowTcpForwarding local</code></pre></div>
       </ol>
       <ul>
         <li><strong>Acceso a la red local:</strong> si el navegador pide permiso para que la página acceda a dispositivos de la red local, acéptalo; sin él no llega a <code>127.0.0.1</code>.</li>
-        <li><strong>Configuración propia:</strong> perfiles, claves API y conversaciones se guardan en el navegador de la tablet, separados de los del escritorio. Crea allí el perfil con el modelo de casa.</li>
+        <li><strong>Sincronización con casa:</strong> al conectarte al servidor de casa, perfiles (con sus API keys) y conversaciones se sincronizan automáticamente con SQLite. Si usas un modelo local de casa a través del túnel (como LM Studio en el puerto <code>1234</code>), apunta su perfil a <code>http://127.0.0.1:1234/v1</code>.</li>
         <li><strong>Identificación:</strong> el token del día caduca a medianoche y entonces la página vuelve a pedir el usuario y la contraseña, sin detener el servidor. Tras 5 intentos fallidos seguidos, ZeroChat rechaza los siguientes durante 15 minutos.</li>
       </ul>
     </div>
@@ -94,7 +94,6 @@ AllowTcpForwarding local</code></pre></div>
           <tr><td>Se corta la conexión SSH</td><td>ZeroChat se detiene en casa cuando sshd cierra la sesión. Reconecta y vuelve a la pestaña: la página reconecta con el token del día.</td></tr>
           <tr><td>La página pide identificarse</td><td>No había sesión guardada en el navegador o el token del día ha caducado (a medianoche o tras borrar los datos). Identifícate de nuevo; los comandos en marcha en casa siguen.</td></tr>
           <tr><td>Al reconectar, ZeroChat no arranca: <em>Address already in use</em></td><td>Sigue en marcha el de la sesión anterior, porque sshd aún no ha detectado el corte o la sesión no tenía terminal. Espera a que la cierre o detenlo: <code>pkill -f -- '--port 6883'</code>.</td></tr>
-          <tr><td>Las herramientas fallan con <em>403 Expired or invalid tool authorization</em></td><td>Los relojes de la tablet y de casa difieren en más de 30 s. Activa la fecha y hora automáticas en los dos.</td></tr>
         </tbody>
       </table></div>
     </div>

@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Proyecto y aprendizaje · ZeroChat 11.x Docs</title>
-  <meta name="description" content="Proyecto personal de aprendizaje, de libre uso, y lecciones de la serie 10.x.">
+  <meta name="description" content="Proyecto personal de aprendizaje, lecciones de desarrollo y evolución hasta ZeroChat 11.x como harness agéntico completo.">
   <link rel="stylesheet" href="help.css">
 </head>
 <body>
@@ -21,11 +21,11 @@
         </div>
       </div>
       <h1>Proyecto y aprendizaje</h1>
-      <p class="subtitle">Proyecto personal de aprendizaje, de libre uso, y lecciones de la serie 10.x.</p>
+      <p class="subtitle">Proyecto personal de aprendizaje, lecciones de desarrollo y salto a ZeroChat 11.x.</p>
     </header>
 
     <main>
-      <p>ZeroChat es un proyecto personal de aprendizaje sobre clientes de IA y ejecución agéntica. El trabajo combina objetivos claros, revisión de decisiones y validación de resultados.</p>
+      <p>ZeroChat nació como un proyecto personal de aprendizaje sobre clientes de IA y ha madurado hasta convertirse en un <strong>harness agéntico completo</strong> para el día a día. El desarrollo combina objetivos acotados, revisión de decisiones y validación con pruebas.</p>
 
     <section class="card">
       <h2>1. Aprender a construir un cliente de chat</h2>
@@ -86,11 +86,11 @@
 
     <section class="card">
       <h2>5. Orientación actual, estado y uso</h2>
-      <p>ZeroChat nació como un cliente web sencillo para probar modelos locales, pero ha evolucionado hasta convertirse en un <strong>entorno completo y escalable para trabajar con modelos de IA y agentes</strong> —con el modelo cambiando según la tarea, ya sea local (OpenAI-compatible u Ollama) o remoto:</p>
+      <p>El salto a la versión <strong>11.0</strong> marca el punto en que ZeroChat deja de ser solo un cliente de chat para convertirse en un <strong>harness agéntico completo</strong> que ya se utiliza en la práctica para <strong>automatizar tareas periódicas</strong>, eligiendo el modelo adecuado en cada caso (local —OpenAI-compatible u Ollama— o remoto):</p>
       <ul>
-        <li>desde un <strong>chat ligero en el navegador</strong> sin instalación ni acceso al disco;</li>
-        <li>pasando por un <strong>entorno de desarrollo y trabajo con backend local</strong> (ficheros por proyecto, comandos, MCP y gestión por hitos);</li>
-        <li>hasta <strong>ejecuciones por línea de comandos</strong> (<code>--prompt</code>, <code>cron</code>), <strong>tareas en segundo plano en el servidor</strong> que siguen aunque cierres el navegador y <strong>orquestaciones desatendidas de agentes</strong> (<code>--run-file</code>, agentes controladores y supervisión humana desde la interfaz).</li>
+        <li><strong>Chat ligero en el navegador</strong> sin instalación ni acceso al disco, con RAG local y WebLLM;</li>
+        <li><strong>Entorno de trabajo con servidor local</strong>: proyectos con ficheros, comandos, servicios MCP (correo IMAP/SMTP, búsqueda Brave, navegador Playwright con sesiones persistentes, secretos por proyecto) y gestión por hitos;</li>
+        <li><strong>Automatización periódica y orquestación de agentes</strong>: tareas programadas con <code>cron</code> y <code>--run-file</code>, perfil de respaldo automático (<code>fallbackProfile</code>), agentes controladores que coordinan workers, ejecuciones en segundo plano y una bandeja de supervisión humana (HITL) accesible desde el escritorio o el móvil.</li>
       </ul>
       <p>Sigue siendo un proyecto personal publicado con licencia MIT: cualquiera puede usarlo, modificarlo o reutilizar sus partes si le sirven, sin soporte ni garantía. Esta ayuda describe lo implementado y no anuncia una hoja de ruta.</p>
     </section>

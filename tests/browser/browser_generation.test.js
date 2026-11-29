@@ -425,6 +425,7 @@ describe('Browser UI - generación, estado y paneles auxiliares', { concurrency:
 
       await page.click('#btn-toggle-debug');
       assert.equal(await page.isHidden('#debug-panel'), false);
+      assert.equal(await page.isHidden('#btn-toggle-debug'), true);
       assert.equal(await page.$eval('#btn-toggle-debug', el => el.classList.contains('has-error')), false);
 
       await page.click('[data-debug-tab="errors"]');
@@ -432,6 +433,42 @@ describe('Browser UI - generación, estado y paneles auxiliares', { concurrency:
         nodes.filter(node => !node.hidden).map(node => node.dataset.type)
       ));
       assert.deepEqual(visibleTypes, ['warning', 'error']);
+
+      await page.click('#btn-close-debug');
+      assert.equal(await page.isHidden('#debug-panel'), true);
+      assert.equal(await page.isHidden('#btn-toggle-debug'), false);
+
+      // 7. Métricas persistidas en historial: pie de mensaje con razonamiento y resumen en supervisión de agente.
+      await page.evaluate(async () => {
+        const history = [
+          { id: 'u_m1', role: 'user', content: 'Informe diario' },
+          { id: 'a_m1_turn_0_assistant', role: 'assistant', content: null, tool_calls: [{ id: 'tc1', function: { name: 'search_web', arguments: '{"query":"x"}' } }], stats: { promptTokens: 800, completionTokens: 120, tokens: 120, reasoningTokens: 90, reasoningEstimated: true, cachedTokens: 400, totalSec: '1.10' } },
+          { id: 't_m1_turn_0_tool', role: 'tool', tool_call_id: 'tc1', name: 'search_web', content: '{"ok":true}' },
+          { id: 'a_m1_final', role: 'assistant', content: 'Resumen listo.', stats: { promptTokens: 1200, completionTokens: 200, tokens: 200, reasoningTokens: 110, cachedTokens: 600, ttftSec: '0.45', tokensPerSec: '40.0', totalSec: '2.40' } }
+        ];
+        const session = { id: 'sess_agent_metrics', title: 'Informe', agent: 'informes.diario', createdAt: Date.now(), updatedAt: Date.now() };
+        window.ChatState.set('sessions', { activeId: session.id, list: [session] });
+        window.ChatState.replaceMessages(history);
+        window.ChatUIConversation.renderSessionMessages(
+          { messagesList: document.getElementById('messages-list'), welcomeBanner: document.getElementById('welcome-banner') },
+          history,
+          { onBranch: () => {}, onDelete: () => {}, onReuse: () => {}, onToolAuthorization: null, resetTelemetry: () => {}, updateTelemetry: () => {} }
+        );
+        window.ChatUIComposer.renderAgentSupervisionNotice(
+          { agentSupervisionNotice: document.getElementById('agent-supervision-notice'), agentSupervisionText: document.getElementById('agent-supervision-text') },
+          session.agent,
+          window.ChatMessageTurns.summarizeHistoryUsage(history)
+        );
+      });
+      const footerReasoning = await page.$eval('.message-stats .stat-item-reasoning', el => ({ text: el.textContent.trim(), title: el.title }));
+      assert.match(footerReasoning.text, /~200/);
+      assert.ok(footerReasoning.title.length > 0);
+      const supervisionText = await page.$eval('#agent-supervision-text', el => el.textContent);
+      assert.match(supervisionText, /informes\.diario/);
+      assert.match(supervisionText, /2 (llam\.|calls)/);
+      assert.match(supervisionText, /2k (ent\.|in)/);
+      assert.match(supervisionText, /~200 (pens\.|think)/);
+      assert.match(supervisionText, /1k cache/);
     });
   });
 });

@@ -367,7 +367,10 @@
     const agent = activeAgentSession();
     const locked = isAgentComposerLocked();
     elements.chatContainer.classList.toggle('agent-supervision', Boolean(agent));
-    UIComposer.renderAgentSupervisionNotice(elements, agent ? agent.agent : '');
+    const focusRun = State.get('mcp')?.focusRun;
+    const runUsage = agent && focusRun && focusRun.conversation_id === agent.id ? focusRun.usage : null;
+    const agentUsage = agent ? (runUsage || MessageTurns.summarizeHistoryUsage(getChatHistory())) : null;
+    UIComposer.renderAgentSupervisionNotice(elements, agent ? agent.agent : '', agentUsage);
     UIComposer.renderPlanCard(elements, getChatHistory(), {
       editable: GenerationController.isGenerating() && !agent
     });

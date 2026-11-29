@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Perfiles y Proveedores de IA · Ayuda de ZeroChat · 11.x</title>
-  <meta name="description" content="Configurar conexiones, modelos, claves y copias de perfiles.">
+  <meta name="description" content="Configurar conexiones, modelos, claves API y sincronización de perfiles con el servidor local.">
   <link rel="stylesheet" href="help.css">
 </head>
 <body>
@@ -21,15 +21,15 @@
         </div>
       </div>
       <h1>Perfiles y Proveedores de IA</h1>
-      <p class="subtitle">Configurar conexiones, modelos, claves y copias de perfiles.</p>
+      <p class="subtitle">Configurar conexiones, modelos, claves API y sincronización con el servidor.</p>
     </header>
 
     <div class="card">
       <h2>1. Gestión de perfiles</h2>
-      <p>Un perfil reúne proveedor, URL, clave API, modelo y ajustes de generación. Las herramientas nativas que se ofrecen al modelo son comunes a todos los perfiles y se eligen en Ajustes › Herramientas. Pulsa el nombre del perfil en la cabecera para seleccionarlo, crearlo, editarlo o borrarlo. Puedes cambiar de perfil entre mensajes; el historial existente pasa al nuevo proveedor en los siguientes envíos.</p>
-      <p>El editor se organiza en capítulos desplegables (Conexión, Parámetros de ejecución WebGPU solo con WebLLM y Comportamiento); cada capítulo plegado muestra un resumen de su contenido. Los servicios MCP y el navegador pertenecen al entorno de ejecución, no al perfil de conexión.</p>
-      <p>El editor incluye temperatura, instrucciones y razonamiento. Con Google Gemini la temperatura aparece desactivada y se usa la del modelo, porque Google retira los parámetros de muestreo personalizados. <strong>Guardar</strong> aplica los cambios tanto en este navegador como en el servidor local conectado (y al conectar se sincronizan conservando el más reciente; si cambias de servidor con perfiles locales o de otro servidor, ZeroChat pregunta si quieres usar los del servidor o fusionarlos); <strong>Bloquear cambios</strong> evita la edición habitual del perfil, pero no es un control de acceso al equipo.</p>
-      <p>Las API keys se guardan ofuscadas en el navegador, igual que en el servidor local: no quedan en claro, pero la clave de la aplicación es conocida, así que no las protege frente a quien accede al almacenamiento del navegador. Las protege lo mismo que a tus datos del servidor: la carpeta de tu perfil del navegador solo es accesible para tu usuario del sistema. Para usar los perfiles en otro navegador o dispositivo, conéctalo al mismo servidor local: los perfiles se sincronizan con sus API keys. Si la clave guardada en el navegador se ha dañado, al sincronizar se descarta y se recupera la del servidor; si el servidor tampoco la tiene, el perfil aparece sin clave para que la escribas de nuevo.</p>
+      <p>Un perfil reúne únicamente la conexión al modelo: proveedor, URL, clave API, modelo y ajustes de generación (temperatura, instrucciones de sistema y razonamiento). Las herramientas activas, los servicios MCP y el navegador pertenecen al <strong>entorno del proyecto</strong> (en Ajustes), no al perfil. Pulsa el nombre del perfil en la cabecera para seleccionarlo, crearlo, editarlo o borrarlo; puedes cambiar de perfil entre mensajes y el historial pasa al nuevo proveedor.</p>
+      <p>El editor se organiza en secciones plegables (Conexión, Parámetros de ejecución WebGPU solo con WebLLM y Comportamiento) que resumen su contenido cuando están cerradas. Con Google Gemini la temperatura aparece desactivada porque Google retira los parámetros de muestreo personalizados. El límite de contexto no se guarda en el perfil: ZeroChat lo consulta automáticamente al servidor al seleccionar o editar el perfil.</p>
+      <p><strong>Guardar</strong> aplica los cambios en este navegador y en el servidor local conectado. Al conectar se sincronizan perfiles conservando el más reciente; si cambias a otro servidor que ya tiene perfiles, ZeroChat ofrece fusionar ambos conjuntos o cancelar sin borrar tus perfiles locales (los borrados hechos sin conexión no se recuerdan). <strong>Bloquear cambios</strong> evita ediciones accidentales, pero no es un control de acceso al equipo.</p>
+      <p>Las API keys se guardan ofuscadas tanto en el navegador como en el servidor local: no quedan en claro, pero la protección real viene de los permisos de tu usuario del sistema sobre la carpeta del navegador y sobre <code>~/zerochat/</code>. Para usar tus perfiles en otro navegador o dispositivo, conéctalo al mismo servidor local y se sincronizarán con sus claves. Si una clave local resulta ilegible, al sincronizar se descarta y se recupera la del servidor (o queda vacía para que la escribas de nuevo).</p>
     </div>
 
     <div class="card">
@@ -82,7 +82,7 @@ ollama serve</code></pre></div>
     <nav class="page-navigation" aria-label="Navegación de ayuda">
       <a href="architecture.html" class="nav-button prev">
         <span class="nav-direction">← Anterior</span>
-        <span class="nav-title">Arquitectura y Portabilidad</span>
+        <span class="nav-title">Infraestructura y datos</span>
       </a>
       <a href="index.html" class="nav-button index">
         <span class="nav-direction">Índice</span>

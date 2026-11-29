@@ -36,17 +36,30 @@
   }
 
   function buildJsonExport(sessionMeta, chatHistory, appConfig) {
+    const usage = resolveDep('ChatMessageTurns', './message-turns.js').summarizeHistoryUsage(chatHistory);
+    const session = {
+      id: sessionMeta.id,
+      title: sessionMeta.title || DEFAULT_TITLE,
+      createdAt: sessionMeta.createdAt || Date.now(),
+      updatedAt: Date.now(),
+      history: chatHistory
+    };
+    if (usage) {
+      session.usage = {
+        modelCalls: usage.modelCalls,
+        promptTokens: usage.promptTokens,
+        completionTokens: usage.completionTokens,
+        cachedTokens: usage.cachedTokens,
+        reasoningTokens: usage.reasoningTokens,
+        reasoningEstimated: usage.reasoningEstimated,
+        estimated: usage.estimated
+      };
+    }
     return JSON.stringify({
       version: Defaults.APP_VERSION,
       app: 'ZeroChat',
       exportedAt: new Date().toISOString(),
-      session: {
-        id: sessionMeta.id,
-        title: sessionMeta.title || DEFAULT_TITLE,
-        createdAt: sessionMeta.createdAt || Date.now(),
-        updatedAt: Date.now(),
-        history: chatHistory
-      },
+      session,
       config: { model: appConfig.model, apiUrl: appConfig.apiUrl, apiType: appConfig.apiType }
     }, null, 2);
   }

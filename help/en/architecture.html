@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Infrastructure and data · ZeroChat Help · 10.x</title>
+  <title>Infrastructure and data · ZeroChat Help · 11.x</title>
   <meta name="description" content="How features are divided between the browser and the local server.">
   <link rel="stylesheet" href="../help.css">
 </head>
@@ -26,7 +26,7 @@
 
     <div class="card" id="modos-arranque">
       <h2>Usage levels</h2>
-      <p>ZeroChat runs the same agentic engine across five progressive levels: start in the browser with zero installation and add the local server or unattended execution only when you need them.</p>
+      <p>ZeroChat runs the same agentic harness across five progressive levels: start with a browser chat with zero installation and scale up to automating periodic tasks and agent fleets over real projects.</p>
       <div class="table-responsive"><table>
         <thead><tr><th>Level</th><th>What you need</th><th>What it enables</th></tr></thead>
         <tbody>
@@ -66,20 +66,30 @@
     <div class="card">
       <h2>Connections and privacy</h2>
       <p>The published interface is <a href="https://albalday.github.io/zerochat/zerochat.html">GitHub Pages</a>. The local server listens at <code>127.0.0.1:6388</code> by default and opens an authenticated link. Do not share the startup URL while it contains the token; the interface removes it and stores it in a cookie. Without that link (another computer, an SSH tunnel or a reverse proxy), the connection is set up in the <strong>Connection</strong> panel (the plug icon next to the settings wheel in the sidebar) and the page asks for the user name and password of the account running the server to get the daily token.</p>
-      <p>Remote providers receive messages, attachments and tool results included in their requests. Web tools do not use public proxies or intermediaries. Models and dependencies also require downloads.</p>
-      <p>Third-party libraries (Orama for search; mammoth and fflate for office documents) ship with the web app itself at pinned versions, with no CDN. The document libraries are downloaded from the same site the first time they are used and cached for offline work. Their licenses are listed in <a href="https://github.com/albalday/zerochat/blob/master/THIRD_PARTY_NOTICES.md">THIRD_PARTY_NOTICES.md</a>.</p>
+      <p>Remote providers receive messages, attachments and tool results included in their requests. Web tools go through the local server when connected (blocking local, private and cloud-metadata addresses); without the local server, <code>search_web</code> and <code>fetch_web_page</code> use the public Jina Reader service (<code>r.jina.ai</code>) to work around CORS, while direct downloads run from the browser. Models and dependencies also require downloads.</p>
+      <p>Third-party libraries for search and documents (Orama, mammoth and fflate) ship with the web app itself at pinned versions, with no CDN; the document libraries are downloaded from the same site the first time they are used and cached. The WebLLM engine is downloaded on demand from jsDelivr after verifying its SHA-384 integrity hash. Licenses are listed in <a href="https://github.com/albalday/zerochat/blob/master/THIRD_PARTY_NOTICES.md">THIRD_PARTY_NOTICES.md</a>.</p>
       <p>WebLLM runs inference locally; network tools still send data. Local history does not make all operations private. The <a href="debug.html">debug panel</a> shows requests; their context may differ from visible history because of token limits or RAG selection.</p>
     </div>
 
     <div class="card">
       <h2>Updates</h2>
-      <p>Web updates arrive from GitHub Pages. Patches in the same series, such as <code>9.1.x</code>, are compatible with backend <code>9.1</code> and do not require reinstalling it. When a new web version is ready, ZeroChat offers <strong>Reload now</strong> or <strong>Later</strong>; reloading applies it without losing saved history. With <strong>Later</strong> you keep the whole current version until you accept the notice or close every ZeroChat tab.</p>
+      <p>Web updates arrive from GitHub Pages. Patches in the same series, such as <code>11.1.x</code>, are compatible with backend <code>11.1</code> and do not require reinstalling it. When a new web version is ready, ZeroChat offers <strong>Reload now</strong> or <strong>Later</strong>; reloading applies it without losing saved history. With <strong>Later</strong> you keep the whole current version until you accept the notice or close every ZeroChat tab.</p>
       <p>A new <code>major.minor</code> series may require a backend update. Follow the terminal notice for your installation method; the executable does not update automatically. Press <code>i</code> when the terminal offers information.</p>
       <div class="subsection">
         <h3>Local development</h3>
         <p>Inside the repository, <code>python3 zerochat.py</code> serves <code>http://127.0.0.1:6388/zerochat.html</code>. Its browser storage is separate from GitHub Pages. The interface loads <code>js/</code> and <code>css/</code>; copying the HTML alone is not enough.</p>
         <p><code>python3 zerochat.py --test</code> checks local tools. For the project test suite, see <code>tests/README.md</code> in the repository.</p>
       </div>
+    </div>
+
+    <div class="card" id="auditoria">
+      <h2>Independent audit (11.0)</h2>
+      <p>Technical assessment of ZeroChat 11.x as a personal tool and agentic harness (maturity, practical security and comparison with mainstream alternatives):</p>
+      <ul>
+        <li><a href="audit-maturity.html"><strong>Functional and code maturity →</strong></a> executive verdict, shared-engine strengths, honest limits, technical debt and methodology signature.</li>
+        <li><a href="audit-security.html"><strong>Current security posture (personal use) →</strong></a> verified controls in code, accepted boundaries and practical recommendations for periodic automations.</li>
+        <li><a href="audit-comparison.html"><strong>Comparison vs Claude and ChatGPT →</strong></a> personal-use comparison table and when each tool is the right choice.</li>
+      </ul>
     </div>
 
     <nav class="page-navigation" aria-label="Help navigation">

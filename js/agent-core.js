@@ -17,6 +17,7 @@
 
   const getAPI = () => resolveDep('ChatAPI', './api.js');
   const getContextManager = () => resolveDep('ChatContextManager', './context-manager.js');
+  const getMessageTurns = () => resolveDep('ChatMessageTurns', './message-turns.js');
   const getToolSecurity = () => resolveDep('ChatToolSecurity', './tool-security.js');
   const getMCP = () => resolveDep('ChatMCP', './mcp.js');
   const getMcpResults = () => resolveDep('ChatMcpResults', './mcp-results.js');
@@ -772,9 +773,12 @@
       };
 
       /** Cierra el turno con el último mensaje del asistente. */
-      const finish = (type, text) => {
+      const finish = (type, text, stepStats = null) => {
         finalText = text;
-        workingMessages.push({ id: createMessageId('final', { stepIndex }), role: 'assistant', content: text });
+        const finalMsg = { id: createMessageId('final', { stepIndex }), role: 'assistant', content: text };
+        const compact = getMessageTurns().compactStepStats(stepStats);
+        if (compact) finalMsg.stats = compact;
+        workingMessages.push(finalMsg);
         callbacks.onStepDone?.(stepIndex, { type, text });
       };
 
@@ -878,7 +882,7 @@
             if (!text.trim() && workingMessages.at(-1)?.role === 'tool') {
               callbacks.onLog?.({ type: 'warning', text: 'Model ended the tool loop without producing a response.' });
             }
-            finish('final_response', text);
+            finish('final_response', text, step.stats);
             break;
           }
 
@@ -891,7 +895,7 @@
 
           if (trackToolBatch(toolCalls) > 0) {
             status = 'loop_detected';
-            finish('loop_detected', [text, loopNotice].filter(Boolean).join('\n\n'));
+            finish('loop_detected', [text, loopNotice].filter(Boolean).join('\n\n'), step.stats);
             break;
           }
 
@@ -910,6 +914,8 @@
             content: text || null,
             tool_calls: toolCalls.slice(0, batch.results.length)
           };
+          const stepStats = getMessageTurns().compactStepStats(step.stats);
+          if (stepStats) assistantMsg.stats = stepStats;
           // Solo vive durante el turno: buildEffectiveMessages lo reenvía y el historial devuelto lo omite.
           if (step.reasoningReplay) assistantMsg.reasoningReplay = step.reasoningReplay;
           workingMessages.push(assistantMsg, ...batch.toolMessages);
@@ -945,6 +951,7 @@
           completionTokens: lastStats?.completionTokens || 0,
           totalTokens: lastStats?.totalTokens || 0,
           reasoningTokens: lastStats?.reasoningTokens || 0,
+          reasoningEstimated: lastStats?.reasoningEstimated === true,
           ttftSec: lastStats?.ttftSec || 0,
           totalSec: lastStats?.totalSec || ((performance.now() - startTime) / 1000).toFixed(2),
           isEstimated: lastStats?.isEstimated ?? true

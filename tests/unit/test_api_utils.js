@@ -248,6 +248,41 @@ test('Api - Messages API y Gemini: tool_use, deltas sin index, firma de razonami
     assert.deepEqual(claudeRes.reasoningReplay, { field: 'thinking', text: 'dos ciudades', signature: 'sig' });
     assert.equal(claudeRes.stats.promptTokens, 120);
     assert.equal(claudeRes.stats.completionTokens, 30);
+    assert.ok(claudeRes.stats.reasoningTokens > 0, 'Sin reasoning_tokens del servidor, estima desde el pensamiento expuesto');
+    assert.equal(claudeRes.stats.reasoningEstimated, true);
+
+    // Cuando el servidor envía reasoning_tokens explícitos, prevalecen sin marcarse como estimados.
+    const openaiReasoningChunks = [
+      { choices: [{ delta: { reasoning_content: 'analizando el caso paso a paso' } }] },
+      { choices: [{ delta: { content: 'Listo.' } }] },
+      { usage: { prompt_tokens: 80, completion_tokens: 45, total_tokens: 125, completion_tokens_details: { reasoning_tokens: 37 } } }
+    ];
+    const statsLogs = [];
+    global.fetch = async () => new Response(openaiReasoningChunks.map(chunk => `data: ${JSON.stringify(chunk)}\n\n`).join('') + 'data: [DONE]\n\n');
+    const exactRes = await Api.streamChatCompletion({
+      apiUrl: 'http://localhost:1234/v1', apiType: 'openai', model: 'test-model',
+      messages: [{ role: 'user', content: 'test' }],
+      onLog: entry => statsLogs.push(entry)
+    });
+    assert.equal(exactRes.stats.reasoningTokens, 37);
+    assert.equal(exactRes.stats.reasoningEstimated, false);
+    assert.ok(statsLogs.some(entry => entry.type === 'stats' && entry.text.includes('(Reasoning: 37)')));
+
+    // Sin reasoning_tokens del servidor, el log de stats anota la estimación con ~.
+    const estLogs = [];
+    global.fetch = async () => new Response([
+      { choices: [{ delta: { reasoning_content: 'pensamiento largo de prueba para estimar tokens' } }] },
+      { choices: [{ delta: { content: 'OK' } }] },
+      { usage: { prompt_tokens: 50, completion_tokens: 20, total_tokens: 70 } }
+    ].map(chunk => `data: ${JSON.stringify(chunk)}\n\n`).join('') + 'data: [DONE]\n\n');
+    const estRes = await Api.streamChatCompletion({
+      apiUrl: 'http://localhost:1234/v1', apiType: 'openai', model: 'test-model',
+      messages: [{ role: 'user', content: 'test' }],
+      onLog: entry => estLogs.push(entry)
+    });
+    assert.ok(estRes.stats.reasoningTokens > 0);
+    assert.equal(estRes.stats.reasoningEstimated, true);
+    assert.ok(estLogs.some(entry => entry.type === 'stats' && entry.text.includes(`(Reasoning: ~${estRes.stats.reasoningTokens})`)));
 
     // <tool_call> en texto con herramientas se extrae y no se muestra en streaming; sin herramientas o inválido se respeta/descarta
     const pieces = ['Voy a buscar. <tool', '_call>\n{"name": "search_web", ', '"arguments": {"query": "webgpu"}}\n</tool_call>'];

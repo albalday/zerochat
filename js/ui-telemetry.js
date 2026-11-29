@@ -11,22 +11,13 @@
 })(typeof self !== 'undefined' ? self : this, function (Utils, I18n) {
   'use strict';
 
-  const { resolveDep } = Utils;
+  const { resolveDep, formatTokenCount } = Utils;
   const { t } = I18n;
 
   const getContextManager = () => resolveDep('ChatContextManager', './context-manager.js');
   const STATUS_CLASSES = ['status-warning', 'status-critical'];
   const LIMIT_SOURCE_KEYS = { server: 'context_limit_source_server', assumed: 'context_limit_source_assumed' };
   const HEALTH_KEYS = { ok: 'context_status_ok', warning: 'context_status_warning', critical: 'context_status_critical' };
-
-  /** Recuento compacto de tokens: 850, 12.5k, 128k, 1.2M. */
-  function formatTokenCount(num) {
-    const val = Number(num);
-    if (!val || val <= 0) return '0';
-    if (val >= 1000000) return `${(val / 1000000).toFixed(1).replace(/\.0$/, '')}M`;
-    if (val >= 1000) return `${(val / 1000).toFixed(1).replace(/\.0$/, '')}k`;
-    return String(Math.round(val));
-  }
 
   /** Capacidad de contexto exacta en miles: 90112 → 90.112K. */
   function formatContextCapacity(num) {

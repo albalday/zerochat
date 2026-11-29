@@ -384,6 +384,16 @@
     }
     publishGenerationStatus({ phase: 'connecting' });
 
+    function resolveReasoningMetrics() {
+      if (serverReasoningTokens > 0) {
+        return { reasoningTokens: serverReasoningTokens, reasoningEstimated: false };
+      }
+      if (accumulatedReasoning) {
+        return { reasoningTokens: estimateTokens(accumulatedReasoning, 0), reasoningEstimated: true };
+      }
+      return { reasoningTokens: 0, reasoningEstimated: false };
+    }
+
     function getStats() {
       const now = performance.now();
       const totalElapsedSec = ((now - requestStartTime) / 1000).toFixed(2);
@@ -391,6 +401,7 @@
       const tokens = serverCompletionTokens > 0
         ? serverCompletionTokens
         : estimateTokens(accumulatedText + accumulatedReasoning, chunkCount);
+      const { reasoningTokens, reasoningEstimated } = resolveReasoningMetrics();
 
       if (firstTokenTime) {
         const ttftSec = ((firstTokenTime - requestStartTime) / 1000).toFixed(2);
@@ -409,7 +420,8 @@
           promptTokens: serverPromptTokens,
           completionTokens: serverCompletionTokens,
           totalTokens: serverTotalTokens,
-          reasoningTokens: serverReasoningTokens,
+          reasoningTokens,
+          reasoningEstimated,
           isEstimated
         };
       }
@@ -424,7 +436,8 @@
         promptTokens: serverPromptTokens,
         completionTokens: serverCompletionTokens,
         totalTokens: serverTotalTokens,
-        reasoningTokens: serverReasoningTokens,
+        reasoningTokens,
+        reasoningEstimated,
         isEstimated
       };
     }
@@ -568,10 +581,12 @@
         }
 
         if (onLog) {
+          const { reasoningTokens, reasoningEstimated } = resolveReasoningMetrics();
+          const reasoningLog = reasoningTokens > 0 ? ` (Reasoning: ${reasoningEstimated ? '~' : ''}${reasoningTokens})` : '';
           const cacheLog = serverCachedTokens > 0 ? ` (⚡ Cache: ${serverCachedTokens} tok)` : '';
           onLog({
             type: 'stats',
-            text: `Token usage: Prompt=${serverPromptTokens}, Completion=${serverCompletionTokens}, Total=${serverTotalTokens}${serverReasoningTokens ? ` (Reasoning: ${serverReasoningTokens})` : ''}${cacheLog}`
+            text: `Token usage: Prompt=${serverPromptTokens}, Completion=${serverCompletionTokens}, Total=${serverTotalTokens}${reasoningLog}${cacheLog}`
           });
         }
       }

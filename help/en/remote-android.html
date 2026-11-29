@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Home server from Android · ZeroChat Help · 10.x</title>
+  <title>Home server from Android · ZeroChat Help · 11.x</title>
   <meta name="description" content="Use the ZeroChat local server of another computer from an Android tablet or phone through an SSH tunnel with ConnectBot or Termux: sshd, zerochat --no-browser, restricted key and sign-in with the home account.">
   <link rel="stylesheet" href="../help.css">
 </head>
@@ -48,7 +48,7 @@ AllowTcpForwarding local</code></pre></div>
       <div class="code-wrapper"><pre><code>cd ~/projects/my-project &amp;&amp; zerochat --no-browser --keep-server --port 6883</code></pre></div>
       <ul>
         <li><strong>Working directory:</strong> the <code>cd</code> picks the project directory, shown in the server header. You can change it later from the interface, in <a href="project-mode.html">project mode</a>.</li>
-        <li><strong><code>--keep-server</code>:</strong> the Android browser stops sending heartbeats when the tab goes to the background; without this option the server would shut down a minute after switching apps. With it the page sends no heartbeats: it rereads the server state, or reconnects, when you return to the tab.</li>
+        <li><strong><code>--keep-server</code>:</strong> the Android browser pauses heartbeats when the tab goes to the background; without this option the server would shut down a minute after switching apps. With it the server stays running even without heartbeats, and when you return to the tab the page immediately syncs the live state (conversations, runs and commands).</li>
         <li><strong>Lives with the session:</strong> closing the SSH session stops ZeroChat along with any commands it is running. On reconnect it starts again with the same daily token; return to the tab and the page reconnects by itself.</li>
         <li><strong>Path to <code>zerochat</code>:</strong> an SSH session with a forced or automated command does not load your full <code>PATH</code>. If <code>zerochat</code> is not in <code>/usr/bin</code>, use the full path shown by <code>command -v zerochat</code>.</li>
       </ul>
@@ -81,7 +81,7 @@ AllowTcpForwarding local</code></pre></div>
       </ol>
       <ul>
         <li><strong>Local network access:</strong> if the browser asks to let the page access devices on the local network, allow it; without it the page cannot reach <code>127.0.0.1</code>.</li>
-        <li><strong>Separate configuration:</strong> profiles, API keys and conversations are stored in the tablet browser, apart from the desktop ones. Create the profile for the home model there.</li>
+        <li><strong>Home sync:</strong> connecting to your home server automatically syncs profiles (with their API keys) and conversations with SQLite. If you use a local home model through the tunnel (such as LM Studio on port <code>1234</code>), point its profile to <code>http://127.0.0.1:1234/v1</code>.</li>
         <li><strong>Sign-in:</strong> the daily token expires at midnight, and the page then asks for the user name and password again without stopping the server. After 5 failed attempts in a row, ZeroChat rejects the next ones for 15 minutes.</li>
       </ul>
     </div>
@@ -94,7 +94,6 @@ AllowTcpForwarding local</code></pre></div>
           <tr><td>The SSH connection drops</td><td>ZeroChat stops at home when sshd closes the session. Reconnect and return to the tab: the page reconnects with the daily token.</td></tr>
           <tr><td>The page asks you to sign in</td><td>The browser had no saved session or the daily token has expired (at midnight or after clearing the data). Sign in again; commands running at home carry on.</td></tr>
           <tr><td>On reconnect, ZeroChat does not start: <em>Address already in use</em></td><td>The one from the previous session is still running, because sshd has not noticed the drop yet or the session had no terminal. Wait for sshd to close it or stop it: <code>pkill -f -- '--port 6883'</code>.</td></tr>
-          <tr><td>Tools fail with <em>403 Expired or invalid tool authorization</em></td><td>The tablet and home clocks differ by more than 30 s. Turn on automatic date and time on both.</td></tr>
         </tbody>
       </table></div>
     </div>

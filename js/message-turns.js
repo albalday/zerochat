@@ -115,5 +115,128 @@
     return result;
   }
 
-  return { extractBaseId, hasMatchingToolCall, dropOrphanToolMessages, removeLastTurn, getLastUserPrompt, sanitizeTurnBoundaries };
+  const positiveInt = value => {
+    const num = Number(value);
+    return Number.isFinite(num) && num > 0 ? Math.round(num) : 0;
+  };
+
+  const positiveFixed = (value, digits) => {
+    const num = Number(value);
+    return Number.isFinite(num) && num > 0 ? num.toFixed(digits) : '';
+  };
+
+  /**
+   * Compacta las métricas de un paso del modelo para guardarlas en `message.stats` (sin texto
+   * de pensamiento ni campos nulos). Devuelve `null` si no hay ninguna cifra útil.
+   */
+  function compactStepStats(stats) {
+    if (!stats || typeof stats !== 'object') return null;
+    const out = {};
+    const promptTokens = positiveInt(stats.promptTokens);
+    const completionTokens = positiveInt(stats.completionTokens);
+    const tokens = positiveInt(stats.tokens);
+    const reasoningTokens = positiveInt(stats.reasoningTokens);
+    const cachedTokens = positiveInt(stats.cachedTokens);
+    if (promptTokens > 0) out.promptTokens = promptTokens;
+    if (completionTokens > 0) out.completionTokens = completionTokens;
+    if (tokens > 0) out.tokens = tokens;
+    if (reasoningTokens > 0) out.reasoningTokens = reasoningTokens;
+    if (stats.reasoningEstimated === true && reasoningTokens > 0) out.reasoningEstimated = true;
+    if (cachedTokens > 0) out.cachedTokens = cachedTokens;
+    const ttftSec = positiveFixed(stats.ttftSec, 2);
+    const tokensPerSec = positiveFixed(stats.tokensPerSec, 1);
+    const totalSec = positiveFixed(stats.totalSec, 2);
+    if (ttftSec) out.ttftSec = ttftSec;
+    if (tokensPerSec) out.tokensPerSec = tokensPerSec;
+    if (totalSec) out.totalSec = totalSec;
+    if (stats.isEstimated === true) out.isEstimated = true;
+    return Object.keys(out).length > 0 ? out : null;
+  }
+
+  /**
+   * Resume las métricas `stats` guardadas en una secuencia de mensajes `assistant` (un turno
+   * completo o todo el historial). Devuelve `null` si ningún mensaje tiene métricas.
+   */
+  function summarizeHistoryUsage(messages) {
+    if (!Array.isArray(messages) || messages.length === 0) return null;
+    let modelCalls = 0;
+    let promptTokens = 0;
+    let completionTokens = 0;
+    let tokens = 0;
+    let cachedTokens = 0;
+    let reasoningTokens = 0;
+    let reasoningEstimated = false;
+    let estimated = false;
+    let totalSecSum = 0;
+    let lastTtftSec = '';
+    let lastTokensPerSec = '';
+
+    for (const message of messages) {
+      if (message?.role !== 'assistant' || !message.stats || typeof message.stats !== 'object') continue;
+      const st = message.stats;
+      modelCalls += 1;
+      promptTokens += positiveInt(st.promptTokens);
+      const stepCompletion = positiveInt(st.completionTokens);
+      const stepTokens = positiveInt(st.tokens);
+      completionTokens += stepCompletion || stepTokens;
+      tokens += stepTokens || stepCompletion;
+      cachedTokens += positiveInt(st.cachedTokens);
+      const stepReasoning = positiveInt(st.reasoningTokens);
+      reasoningTokens += stepReasoning;
+      if (st.reasoningEstimated === true && stepReasoning > 0) reasoningEstimated = true;
+      if (st.isEstimated === true) estimated = true;
+      const sec = Number(st.totalSec);
+      if (Number.isFinite(sec) && sec > 0) totalSecSum += sec;
+      if (st.ttftSec && Number(st.ttftSec) > 0) lastTtftSec = String(st.ttftSec);
+      if (st.tokensPerSec && Number(st.tokensPerSec) > 0) lastTokensPerSec = String(st.tokensPerSec);
+    }
+
+    if (modelCalls === 0) return null;
+    const summary = {
+      modelCalls,
+      promptTokens,
+      completionTokens,
+      tokens,
+      cachedTokens,
+      reasoningTokens,
+      reasoningEstimated,
+      estimated
+    };
+    if (lastTtftSec) summary.ttftSec = lastTtftSec;
+    if (lastTokensPerSec) summary.tokensPerSec = lastTokensPerSec;
+    if (totalSecSum > 0) summary.totalSec = totalSecSum.toFixed(2);
+    return summary;
+  }
+
+  /** Normaliza un resumen de consumo tanto de `runs.usage` (snake_case) como de `summarizeHistoryUsage` (camelCase). */
+  function normalizeUsageSummary(raw) {
+    if (!raw || typeof raw !== 'object') return null;
+    const modelCalls = positiveInt(raw.modelCalls ?? raw.model_calls);
+    const promptTokens = positiveInt(raw.promptTokens ?? raw.prompt_tokens);
+    const completionTokens = positiveInt(raw.completionTokens ?? raw.completion_tokens ?? raw.tokens);
+    const cachedTokens = positiveInt(raw.cachedTokens ?? raw.cached_tokens);
+    const reasoningTokens = positiveInt(raw.reasoningTokens ?? raw.reasoning_tokens);
+    if (modelCalls === 0 && promptTokens === 0 && completionTokens === 0 && reasoningTokens === 0) return null;
+    return {
+      modelCalls,
+      promptTokens,
+      completionTokens,
+      cachedTokens,
+      reasoningTokens,
+      reasoningEstimated: raw.reasoningEstimated === true && reasoningTokens > 0,
+      estimated: raw.estimated === true
+    };
+  }
+
+  return {
+    extractBaseId,
+    hasMatchingToolCall,
+    dropOrphanToolMessages,
+    removeLastTurn,
+    getLastUserPrompt,
+    sanitizeTurnBoundaries,
+    compactStepStats,
+    summarizeHistoryUsage,
+    normalizeUsageSummary
+  };
 });

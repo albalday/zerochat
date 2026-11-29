@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Composer, Shortcuts & Attachments · ZeroChat Help · 10.x</title>
+  <title>Composer, Shortcuts & Attachments · ZeroChat Help · 11.x</title>
   <meta name="description" content="Writing messages, attaching files and reviewing what is sent to the provider.">
   <link rel="stylesheet" href="../help.css">
 </head>
@@ -26,14 +26,16 @@
 
     <div class="card">
       <h2>1. Message input</h2>
-      <p>The field grows as you type. Its lower bar contains attachments, reasoning, RAG selection and context; tools and MCP are configured in Settings.</p>
-      <p>Press Send to start a response. During generation, the button lets you stop it. Stop requests cancellation: it does not undo an edit, command or web action that has already run.</p>
+      <p>The field grows as you type. Its lower bar contains attachments, reasoning (with subagents and project mode), RAG selection and context telemetry; tools, MCP services and browser settings are configured per project in Settings.</p>
+      <p>Status cards appear above the input when active: the live <strong>turn plan</strong> (<code>update_plan</code>, collapsible and allowing you to dismiss pending steps or notes while the model works), the <strong>attention notice</strong> when any server run is waiting for input or failed, and the <strong>supervision notice</strong> when viewing an agent conversation.</p>
+      <p>Press Send to start a response (if <strong>Background execution</strong> is enabled in the profile selector, the turn runs on the server even if you close the tab). During generation, the button lets you stop it; stopping cancels pending work but does not undo an edit, command or web action that has already run.</p>
     </div>
 
     <div class="card">
       <h2>2. Keyboard shortcuts</h2>
       <ul><li><code>Enter</code>: send the message from the text field.</li>
       <li><code>Shift + Enter</code>: insert a line break.</li>
+      <li><code>↑</code> (when the input is empty): recall the last sent message.</li>
       <li><code>Escape</code>: close dialogs or menus that support this shortcut.</li>
       <li><code>↑ / ↓</code>: move through profile selector options.</li>
       <li><code>Ctrl / Cmd + V</code>: paste text; image pasting depends on clipboard content and permissions.</li></ul>
@@ -53,7 +55,12 @@
 
     <div class="card">
       <h2>4. Message presentation, tables and documents</h2>
-      <p>Responses support Markdown, tables with horizontal scrolling and CSV copy and download controls (RFC 4180), code blocks with copy and preview buttons, and normalised mathematical notation. HTML or SVG code blocks and tool cards that write files (such as <code>write_file</code>) include a <strong>Preview</strong> button that opens the document or markup in a new tab, inside an isolated frame: its scripts run, but without access to ZeroChat cookies, storage or local server. File modification tool cards (<code>write_file</code> and <code>edit_file</code>) also include a <strong>Diff</strong> button that opens the graphical diff viewer configured in Git (<code>git difftool</code>) in an independent OS window to compare the current file against <code>HEAD</code> (or inspect the last commit if there are no pending changes). If Git has no graphical viewer configured, it offers the first one installed (VS Code, Meld, KDiff3, Kompare or gVim) or, if there is none, to install webdiff in ZeroChat's local environment, and shows the <code>git config --global</code> commands before applying them. It only appears on the local server tools. Images displayed in the conversation (attachments, web pages, RAG, or tool screenshots) can be clicked to open at full size in a new tab. Reasoning exposed by the provider appears in collapsible blocks; tool calls have cards showing arguments, results and status.</p>
+      <p>Responses support Markdown, normalised mathematical notation, code blocks with copy, and tables with horizontal scrolling and CSV download (RFC 4180). Provider reasoning appears in collapsible blocks and tool calls in cards with arguments, results and status.</p>
+      <ul>
+        <li><strong>Isolated preview:</strong> HTML or SVG blocks and cards that write files (such as <code>write_file</code>) offer <strong>Preview</strong> in a new tab inside a sandboxed frame (its scripts run without access to cookies, storage or the local server).</li>
+        <li><strong>Diff viewer:</strong> with the local server, <code>write_file</code> and <code>edit_file</code> cards include <strong>Diff</strong> to open <code>git difftool</code> against <code>HEAD</code> (or the last commit). If Git has no graphical viewer configured, ZeroChat proposes the first one installed (VS Code, Meld, KDiff3, Kompare or gVim) or installing <code>webdiff</code> in its local environment, showing the <code>git config --global</code> commands first.</li>
+        <li><strong>Images and message actions:</strong> any image shown (attachments, web, RAG or screenshots) opens full size when clicked. Messages include actions to copy, reuse a prompt, undo the last turn or branch the conversation.</li>
+      </ul>
       <p>Formatting does not validate content: check code, calculations and links before using them.</p>
     </div>
 

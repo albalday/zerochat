@@ -535,12 +535,47 @@
     setBranchButtonState(wrapper.querySelector('.btn-branch-conversation'), { loading: false });
   }
 
+  function renderMessageStats(statsContainer, stats) {
+    if (!statsContainer || !stats || typeof stats !== 'object') return;
+    const clockSvg = Icons.get('clock', { size: 11 });
+    const parts = [];
+    if (stats.ttftSec && Number(stats.ttftSec) > 0) {
+      parts.push(`<span class="stat-item stat-item-ttft" title="${escapeHtml(t('stat_ttft_title'))}">${clockSvg} <span>${escapeHtml(t('stat_ttft', { sec: stats.ttftSec }))}</span></span>`);
+    }
+    if (stats.tokensPerSec && Number(stats.tokensPerSec) > 0) {
+      parts.push(`<span class="stat-item stat-item-speed" title="${escapeHtml(t('stat_speed_title'))}">${Icons.get('zap', { size: 11 })} <span>${escapeHtml(t('stat_speed', { speed: stats.tokensPerSec }))}</span></span>`);
+    }
+    if (stats.totalSec && Number(stats.totalSec) > 0) {
+      parts.push(`<span class="stat-item stat-item-total" title="${escapeHtml(t('stat_total_time_title'))}">${clockSvg} <span>${escapeHtml(t('stat_total_time', { sec: stats.totalSec }))}</span></span>`);
+    }
+    const tokenCount = Number(stats.tokens) || Number(stats.completionTokens) || 0;
+    if (tokenCount > 0) {
+      parts.push(`<span class="stat-item stat-item-tokens" title="${escapeHtml(t('stat_tokens_title'))}">${Icons.get('file-text', { size: 11 })} <span>${escapeHtml(t('stat_tokens', { tokens: Utils.formatTokenCount(tokenCount) }))}</span></span>`);
+    }
+    const reasoningCount = Number(stats.reasoningTokens) || 0;
+    if (reasoningCount > 0) {
+      const prefix = stats.reasoningEstimated ? '~' : '';
+      const titleKey = stats.reasoningEstimated ? 'stat_reasoning_estimated_title' : 'stat_reasoning_title';
+      parts.push(`<span class="stat-item stat-item-reasoning" title="${escapeHtml(t(titleKey))}">${Icons.get('brain', { size: 11 })} <span>${escapeHtml(t('stat_reasoning_tokens', { tokens: `${prefix}${Utils.formatTokenCount(reasoningCount)}` }))}</span></span>`);
+    }
+    const cachedCount = Number(stats.cachedTokens) || 0;
+    if (cachedCount > 0) {
+      parts.push(`<span class="stat-item stat-item-cache" title="${escapeHtml(t('stat_cache_title'))}">${Icons.get('database', { size: 11 })} <span>${escapeHtml(t('stat_cache_tokens', { tokens: Utils.formatTokenCount(cachedCount) }))}</span></span>`);
+    }
+    if (parts.length === 0) {
+      statsContainer.hidden = true;
+      return;
+    }
+    statsContainer.hidden = false;
+    statsContainer.innerHTML = parts.join('<span class="stat-sep">•</span>');
+  }
+
   /** Pinta un grupo de mensajes del asistente (turnos y herramientas) en un solo bloque. */
   function renderAssistantGroup(messagesList, group, callbacks, { isLastGroup = false } = {}) {
     const groupMsgIds = group.map(message => message.id);
     const groupBaseId = group.map(message => extractBaseId(message.id)).find((base, index) => base !== group[index].id)
       || extractBaseId(group[0].id);
-    const { wrapper, content, actions, btnCopy } = createAssistantMessagePlaceholder(messagesList, groupBaseId, callbacks);
+    const { wrapper, content, actions, btnCopy, statsContainer } = createAssistantMessagePlaceholder(messagesList, groupBaseId, callbacks);
     wrapper.setAttribute('data-msg-ids', groupMsgIds.join(','));
     content.innerHTML = '';
 
@@ -573,6 +608,8 @@
     }
     const fullAssistantMarkdown = markdownParts.join('\n\n');
     bindMessageCopy(btnCopy, () => fullAssistantMarkdown || content.innerText);
+    const groupStats = MessageTurns.summarizeHistoryUsage(group);
+    if (groupStats) renderMessageStats(statsContainer, groupStats);
     actions.hidden = false;
     getMarkdown().attachContentListeners(content);
   }
@@ -678,6 +715,7 @@
     appendUserMessage,
     createAssistantMessagePlaceholder,
     renderLiveServerRun,
+    renderMessageStats,
     renderSessionMessages,
     showBranchLoadingIndicator,
     hideBranchLoadingIndicator

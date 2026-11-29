@@ -19,3 +19,14 @@
 ## M98 Auditoría 10.51.0: closed 2026-11-28
 
 ## M99 Validación 10.50.0..HEAD: closed 2026-11-28
+
+## M100 Ajustes de 11.0.0
+
+Goal: Consolidar la serie 11.0.0 con ajustes de documentación, interfaz, agentes y correcciones pequeñas surgidas del uso real.
+Done when: Las tareas abiertas de M100 quedan resueltas o descartadas con el usuario, con sus pruebas aplicables de `AGENTS.md` §4 en verde.
+- [x] M100-T1 Revisar y actualizar la ayuda bilingüe (help/ ES/EN) para 11.0.0: enfoque de harness agéntico completo para automatización periódica, simplificación de bloques densos y sincronización de cambios desde 10.0 (2026-11-29)
+- [x] M100-T2 Ocultar #btn-toggle-debug al abrir el panel de depuración (revertir su visibilidad cuando el panel está abierto) (2026-11-29)
+- [x] M100-T3 Publicar auditoría de madurez funcional, madurez de código, seguridad práctica y comparativa (Claude y ChatGPT) en 3 páginas HTML bilingües enlazadas desde arquitectura (2026-11-29)
+- [x] M100-T4 Estimar reasoningTokens cuando el proveedor omite el contador, persistir usage compacto por mensaje assistant (sin enviarlo al modelo) e incluirlo en exportación JSON (2026-11-29)
+- [x] M100-T5 Mostrar tokens de razonamiento en el pie de mensaje (vivo e historial) y resumen de consumo en el aviso de supervisión de agentes (ES/EN, ayuda y pruebas) (2026-11-29)
+

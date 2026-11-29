@@ -26,11 +26,11 @@
 
     <div class="card">
       <h2>1. Panel de depuración</h2>
-      <p>Abre el panel con el icono de terminal de la cabecera. Permite revisar eventos de la aplicación y de las peticiones a modelos y herramientas.</p>
-      <ul><li><strong>Todo:</strong> conjunto de eventos registrados.</li>
-      <li><strong>Razonamiento:</strong> contenido de razonamiento expuesto por el proveedor.</li>
+      <p>Abre el panel con el icono de terminal de la cabecera. Permite revisar eventos de la interfaz, peticiones a modelos y herramientas, y avisos o errores del servidor local (recibidos mediante el latido). Cuando llega un error con el panel cerrado, el icono de terminal lo señala hasta que abres el panel o limpias el registro.</p>
+      <ul><li><strong>Todo:</strong> conjunto de eventos registrados (salvo Raw).</li>
+      <li><strong>Errores:</strong> avisos y errores tanto de la interfaz como del servidor local.</li>
       <li><strong>Herramientas:</strong> llamadas y resultados.</li>
-      <li><strong>Red:</strong> información registrada de las peticiones.</li>
+      <li><strong>Red:</strong> información registrada de las peticiones, métricas y errores.</li>
       <li><strong>Raw:</strong> entradas y salidas sin el formato del chat.</li></ul>
       <p>No es una captura completa de todo el tráfico del navegador. Para errores de carga, CORS o red puede hacer falta consultar también sus herramientas de desarrollo.</p>
       <p>Un servidor que ya ha empezado a responder solo puede avisar de un fallo dentro del propio streaming (por ejemplo, un modelo sobrecargado o un proveedor de destino que no responde). ZeroChat lo muestra en el chat como error del servidor y lo anota como error en el registro. Si el servidor corta la respuesta al llegar al límite de tokens de salida, se conserva el texto recibido con un aviso de respuesta incompleta debajo, y el registro anota un aviso.</p>
@@ -57,7 +57,7 @@
     <nav class="page-navigation" aria-label="Navegación de ayuda">
       <a href="mcp.html" class="nav-button prev">
         <span class="nav-direction">← Anterior</span>
-        <span class="nav-title">Protocolo MCP</span>
+        <span class="nav-title">Servidor local y MCP</span>
       </a>
       <a href="index.html" class="nav-button index">
         <span class="nav-direction">Índice</span>

@@ -59,7 +59,7 @@
   function togglePanel(forceOpen) {
     const shouldOpen = forceOpen !== undefined ? forceOpen : dom.debugPanel.hidden;
     dom.debugPanel.hidden = !shouldOpen;
-    dom.btnToggleDebug.classList.toggle('active', shouldOpen);
+    dom.btnToggleDebug.hidden = shouldOpen;
     dom.btnToggleDebug.setAttribute('aria-expanded', String(shouldOpen));
     if (shouldOpen) {
       dom.btnToggleDebug.classList.remove('has-error');

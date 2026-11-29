@@ -101,16 +101,3 @@
   transform: scale(0.96);
 }
 
-.btn-header-icon.active {
-  background-color: var(--primary-soft);
-  color: var(--primary);
-  border-color: var(--primary);
-}
-
-.btn-header-icon.btn-debug-toggle.active {
-  background-color: var(--primary-soft);
-  color: var(--primary);
-  border-color: var(--primary);
-  font-weight: 600;
-}
-

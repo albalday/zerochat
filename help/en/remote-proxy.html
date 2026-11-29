@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Remote server behind a reverse proxy · ZeroChat Help · 10.x</title>
+  <title>Remote server behind a reverse proxy · ZeroChat Help · 11.x</title>
   <meta name="description" content="Use the ZeroChat local server of another computer from any browser, published by a reverse proxy with HTTPS and its own key, signing in with the system account.">
   <link rel="stylesheet" href="../help.css">
 </head>
@@ -43,7 +43,7 @@
       <ul>
         <li><strong>Listens only on the computer itself:</strong> do not use <code>--host</code> with a public address; the proxy is the only way in from outside.</li>
         <li><strong>The account matters:</strong> the account that starts zerochat is the one that signs in from the browser, and its permissions are the tools' permissions.</li>
-        <li><strong>No heartbeat:</strong> with <code>--keep-server</code> the page sends no periodic heartbeats; it rereads the server state when you return to the tab.</li>
+        <li><strong>Always available:</strong> with <code>--keep-server</code> the server does not stop when the tab closes; open tabs still receive live updates (conversations, agents and commands) via the periodic heartbeat and when returning to the tab.</li>
       </ul>
       <h3>The reverse proxy</h3>
       <p>The proxy has to do three things:</p>
@@ -66,7 +66,7 @@
       <ul>
         <li><strong>What is stored:</strong> the URL and the proxy key stay in the browser configuration; the daily token in its session cookie. The password is never stored.</li>
         <li><strong>The key only goes to its destination:</strong> it is sent only to the configured URL. If you open a local zerochat in the same browser, that connection does not receive it.</li>
-        <li><strong>Global setting:</strong> the connection is not part of the profiles; profiles still choose the model, their MCP services and their browser.</li>
+        <li><strong>Global setting:</strong> the connection is not part of the profiles; profiles select the model and sync with the server, while tools, MCP services and browser settings belong to each project's environment.</li>
       </ul>
     </div>
 

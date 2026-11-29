@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Model browser · ZeroChat Help · 10.x</title>
+  <title>Model browser · ZeroChat Help · 11.x</title>
   <meta name="description" content="Choosing the browsing tool and the Playwright MCP browser in Settings › Browser.">
   <link rel="stylesheet" href="../help.css">
 </head>
@@ -30,7 +30,9 @@
 
     <div class="card" id="navegador-propio">
       <h2>ZeroChat’s own browser</h2>
-      <p>Playwright MCP opens a separate in-memory browser (<code>--isolated</code>), apart from yours: it keeps cookies and sessions while the session lasts, saves nothing to disk on close, and supports concurrent <code>zerochat</code> runs, including unattended runs without a graphical session. Every run and every agent has its own browser and starts blank; to keep a login across runs (including IndexedDB and WebCrypto keys), use a named session with <code>browser_session</code> or the <code>browserSession</code> field in the agent's run-file. <code>browser_action</code> is for looking at and testing pages, always blank: anything that needs sessions goes with Playwright MCP.</p>
+      <p>Playwright MCP opens a separate in-memory browser (<code>--isolated</code>), apart from yours: it keeps cookies while the session lasts, saves nothing to disk on close, and supports concurrent <code>zerochat</code> runs, including unattended agents without a graphical session.</p>
+      <p><strong>Named persistent sessions:</strong> every run and every agent starts blank. If you need to keep a login across runs (cookies, localStorage, IndexedDB and WebCrypto keys), use a named session (up to 32 per project and engine, under <code>~/zerochat/services/playwright/sessions/</code>) via the <code>browser_session</code> tool or the <code>browserSession</code> header field in the agent's run-file (avoid running two agents simultaneously with the same session name). <code>browser_action</code> is only for inspecting or testing pages always starting blank.</p>
+      <p><strong>Project secrets (<code>browser_fill_secret</code>):</strong> with Playwright MCP, passwords or form credentials are saved in <strong>Settings › Permissions › Project secrets</strong> (obfuscated in SQLite, write-only, up to 50 per project). The <code>browser_fill_secret</code> tool types them directly into a browser field by its snapshot reference (<code>ref</code>) without the value ever entering the model context or traveling to remote providers. In unattended runs it requires prior authorization or pauses in <code>needs_input</code>.</p>
       <p>Inside the interface, one conversation uses the browser at a time: another one that asks for it gets an error until a minute after the first one’s last action, and then receives it blank, without the previous one’s cookies or pages. To use the browser in two conversations at once, run one of them on the server. With <em>Your browser</em> nothing is cleared: it is yours.</p>
       <ul>
         <li><strong>Playwright engines and system browsers:</strong> Chromium, Firefox or WebKit (downloaded to the Playwright cache; Chromium is installed with the service, <strong>Install</strong> downloads the others showing progress, and <strong>Remove</strong> deletes them from the cache), or the browsers detected on the system (<strong>Google Chrome</strong>, <strong>Microsoft Edge</strong> or <strong>System Chromium</strong>) launched in an isolated ZeroChat profile without needing the extension: it is a new empty profile that does not see your cookies or sessions (to use them, choose <a href="#extension">Your browser</a>).</li>
@@ -62,7 +64,7 @@
     </div>
 
     <nav class="page-navigation" aria-label="Help navigation">
-      <a href="mcp.html" class="nav-button prev"><span class="nav-direction">← Previous</span><span class="nav-title">Model Context Protocol</span></a>
+      <a href="mcp.html" class="nav-button prev"><span class="nav-direction">← Previous</span><span class="nav-title">Local server and MCP</span></a>
       <a href="index.html" class="nav-button index"><span class="nav-direction">Index</span><span class="nav-title">Browse all topics</span></a>
     </nav>
   </div>

@@ -1,0 +1,110 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Auditoría de madurez funcional y de código · Ayuda de ZeroChat · 11.x</title>
+  <meta name="description" content="Evaluación independiente de la madurez funcional y de ingeniería de ZeroChat 11.x como harness agéntico personal.">
+  <link rel="stylesheet" href="help.css">
+</head>
+<body>
+  <div class="container">
+    <header>
+      <div class="header-top">
+        <a href="index.html" class="logo-badge">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 17l6-6-6-6M12 19h8"/></svg>
+          ZeroChat 11.x Docs
+        </a>
+        <div class="header-actions">
+          <a href="en/audit-maturity.html" class="top-nav-link" lang="en">English</a>
+          <a href="architecture.html" class="top-nav-link">← Infraestructura y datos</a>
+        </div>
+      </div>
+      <h1>Auditoría de madurez funcional y de código</h1>
+      <p class="subtitle">Evaluación de ZeroChat 11.0 como harness agéntico personal: qué está maduro, dónde están sus límites y cómo se sostiene su base de código.</p>
+    </header>
+
+    <div class="card">
+      <h2>1. Veredicto ejecutivo</h2>
+      <p>ZeroChat 11.0 ha superado con claridad la etapa de cliente experimental para convertirse en un <strong>harness agéntico personal maduro y operativo</strong>. Su mayor logro de diseño es haber escalado desde un chat estático en navegador hasta la automatización periódica de tareas y la coordinación multiagente sin duplicar el motor agéntico ni introducir una infraestructura pesada.</p>
+      <div class="table-responsive"><table>
+        <thead><tr><th>Dimensión</th><th>Valoración</th><th>Lectura rápida</th></tr></thead>
+        <tbody>
+          <tr><td><strong>Madurez funcional (uso personal)</strong></td><td><strong>Alta (8,5 / 10)</strong></td><td>Cubre de forma coherente chat multimodelo, proyectos locales, CLI/<code>cron</code>, navegador con sesiones persistentes, correo MCP y supervisión humana.</td></tr>
+          <tr><td><strong>Madurez de arquitectura y código</strong></td><td><strong>Alta (8,5 / 10)</strong></td><td>Separación de capas limpia, cero dependencias en el backend, disciplina de contratos automáticos y suite de pruebas amplia en verde.</td></tr>
+          <tr><td><strong>Seguridad práctica (uso personal)</strong></td><td><strong>Sólida con fronteras claras</strong></td><td>Controles bien pensados para uso individual; requiere disciplina en automatizaciones con shell (<a href="audit-security.html">ver informe de seguridad</a>).</td></tr>
+        </tbody>
+      </table></div>
+      <p>No intenta competir como plataforma multiusuario en la nube ni como entorno de empresa: evaluado por lo que pretende ser —una herramienta personal privada, soberana y automatizable—, su nivel de acabado es inusualmente alto.</p>
+    </div>
+
+    <div class="card">
+      <h2>2. Madurez funcional</h2>
+      <p>El modelo progresivo de cinco niveles (chat web, backend local, CLI, segundo plano y orquestación de agentes) está bien resuelto porque todos los niveles ejecutan el mismo bucle (<code>AgentRuntime</code>) y comparten persistencia en SQLite.</p>
+      <h3>Piezas ya maduras en uso diario</h3>
+      <ul>
+        <li><strong>Gestión de contexto orientada a agentes largos:</strong> presupuesto dinámico con consulta real del límite del modelo, agrupación atómica de llamadas y evidencia visual, poda en dos niveles (turnos cerrados frente a turno activo), histéresis para preservar caché KV y un microplan de turno (<code>update_plan</code>) que sobrevive a pausas y compactaciones.</li>
+        <li><strong>Automatización periódica fiable:</strong> <code>--run-file</code> en Markdown sin ampliar permisos del proyecto, códigos de salida diferenciados (<code>0</code> a <code>7</code>, incluido solape de <code>cron</code> y límites de presupuesto), guardado paso a paso en SQLite, perfil de respaldo automático (<code>fallbackProfile</code>) si el modelo local cae y supervisión humana en la bandeja <strong>Agentes</strong> (<code>needs_input</code> y avisos de atención).</li>
+        <li><strong>Herramientas prácticas para tareas reales:</strong> comandos que pasan a segundo plano en vez de matarse al vencer el plazo, prevención de comandos duplicados, correo IMAP/SMTP integrado en Python puro con adjuntos por <code>outbox</code>, Playwright MCP con sesiones persistentes con nombre (<code>browserSession</code>) y relleno seguro de credenciales (<code>browser_fill_secret</code>).</li>
+        <li><strong>Continuidad multidispositivo:</strong> el modelo <code>Sesión = Proyecto</code> y la sincronización bidireccional permiten lanzar o supervisar trabajo desde el PC y responder o aprobar un reto desde una tablet Android sin fragmentar el estado.</li>
+      </ul>
+      <h3>Límites funcionales honestos</h3>
+      <ul>
+        <li><strong>Sin WebKit / iOS:</strong> Safari y todos los navegadores de iPhone/iPad quedan fuera por restricciones de red privada local y almacenamiento de WebKit.</li>
+        <li><strong>Sin planificador propio:</strong> la periodicidad depende de <code>cron</code> o <code>systemd</code> en el sistema operativo. Es una decisión deliberada que mantiene simple el backend, pero exige soltura básica con la terminal.</li>
+        <li><strong>RAG exclusivamente léxico y sin OCR:</strong> Orama en navegador es rápido, determinista y sin coste, pero no cubre búsqueda semántica por embeddings ni PDFs escaneados.</li>
+        <li><strong>Sin voz en tiempo real ni ecosistema móvil nativo:</strong> sigue siendo una aplicación web/CLI centrada en texto, documentos y automatización.</li>
+      </ul>
+    </div>
+
+    <div class="card">
+      <h2>3. Madurez del código e ingeniería</h2>
+      <p>La base de código de la versión 11.0.0 suma alrededor de <strong>59.600 líneas de producción</strong> (91 módulos JS en 35,6 K líneas, 58 módulos Python en 14,5 K líneas compilados a un único <code>zerochat.py</code> sin dependencias externas, 16 hojas CSS y 6 servicios MCP incluidos), respaldadas por <strong>36,5 K líneas de pruebas</strong> repartidas en cinco niveles.</p>
+      <h3>Fortalezas de ingeniería</h3>
+      <ul>
+        <li><strong>Un único motor agéntico compartido:</strong> tanto el navegador como el runner desatendido en Node.js ejecutan los mismos módulos JS. Evita derivas de comportamiento entre chatear a mano y programar un agente en <code>cron</code>.</li>
+        <li><strong>Simplicidad operativa extrema:</strong> frontend estático sin bundler ni paso de compilación, backend de biblioteca estándar Python compilado a un archivo ejecutable, un único endpoint <code>POST /</code> JSON-RPC y un único SQLite en <code>~/zerochat/</code>.</li>
+        <li><strong>Contratos arquitectónicos verificados por pruebas:</strong> el proyecto aplica de verdad la regla de que «una norma sin prueba es un deseo». Además de pruebas funcionales, existen 43 controles automáticos de arquitectura que vigilan código muerto, sumideros <code>innerHTML</code>, CSP, higiene de CSS, paridad AST entre <code>py/</code> y <code>zerochat.py</code>, i18n bilingüe y documentación sincronizada.</li>
+        <li><strong>Sincronización reactiva sin sondeo ciego:</strong> usa primitivas del sistema operativo (<code>pidfd</code>, <code>kqueue</code>, handles) y <em>long-polling</em> por eventos en lugar de bucles <code>sleep</code>.</li>
+        <li><strong>Validación actual en verde:</strong> en la comprobación realizada sobre esta versión pasaron <strong>756 de 756 pruebas automatizadas</strong> (unitarias, integración, arquitectura, navegador e infraestructura JS/Python), junto con <code>ruff</code> y <code>pyright</code> con <strong>0 errores y 0 avisos</strong>.</li>
+      </ul>
+      <h3>Deuda técnica y compromisos asumidos</h3>
+      <ul>
+        <li><strong>Módulos centrales grandes:</strong> aunque la estructura es modular, varios archivos superan el millar de líneas (<code>js/i18n.js</code> con 2.100, <code>py/storage/db.py</code> con 1.617, <code>js/file-parser.js</code> con 1.548, <code>js/providers.js</code> con 1.397 y <code>py/run_mode/state.py</code> con 1.186). Aún son manejables, pero conviene partir los de backend (<code>db.py</code> y <code>run_mode/state.py</code>) antes de añadir más superficie.</li>
+        <li><strong>Espacio de nombres plano en <code>zerochat.py</code>:</strong> compilar los paquetes de <code>py/</code> en un único script plano facilita la distribución, a costa de vigilar manualmente colisiones y estado global de módulo (controlado hoy por el compilador AST).</li>
+        <li><strong>Frontend sin tipado estático ni módulos ES nativos:</strong> el patrón UMD y el DOM manual permiten cero build y compatibilidad inmediata en Node/navegador, pero a diferencia de Python (protegido por <code>pyright</code>), JavaScript confía más en la suite de pruebas que en comprobación estática de tipos.</li>
+      </ul>
+    </div>
+
+    <div class="card" id="firma">
+      <h2>4. Cómo se ha hecho esta auditoría y firma</h2>
+      <p>Esta evaluación se ha realizado mediante <strong>inspección directa del código fuente</strong> (núcleo agéntico, gestión de contexto, motor de permisos, almacenamiento SQLite, ejecución desatendida, servicios MCP y memoria de decisiones en <code>.zerochat/log.md</code>), extracción de métricas reales del repositorio y <strong>ejecución completa de la suite de validación y linters</strong> (<code>ruff</code>, <code>pyright</code> y los cinco niveles de pruebas).</p>
+      <ul>
+        <li><strong>Alcance y condiciones:</strong> revisión realizada el <strong>29 de noviembre de 2026</strong> sobre <code>zerochat@11.0.0</code> (rama <code>dev</code>) en Linux <code>x86_64</code> con Python 3.14 y Node.js 24. No incluye pruebas de intrusión externas ni benchmarks en vivo contra APIs comerciales de pago.</li>
+        <li><strong>Serie de informes:</strong> este documento se completa con el <a href="audit-security.html">nivel actual de seguridad</a> y la <a href="audit-comparison.html">comparativa frente a Claude y ChatGPT</a>.</li>
+      </ul>
+      <p><em>Firmado: Auditoría técnica de harness e IA elaborada con Antigravity (Gemini 4 Neon) sobre el repositorio local de ZeroChat 11.0.0.</em></p>
+    </div>
+
+    <nav class="page-navigation" aria-label="Navegación de ayuda">
+      <a href="architecture.html" class="nav-button prev">
+        <span class="nav-direction">← Volver</span>
+        <span class="nav-title">Infraestructura y datos</span>
+      </a>
+      <a href="index.html" class="nav-button index">
+        <span class="nav-direction">Índice</span>
+        <span class="nav-title">Ver todos los temas</span>
+      </a>
+      <a href="audit-security.html" class="nav-button next">
+        <span class="nav-direction">Siguiente →</span>
+        <span class="nav-title">Nivel actual de seguridad</span>
+      </a>
+    </nav>
+
+    <footer>
+      <p>ZeroChat 11.x · Auditoría de uso personal</p>
+    </footer>
+  </div>
+  <script src="help.js"></script>
+</body>
+</html>

@@ -62,7 +62,7 @@
 
     <div class="card">
       <h2>Qué hace WebLLM</h2>
-      <p>WebLLM ejecuta un modelo dentro del navegador usando WebGPU. La inferencia no necesita una API remota, pero la primera preparación descarga el runtime y los pesos. Las herramientas web o MCP pueden seguir comunicándose con servicios externos.</p>
+      <p>WebLLM ejecuta un modelo dentro del navegador usando WebGPU. La inferencia no necesita una API remota, pero la primera preparación descarga el motor (verificando su firma de integridad SHA-384 antes de ejecutarlo en un Web Worker) y los pesos del modelo. Las herramientas web o MCP pueden seguir comunicándose con servicios externos.</p>
       <p>La ejecución sin conexión depende de que estén disponibles todos los recursos de la aplicación y del modelo en caché. No se garantiza con solo haber abierto una vez la página. Consulta la <a href="https://webllm.mlc.ai/docs/user/basic_usage.html" target="_blank" rel="noopener noreferrer">guía de WebLLM</a>.</p>
     </div>
 

@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Debugging, Logs & Message Interceptor · ZeroChat Help · 10.x</title>
+  <title>Debugging, Logs & Message Interceptor · ZeroChat Help · 11.x</title>
   <meta name="description" content="Inspecting requests, tool results and connection errors.">
   <link rel="stylesheet" href="../help.css">
 </head>
@@ -26,11 +26,11 @@
 
     <div class="card">
       <h2>1. Debug panel</h2>
-      <p>Open the panel using the terminal icon in the header. It shows application events and information about model and tool requests.</p>
-      <ul><li><strong>All:</strong> all recorded events.</li>
-      <li><strong>Thinking:</strong> reasoning content exposed by the provider.</li>
+      <p>Open the panel using the terminal icon in the header. It shows interface events, model and tool requests, and local server warnings or errors (received via the heartbeat). When an error arrives while the panel is closed, the terminal icon highlights it until you open the panel or clear the log.</p>
+      <ul><li><strong>All:</strong> all recorded events (except Raw).</li>
+      <li><strong>Errors:</strong> warnings and errors from both the interface and the local server.</li>
       <li><strong>Tool:</strong> calls and results.</li>
-      <li><strong>Network:</strong> recorded request information.</li>
+      <li><strong>Network:</strong> recorded request information, metrics and errors.</li>
       <li><strong>Raw:</strong> inputs and outputs without chat formatting.</li></ul>
       <p>This is not a full capture of browser traffic. Loading, CORS or network errors may also require the browser developer tools.</p>
       <p>A server that has already started answering can only report a failure inside the stream itself (for example, an overloaded model or an upstream provider that does not respond). ZeroChat shows it in the chat as a server error and records it as an error in the log. If the server cuts the answer at the output token limit, the received text is kept with an incomplete-answer notice below it, and the log records a warning.</p>
@@ -57,7 +57,7 @@
     <nav class="page-navigation" aria-label="Help navigation">
       <a href="mcp.html" class="nav-button prev">
         <span class="nav-direction">← Previous</span>
-        <span class="nav-title">MCP Protocol</span>
+        <span class="nav-title">Local server and MCP</span>
       </a>
       <a href="index.html" class="nav-button index">
         <span class="nav-direction">Index</span>

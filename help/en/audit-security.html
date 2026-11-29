@@ -1,0 +1,96 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Current security posture audit · ZeroChat Help · 11.x</title>
+  <meta name="description" content="Practical overview of the current security posture of ZeroChat 11.x as a personal tool and periodic automation harness.">
+  <link rel="stylesheet" href="../help.css">
+</head>
+<body>
+  <div class="container">
+    <header>
+      <div class="header-top">
+        <a href="index.html" class="logo-badge">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 17l6-6-6-6M12 19h8"/></svg>
+          ZeroChat 11.x Docs
+        </a>
+        <div class="header-actions">
+          <a href="../audit-security.html" class="top-nav-link" lang="es">Español</a>
+          <a href="architecture.html" class="top-nav-link">← Infrastructure and data</a>
+        </div>
+      </div>
+      <h1>Current security posture (personal use)</h1>
+      <p class="subtitle">What ZeroChat 11.0 actively protects today, which risks are consciously accepted and how to run unattended tasks safely.</p>
+    </header>
+
+    <div class="card">
+      <h2>1. Realistic threat model</h2>
+      <p>ZeroChat is not a multi-tenant cloud service: it is a personal server running under your own OS user account. Evaluating it pragmatically means focusing on the real risks of personal use—<strong>accidental model actions, prompt injection from web pages or emails, cross-origin attacks from other browser tabs and casual credential leaks</strong>—rather than unrealistic scenarios such as containing malware that already controls your OS account.</p>
+      <p>Within that scope, ZeroChat 11.0's security posture is <strong>solid, transparent and well-calibrated</strong>: critical controls live on the Python backend, boundary caps are tested and the frontiers the tool does not cover are documented plainly.</p>
+    </div>
+
+    <div class="card">
+      <h2>2. Active security controls</h2>
+      <div class="table-responsive"><table>
+        <thead><tr><th>Area</th><th>Protection verified in ZeroChat 11.0</th></tr></thead>
+        <tbody>
+          <tr><td><strong>Access and local network</strong></td><td>Listens only on <code>127.0.0.1</code> by default. Requires a daily session token on every request; remote access (tunnel or reverse proxy) authenticates against PAM / <code>LogonUserW</code> with a 15-minute lockout after 5 failures. Rejects foreign origins, <code>Origin: null</code> and local apps on other ports.</td></tr>
+          <tr><td><strong>Run isolation</strong></td><td>Each CLI or background run listens on an ephemeral loopback port and uses a scoped <code>runner</code> grant bound to its project and conversation; it cannot read secrets, browse outside its scope or self-approve challenges.</td></tr>
+          <tr><td><strong>Single backend authority</strong></td><td><code>AccessController</code> enforces every tool call from SQLite: per-project <code>RWX</code> rules, <code>sh</code>/PowerShell-aware command patterns and single-use challenges (10-minute TTL). Unattended runs auto-authorize nothing: any unapproved call pauses cleanly in <code>needs_input</code>.</td></tr>
+          <tr><td><strong>Agent containment</strong></td><td>A <code>--run-file</code> can never widen tools, permissions or MCP services (only subtract via <code>disabledTools</code>). Controllers cannot nest other controllers, never see human chats and are bounded by a global cap of 8 concurrent runs.</td></tr>
+          <tr><td><strong>Secrets and email</strong></td><td>MCP keys, the Playwright extension token and project secrets (up to 50) are write-only and never enter the model context. <code>browser_fill_secret</code> types values on the backend while scrubbing errors; the <code>mail</code> service only attaches files from its hardened <code>outbox</code> folder (no symlinks, deleted after sending).</td></tr>
+          <tr><td><strong>Web, sandbox and UI</strong></td><td><code>web/fetch</code> blocks loopback, private networks and cloud metadata (revalidating redirects); <code>browser_action</code> allows only <code>http(s)</code> and blocks cloud metadata. <code>execute_javascript</code> runs in an opaque iframe+Worker or a Node <code>--permission</code> child without <code>eval</code>. The UI enforces a strict CSP, a closed <code>innerHTML</code> sink list and SHA-384 verification for WebLLM.</td></tr>
+        </tbody>
+      </table></div>
+    </div>
+
+    <div class="card">
+      <h2>3. Clear boundaries and accepted risks</h2>
+      <p>Just as important as knowing what is protected is knowing <strong>what the tool does not try to solve</strong>:</p>
+      <ul>
+        <li><strong><code>run_command</code> with <code>X</code> is not an OS sandbox:</strong> command parsing and <code>RWX</code> rules are an effective accident filter, not a kernel jail. Once an agent can run <code>python3</code>, <code>node</code> or a script it wrote, it acts with your OS account permissions.</li>
+        <li><strong>Prompt injection in unattended agents:</strong> a periodic agent reading email, web pages or browser sessions processes untrusted text. If that same agent retains <code>run_command</code> or <code>send_email</code>, embedded instructions could try to abuse them.</li>
+        <li><strong>Secret obfuscation vs a vault:</strong> API keys and secrets are obfuscated in SQLite (<code>zc1:</code>) and in the browser (built-in AES-GCM key) to prevent casual reading, without using the OS keychain or a master password. Real protection comes from OS permissions on <code>~/zerochat/</code> (<code>0700</code>/<code>0600</code>) and your browser profile folder.</li>
+        <li><strong>Web origin trust and single-user model:</strong> loading the UI from GitHub Pages trusts the published repository (the local development server remains an alternative). Every client signing into an instance shares its conversations and permissions.</li>
+      </ul>
+    </div>
+
+    <div class="card">
+      <h2>4. Practical recommendations for personal &amp; periodic tasks</h2>
+      <ol>
+        <li><strong>Separate external reading from shell execution:</strong> in any <code>cron</code> agent that reads mail, web pages or browser sessions, set <code>disabledTools: run_command</code> (and keep <code>send_email</code> off except for a dedicated agent or controller sending reviewed summaries).</li>
+        <li><strong>Apply least privilege to credentials:</strong> use spending-capped API keys and dedicated IMAP/SMTP App Passwords instead of master account passwords.</li>
+        <li><strong>Use <code>disabledTools</code> and per-project separation:</strong> keep projects that hold browser secrets or persistent <code>browserSession</code> logins separate from general work, exposing only the specific reusable agents you need.</li>
+        <li><strong>Isolate when you distrust the model or inputs:</strong> when working on untrusted repositories or with small models holding <code>run_command</code>, run <code>zerochat</code> under a dedicated OS user, scoped container or VM (<a href="mcp.html#aislar-ejecucion">isolation guide</a>).</li>
+      </ol>
+    </div>
+
+    <div class="card" id="firma">
+      <h2>5. Methodology &amp; signature</h2>
+      <p>This summary reflects the actual security posture after reviewing <code>py/security/</code>, <code>py/auth/</code>, <code>py/server/</code>, <code>py/tools/</code>, <code>js/sandbox.js</code>, <code>js/profile-secrets.js</code>, active decisions in <code>.zerochat/log.md</code> and the security, architecture and infrastructure tests executed on <code>zerochat@11.0.0</code> on <strong>29 November 2026</strong>. For full methodology, environment and audit conditions, see the <a href="audit-maturity.html#firma">maturity audit signature</a>.</p>
+      <p><em>Signed: Technical AI &amp; agent-harness audit prepared with Antigravity (Gemini 4 Neon) on the local ZeroChat 11.0.0 repository.</em></p>
+    </div>
+
+    <nav class="page-navigation" aria-label="Help navigation">
+      <a href="audit-maturity.html" class="nav-button prev">
+        <span class="nav-direction">← Previous</span>
+        <span class="nav-title">Functional and code maturity</span>
+      </a>
+      <a href="architecture.html" class="nav-button index">
+        <span class="nav-direction">Back</span>
+        <span class="nav-title">Infrastructure and data</span>
+      </a>
+      <a href="audit-comparison.html" class="nav-button next">
+        <span class="nav-direction">Next →</span>
+        <span class="nav-title">Comparison vs Claude and ChatGPT</span>
+      </a>
+    </nav>
+
+    <footer>
+      <p>ZeroChat 11.x · Personal use audit</p>
+    </footer>
+  </div>
+  <script src="../help.js"></script>
+</body>
+</html>

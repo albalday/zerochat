@@ -836,3 +836,44 @@ test('AgentRuntime - resolveConnection cambia de modelo desde el siguiente paso 
   assert.match(sent[2].messages.at(-1).content, /switched the model/);
   assert.deepEqual(result.history.map(m => m.role), ['user', 'assistant', 'tool', 'assistant', 'tool', 'assistant']);
 });
+
+test('AgentRuntime - persiste stats compactas por paso en el historial sin reenviarlas al proveedor', async t => {
+  const ChatEngine = require('../../js/chat-engine.js');
+  const registry = new ToolRegistry();
+  registry.registerTool(makeTool({ name: 'ping', execute: async () => ({ ok: true }) }));
+
+  const sent = [];
+  const result = await runAgent(t, registry, {
+    api: {
+      streamChatCompletion: async params => {
+        sent.push(params.messages);
+        if (sent.length === 1) {
+          return {
+            accumulatedText: '',
+            toolCalls: [{ id: 'call_p1', type: 'function', function: { name: 'ping', arguments: '{}' } }],
+            stats: { promptTokens: 300, completionTokens: 90, tokens: 90, reasoningTokens: 65, reasoningEstimated: true, cachedTokens: 120, totalSec: '1.20', isEstimated: false }
+          };
+        }
+        return {
+          accumulatedText: 'Listo.',
+          toolCalls: [],
+          stats: { promptTokens: 450, completionTokens: 50, tokens: 50, reasoningTokens: 25, cachedTokens: 200, ttftSec: '0.40', tokensPerSec: '32.5', totalSec: '1.50', isEstimated: false }
+        };
+      }
+    },
+    prepareMessages: messages => ChatEngine.buildEffectiveMessages(messages, require('../../js/config-store.js').normalize({})),
+    messages: [{ role: 'user', content: 'Comprueba.' }]
+  });
+
+  assert.equal(result.status, 'completed');
+  const assistants = result.history.filter(m => m.role === 'assistant');
+  assert.equal(assistants.length, 2);
+  assert.deepEqual(assistants[0].stats, {
+    promptTokens: 300, completionTokens: 90, tokens: 90, reasoningTokens: 65, reasoningEstimated: true, cachedTokens: 120, totalSec: '1.20'
+  });
+  assert.deepEqual(assistants[1].stats, {
+    promptTokens: 450, completionTokens: 50, tokens: 50, reasoningTokens: 25, cachedTokens: 200, ttftSec: '0.40', tokensPerSec: '32.5', totalSec: '1.50'
+  });
+  assert.equal(sent[1].some(m => 'stats' in m), false, 'stats nunca viaja al proveedor');
+  assert.equal(result.usage.reasoningTokens, 90);
+});

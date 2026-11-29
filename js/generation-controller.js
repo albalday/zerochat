@@ -10,11 +10,11 @@
  */
 (function (root, factory) {
   if (typeof exports === 'object' && typeof module !== 'undefined') {
-    module.exports = factory(require('./utils.js'), require('./i18n.js'), require('./icons.js'));
+    module.exports = factory(require('./utils.js'), require('./i18n.js'));
   } else {
-    root.ChatGenerationController = factory(root.ChatUtils, root.ChatI18n, root.ChatIcons);
+    root.ChatGenerationController = factory(root.ChatUtils, root.ChatI18n);
   }
-}(typeof self !== 'undefined' ? self : this, function (Utils, I18n, Icons) {
+}(typeof self !== 'undefined' ? self : this, function (Utils, I18n) {
   'use strict';
 
   const { resolveDep, escapeHtml, matchesToolDecision } = Utils;
@@ -82,23 +82,6 @@
     if (!skipSave) await saveCurrentSession();
     getUIConversation().scrollToBottom(elements.messagesList);
     if (notifyDone) getTabAlert().notifyDone();
-  }
-
-  function updateStatsDisplay(statsContainer, stats) {
-    statsContainer.hidden = false;
-    const clockSvg = Icons.get('clock', { size: 11 });
-    const cacheHtml = stats.cachedTokens > 0
-      ? `<span class="stat-sep stat-sep-4">•</span><span class="stat-item stat-item-cache" title="${t('stat_cache_title')}">${Icons.get('database', { size: 11 })} <span>${t('stat_cache_tokens', { tokens: stats.cachedTokens })}</span></span>`
-      : '';
-    statsContainer.innerHTML = `
-      <span class="stat-item stat-item-ttft" title="${t('stat_ttft_title')}">${clockSvg} <span>${t('stat_ttft', { sec: stats.ttftSec })}</span></span>
-      <span class="stat-sep stat-sep-1">•</span>
-      <span class="stat-item stat-item-speed" title="${t('stat_speed_title')}">${Icons.get('zap', { size: 11 })} <span>${t('stat_speed', { speed: stats.tokensPerSec })}</span></span>
-      <span class="stat-sep stat-sep-2">•</span>
-      <span class="stat-item stat-item-total" title="${t('stat_total_time_title')}">${clockSvg} <span>${t('stat_total_time', { sec: stats.totalSec })}</span></span>
-      <span class="stat-sep stat-sep-3">•</span>
-      <span class="stat-item stat-item-tokens" title="${t('stat_tokens_title')}">${Icons.get('file-text', { size: 11 })} <span>${t('stat_tokens', { tokens: stats.tokens })}</span></span>${cacheHtml}
-    `;
   }
 
   /** Contexto RAG inicial de las ramas activas; vacío si no hay ramas o si no se pudo recuperar. */
@@ -286,7 +269,7 @@
         },
         onStats: stats => {
           if (!isCurrentSession()) return;
-          updateStatsDisplay(statsContainer, stats);
+          UIConversation.renderMessageStats(statsContainer, stats);
           options.updateConnectionTokensBadge(stats);
         }
       });
@@ -332,7 +315,12 @@
       if (loopResult.truncated) UIConversation.renderTruncationNotice(content);
 
       if (loopResult.stats) {
-        updateStatsDisplay(statsContainer, loopResult.stats);
+        const MessageTurns = resolveDep('ChatMessageTurns', './message-turns.js');
+        const history = Array.isArray(loopResult.chatHistory) ? loopResult.chatHistory : [];
+        const lastUserIdx = history.findLastIndex(msg => msg?.role === 'user' && !msg._toolEvidence);
+        const turnMessages = lastUserIdx >= 0 ? history.slice(lastUserIdx + 1) : history;
+        const turnStats = MessageTurns.summarizeHistoryUsage(turnMessages) || loopResult.stats;
+        UIConversation.renderMessageStats(statsContainer, turnStats);
         options.updateConnectionTokensBadge(loopResult.stats, { forcePopover: true });
       }
       actions.hidden = false;

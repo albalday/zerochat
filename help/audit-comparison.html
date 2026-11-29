@@ -1,0 +1,143 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Comparativa: ZeroChat frente a Claude y ChatGPT · Ayuda de ZeroChat · 11.x</title>
+  <meta name="description" content="Comparativa práctica de ZeroChat 11.x frente a Claude (Desktop y Claude Code) y ChatGPT desde el punto de vista de una herramienta personal.">
+  <link rel="stylesheet" href="help.css">
+</head>
+<body>
+  <div class="container">
+    <header>
+      <div class="header-top">
+        <a href="index.html" class="logo-badge">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 17l6-6-6-6M12 19h8"/></svg>
+          ZeroChat 11.x Docs
+        </a>
+        <div class="header-actions">
+          <a href="en/audit-comparison.html" class="top-nav-link" lang="en">English</a>
+          <a href="architecture.html" class="top-nav-link">← Infraestructura y datos</a>
+        </div>
+      </div>
+      <h1>Comparativa: ZeroChat frente a Claude y ChatGPT</h1>
+      <p class="subtitle">Posicionamiento honesto como herramienta personal frente a Claude (Desktop / Claude Code) y ChatGPT, el cliente de chat más popular.</p>
+    </header>
+
+    <div class="card">
+      <h2>1. Qué se compara</h2>
+      <p>En 2026 un usuario personal suele elegir entre tres enfoques distintos: un <strong>harness personal abierto y agnóstico de modelo</strong> (ZeroChat 11.0), el ecosistema agéntico propietario mejor integrado para desarrollo y MCP (<strong>Claude</strong>: aplicación web/Desktop y <strong>Claude Code</strong>) y el <strong>cliente de chat generalista más popular</strong> (<strong>ChatGPT</strong> en web, escritorio y móvil, con tareas programadas y agentes en la nube).</p>
+      <p>La comparativa se centra en el uso diario real de una persona —incluyendo privacidad, automatización periódica y libertad de modelos— sin asumir presupuestos ni equipos de empresa.</p>
+    </div>
+
+    <div class="card">
+      <h2>2. Tabla comparativa (uso personal)</h2>
+      <div class="table-responsive"><table>
+        <thead>
+          <tr>
+            <th>Criterio</th>
+            <th>ZeroChat 11.x</th>
+            <th>Claude (Desktop + Claude Code)</th>
+            <th>ChatGPT (web / app)</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><strong>Modelos y proveedores</strong></td>
+            <td>Totalmente agnóstico: locales (Ollama, LM Studio, llama.cpp, WebLLM) y remotos (OpenAI, Claude, Gemini, OpenRouter), con cambio en mitad del turno y <code>fallbackProfile</code>.</td>
+            <td>Solo familia Claude de Anthropic (conmutación entre niveles de la misma familia).</td>
+            <td>Solo modelos de OpenAI.</td>
+          </tr>
+          <tr>
+            <td><strong>Privacidad y soberanía de datos</strong></td>
+            <td>Historial, SQLite, RAG, perfiles y memoria de proyecto viven en tu equipo/navegador; código abierto MIT auditable.</td>
+            <td>Historial en la nube de Anthropic (en Claude Code los ficheros son locales, las sesiones y llamadas pasan por su API).</td>
+            <td>Historial, memoria y archivos gestionados en la nube de OpenAI.</td>
+          </tr>
+          <tr>
+            <td><strong>Acceso al equipo y proyectos</strong></td>
+            <td>Servidor Python opcional con ficheros, consola, diffs, memoria <code>.zerochat/</code> + <code>AGENTS.md</code> y entornos por proyecto.</td>
+            <td>Sobresaliente en Claude Code (edición, terminal, hooks, subagentes) y en Claude Desktop vía MCP.</td>
+            <td>Limitado en el cliente general (depende de conectores o de pasar a entornos aparte como Codex).</td>
+          </tr>
+          <tr>
+            <td><strong>Automatización periódica</strong></td>
+            <td>Muy potente en tu equipo: <code>cron</code> + <code>--run-file</code> Markdown, códigos de salida, perfil de respaldo, sesiones Playwright persistentes, correo IMAP/SMTP y bandeja HITL.</td>
+            <td>Muy bueno en CLI headless (<code>claude -p</code>) y tareas programadas, pero atado a Claude y sin bandeja web propia para tus <code>cron</code> locales.</td>
+            <td>Tareas programadas muy sencillas de activar en la nube (no requieren tener tu PC encendido), pero sin acceso directo a tu máquina local.</td>
+          </tr>
+          <tr>
+            <td><strong>Orquestación y supervisión humana (HITL)</strong></td>
+            <td>Controladores (<code>launch_agent</code>, <code>check_agents</code>, <code>stop_agent</code>, <code>prune_agents</code>) + pestaña <strong>Agentes</strong> de solo lectura con pausas limpias <code>needs_input</code> desde PC o Android.</td>
+            <td>Subagentes muy maduros dentro de Claude Code; supervisión orientada a terminal o IDE.</td>
+            <td>Agentes en la nube (Deep Research / Operator / Codex) con poca transparencia de bajo nivel y sin control local de permisos por proyecto.</td>
+          </tr>
+          <tr>
+            <td><strong>Navegador del modelo y credenciales</strong></td>
+            <td>Playwright MCP gestionado (propio o extensión), sesiones persistentes con nombre (<code>browserSession</code>) y <code>browser_fill_secret</code> sin exponer contraseñas al modelo.</td>
+            <td>Excelente integración con navegador en escritorio y vía MCP, aunque sin el patrón nativo de secretos de proyecto aislados del contexto en un cliente propio.</td>
+            <td>Navegación en la nube integrada y sin configuración, pero difícil de usar con sesiones privadas locales o intranets.</td>
+          </tr>
+          <tr>
+            <td><strong>Aislamiento de ejecución</strong></td>
+            <td>Reglas <code>RWX</code> y patrones de comando (filtro de accidentes; requiere contenedor/VM si no te fías).</td>
+            <td>Sandbox nativo de SO en Claude Code (Seatbelt / Bubblewrap) muy maduro por defecto.</td>
+            <td>Contenedores gestionados en la nube de OpenAI (muy seguro, pero desconectado de tu disco local).</td>
+          </tr>
+          <tr>
+            <td><strong>Móvil, iOS y multimodalidad extra</strong></td>
+            <td>PWA en escritorio y Android (túnel SSH o proxy); <strong>sin Safari ni iPhone/iPad</strong>; sin voz en tiempo real ni generación nativa de imagen/vídeo.</td>
+            <td>Apps nativas muy pulidas en iOS, Android, macOS y Windows; sin generación de vídeo y voz más básica que ChatGPT.</td>
+            <td>Referente absoluto en experiencia móvil (iOS/Android), modo de voz en tiempo real y generación multimodal integrada.</td>
+          </tr>
+          <tr>
+            <td><strong>Coste y dependencia</strong></td>
+            <td>Software gratuito (MIT). Pagas solo por las APIs que uses (o 0 € con modelos locales).</td>
+            <td>Suscripción mensual o pago por API de Anthropic; fuerte acoplamiento a un único proveedor.</td>
+            <td>Plan gratuito generoso y suscripciones cerradas; acoplamiento total al ecosistema OpenAI.</td>
+          </tr>
+        </tbody>
+      </table></div>
+      <div class="alert alert-info">
+        <strong>Nota frente a clientes autoalojados (como Open WebUI):</strong> Open WebUI es excelente como portal web multiusuario de chat sobre modelos locales, pero ZeroChat 11.0 ocupa un espacio distinto y más avanzado en <strong>ejecución agéntica personal</strong>: servidor ligero sin Docker, entorno y permisos <code>RWX</code> por proyecto, <code>--run-file</code> para <code>cron</code>, controladores, sesiones persistentes de Playwright y bandeja de supervisión humana.
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>3. Cuándo gana cada opción</h2>
+      <ul>
+        <li><strong>Elige ZeroChat</strong> si valoras la soberanía total sobre tus datos y automatizaciones, quieres combinar modelos locales gratuitos con modelos remotos (incluso cambiando de modelo en el mismo turno o usando <code>fallbackProfile</code>), necesitas programar agentes periódicos en tu propia máquina (correo, navegador con sesión iniciada, ficheros locales) y quieres supervisar todo desde una sola interfaz ligera sin depender de un proveedor.</li>
+        <li><strong>Elige Claude (Desktop / Claude Code)</strong> si tu prioridad es la máxima capacidad de desarrollo de software lista para usar, el sandbox nativo del sistema operativo en terminal y no te importa depender exclusivamente de los modelos y suscripción de Anthropic.</li>
+        <li><strong>Elige ChatGPT</strong> si buscas la experiencia de consumo más sencilla y completa sin configuración técnica: uso intensivo desde iPhone/iPad, conversaciones por voz en tiempo real, generación de imágenes/vídeo o recordatorios periódicos en la nube sin mantener un ordenador encendido en casa.</li>
+      </ul>
+      <p>En la práctica, muchos usuarios técnicos combinan herramientas: usan ChatGPT o Claude para tareas puntuales en la nube o en iOS, y emplean <strong>ZeroChat como su harness personal soberano</strong> para proyectos locales y automatizaciones periódicas que tocan sus ficheros, su correo y sus sesiones de navegador.</p>
+    </div>
+
+    <div class="card" id="firma">
+      <h2>4. Metodología y firma</h2>
+      <p>Las capacidades de ZeroChat de esta comparativa están verificadas directamente contra el código y las pruebas de <code>zerochat@11.0.0</code> (29 de noviembre de 2026). Las capacidades de Claude y ChatGPT reflejan su diseño público y posicionamiento habitual como productos comerciales de referencia, sin pruebas de rendimiento en vivo ni comparativas de calidad de respuesta entre modelos (que dependen del modelo conectado, no del cliente). Más detalles de las condiciones de auditoría en <a href="audit-maturity.html#firma">la página de madurez</a>.</p>
+      <p><em>Firmado: Auditoría técnica de harness e IA elaborada con Antigravity (Gemini 4 Neon) sobre el repositorio local de ZeroChat 11.0.0.</em></p>
+    </div>
+
+    <nav class="page-navigation" aria-label="Navegación de ayuda">
+      <a href="audit-security.html" class="nav-button prev">
+        <span class="nav-direction">← Anterior</span>
+        <span class="nav-title">Nivel actual de seguridad</span>
+      </a>
+      <a href="architecture.html" class="nav-button index">
+        <span class="nav-direction">Volver</span>
+        <span class="nav-title">Infraestructura y datos</span>
+      </a>
+      <a href="index.html" class="nav-button next">
+        <span class="nav-direction">Índice →</span>
+        <span class="nav-title">Ver todos los temas</span>
+      </a>
+    </nav>
+
+    <footer>
+      <p>ZeroChat 11.x · Auditoría de uso personal</p>
+    </footer>
+  </div>
+  <script src="help.js"></script>
+</body>
+</html>

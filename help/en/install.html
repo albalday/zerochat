@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Install the local server · ZeroChat Help · 10.x</title>
+  <title>Install the local server · ZeroChat Help · 11.x</title>
   <meta name="description" content="Installing and starting the ZeroChat local server on Linux, macOS, Windows and Android (Termux); tested environments and browser compatibility.">
   <link rel="stylesheet" href="../help.css">
 </head>
@@ -21,12 +21,12 @@
         </div>
       </div>
       <h1>Install the local server</h1>
-      <p class="subtitle">Optional: computer files, command execution and MCP services.</p>
+      <p class="subtitle">Optional: computer files, commands, MCP services and agent runs.</p>
     </header>
 
     <div class="card" id="servidor-local">
       <h2>Add the local server</h2>
-      <p>You need Python. Choose <strong>one</strong> of these alternatives; both open the web app and use <code>~/zerochat/</code> for local data.</p>
+      <p>You need Python 3.10+. If you also want unattended CLI runs, scheduled agents with <code>cron</code> or Node-based MCP services, install Node.js 22.13 or newer as well (<a href="run-mode.html">see CLI and agents guide</a>). Choose <strong>one</strong> of these alternatives; both open the web app and use <code>~/zerochat/</code> for local data.</p>
       <h3>Install from PyPI (recommended)</h3>
       <p><strong>Linux, macOS and Android (Termux):</strong></p>
 <div class="code-wrapper"><pre><code>pip install zerochat
