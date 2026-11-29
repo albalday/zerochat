@@ -338,7 +338,7 @@ class PolicyEvaluationTest(ControllerTestCase):
     def test_compound_commands_are_validated_by_subcommand(self):
         set_patterns(self.controller, "git *", "npm run *")
         allowed = ("git status && git log", "npm run test:unit && npm run test:integration", "git log 2>&1 | git status",
-                   'git commit -m "a && b; c | d"', "git log --grep='$(x) `y` <(z)' && git status")
+                   'git commit -m "a && b; c | d"')
         for command in allowed:
             self.assertTrue(self.evaluate("run_command", {"command": command}).allowed, command)
         for command, offer in (("git status && cat /etc/passwd", "cat /etc/passwd"), ("git log | sh", "sh *"), ("sudo make; git status", "sudo make *")):
@@ -348,6 +348,7 @@ class PolicyEvaluationTest(ControllerTestCase):
         # Una redirección segura solo lo es entera: ni un fichero que empieza por /dev/null ni el descriptor 10.
         with unittest.mock.patch.object(zerochat, "COMMAND_SHELL", "posix"):
             self.assertEqual(zerochat.split_command("git log >/dev/null 2>&1| git status"), [("", "git log"), ("|", "git status")])
+            self.assertTrue(self.evaluate("run_command", {"command": "git log --grep='$(x) `y` <(z)' && git status"}).allowed)
         unsplittable = ("git log >/dev/null.txt", "git log 2>/dev/null-x", "git log 2>&10", "git log > out.txt", "git log $(rm x)", "git log `rm x`", "git status & rm x", "(git status)",
                         "if git status; then rm x; fi", "git status &&", "git log\nrm x", 'git log "a',
                         "eval 'echo x > out'", "source evil.sh", ". evil.sh", "exec sh",
@@ -772,7 +773,12 @@ class CommandPatternTest(HandlerTestCase):
             ("ls * *", "ls a ../x", False),
             ("git log *", "git log --output=/tmp/x", False),
             ("git log *", "git log HEAD~3 -- src/a.js", True),
-            # En sh la \ no abre una ruta y entre comillas simples nada se expande; entre dobles o escapada, sí
+        ]
+        for pattern, command, expected in cases:
+            with self.subTest(pattern=pattern, command=command):
+                self.assertIs(zerochat.matches_command_pattern(command, pattern), expected)
+        # En sh la \ no abre una ruta y entre comillas simples nada se expande; entre dobles o escapada, sí
+        sh_cases = [
             ("grep *", "grep -n '^agent:\\|^---' a.md", True),
             ("grep *", "grep -n '$x' a.md", True),
             ("grep *", 'grep -n "$x" a.md', False),
@@ -780,9 +786,10 @@ class CommandPatternTest(HandlerTestCase):
             ("grep *", "grep -n it\\'s $x", False),
             ("cat *", "cat '/etc/passwd'", False),
         ]
-        for pattern, command, expected in cases:
-            with self.subTest(pattern=pattern, command=command):
-                self.assertIs(zerochat.matches_command_pattern(command, pattern), expected)
+        with unittest.mock.patch.object(zerochat, "COMMAND_SHELL", "posix"):
+            for pattern, command, expected in sh_cases:
+                with self.subTest(shell="posix", pattern=pattern, command=command):
+                    self.assertIs(zerochat.matches_command_pattern(command, pattern), expected)
 
     def test_command_patterns_are_validated_normalized_and_limited(self):
         set_patterns(self.controller, "git status *", "git  status  *", "git status", "git diff *", "git diff --stat")
