@@ -219,14 +219,15 @@
   }
 
   /**
-   * Cabecera de un grupo: la de proyecto lleva carpeta y número de conversaciones para distinguirse de
-   * las de fecha. Con `expanded` booleano la cabecera es un botón que pliega o despliega el grupo.
+   * Cabecera de un grupo: la de proyecto muestra su nombre y el número de conversaciones en una banda
+   * diferenciada para no mezclarse con las conversaciones ni con las cabeceras de fecha. Con `expanded`
+   * booleano la cabecera es un botón que pliega o despliega el grupo.
    */
   function renderGroupHeader(group, count, expanded = null) {
     const label = `<span class="sidebar-group-label">${escapeHtml(group.label)}</span>`;
     if (group.kind !== 'project') return `<div class="sidebar-group-header">${label}</div>`;
     const title = group.title ? ` title="${escapeHtml(group.title)}"` : '';
-    const content = `${Icons.get('folder', { size: 14 })}${label}<span class="sidebar-group-count">${count}</span>`;
+    const content = `${label}<span class="sidebar-group-count">${count}</span>`;
     const header = expanded === null
       ? `<div class="sidebar-group-header sidebar-project-header"${title}>${content}</div>`
       : `<button type="button" class="sidebar-group-header sidebar-project-header sidebar-group-toggle" data-group-key="${escapeHtml(group.key)}" aria-expanded="${expanded}"${title}>${Icons.get('chevron-right', { size: 14, className: 'sidebar-group-chevron' })}${content}</button>`;

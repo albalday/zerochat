@@ -514,36 +514,34 @@
   user-select: none;
 }
 
-/* Fila de un proyecto, separada por una línea */
+/* Fila de un proyecto: banda diferenciada para no mezclarse con las conversaciones */
 .sidebar-project-group {
   display: flex;
   align-items: stretch;
-  margin-top: 0.4rem;
-  border-top: 1px solid var(--border-color);
 }
 
-.sidebar-chats-list > .sidebar-project-group:first-child {
-  margin-top: 0;
-  border-top: none;
+.sidebar-chat-item + .sidebar-project-group,
+.sidebar-show-more + .sidebar-project-group {
+  margin-top: 0.45rem;
 }
 
-/* Cabecera de proyecto: carpeta, nombre legible y número de conversaciones */
+/* Cabecera de proyecto: nombre legible y número de conversaciones sobre fondo suave */
 .sidebar-project-header {
   flex: 1;
   min-width: 0;
   display: flex;
   align-items: center;
   gap: 0.4rem;
-  padding: 0.55rem 0.5rem 0.4rem;
-  font-size: 0.8rem;
+  padding: 0.45rem 0.6rem;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-sm);
+  background-color: var(--neutral-soft);
+  font-size: 0.78rem;
+  font-weight: 600;
   text-transform: none;
   letter-spacing: normal;
-  color: var(--text-main);
-}
-
-.sidebar-project-header .ui-icon {
-  flex-shrink: 0;
-  color: var(--primary);
+  color: var(--text-secondary);
+  transition: background-color var(--transition-fast), border-color var(--transition-fast), color var(--transition-fast);
 }
 
 .sidebar-project-header .sidebar-group-label {
@@ -556,9 +554,9 @@
 
 .sidebar-group-count {
   flex-shrink: 0;
-  padding: 0 0.45rem;
+  padding: 0.05rem 0.45rem;
   border-radius: var(--radius-full);
-  background-color: var(--bg-hover);
+  background-color: var(--bg-surface);
   color: var(--text-muted);
   font-size: 0.7rem;
   font-weight: 600;
@@ -566,16 +564,15 @@
 
 /* En la vista de todos, la cabecera de proyecto pliega y despliega sus conversaciones */
 .sidebar-group-toggle {
-  background: none;
-  border: none;
-  border-radius: 0;
   font-family: inherit;
   text-align: left;
   cursor: pointer;
 }
 
 .sidebar-group-toggle:hover {
-  background-color: var(--bg-hover);
+  background-color: var(--neutral-soft-hover);
+  border-color: var(--border-hover);
+  color: var(--text-main);
 }
 
 .sidebar-group-toggle:focus-visible {

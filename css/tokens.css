@@ -223,6 +223,7 @@
   --teal-soft: color-mix(in srgb, var(--teal) var(--tint-soft), transparent);
   --teal-border: color-mix(in srgb, var(--teal) var(--tint-border), transparent);
   --neutral-soft: color-mix(in srgb, var(--text-muted) var(--tint-soft), transparent);
+  --neutral-soft-hover: color-mix(in srgb, var(--text-muted) var(--tint-hover), transparent);
   --neutral-border: color-mix(in srgb, var(--text-muted) var(--tint-border), transparent);
 }
 

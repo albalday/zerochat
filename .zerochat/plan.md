@@ -38,4 +38,5 @@ Done when: Las tareas abiertas de M100 quedan resueltas o descartadas con el usu
 - [x] M100-T12 Patrones de comando en sh: comillas simples literales y la \ no abre ruta (grep con regex autorizable) (2026-11-29)
 - [x] M100-T13 Evitar escritura sin cerrojo en stderr desde ZeroChatHTTPServer.handle_error al cerrar el servidor (carrera en Windows CI) (2026-11-29)
 - [x] M100-T14 Ocultar el compositor en conversaciones de agente salvo ask_user pendiente con servidor, con Detener en el aviso de supervisión (2026-11-29)
+- [x] M100-T16 Quitar el icono de carpeta de las cabeceras de proyecto en el historial y darles un fondo gris suave diferenciado (2026-11-30)
 
