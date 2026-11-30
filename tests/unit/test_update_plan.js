@@ -72,32 +72,30 @@ test('update_plan - valida entradas, goal opcional, status omitido como nota y [
   assert.equal(await nextOf([{ text: 'Nota' }, { text: 'A', status: 'done' }]), undefined);
 });
 
-test('update_plan - buildStalePlanNotice avisa una sola vez al alcanzar STALE_PLAN_TOOL_CALLS con pasos abiertos', () => {
-  const { STALE_PLAN_TOOL_CALLS: K, buildStalePlanNotice } = UpdatePlanMeta;
-  const withCalls = (items, count) => {
+test('update_plan - getPlanStaleness y buildStalePlanNotice: vueltas y tiempo en el borde exacto, solo con pasos abiertos', () => {
+  const { STALE_PLAN_STEPS: N, STALE_PLAN_MS: T, getPlanStaleness, buildStalePlanNotice } = UpdatePlanMeta;
+  const withSteps = (items, steps) => {
     const msgs = [{ role: 'user', content: 'Tarea' }, makePlanCall(items, 'p1'), makePlanToolResult({ ok: true }, 'p1')];
-    for (let i = 0; i < count; i++) {
+    for (let i = 0; i < steps; i++) {
+      // Un lote paralelo cuenta como una sola vuelta.
       msgs.push(
-        { role: 'assistant', content: '', tool_calls: [{ id: `t${i}`, type: 'function', function: { name: 'read_file', arguments: '{}' } }] },
-        { role: 'tool', tool_call_id: `t${i}`, name: 'read_file', content: 'ok' }
+        { role: 'assistant', content: '', tool_calls: ['a', 'b'].map(x => ({ id: `t${i}${x}`, type: 'function', function: { name: 'read_file', arguments: '{}' } })) },
+        { role: 'tool', tool_call_id: `t${i}a`, name: 'read_file', content: 'ok' },
+        { role: 'tool', tool_call_id: `t${i}b`, name: 'read_file', content: 'ok' }
       );
     }
     return msgs;
   };
   const open = [{ text: 'A', status: 'done' }, { text: 'B', status: 'in_progress' }, { text: 'C', status: 'pending' }];
 
-  assert.equal(buildStalePlanNotice(withCalls(open, K - 1)), '');
-  assert.equal(buildStalePlanNotice(withCalls(open, K)),
-    `[update_plan has 2 open item(s) and has not been updated for ${K} tool calls. Update their status, or clear it with [] if you no longer track it.]`);
-  assert.equal(buildStalePlanNotice(withCalls(open, K + 1)), '', 'No se repite en el paso siguiente');
-  assert.equal(buildStalePlanNotice(withCalls([{ text: 'Nota' }, { text: 'A', status: 'done' }], K)), '', 'Sin pasos abiertos no avisa');
+  assert.deepEqual(getPlanStaleness(withSteps(open, N)), { key: 'p1', openCount: 2, steps: N });
+  assert.equal(getPlanStaleness(withSteps([{ text: 'Nota' }, { text: 'A', status: 'done' }], N)), null, 'Sin pasos abiertos no hay desfase');
 
-  // Un lote que cruza el umbral también avisa; una actualización posterior reinicia la cuenta.
-  const crossing = withCalls(open, K - 2);
-  crossing.push({ role: 'assistant', content: '', tool_calls: ['x', 'y', 'z'].map(id => ({ id, type: 'function', function: { name: 'read_file', arguments: '{}' } })) });
-  assert.match(buildStalePlanNotice(crossing), new RegExp(`updated for ${K + 1} tool calls`));
-  const updated = [...withCalls(open, K - 1), makePlanCall(open, 'p2'), makePlanToolResult({ ok: true }, 'p2')];
-  assert.equal(buildStalePlanNotice(updated), '');
+  assert.equal(buildStalePlanNotice(getPlanStaleness(withSteps(open, N - 1)), T), '');
+  assert.equal(buildStalePlanNotice(getPlanStaleness(withSteps(open, N)), T - 1), '');
+  assert.equal(buildStalePlanNotice(getPlanStaleness(withSteps(open, N)), T),
+    `[update_plan has 2 open item(s) and has not been updated for ${N} steps (${T / 1000} s). Update their status, or clear it with [] if you no longer track it.]`);
+  assert.match(buildStalePlanNotice(getPlanStaleness(withSteps(open, N + 1)), T + 1), new RegExp(`for ${N + 1} steps`));
 });
 
 test('update_plan - topes en el borde exacto (MAX_GOAL_CHARS, MAX_ITEMS y MAX_ITEM_TEXT_CHARS) con aviso', async () => {
@@ -300,4 +298,51 @@ test('AgentRuntime - consumeTurnNotices envía el aviso de ítem eliminado en la
   assert.ok(sentBatches[1].some(m => m.role === 'user' && m.content.includes('User removed from update_plan: "Paso A"')));
   assert.ok(!result.history.some(m => m.role === 'user' && String(m.content).includes('User removed from update_plan')),
     'El aviso efímero no se persiste como mensaje del usuario en el historial');
+});
+
+test('AgentRuntime - el aviso de plan desfasado se envía una sola vez por actualización cuando suma vueltas y tiempo, y queda en el log', async () => {
+  const { STALE_PLAN_STEPS: N, STALE_PLAN_MS: T } = UpdatePlanMeta;
+  const runtime = new AgentCore.AgentRuntime({ registry: AgentCore.registry, executor: AgentCore.executor });
+  const realNow = performance.now;
+  let fakeNow = 0;
+  performance.now = () => fakeNow;
+  const stepMs = Math.ceil(T / N);
+  const sentBatches = [];
+  const logs = [];
+  let stepCalls = 0;
+  runtime.requestStep = async ({ messages }) => {
+    sentBatches.push(messages);
+    stepCalls++;
+    fakeNow += stepMs;
+    if (stepCalls === 1) {
+      return { text: '', toolCalls: [{ id: 'p1', type: 'function', function: { name: 'update_plan', arguments: JSON.stringify({ items: [{ text: 'Paso A', status: 'in_progress' }] }) } }], stats: null };
+    }
+    if (stepCalls <= N + 3) {
+      return { text: '', toolCalls: [{ id: `r${stepCalls}`, type: 'function', function: { name: 'read_file', arguments: '{}' } }], stats: null };
+    }
+    return { text: 'Hecho.', toolCalls: [], stats: null };
+  };
+
+  try {
+    await runtime.execute({
+      apiUrl: 'http://example.test',
+      apiType: 'openai',
+      model: 'test-model',
+      messages: [{ role: 'system', content: 'Sistema fijo' }, { role: 'user', content: 'Empieza' }],
+      resolveToolDefinitions: async () => ['update_plan', 'read_file'].map(name => ({ type: 'function', function: { name } })),
+      dispatchToolCall: async () => ({ success: true, result: { ok: true }, resultText: '{"ok":true}' }),
+      callbacks: { onLog: entry => logs.push(entry) }
+    });
+  } finally {
+    performance.now = realNow;
+  }
+
+  const hasNotice = batch => batch.some(m => m.role === 'user' && String(m.content).includes('has not been updated for'));
+  const firstWithNotice = sentBatches.findIndex(hasNotice);
+  // El reloj arranca en la vuelta siguiente al plan (lote 1); el aviso llega con N vueltas y T ms cumplidos.
+  assert.equal(firstWithNotice, N + 1);
+  assert.equal(sentBatches[0][0].content, 'Sistema fijo');
+  assert.ok(sentBatches.slice(firstWithNotice).every(batch => batch.filter(m => String(m.content).includes('has not been updated for')).length === 1),
+    'Un solo aviso, que se mantiene en su sitio sin repetirse');
+  assert.equal(logs.filter(entry => entry.type === 'info' && entry.text.startsWith('Stale plan notice sent to the model')).length, 1);
 });

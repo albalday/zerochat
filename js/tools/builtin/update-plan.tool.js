@@ -4,7 +4,8 @@
  * Cada llamada sustituye la lista entera sin estado en el servidor; `goal` opcional fija el
  * objetivo global de una línea, omitir `status` registra una nota/hecho confirmado sin casilla
  * y pasar `[]` limpia. El resultado devuelve al modelo el paso en curso o el siguiente, y
- * `buildStalePlanNotice` le avisa una vez si el plan con pasos abiertos lleva tiempo sin tocarse.
+ * `getPlanStaleness`/`buildStalePlanNotice` le avisan si el plan con pasos abiertos lleva varias
+ * vueltas y tiempo sin tocarse.
  */
 (function (root, factory) {
   if (typeof exports === 'object' && typeof module !== 'undefined') {
@@ -35,8 +36,10 @@
   const MAX_GOAL_CHARS = 180;
   const MAX_ITEMS = 20;
   const MAX_ITEM_TEXT_CHARS = 240;
-  // Llamadas a herramientas tras la última actualización con pasos abiertos a partir de las que se avisa.
-  const STALE_PLAN_TOOL_CALLS = 8;
+  // Con pasos abiertos, se avisa al modelo cuando su última actualización acumula a la vez estas vueltas con
+  // herramientas y este tiempo: las ráfagas rápidas y las esperas largas de una sola vuelta no avisan.
+  const STALE_PLAN_STEPS = 4;
+  const STALE_PLAN_MS = 60 * 1000;
 
   const PLAN_ICON_SVG = Icons.get('check-circle', { size: 14 });
   const STATUS_MARKERS = {
@@ -250,26 +253,28 @@
   }
 
   /**
-   * Aviso único al modelo cuando el plan vigente del turno conserva pasos abiertos y las llamadas a
-   * herramientas posteriores a su última actualización acaban de alcanzar `STALE_PLAN_TOOL_CALLS` en el
-   * último paso. Sin estado: se calcula sobre el historial y no se repite en pasos siguientes.
+   * Desfase del plan vigente del turno: clave de su última actualización, pasos abiertos y vueltas del
+   * asistente con herramientas posteriores. null si no hay plan o no le quedan pasos abiertos.
    */
-  function buildStalePlanNotice(messages = []) {
+  function getPlanStaleness(messages = []) {
     const plan = extractLatestPlan(messages);
-    if (!plan) return '';
+    if (!plan) return null;
     const openCount = plan.items.filter(isOpenItem).length;
-    if (openCount === 0) return '';
+    if (openCount === 0) return null;
 
-    let total = 0;
-    let lastBatch = 0;
+    let steps = 0;
     for (let i = plan.assistantIndex + 1; i < messages.length; i++) {
       const msg = messages[i];
-      if (msg?.role !== 'assistant' || !Array.isArray(msg.tool_calls) || msg.tool_calls.length === 0) continue;
-      lastBatch = msg.tool_calls.length;
-      total += lastBatch;
+      if (msg?.role === 'assistant' && Array.isArray(msg.tool_calls) && msg.tool_calls.length > 0) steps++;
     }
-    if (total < STALE_PLAN_TOOL_CALLS || total - lastBatch >= STALE_PLAN_TOOL_CALLS) return '';
-    return `[${TOOL_NAME} has ${openCount} open item(s) and has not been updated for ${total} tool calls. Update their status, or clear it with [] if you no longer track it.]`;
+    return { key: plan.callId || `index:${plan.assistantIndex}`, openCount, steps };
+  }
+
+  /** Aviso al modelo si el desfase alcanza a la vez `STALE_PLAN_STEPS` vueltas y `STALE_PLAN_MS`; '' si no. */
+  function buildStalePlanNotice(staleness, elapsedMs) {
+    if (!staleness || staleness.steps < STALE_PLAN_STEPS || !(elapsedMs >= STALE_PLAN_MS)) return '';
+    const seconds = Math.round(elapsedMs / 1000);
+    return `[${TOOL_NAME} has ${staleness.openCount} open item(s) and has not been updated for ${staleness.steps} steps (${seconds} s). Update their status, or clear it with [] if you no longer track it.]`;
   }
 
   function formatItemLine(item) {
@@ -380,11 +385,13 @@
       MAX_GOAL_CHARS,
       MAX_ITEMS,
       MAX_ITEM_TEXT_CHARS,
-      STALE_PLAN_TOOL_CALLS,
+      STALE_PLAN_STEPS,
+      STALE_PLAN_MS,
       normalizeGoal,
       normalizeItems,
       normalizePlanArgs,
       extractLatestPlan,
+      getPlanStaleness,
       buildStalePlanNotice,
       formatPlanNote,
       formatRemovedItemNotice

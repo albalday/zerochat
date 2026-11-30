@@ -41,4 +41,5 @@ Done when: Las tareas abiertas de M100 quedan resueltas o descartadas con el usu
 - [x] M100-T15 Registro de seguridad: origen de cada petición HTTP (IP, proxy, credencial, cabeceras del cliente) (2026-11-29)
 - [x] M100-T16 Quitar el icono de carpeta de las cabeceras de proyecto en el historial y darles un fondo gris suave diferenciado (2026-11-30)
 - [x] M100-T17 Composer: Enter inserts a line break, Ctrl/Cmd+Enter sends (2026-11-30)
+- [x] M100-T18 update_plan stale notice: fire once per plan when it has open items after STALE_PLAN_STEPS steps AND STALE_PLAN_MS since its last update (clock in the agent loop, reset on resume), and log it to the debug panel (2026-11-30)
 

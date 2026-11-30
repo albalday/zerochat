@@ -753,6 +753,27 @@
           ))];
         }));
 
+      // Reloj del plan vigente de update_plan en esta ejecución: arranca al ver cada actualización (y al
+      // reanudar tras ask_user, sin contar la espera del usuario) y avisa una sola vez por actualización.
+      const planWatch = { key: null, since: 0, notified: false };
+      const checkStalePlan = () => {
+        const planMeta = getUpdatePlanMeta();
+        const staleness = planMeta.getPlanStaleness(workingMessages);
+        if (!staleness) return '';
+        const now = performance.now();
+        if (staleness.key !== planWatch.key) {
+          Object.assign(planWatch, { key: staleness.key, since: now, notified: false });
+          return '';
+        }
+        if (planWatch.notified) return '';
+        const notice = planMeta.buildStalePlanNotice(staleness, now - planWatch.since);
+        if (notice) {
+          planWatch.notified = true;
+          callbacks.onLog?.({ type: 'info', text: `Stale plan notice sent to the model: ${notice}` });
+        }
+        return notice;
+      };
+
       /** Toma la conexión vigente: otro modelo, u otro nivel de razonamiento, vale desde este paso. */
       const refreshConnection = async () => {
         if (!resolveConnection) return;
@@ -793,10 +814,10 @@
             break;
           }
           await refreshConnection();
+          const staleNotice = checkStalePlan();
           if (stepIndex > 0 && workingMessages.length > 0) {
             const queued = typeof consumeTurnNotices === 'function' ? consumeTurnNotices() : null;
             const pendingNotices = Array.isArray(queued) ? [...queued] : [];
-            const staleNotice = getUpdatePlanMeta().buildStalePlanNotice(workingMessages);
             if (staleNotice) pendingNotices.push(staleNotice);
             if (pendingNotices.length > 0) addBoundaryNotice(workingMessages.at(-1), pendingNotices.join('\n'));
           }
