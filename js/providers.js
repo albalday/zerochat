@@ -1297,6 +1297,19 @@
     }
   }
 
+  /** Agente externo con su propio bucle (agy…): lo ejecuta el servidor local; la interfaz solo guarda el perfil. */
+  class AgentCliProviderAdapter extends BaseProviderAdapter {
+    constructor() {
+      super({ id: 'agent-cli', label: 'Agente externo (CLI)', connection: { endpoint: 'agent-cli://agy', endpointReadOnly: true, credentials: false }, capabilities: { modelListing: false, embeddings: false } });
+    }
+
+    normalizeEndpoint() { return 'agent-cli://agy'; }
+
+    async inspect() {
+      return { success: false, error: 'An external agent runs on the local server and has no endpoint to inspect.' };
+    }
+  }
+
   class ProviderRegistry {
     constructor() {
       this.adapters = new Map();
@@ -1310,6 +1323,7 @@
       this.register(new OpenRouterProviderAdapter());
       this.register(new BaseProviderAdapter({ id: 'custom', label: 'Personalizado' }));
       this.register(new MirrorProviderAdapter());
+      this.register(new AgentCliProviderAdapter());
     }
 
     /**

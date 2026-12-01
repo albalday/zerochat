@@ -26,6 +26,11 @@ from storage.obfuscation import OBFUSCATION_PREFIX, obfuscate_secret, reveal_sec
 _STORAGE_LOCK = threading.RLock()
 _INITIALIZED_DB: Path | None = None
 READONLY_PROFILE_ID = "profile:mirror"
+# Perfil de un agente externo con su propio bucle (M103): sin clave, solo en ejecuciones del servidor. apiUrl nombra la
+# familia (agent-cli://agy) y model es el identificador de modelo del agente.
+AGENT_CLI_TYPE = "agent-cli"
+AGENT_CLI_KINDS = ("agy",)
+AGENT_CLI_MODEL_PATTERN = re.compile(r"[a-z0-9][a-z0-9._-]{0,63}")
 MIRROR_PROFILE_NAME = "Espejo"
 MAX_PROFILE_NAME_LENGTH = 128
 MAX_PROFILE_DESCRIPTION_LENGTH = 2048
@@ -310,6 +315,19 @@ def _parse_optional_timestamp(value, field_name: str) -> int | None:
     return int(value)
 
 
+def _validate_agent_cli_settings(settings: dict, api_key: str | None) -> None:
+    """Un perfil agent-cli nombra su familia en apiUrl, solo admite un modelo de ese agente y nunca lleva clave."""
+    if settings.get("apiType") != AGENT_CLI_TYPE:
+        return
+    if settings.get("apiUrl") not in {f"agent-cli://{kind}" for kind in AGENT_CLI_KINDS}:
+        raise ValueError(f"apiUrl de un perfil agent-cli debe ser uno de: {', '.join(f'agent-cli://{kind}' for kind in AGENT_CLI_KINDS)}")
+    model = settings.get("model")
+    if model not in (None, "") and not (isinstance(model, str) and AGENT_CLI_MODEL_PATTERN.fullmatch(model)):
+        raise ValueError("model de un perfil agent-cli debe ser un identificador de modelo del agente (minúsculas, dígitos, '.', '_' o '-')")
+    if api_key:
+        raise ValueError("Un perfil agent-cli no usa clave de API")
+
+
 def validate_profile_payload(record: dict) -> tuple[str, str, str, dict, str | None]:
     """Valida los campos obligatorios del perfil y separa ajustes de la clave secreta."""
     if not isinstance(record, dict):
@@ -338,6 +356,7 @@ def validate_profile_payload(record: dict) -> tuple[str, str, str, dict, str | N
     if raw_key is None:
         raw_key = record.get("apiKey")
     api_key = str(raw_key or "").strip() if has_api_key else None
+    _validate_agent_cli_settings(settings, api_key)
     return profile_id, name, description, settings, api_key
 
 

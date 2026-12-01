@@ -18,7 +18,7 @@ Este documento contiene las decisiones tácticas y contratos de implementación 
   | `mcp/` | Catálogo de servicios incluidos (`catalog.py`), cliente stdio (`stdio_client.py`), gestor (`manager.py`, que se crea al importar sin tocar el disco) y métodos RPC (`rpc.py`). |
   | `web/` | Transporte web saliente de `zerochat/web/fetch` (`fetch.py`). Los dominios de `WEB_FETCH_DOMAIN_LIMITS` (DuckDuckGo: una petición a la vez y 2 s desde la respuesta anterior, por sus retos anti-bot) pasan por `RATE_LIMITER`, también sus subdominios y desde cualquier herramienta; la espera sale del plazo de la petición. |
   | `tools/` | Herramientas locales: utilidades comunes (`common.py`), archivos (`filesystem.py`), `browser_action.py`, relleno seguro de secretos en navegador (`browser_secret.py`), comandos (`jobs.py`, sus esperas en `job_waits.py` y su RPC en `jobs_rpc.py`), navegador de ficheros para el usuario (`project_files.py`), visor de diferencias (`diff.py`) y registro con definiciones, manejadores y validación de argumentos (`registry.py`). |
-  | `run_mode/` | Ejecución desatendida: estado, SQLite `runs` y arranque en segundo plano (`state.py`), cargador de Node (`runner_loader.py`) y supervisión del runner (`supervisor.py`). |
+  | `run_mode/` | Ejecución desatendida: estado, SQLite `runs` y arranque en segundo plano (`state.py`), cargador de Node (`runner_loader.py`), supervisión del runner (`supervisor.py`), cliente ACP de agentes externos (`acp.py`) y sus permisos (`acp_permissions.py`). |
   | `server/` | Estado del servidor en marcha (`state.py`: latido, apagado, préstamo del navegador y estado vivo), despacho de métodos (`rpc.py`), autorización y ejecución de herramientas (`tool_calls.py`) y servidor HTTP JSON-RPC (`handler.py`: orígenes, token, identificación y estáticos). |
   | `cli/` | Punto de entrada (`main.py`) y consola interactiva (`console.py`). |
 
@@ -168,6 +168,8 @@ Todo el estado persistente reside en `~/zerochat/storage/zerochat.db` (`0600`):
 ---
 
 ## 7. Modo ejecución desatendida (`--prompt`, `--conversation` y `--run-file`)
+
+**Agentes externos (M103, sin ejecución aún):** un perfil `apiType: agent-cli` (`apiUrl: agent-cli://agy`, `model` opcional, sin clave; `_validate_agent_cli_settings`) nombra un agente con su propio bucle. `acp.py` lo habla por ACP (JSON-RPC por líneas sobre stdio): `run_acp_turn(command, prompt, cwd=, model=, session_id=, timeout=, on_permission=, on_step=, cancel=)` arranca `agy acp --stdio --cli_dir_name zerochat-acp` (`agy_command`, que escribe `~/.gemini/zerochat-acp/settings.json` con `toolPermission: request-review` y sin permisos previos, `ensure_agy_settings`) con el entorno sin `SSH_*` ni `ZEROCHAT_*` (`acp_environment`), abre o recarga la sesión, fija el modelo y devuelve `AcpTurn` (respuesta, `stop_reason`, consumo en la forma de las ejecuciones, sesión). Cada `session/request_permission` pasa por `on_permission`, que `decide_acp_permission` resuelve con las reglas del proyecto traduciendo la llamada a `run_command`, `write_file` o `read_file` (`acp_tool`): permitido, denegado o, si no deciden, `ask` (sin él se deniega). `start_server_run` rechaza estos perfiles hasta que haya ejecución (M103-T4).
 
 Implementación en `py/run_mode/` (`state.py`, `runner_loader.py`, `supervisor.py`) y `js/run-mode.js` / `js/run-node.js`.
 

@@ -37,9 +37,9 @@ Done when: Las tareas de M102 quedan resueltas o descartadas con el usuario, con
 
 Goal: Usar agentes externos con su propio bucle (agy por ACP; después claude y codex) como perfiles de un tipo nuevo `agent-cli`, ejecutados por un cliente Python sin Node, con sus peticiones de permiso resueltas por los permisos de ZeroChat y con los pasos y el consumo en el registro de ejecuciones.
 Done when: Un chat de servidor, un `--run-file` y `launch_agent` pueden usar un perfil `agent-cli` de agy, con permisos y pasos verificados contra el agente real y sus pruebas aplicables de `AGENTS.md` §4 en verde; claude y codex quedan investigados o descartados con el usuario.
-- [ ] M103-T1 Modelo del perfil agent-cli (kind, command, modelo, sin clave, solo servidor): almacenamiento y validación en servidor y navegador, editor de perfiles y marca de no disponible en el chat del navegador (ES/EN)
-- [ ] M103-T2 Cliente ACP en Python (JSON-RPC por stdio, sesión, set_model, cancelar, pasos, consumo) y adaptador agy con su directorio de configuración propio (`--cli_dir_name`, request-review)
-- [ ] M103-T3 Permisos: session/request_permission pasa por el reto de permisos de ZeroChat (reglas, needs_input, allow/deny)
+- [x] M103-T1 Modelo del perfil agent-cli (kind, command, modelo, sin clave, solo servidor): almacenamiento y validación en servidor y navegador, editor de perfiles y marca de no disponible en el chat del navegador (ES/EN) (2026-12-01)
+- [x] M103-T2 Cliente ACP en Python (JSON-RPC por stdio, sesión, set_model, cancelar, pasos, consumo) y adaptador agy con su directorio de configuración propio (`--cli_dir_name`, request-review) (2026-12-01)
+- [x] M103-T3 Permisos: session/request_permission pasa por el reto de permisos de ZeroChat (reglas, needs_input, allow/deny) (2026-12-01)
 - [ ] M103-T4 Ejecuciones con perfil agent-cli: --run-file, launch_agent y chat de servidor sin runner de Node, sesión continuable (sessionId en launch), stop_agent y limpieza del proceso
 - [ ] M103-T5 Sonda de MCP por HTTP en session/new.mcpServers para ofrecer las herramientas de ZeroChat a agy; informe sin implementar
 - [ ] M103-T6 Investigar los adaptadores de claude (stream-json, --permission-prompt-tool) y codex (app-server): informe de viabilidad con sonda barata

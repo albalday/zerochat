@@ -665,6 +665,8 @@
       return streamResult();
     }
 
+    if (detectedType === 'agent-cli') throw new Error(I18n.t('profile_agent_cli_browser_unsupported'));
+
     if (detectedType === 'mirror') {
       const accumulatedText = mirrorResponse(payload);
       const stats = {

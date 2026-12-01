@@ -76,6 +76,8 @@ test('ProfileCheck - WebLLM usa su ventana de contexto, Espejo quedan sin compro
 
   const mirror = await checkWith(t, { apiType: 'mirror', apiUrl: 'mirror://local', model: 'mirror' }, null);
   assert.deepEqual([checkState().status, limit(), mirror.length], ['unchecked', null, 0]);
+  const agent = await checkWith(t, { apiType: 'agent-cli', apiUrl: 'agent-cli://agy', model: 'claude-sonnet-5-5-low' }, null);
+  assert.deepEqual([checkState().status, limit(), agent.length], ['unchecked', null, 0], 'Un agente externo no se comprueba por red');
 
   // Si el perfil no se puede cargar (perfil de sesión cuyo servidor no responde) no se consulta y se informa del fallo.
   t.mock.method(Profiles, 'load', async () => { throw new Error('the local server did not answer'); });

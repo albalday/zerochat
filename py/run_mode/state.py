@@ -25,6 +25,7 @@ from core.process import _kill_process_tree, _pid_alive, _process_start_token, w
 from core.rpc import INTERNAL_ERROR, INVALID_PARAMS, METHOD_NOT_FOUND, RpcOutcome, dispatch_table, rpc_error, rpc_result
 from security.context import SecurityContext
 from storage.db import (
+    AGENT_CLI_TYPE,
     MAX_PROJECT_ENABLED_TOOLS,
     MAX_PROJECT_TOOL_ID_LENGTH,
     _validate_conversation_id,
@@ -522,6 +523,10 @@ def start_server_run(params: dict) -> dict:
     if not isinstance(params, dict):
         raise ValueError("Parámetros no válidos.")
     clean_conv_id, conv, profile_name = _run_target(params)
+    profile = get_general_profile_by_name(profile_name)
+    if profile and (profile.get("settings") or {}).get("apiType") == AGENT_CLI_TYPE:
+        # Su cliente ACP ya existe (acp.py) pero aún no hay ejecución que lo use (M103-T4).
+        raise ValueError("Los perfiles de agente externo aún no se pueden ejecutar en el servidor.")
     check_no_active_run(clean_conv_id)
     check_run_capacity()
 

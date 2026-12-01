@@ -187,6 +187,19 @@ class StorageEngineTest(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     zerochat.save_general_profile(bad_payload)
 
+        # Un perfil agent-cli nombra su familia, solo admite un modelo del agente y no lleva clave.
+        agent = {"name": "Agy", "settings": {"apiType": "agent-cli", "apiUrl": "agent-cli://agy", "model": "claude-sonnet-5-5-low"}}
+        self.assertEqual(zerochat.save_general_profile(agent)["settings"]["model"], "claude-sonnet-5-5-low")
+        for label, settings in (
+            ("familia", {"apiType": "agent-cli", "apiUrl": "agent-cli://otro", "model": "m"}),
+            ("sin_url", {"apiType": "agent-cli", "model": "m"}),
+            ("modelo", {"apiType": "agent-cli", "apiUrl": "agent-cli://agy", "model": "Claude Sonnet 5.5"}),
+            ("clave", {"apiType": "agent-cli", "apiUrl": "agent-cli://agy", "apiKey": "sk-x"}),
+        ):
+            with self.subTest(case=f"agent-cli {label}"):
+                with self.assertRaises(ValueError):
+                    zerochat.save_general_profile({"name": "Agy malo", "settings": settings})
+
         # Un perfil bloqueado no admite cambios pero puede borrarse
         locked = zerochat.save_general_profile({
             "id": "profile:locked",
