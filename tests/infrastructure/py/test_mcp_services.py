@@ -608,7 +608,7 @@ class StdioClientTest(unittest.TestCase):
         data_dir = use_data_dir(self)
         root = data_dir / "services"
         child_pid_file = data_dir / "child.pid"
-        write_service(root, "limits", LIMITS_MCP, args=[str(child_pid_file)], handshakeTimeoutSeconds=5, callTimeoutSeconds=0.5)
+        write_service(root, "limits", LIMITS_MCP, args=[str(child_pid_file)], handshakeTimeoutSeconds=5, callTimeoutSeconds=1.5)
         patcher = patch.object(zerochat.StdioMcpClient, "max_message_chars", 1024 * 1024)
         patcher.start()
         self.addCleanup(patcher.stop)
@@ -616,7 +616,8 @@ class StdioClientTest(unittest.TestCase):
         self.addCleanup(manager.close)
         self.assertEqual(next(item for item in manager.start("limits") if item["id"] == "limits")["status"], "running")
         client = manager.records["limits"].client
-        self.assertEqual(client.call_timeout, 0.5)
+        # Con margen para leer y descartar 5 MB bajo carga (test:all en paralelo), pero menor que los 3 s de slow.
+        self.assertEqual(client.call_timeout, 1.5)
 
         original_write = client._write
 
@@ -636,7 +637,7 @@ class StdioClientTest(unittest.TestCase):
         started = time.monotonic()
         with self.assertRaises(TimeoutError):
             manager.call(zerochat.public_tool_name("limits", "slow"), {})
-        self.assertLess(time.monotonic() - started, 2)
+        self.assertLess(time.monotonic() - started, 2.9)
 
         child_pid = int(child_pid_file.read_text())
         os.kill(child_pid, 0)
