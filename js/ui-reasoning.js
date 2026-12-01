@@ -22,6 +22,9 @@
   let projectHandlers = {};
 
   const getModal = elements => elements?.reasoningModal;
+  // Lo que admite el perfil activo: un agente CLI no usa el razonamiento ni las herramientas de ZeroChat (Subagentes).
+  const activeCapabilities = config => Utils.resolveDep('ChatProviders', './providers.js').registry
+    .resolve(config.apiUrl, config.apiType).getCapabilities();
 
   function getReasoningIntensity(level) {
     const index = INTENSITY_LEVELS.indexOf(String(level || 'none').toLowerCase().trim());
@@ -59,7 +62,11 @@
     elements.btnReasoning.setAttribute('aria-expanded', 'true');
     syncReasoningIntensity(elements, appConfig.reasoningEffort || 'medium');
     elements.chkSubagents.checked = appConfig.subagents === true;
-    elements.reasoningIntensity.focus();
+    const capabilities = activeCapabilities(appConfig);
+    const intensityCard = elements.reasoningIntensity.closest('.settings-section-card');
+    intensityCard.hidden = capabilities.reasoning === false;
+    elements.chkSubagents.closest('.settings-section-card').hidden = capabilities.tools === false;
+    (intensityCard.hidden ? elements.btnCloseReasoning : elements.reasoningIntensity).focus();
   }
 
   function toggleReasoningMenu(elements, appConfig) {
@@ -102,7 +109,7 @@
     const indicator = getProjectIndicator(config, project);
     if (indicator) button.setAttribute('data-project-indicator', indicator);
     else button.removeAttribute('data-project-indicator');
-    const subagentsOn = config.subagents === true;
+    const subagentsOn = config.subagents === true && activeCapabilities(config).tools !== false;
     button.toggleAttribute('data-subagents', subagentsOn);
     elements.reasoningSubagentsBadge.toggleAttribute('hidden', !subagentsOn);
     const place = project.cwd ? t('welcome_project', { name: projectName(project.cwd) }) : '';

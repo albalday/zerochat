@@ -52,9 +52,9 @@
       return { status: 'unchecked', reason: '', message: '', contextLimit: size };
     }
     const unchecked = reason => ({ status: 'unchecked', reason, message: '', contextLimit: manualLimit });
-    // Sin modelo, agy usa el que tiene configurado: no hay nada que buscar en su lista.
-    if (config.apiType === 'agy-cli' && !config.model) return unchecked('');
-    if (getProviders().registry.resolve(config.apiUrl, config.apiType).getCapabilities().modelListing === false) return unchecked('');
+    const capabilities = getProviders().registry.resolve(config.apiUrl, config.apiType).getCapabilities();
+    // Un perfil sin modelo que usa el suyo por defecto (un agente CLI) no tiene nada que buscar en la lista.
+    if (capabilities.modelListing === false || (capabilities.modelOptional && !config.model)) return unchecked('');
     let listing;
     try {
       // Un perfil de sesión sin clave la pide al servidor: si no responde, se informa como un fallo de conexión.

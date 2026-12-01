@@ -25,8 +25,6 @@
   const getState = () => resolveDep('ChatState', './state.js');
 
   // Texto de la comprobación del perfil activo (ChatProfileCheck) por estado o, si lo hay, por motivo.
-  // Tipo de conexión de los perfiles que solo se ejecutan en el servidor (un agente CLI).
-  const SERVER_ONLY_API_TYPE = 'agy-cli';
   const PROFILE_CHECK_KEYS = {
     checking: 'profile_check_checking', ready: 'profile_check_ready', unreachable: 'profile_check_unreachable', auth: 'profile_check_auth',
     server: 'profile_check_server', model_not_found: 'profile_check_model_not_found'
@@ -275,7 +273,8 @@
   }
 
   /** Un perfil de agente CLI solo se ejecuta en el servidor: sin el modo servidor no se ofrece en la lista. */
-  const isServerOnlyProfile = profile => profile?.settings?.apiType === SERVER_ONLY_API_TYPE;
+  const isServerOnlyProfile = profile => Boolean(profile?.settings)
+    && getProviders().registry.resolve(profile.settings.apiUrl, profile.settings.apiType).getCapabilities().serverOnly === true;
 
   /** Menú del perfil activo: cada perfil con inspeccionar, editar y, salvo Espejo, borrar. */
   function renderProfileMenu() {

@@ -406,6 +406,11 @@ test('Browser UI - un perfil agy-cli solo se lista en modo servidor y al guardar
     assert.equal((await listed()).filter(id => id.includes('Agy')).length, 1);
     await page.click('[data-profile-id="profile:Agy"]');
     assert.equal(await page.evaluate(() => window.ChatConfig.getActive().apiType), 'agy-cli');
+    // agy no usa el razonamiento ni las herramientas de ZeroChat: el panel no ofrece intensidad ni «Subagentes».
+    await page.click('#btn-reasoning');
+    assert.equal(await page.locator('#reasoning-intensity').isHidden(), true);
+    assert.equal(await page.locator('#chk-subagents').isHidden(), true);
+    await page.click('#btn-close-reasoning');
     await page.click('#active-profile-trigger');
     await page.click('.profile-background-bar .switch');
     assert.equal(await page.evaluate(() => window.ChatUIProfiles.isServerMode()), false);

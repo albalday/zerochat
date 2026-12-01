@@ -29,7 +29,9 @@
     embeddings: true,     // Soporte para endpoints de generación de embeddings
     modelListing: true,   // Soporte para descubrimiento automático de modelos (/models, /api/tags)
     contextWindow: true,  // El perfil fija o publica una ventana de contexto (un agente CLI gestiona la suya)
-    behavior: true        // El perfil lleva prompt del sistema y temperatura (un agente CLI usa los suyos)
+    behavior: true,       // El perfil lleva prompt del sistema y temperatura (un agente CLI usa los suyos)
+    serverOnly: false,    // Solo se ejecuta en el servidor local (un agente CLI): ni chat en el navegador ni lista sin modo servidor
+    modelOptional: false  // Sin modelo usa el suyo por defecto: no hay nada que comprobar en su lista
   };
 
   // Campos de los mensajes del asistente en los que los servidores compatibles con OpenAI
@@ -1302,7 +1304,7 @@
   /** El CLI agy (Antigravity) con su propio bucle: lo ejecuta el servidor local, que también da su lista de modelos. */
   class AgyCliProviderAdapter extends BaseProviderAdapter {
     constructor() {
-      super({ id: 'agy-cli', label: 'Agy CLI', connection: { endpoint: 'agy-cli://local', endpointReadOnly: true, credentials: false }, capabilities: { modelListing: true, embeddings: false, temperature: false, contextWindow: false, behavior: false } });
+      super({ id: 'agy-cli', label: 'Agy CLI', connection: { endpoint: 'agy-cli://local', endpointReadOnly: true, credentials: false }, capabilities: { modelListing: true, embeddings: false, temperature: false, contextWindow: false, behavior: false, reasoning: false, tools: false, serverOnly: true, modelOptional: true } });
     }
 
     normalizeEndpoint() { return 'agy-cli://local'; }
