@@ -4,6 +4,9 @@ from __future__ import annotations
 
 MAX_HTTP_BODY_BYTES = 1024 * 1024
 MAX_PATH_LENGTH = 4096
+# Texto que una llamada a herramienta lleva en sus argumentos (write_file, edit_file, fill): queda en el mensaje assistant,
+# que se guarda en tramos de 512 KiB y solo parte `content`, así que un argumento mayor no cabría en ningún tramo.
+MAX_TOOL_TEXT_ARG_LENGTH = 64 * 1024
 MAX_COMMAND_LENGTH = 16384
 MAX_RPC_METHOD_LENGTH = 128
 MAX_TOOL_NAME_LENGTH = 128

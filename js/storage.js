@@ -400,7 +400,22 @@
     });
   }
 
-  function fitMessageContentSlice(text, startOffset, makeParams, maxBytes) {
+  /** Campo del mensaje (sin `content`) que más ocupa, para nombrarlo en el error de un mensaje que no cabe. */
+  function largestMessageField(msg) {
+    let name = '';
+    let bytes = 0;
+    for (const [key, value] of Object.entries(msg || {})) {
+      if (key === 'content') continue;
+      const size = utf8ByteLength(JSON.stringify(value) ?? '');
+      if (size > bytes) {
+        name = key;
+        bytes = size;
+      }
+    }
+    return name ? ` The largest field is '${name}' (${bytes} bytes).` : '';
+  }
+
+  function fitMessageContentSlice(text, startOffset, makeParams, maxBytes, hint) {
     let low = 1;
     let high = Math.min(text.length - startOffset, maxBytes);
     let best = 0;
@@ -413,25 +428,37 @@
         high = mid - 1;
       }
     }
-    if (best === 0) throw new Error('Message metadata exceeds the maximum HTTP chunk size.');
+    if (best === 0) throw new Error(`Message metadata exceeds the maximum HTTP chunk size.${hint}`);
     // Evita partir un par sustituto UTF-16 en la frontera del tramo.
     if (startOffset + best < text.length) {
       const lastCode = text.charCodeAt(startOffset + best - 1);
       if (lastCode >= 0xD800 && lastCode <= 0xDBFF) {
-        if (best === 1) throw new Error('Message metadata exceeds the maximum HTTP chunk size.');
+        if (best === 1) throw new Error(`Message metadata exceeds the maximum HTTP chunk size.${hint}`);
         best -= 1;
       }
     }
     return startOffset + best;
   }
 
+  /**
+   * Salvaguarda de un caso improbable: un mensaje cuyos metadatos pasan de la mitad de un tramo (casi siempre los
+   * argumentos de sus tool_calls) se guarda con ellos sustituidos por un aviso, en vez de tumbar la subida del run.
+   */
+  function omitOversizedToolArguments(msg, maxBytes) {
+    if (!Array.isArray(msg?.tool_calls) || utf8ByteLength(JSON.stringify({ ...msg, content: '' })) <= maxBytes / 2) return msg;
+    console.warn(`[ChatStorage] Message ${msg.id || ''} tool arguments not saved: its metadata is too large for the upload.`);
+    const tool_calls = msg.tool_calls.map(call => ({ ...call, function: { ...call.function, arguments: JSON.stringify({ _omitted: 'arguments not saved: too large' }) } }));
+    return { ...msg, tool_calls };
+  }
+
   function splitOversizedMessage(uploadId, conversationId, msg, maxBytes) {
     // Solo se trocea content: sin texto (todo en tool_calls o el razonamiento) no habría ningún tramo y el
     // mensaje desaparecería en silencio de la copia del servidor; mejor que falle la subida (M98-D19).
     if (typeof msg?.content !== 'string' || msg.content.length === 0) {
-      throw new Error('Single message exceeds the maximum HTTP chunk size.');
+      throw new Error(`Single message exceeds the maximum HTTP chunk size.${largestMessageField(msg)}`);
     }
     const { content, ...msgShell } = msg;
+    const hint = largestMessageField(msg);
     const slices = [];
     let offset = 0;
     while (offset < content.length) {
@@ -448,7 +475,7 @@
           ...(partIndex === 0 ? { message: { ...msgShell, content: '' } } : {})
         }
       });
-      const end = fitMessageContentSlice(content, offset, makeParams, maxBytes);
+      const end = fitMessageContentSlice(content, offset, makeParams, maxBytes, hint);
       slices.push(content.slice(offset, end));
       offset = end;
     }
@@ -475,7 +502,8 @@
     let batch = [];
     let batchBytes = envelopeBytes;
 
-    for (const msg of messages) {
+    for (const original of messages) {
+      const msg = omitOversizedToolArguments(original, maxBytes);
       const msgBytes = utf8ByteLength(JSON.stringify(msg));
       const nextBytes = batchBytes + msgBytes + (batch.length > 0 ? 1 : 0);
       if (nextBytes <= maxBytes) {
@@ -499,9 +527,54 @@
     return chunks;
   }
 
+  /**
+   * Sube al servidor las imágenes que aún llevan su dataUrl (las capturas de una ejecución sin IndexedDB) y las
+   * sustituye por su `blobId`: incrustadas harían crecer los metadatos del mensaje por encima del tramo HTTP.
+   */
+  async function externalizeInlineImages(requestBackend, messages) {
+    ensureBlobSyncCache();
+    const out = [];
+    for (const msg of messages) {
+      if (!Array.isArray(msg?.images) || !msg.images.some(img => img?.dataUrl)) {
+        out.push(msg);
+        continue;
+      }
+      const images = [];
+      for (const img of msg.images) {
+        if (!img?.dataUrl) {
+          images.push(img);
+          continue;
+        }
+        const blobId = await computeBlobId(dataUrlToBytes(img.dataUrl));
+        // Cada paso regraba el historial entero: una captura ya subida no vuelve a viajar.
+        if (!syncedBlobIds.has(blobId)) {
+          await requestBackend('zerochat/blobs/put', { id: blobId, mimeType: img.mimeType || 'image/jpeg', data: img.dataUrl }, { headers: { 'X-ZeroChat-Blob': '1' } });
+          syncedBlobIds.add(blobId);
+        }
+        images.push(toLightweightImage(img, blobId));
+      }
+      out.push({ ...msg, images });
+    }
+    return out;
+  }
+
+  /** Repone el dataUrl de las imágenes de una conversación del servidor, que la guarda como blobs (para quien no usa IndexedDB). */
+  async function hydrateRemoteImages(requestBackend, messages) {
+    for (const img of (Array.isArray(messages) ? messages : []).flatMap(msg => (Array.isArray(msg?.images) ? msg.images : []))) {
+      if (!img?.blobId || img.dataUrl) continue;
+      try {
+        const blob = (await requestBackend('zerochat/blobs/get', { id: img.blobId }))?.blob;
+        if (blob?.data) img.dataUrl = `data:${blob.mimeType};base64,${blob.data}`;
+      } catch (error) {
+        console.warn('[ChatStorage] Could not fetch remote blob:', error);
+      }
+    }
+    return messages;
+  }
+
   /** Sube al servidor una conversación dividiéndola en tramos bajo el tope HTTP cuando es necesario. */
   async function saveRemoteConversation(requestBackend, sessionMeta, messages = []) {
-    const list = Array.isArray(messages) ? messages : [];
+    const list = await externalizeInlineImages(requestBackend, Array.isArray(messages) ? messages : []);
     const directParams = { conversation: sessionMeta, messages: list };
     if (rpcRequestByteSize('zerochat/conversations/save', directParams) <= CONVERSATION_SAVE_CHUNK_BYTES) {
       return requestBackend('zerochat/conversations/save', directParams);
@@ -615,6 +688,18 @@
     return readLocalConversation(sessionId);
   }
 
+  /** Referencia ligera a una imagen: sin su dataUrl, con el `blobId` donde queda guardado el contenido. */
+  function toLightweightImage(img, blobId) {
+    const { dataUrl: _dropDataUrl, ...rest } = img;
+    return {
+      ...rest,
+      name: img.name || '',
+      blobId: blobId || '',
+      mimeType: img.mimeType || 'image/jpeg',
+      size: typeof img.size === 'number' ? img.size : (img.dataUrl ? img.dataUrl.length : 0)
+    };
+  }
+
   /**
    * Extrae los blobs de imágenes para guardarlos en el store blobs y deja solo referencias ligeras en messages.
    */
@@ -635,14 +720,7 @@
             });
             blobId = blobRecord.id;
           }
-          const { dataUrl: _dropDataUrl, ...rest } = img;
-          lightweightImages.push({
-            ...rest,
-            name: img.name || '',
-            blobId: blobId || '',
-            mimeType: img.mimeType || 'image/jpeg',
-            size: typeof img.size === 'number' ? img.size : (img.dataUrl ? img.dataUrl.length : 0)
-          });
+          lightweightImages.push(toLightweightImage(img, blobId));
         }
         prepared.push({ ...msg, images: lightweightImages });
       } else {
@@ -953,6 +1031,7 @@
     searchConversations,
     saveConversation,
     saveRemoteConversation,
+    hydrateRemoteImages,
     CONVERSATION_SAVE_CHUNK_BYTES,
     MAX_CONVERSATION_UPLOAD_CHUNKS,
     deleteConversation,

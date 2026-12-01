@@ -201,6 +201,8 @@ describe('Servidor local zerochat.py', () => {
     assert.equal((await callTool('write_file', { path: testFilePath, content: 'primera linea\nsegunda linea\n' })).parsed.success, true);
     assert.equal((await callTool('edit_file', { path: testFilePath, old_str: 'segunda', new_str: 'otra' })).parsed.replacements, 1);
     assert.equal(fs.readFileSync(testFilePath, 'utf8'), 'primera linea\notra linea\n');
+    assert.equal((await callTool('write_file', { path: testFilePath, content: 'tercera linea\n', append: true })).parsed.success, true);
+    assert.equal(fs.readFileSync(testFilePath, 'utf8'), 'primera linea\notra linea\ntercera linea\n');
     const notFound = await callTool('edit_file', { path: testFilePath, old_str: 'inexistente', new_str: 'x' });
     assert.equal(notFound.json.result.isError, true);
     assert.match(notFound.parsed.error, /Target text was not found/);

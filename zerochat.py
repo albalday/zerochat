@@ -75,6 +75,9 @@ from urllib.parse import urlencode
 
 MAX_HTTP_BODY_BYTES = 1024 * 1024
 MAX_PATH_LENGTH = 4096
+# Texto que una llamada a herramienta lleva en sus argumentos (write_file, edit_file, fill): queda en el mensaje assistant,
+# que se guarda en tramos de 512 KiB y solo parte `content`, así que un argumento mayor no cabría en ningún tramo.
+MAX_TOOL_TEXT_ARG_LENGTH = 64 * 1024
 MAX_COMMAND_LENGTH = 16384
 MAX_RPC_METHOD_LENGTH = 128
 MAX_TOOL_NAME_LENGTH = 128
@@ -10255,12 +10258,16 @@ def read_file(path: str, start_line: int = 1, end_line: int = None, max_lines: i
         return _tool_error(str(e))
 
 
-def write_file(path: str, content: str, *, ctx: SecurityContext) -> str:
-    """Create or overwrite a file completely and atomically."""
+def write_file(path: str, content: str, append: bool = False, *, ctx: SecurityContext) -> str:
+    """Create or overwrite a file completely and atomically, or append content to its end."""
     try:
         target = ctx.absolute(path)
         target.parent.mkdir(parents=True, exist_ok=True)
-        _atomic_write_text(target, content)
+        if append:
+            with open(target, "a", encoding="utf-8") as f:
+                f.write(content)
+        else:
+            _atomic_write_text(target, content)
         bytes_written = len(content.encode("utf-8"))
         return json.dumps({
             "success": True,
@@ -12127,12 +12134,13 @@ LOCAL_TOOLS_DEFINITIONS = [
     },
     {
         "name": "write_file",
-        "description": "Create or overwrite a file completely and atomically.",
+        "description": "Create or overwrite a file completely and atomically, or with append add content to the end of it (append is not atomic). A file longer than the content limit is written in parts: the first part, then each following one with append.",
         "inputSchema": {
             "type": "object",
             "properties": {
                 "path": {"type": "string", "maxLength": MAX_PATH_LENGTH, "description": "Path to the file to write"},
-                "content": {"type": "string", "maxLength": MAX_HTTP_BODY_BYTES, "description": "Full content of the file"}
+                "content": {"type": "string", "maxLength": MAX_TOOL_TEXT_ARG_LENGTH, "description": "Full content of the file"},
+                "append": {"type": "boolean", "description": "Add content to the end of the file (created if missing) instead of replacing it", "default": False}
             },
             "required": ["path", "content"]
         }
@@ -12148,8 +12156,8 @@ LOCAL_TOOLS_DEFINITIONS = [
             "type": "object",
             "properties": {
                 "path": {"type": "string", "maxLength": MAX_PATH_LENGTH, "description": "File path"},
-                "old_str": {"type": "string", "maxLength": MAX_HTTP_BODY_BYTES, "description": "Exact text to replace; must occur once unless replace_all is true"},
-                "new_str": {"type": "string", "maxLength": MAX_HTTP_BODY_BYTES, "description": "Replacement text"},
+                "old_str": {"type": "string", "maxLength": MAX_TOOL_TEXT_ARG_LENGTH, "description": "Exact text to replace; must occur once unless replace_all is true"},
+                "new_str": {"type": "string", "maxLength": MAX_TOOL_TEXT_ARG_LENGTH, "description": "Replacement text"},
                 "replace_all": {"type": "boolean", "description": "Replace every occurrence of old_str (e.g. to rename an identifier)", "default": False}
             },
             "required": ["path", "old_str", "new_str"]
@@ -12261,7 +12269,7 @@ LOCAL_TOOLS_DEFINITIONS = [
                 },
                 "url": {"type": "string", "maxLength": 4096, "description": "Target URL for navigate or screenshot"},
                 "selector": {"type": "string", "maxLength": 1024, "description": "CSS selector for click or fill actions"},
-                "value": {"type": "string", "maxLength": MAX_HTTP_BODY_BYTES, "description": "Text value to type for fill action"}
+                "value": {"type": "string", "maxLength": MAX_TOOL_TEXT_ARG_LENGTH, "description": "Text value to type for fill action"}
             },
             "required": ["action"]
         }

@@ -274,12 +274,16 @@ def read_file(path: str, start_line: int = 1, end_line: int = None, max_lines: i
         return _tool_error(str(e))
 
 
-def write_file(path: str, content: str, *, ctx: SecurityContext) -> str:
-    """Create or overwrite a file completely and atomically."""
+def write_file(path: str, content: str, append: bool = False, *, ctx: SecurityContext) -> str:
+    """Create or overwrite a file completely and atomically, or append content to its end."""
     try:
         target = ctx.absolute(path)
         target.parent.mkdir(parents=True, exist_ok=True)
-        _atomic_write_text(target, content)
+        if append:
+            with open(target, "a", encoding="utf-8") as f:
+                f.write(content)
+        else:
+            _atomic_write_text(target, content)
         bytes_written = len(content.encode("utf-8"))
         return json.dumps({
             "success": True,

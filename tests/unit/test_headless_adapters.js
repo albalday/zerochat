@@ -90,4 +90,27 @@ test('HeadlessAdapters - createHeadlessConversationStore interactúa con el back
   assert.equal(calls.slice(0, -1).every(c => c.method === 'zerochat/conversations/save_chunk'), true);
   assert.equal(calls.at(-1).method, 'zerochat/conversations/save');
   assert.ok(calls.at(-1).params.uploadId);
+
+  // Una captura guardada como blob vuelve con su dataUrl al reanudar la conversación.
+  const blobs = new Map();
+  const blobBackend = async (method, params) => {
+    if (method === 'zerochat/blobs/put') blobs.set(params.id, { id: params.id, mimeType: params.mimeType, data: params.data.split(',')[1] });
+    if (method === 'zerochat/blobs/get') return { blob: blobs.get(params.id) || null };
+    return { ok: true };
+  };
+  const dataUrl = `data:image/png;base64,${Buffer.from('captura').toString('base64')}`;
+  const saveCalls = [];
+  const recordingBackend = async (method, params) => {
+    saveCalls.push({ method, params });
+    return blobBackend(method, params);
+  };
+  await HeadlessAdapters.createHeadlessConversationStore(recordingBackend)
+    .saveConversation({ id: 'conv_img', title: 'Img' }, [{ id: 't1', role: 'tool', content: 'ok', images: [{ dataUrl, mimeType: 'image/png' }] }]);
+  const savedImage = saveCalls.find(c => c.method === 'zerochat/conversations/save').params.messages[0].images[0];
+  assert.equal(savedImage.dataUrl, undefined);
+  const loadBackend = async (method, params) => (method === 'zerochat/conversations/get'
+    ? { conversation: { id: 'conv_img', history: [{ id: 't1', role: 'tool', content: 'ok', images: [{ blobId: savedImage.blobId, mimeType: 'image/png' }] }] } }
+    : blobBackend(method, params));
+  const loaded = await HeadlessAdapters.createHeadlessConversationStore(loadBackend).getConversation('conv_img');
+  assert.equal(loaded.history[0].images[0].dataUrl, dataUrl);
 });

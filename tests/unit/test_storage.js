@@ -530,6 +530,56 @@ test('Storage.saveRemoteConversation divide conversaciones grandes en tramos baj
   assert.ok(!reconstructed[2].content.includes('\uFFFD'));
 });
 
+test('Storage.saveRemoteConversation sube como blob la captura inline y no la repite en el siguiente guardado', async () => {
+  const chunkLimit = Storage.CONVERSATION_SAVE_CHUNK_BYTES;
+  const calls = [];
+  const backend = async (method, params) => {
+    calls.push({ method, params });
+    return { ok: true };
+  };
+  const dataUrl = `data:image/png;base64,${Buffer.alloc(chunkLimit + 1, 7).toString('base64')}`;
+  const messages = [{ id: 't1', role: 'tool', content: 'captura', tool_call_id: 'call_1', images: [{ dataUrl, mimeType: 'image/png', url: 'http://example.com' }] }];
+
+  await Storage.saveRemoteConversation(backend, { id: 'conv_inline_image', title: 'Captura' }, messages);
+  await Storage.saveRemoteConversation(backend, { id: 'conv_inline_image', title: 'Captura' }, messages);
+
+  const puts = calls.filter(c => c.method === 'zerochat/blobs/put');
+  assert.equal(puts.length, 1);
+  const saves = calls.filter(c => c.method === 'zerochat/conversations/save');
+  const [image] = saves[0].params.messages[0].images;
+  assert.equal(image.blobId, puts[0].params.id);
+  assert.equal(image.dataUrl, undefined);
+  assert.equal(messages[0].images[0].dataUrl, dataUrl);
+});
+
+test('Storage.saveRemoteConversation guarda con un aviso los argumentos de tool_calls que pasan de la mitad de un tramo', async () => {
+  const chunkLimit = Storage.CONVERSATION_SAVE_CHUNK_BYTES;
+  const half = chunkLimit / 2;
+  const message = size => ({ id: 'a1', role: 'assistant', content: '', tool_calls: [{ id: 'c1', type: 'function', function: { name: 'write_file', arguments: 'x'.repeat(size) } }] });
+  const fixed = Buffer.byteLength(JSON.stringify(message(0)));
+  // El segundo mensaje obliga a subir por tramos; el primero se guarda en el suyo.
+  const savedMessage = async size => {
+    const calls = [];
+    const backend = async (method, params) => {
+      calls.push(params);
+      return { ok: true };
+    };
+    await Storage.saveRemoteConversation(backend, { id: `conv_args_${size}`, title: 'Args' }, [message(size), { id: 'u1', role: 'user', content: 'y'.repeat(chunkLimit) }]);
+    return calls.flatMap(params => params.messages || [])[0];
+  };
+  const warn = console.warn;
+  const warnings = [];
+  console.warn = (...args) => warnings.push(args.join(' '));
+  try {
+    assert.equal((await savedMessage(half - fixed)).tool_calls[0].function.arguments.length, half - fixed);
+    assert.equal(warnings.length, 0);
+    assert.deepEqual(JSON.parse((await savedMessage(half - fixed + 1)).tool_calls[0].function.arguments), { _omitted: 'arguments not saved: too large' });
+    assert.equal(warnings.length, 1);
+  } finally {
+    console.warn = warn;
+  }
+});
+
 test('Storage.saveRemoteConversation comprueba el tope de tramos en el borde y libera la subida si falla un tramo', async () => {
   const max = Storage.MAX_CONVERSATION_UPLOAD_CHUNKS;
   // Cada mensaje ocupa más de medio tramo: un tramo por mensaje, con el mismo texto compartido.

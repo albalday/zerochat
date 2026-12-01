@@ -80,7 +80,9 @@
       async getConversation(sessionId) {
         if (!sessionId) return null;
         const result = await requestBackend('zerochat/conversations/get', { id: sessionId });
-        return result?.conversation || null;
+        const conversation = result?.conversation || null;
+        if (conversation) await getStorage().hydrateRemoteImages(requestBackend, conversation.history);
+        return conversation;
       },
       async saveConversation(sessionMeta, messages = []) {
         if (!sessionMeta?.id) return false;

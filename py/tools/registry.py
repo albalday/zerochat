@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from core.environment import DETECTED_OS
-from core.limits import MAX_COMMAND_LENGTH, MAX_HTTP_BODY_BYTES, MAX_PATH_LENGTH
+from core.limits import MAX_COMMAND_LENGTH, MAX_PATH_LENGTH, MAX_TOOL_TEXT_ARG_LENGTH
 from run_mode.state import DEFAULT_RUN_REASONING, RUN_FILE_LIMIT_KEYS, RUN_REASONING_LEVELS
 from storage.db import MAX_AGENT_ID_LENGTH, MAX_CONVERSATION_ID_LENGTH, MAX_PROFILE_NAME_LENGTH, MAX_PROJECT_PROMPT_LENGTH
 from tools.agents import (
@@ -67,12 +67,13 @@ LOCAL_TOOLS_DEFINITIONS = [
     },
     {
         "name": "write_file",
-        "description": "Create or overwrite a file completely and atomically.",
+        "description": "Create or overwrite a file completely and atomically, or with append add content to the end of it (append is not atomic). A file longer than the content limit is written in parts: the first part, then each following one with append.",
         "inputSchema": {
             "type": "object",
             "properties": {
                 "path": {"type": "string", "maxLength": MAX_PATH_LENGTH, "description": "Path to the file to write"},
-                "content": {"type": "string", "maxLength": MAX_HTTP_BODY_BYTES, "description": "Full content of the file"}
+                "content": {"type": "string", "maxLength": MAX_TOOL_TEXT_ARG_LENGTH, "description": "Full content of the file"},
+                "append": {"type": "boolean", "description": "Add content to the end of the file (created if missing) instead of replacing it", "default": False}
             },
             "required": ["path", "content"]
         }
@@ -88,8 +89,8 @@ LOCAL_TOOLS_DEFINITIONS = [
             "type": "object",
             "properties": {
                 "path": {"type": "string", "maxLength": MAX_PATH_LENGTH, "description": "File path"},
-                "old_str": {"type": "string", "maxLength": MAX_HTTP_BODY_BYTES, "description": "Exact text to replace; must occur once unless replace_all is true"},
-                "new_str": {"type": "string", "maxLength": MAX_HTTP_BODY_BYTES, "description": "Replacement text"},
+                "old_str": {"type": "string", "maxLength": MAX_TOOL_TEXT_ARG_LENGTH, "description": "Exact text to replace; must occur once unless replace_all is true"},
+                "new_str": {"type": "string", "maxLength": MAX_TOOL_TEXT_ARG_LENGTH, "description": "Replacement text"},
                 "replace_all": {"type": "boolean", "description": "Replace every occurrence of old_str (e.g. to rename an identifier)", "default": False}
             },
             "required": ["path", "old_str", "new_str"]
@@ -201,7 +202,7 @@ LOCAL_TOOLS_DEFINITIONS = [
                 },
                 "url": {"type": "string", "maxLength": 4096, "description": "Target URL for navigate or screenshot"},
                 "selector": {"type": "string", "maxLength": 1024, "description": "CSS selector for click or fill actions"},
-                "value": {"type": "string", "maxLength": MAX_HTTP_BODY_BYTES, "description": "Text value to type for fill action"}
+                "value": {"type": "string", "maxLength": MAX_TOOL_TEXT_ARG_LENGTH, "description": "Text value to type for fill action"}
             },
             "required": ["action"]
         }

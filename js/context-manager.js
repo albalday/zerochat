@@ -125,8 +125,7 @@
         if (part.type === 'text' && part.text) {
           tokens += estimateTextTokens(part.text);
         } else if (part.type === 'image_url' || part.type === 'image') {
-          // Estimación estándar para imágenes (alta resolución ~1200 tokens)
-          tokens += 1200;
+          tokens += IMAGE_TOKENS;
         }
       });
     }
@@ -134,7 +133,7 @@
     // Imágenes adjuntas en el historial antes de expandirse a bloques image_url (user y tool)
     if (Array.isArray(message.images) && message.images.length > 0 && !Array.isArray(message.content)) {
       message.images.forEach(img => {
-        if (img && img.dataUrl) tokens += 1200;
+        if (img && img.dataUrl) tokens += IMAGE_TOKENS;
       });
     }
 
@@ -200,6 +199,9 @@
   // 3. Control y Poda de Resultados de Herramientas (Tool Results)
   // ==========================================================================
 
+  // Tokens por imagen: el peor caso medido con un modelo local multimodal (llama.cpp reescala toda imagen grande a unos
+  // 4150; una pequeña cuesta ~1100). Un tamaño medio dejaría el contexto corto con capturas grandes.
+  const IMAGE_TOKENS = 4200;
   const DEFAULT_MAX_ACTIVE_TOOL_CHARS = 64000;      // Red de seguridad del turno en curso (por encima de los 60.000 de web, MCP y read_file)
   const DEFAULT_MAX_HISTORICAL_TOOL_CHARS = 4000;   // Poda para herramientas de turnos pasados ya cerrados
   const ACTIVE_BATCH_BUDGET_RATIO = 0.30;           // Fracción máxima de inputBudget para la suma de resultados tool de un mismo paso
