@@ -212,6 +212,11 @@ def ensure_agy_settings(home: Path | None = None) -> str:
     return ACP_AGY_SETTINGS_DIR
 
 
+def agy_work_dir(home: Path | None = None) -> str:
+    """La carpeta de trabajo propia de agy, donde deja sus borradores y resultados (brain/<sesión>/scratch)."""
+    return str((home or Path.home()) / ".gemini" / "antigravity-cli" / "brain")
+
+
 def agy_command(executable: str = ACP_AGY_EXECUTABLE, home: Path | None = None) -> list[str]:
     """`agy acp` con la carpeta de ajustes de ZeroChat; sin --sandbox, que no aporta con un permiso por llamada."""
     return [executable, "acp", "--stdio", "--cli_dir_name", ensure_agy_settings(home)]

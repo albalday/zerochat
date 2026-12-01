@@ -11,7 +11,7 @@ import time
 import uuid
 
 from core.environment import get_no_project_dir
-from run_mode.acp import AcpError, agy_command, run_acp_turn
+from run_mode.acp import AcpError, agy_command, agy_work_dir, run_acp_turn
 from run_mode.acp_permissions import ACP_ALLOW, ACP_DENY, acp_rule_offer, decide_acp_permission
 from run_mode.state import RUN_USAGE_COUNTERS, RUN_USAGE_MAX, RunSession
 from security.context import normalize_directory_path, project_context
@@ -67,7 +67,7 @@ def _pending_messages(partial: str, tool: str, args: dict, decision) -> list[dic
     """Lo que la interfaz dibuja como una herramienta a la espera de aprobación: la llamada del asistente y su resultado."""
     call_id = f"call_{uuid.uuid4().hex[:12]}"
     result = {"awaitingApproval": True, "toolName": tool, "serverName": "mcp-proxy", "serverId": "", "arguments": args,
-              "ruleOffer": acp_rule_offer(tool, args, decision.rule_offer), "details": decision.details,
+              "ruleOffer": acp_rule_offer(tool, args, decision.rule_offer, agy_work_dir()), "details": decision.details,
               "content": [{"type": "text", "text": "This tool needs the user's approval: the run pauses until they answer."}],
               "isError": False}
     call = {"id": call_id, "type": "function", "function": {"name": tool, "arguments": json.dumps(args, ensure_ascii=False)}}

@@ -353,17 +353,18 @@ class AcpPermissionTest(unittest.TestCase):
         self.assertEqual(zerochat.acp_tool({"kind": "read", "rawInput": {"path": "/d"}}), ("read_file", {"path": "/d"}))
         self.assertEqual(zerochat.acp_tool({"kind": "other", "name": "zc_ping"}), ("zc_ping", {}))
 
-    def test_lo_que_agy_escribe_en_su_carpeta_brain_ofrece_la_regla_de_toda_brain_con_lectura_y_escritura(self):
-        home = Path("/home/u")
+    def test_lo_que_un_agente_escribe_en_su_carpeta_de_trabajo_ofrece_la_regla_de_toda_ella_con_lectura_y_escritura(self):
+        work_dir = zerochat.agy_work_dir(Path("/home/u"))
+        self.assertEqual(work_dir, str(Path("/home/u/.gemini/antigravity-cli/brain")))
         scratch = "/home/u/.gemini/antigravity-cli/brain/abc/scratch/pie.svg"
         project_offer = {"type": "directory", "access": "W", "directoryRule": "W:/home/u/.gemini/antigravity-cli/brain/abc/scratch/**"}
-        self.assertEqual(zerochat.acp_rule_offer("write_file", {"path": scratch}, project_offer, home),
+        self.assertEqual(zerochat.acp_rule_offer("write_file", {"path": scratch}, project_offer, work_dir),
                          {"type": "directory", "access": "RW", "directoryRule": "RW:/home/u/.gemini/antigravity-cli/brain/**"})
         other = {"type": "directory", "access": "W", "directoryRule": "W:/data/**"}
-        self.assertEqual(zerochat.acp_rule_offer("write_file", {"path": "/data/a.txt"}, other, home), other)
+        self.assertEqual(zerochat.acp_rule_offer("write_file", {"path": "/data/a.txt"}, other, work_dir), other)
         command = {"type": "command", "command": "ls /x"}
-        self.assertEqual(zerochat.acp_rule_offer("run_command", {"command": "ls /x"}, command, home), command)
-        self.assertIsNone(zerochat.acp_rule_offer("run_command", {"command": "a; b"}, None, home))
+        self.assertEqual(zerochat.acp_rule_offer("run_command", {"command": "ls /x"}, command, work_dir), command)
+        self.assertIsNone(zerochat.acp_rule_offer("run_command", {"command": "a; b"}, None, work_dir))
 
     def test_se_decide_con_las_reglas_del_proyecto_y_lo_que_no_deciden_se_pregunta(self):
         inside = str(self.ctx.workspace_dir / "a.txt")
