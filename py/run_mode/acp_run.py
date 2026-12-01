@@ -11,10 +11,11 @@ import time
 import uuid
 
 from core.environment import get_no_project_dir
-from run_mode.acp import AcpError, agy_command, agy_work_dir, run_acp_turn
+from run_mode.acp import AcpError, AcpTurn, agy_command, agy_work_dir, run_acp_turn
 from run_mode.acp_permissions import ACP_ALLOW, ACP_DENY, acp_rule_offer, decide_acp_permission
-from run_mode.state import RUN_USAGE_COUNTERS, RUN_USAGE_MAX, RunSession
+from run_mode.state import RunSession
 from security.context import normalize_directory_path, project_context
+from security.controller import ACCESS_CONTROLLER
 from storage.db import (
     AGY_CLI_TYPE,
     MAX_CONVERSATION_TITLE_LENGTH,
@@ -25,13 +26,28 @@ from storage.db import (
 )
 
 ACP_NO_TASK_ERROR = "The conversation has no task to run."
+ACP_NO_WRITE_ERROR = ("agy edits the project's files without asking, and this project's directory rules do not allow writing "
+                      "in it: give W on the project folder or use another profile.")
+# Los modelos de agy llevan el nivel de razonamiento como sufijo (claude-sonnet-5-5-low): el reasoning de la ejecución
+# lo sustituye. Sin razonamiento no hay modelo, así que none es el nivel más bajo.
+ACP_REASONING_SUFFIXES = ("low", "medium", "high", "xhigh")
+ACP_REASONING_TO_SUFFIX = {"none": "low", "low": "low", "medium": "medium", "high": "high", "xhigh": "xhigh"}
+# Las herramientas del agente se guardan con su nombre propio bajo este prefijo: la interfaz las dibuja como tarjetas
+# genéricas y no con las vistas de las herramientas de ZeroChat del mismo nombre, cuyos argumentos son otros.
+ACP_STEP_TOOL_PREFIX = "agy_"
 
 
 def acp_profile_model(session: RunSession) -> str | None:
-    """El modelo del perfil agy-cli de la ejecución, o None para el que tenga configurado agy."""
+    """El modelo del perfil agy-cli de la ejecución (None: el que tenga configurado agy), con el nivel del reasoning de
+    la ejecución en su sufijo si el modelo lleva uno."""
     settings = (session.profile_data or {}).get("settings") or {}
     model = settings.get("model")
-    return model if isinstance(model, str) and model else None
+    if not isinstance(model, str) or not model:
+        return None
+    base, _, suffix = model.rpartition("-")
+    if base and suffix in ACP_REASONING_SUFFIXES and session.reasoning in ACP_REASONING_TO_SUFFIX:
+        return f"{base}-{ACP_REASONING_TO_SUFFIX[session.reasoning]}"
+    return model
 
 
 def is_acp_run(session: RunSession | None) -> bool:
@@ -55,8 +71,9 @@ def _task(session: RunSession, history: list[dict], pending: dict | None) -> tup
         if session.approved_call() is not None:
             return f"The user approved this action: {call}. Run it now and carry on with the task.", False
         return f"The user denied this action: {call}. Do not run it; carry on with the rest of the task or explain what you could not do.", False
-    last = next((m for m in reversed(history) if m.get("role") == "user" and isinstance(m.get("content"), str)), None)
-    return (last["content"] if last else None), False
+    # Sin prompt, la tarea es el mensaje del usuario que la interfaz guardó al final; uno ya respondido no se repite.
+    last = history[-1] if history else None
+    return (last["content"] if last and last.get("role") == "user" and isinstance(last.get("content"), str) else None), False
 
 
 def _message(role: str, content: str, **extra) -> dict:
@@ -73,6 +90,21 @@ def _pending_messages(partial: str, tool: str, args: dict, decision) -> list[dic
     call = {"id": call_id, "type": "function", "function": {"name": tool, "arguments": json.dumps(args, ensure_ascii=False)}}
     return [_message("assistant", partial, tool_calls=[call]),
             _message("tool", json.dumps(result, ensure_ascii=False), tool_call_id=call_id, name=tool)]
+
+
+def _step_messages(steps: list[dict]) -> list[dict]:
+    """Los pasos que hizo el agente, como llamadas del asistente y sus resultados: tarjetas en la conversación."""
+    if not steps:
+        return []
+    calls, results = [], []
+    for step in steps:
+        call_id = f"call_{uuid.uuid4().hex[:12]}"
+        name = ACP_STEP_TOOL_PREFIX + str(step.get("name") or step.get("kind") or "tool")
+        args = step.get("rawInput") if isinstance(step.get("rawInput"), dict) else {"title": step.get("title") or ""}
+        calls.append({"id": call_id, "type": "function", "function": {"name": name, "arguments": json.dumps(args, ensure_ascii=False)}})
+        result = {"success": step.get("status") == "completed", "output": step.get("output", "")}
+        results.append(_message("tool", json.dumps(result, ensure_ascii=False), tool_call_id=call_id, name=name))
+    return [_message("assistant", "", tool_calls=calls), *results]
 
 
 def _save(session: RunSession, stored: dict | None, history: list[dict]) -> str:
@@ -92,11 +124,6 @@ def _save(session: RunSession, stored: dict | None, history: list[dict]) -> str:
     return conversation_id
 
 
-def _run_usage(raw: dict) -> dict:
-    counters = {key: min(max(int(raw.get(key) or 0), 0), RUN_USAGE_MAX) for key in RUN_USAGE_COUNTERS}
-    return {**counters, "estimated": False}
-
-
 def run_acp(session: RunSession) -> None:
     """Hace el turno de la ejecución con agy y deja en la sesión su resultado: la respuesta, el motivo del fallo, el
     plazo agotado como límite o la pausa por un permiso."""
@@ -110,36 +137,47 @@ def run_acp(session: RunSession) -> None:
     if not task:
         session.fail(ACP_NO_TASK_ERROR)
         return
+    # agy no pide permiso para editar dentro del proyecto: solo se le deja si las reglas del proyecto ya lo permiten.
+    if not ACCESS_CONTROLLER.allows_path("W", str(ctx.workspace_dir / ".zerochat-agy-write"), ctx):
+        session.fail(ACP_NO_WRITE_ERROR)
+        return
     if is_new_message:
         history.append(_message("user", task))
-    # agy no tiene manual de sistema: el del agente va delante de la tarea, solo al abrir su sesión.
-    prompt = task if agent_session or not session.system_data_prompt else f"{session.system_data_prompt}\n\n---\n\n{task}"
 
     cancel = threading.Event()
     blocked: dict = {}
 
-    def ask(tool: str, args: dict, decision) -> str:
-        # La llamada que la persona aprobó al reanudar pasa; cualquier otra que las reglas no decidan pausa la ejecución.
-        if session.take_approved_call(tool, args):
-            return ACP_ALLOW
-        if not blocked:
-            blocked.update(tool=tool, args=args, decision=decision)
-            cancel.set()
-        return ACP_DENY
+    def on_permission(call: dict) -> str:
+        def ask(tool: str, args: dict, decision) -> str:
+            # La llamada que la persona aprobó al reanudar pasa; otra que las reglas no decidan pausa la ejecución.
+            if session.take_approved_call(tool, args):
+                return ACP_ALLOW
+            if not blocked:
+                blocked.update(id=call.get("toolCallId"), tool=tool, args=args, decision=decision)
+                cancel.set()
+            return ACP_DENY
+        return decide_acp_permission(call, ctx, ask)
 
     remaining = None if session.timeout_seconds is None else max(1.0, session.started_monotonic + session.timeout_seconds - time.monotonic())
     try:
         turn = run_acp_turn(
-            agy_command(), prompt, cwd=str(ctx.workspace_dir), model=acp_profile_model(session), session_id=agent_session,
-            timeout=remaining, cancel=cancel, on_permission=lambda call: decide_acp_permission(call, ctx, ask),
-            on_step=lambda update: session.set_step(str(update.get("title") or "")) if update.get("sessionUpdate") == "tool_call" else None)
+            agy_command(), task, cwd=str(ctx.workspace_dir), model=acp_profile_model(session), session_id=agent_session,
+            system_prompt=session.system_data_prompt, timeout=remaining, cancel=cancel, on_permission=on_permission,
+            on_step=lambda update: session.set_step(str(update.get("title") or "")))
     except AcpError as exc:
         _save(session, stored, history)
         session.fail(str(exc)[:500])
         return
 
+    _record_turn(session, stored, history, turn, blocked)
+
+
+def _record_turn(session: RunSession, stored: dict | None, history: list[dict], turn: AcpTurn, blocked: dict) -> None:
+    """Guarda el turno en la conversación (los pasos, la respuesta o la llamada a la espera de la persona) y deja su
+    resultado en la sesión."""
     with session.lock:
-        session.usage = _run_usage(turn.usage)
+        session.usage = turn.usage
+    history.extend(_step_messages([step for step in turn.steps if step["id"] != blocked.get("id")]))
     pending = None
     if blocked:
         history.extend(_pending_messages(turn.text, blocked["tool"], blocked["args"], blocked["decision"]))

@@ -34,7 +34,8 @@ def prompt(msg):
           "options": [{"optionId": "allow", "name": "Allow", "kind": "allow_once"}, {"optionId": "deny", "name": "Deny", "kind": "reject_once"}]}})
     reply = answers.setdefault("perm", threading.Event()); reply.wait(10)
     chosen = answers.get("perm_value", {}).get("outcome", {}).get("optionId")
-    update(session, {"sessionUpdate": "tool_call_update", "toolCallId": "t1", "status": "completed" if chosen == "allow" else "failed"})
+    update(session, {"sessionUpdate": "tool_call_update", "toolCallId": "t1", "status": "completed" if chosen == "allow" else "failed",
+                     "rawOutput": {"output": "a.txt" if chosen == "allow" else ""}})
     update(session, {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "hecho " if chosen == "allow" else "denegado "}})
     update(session, {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "fin"}})
     send({"jsonrpc": "2.0", "id": msg["id"], "result": {"stopReason": "end_turn",
@@ -88,11 +89,13 @@ class AcpClientTest(unittest.TestCase):
 
         turn = zerochat.run_acp_turn(self.command, "Haz ls", cwd=str(self.dir), model="claude-sonnet-5-5-low",
                                      on_permission=permission, on_step=steps.append, env=self.env())
-        self.assertEqual((turn.text, turn.stop_reason, turn.session_id, turn.tool_calls), ("hecho fin", "end_turn", "sess-new", 1))
+        self.assertEqual((turn.text, turn.stop_reason, turn.session_id), ("hecho fin", "end_turn", "sess-new"))
+        self.assertEqual(turn.steps, [{"id": "t1", "name": "run_command", "kind": "execute", "title": "ls",
+                                       "rawInput": {"CommandLine": "ls"}, "status": "completed", "output": "a.txt"}])
         self.assertEqual(turn.usage, {"model_calls": 1, "prompt_tokens": 100, "completion_tokens": 4, "cached_tokens": 90,
                                       "reasoning_tokens": 2, "estimated": False})
         self.assertEqual(asked, ["ls"])
-        self.assertEqual([step["sessionUpdate"] for step in steps][:2], ["tool_call", "tool_call_update"])
+        self.assertEqual([step["sessionUpdate"] for step in steps], ["tool_call"], "on_step recibe cada llamada al empezar")
         methods = [item["method"] for item in self.received() if item["method"]]
         self.assertEqual(methods, ["initialize", "session/new", "session/set_model", "session/prompt"])
         self.assertEqual(self.received()[2]["params"]["modelId"], "claude-sonnet-5-5-low")
@@ -108,16 +111,21 @@ class AcpClientTest(unittest.TestCase):
         failed = zerochat.run_acp_turn(self.command, "x", cwd=str(self.dir), on_permission=broken, env=self.env())
         self.assertEqual(failed.text, "denegado fin")
 
-    def test_continuar_recarga_la_sesion_sin_contar_su_historial_y_si_no_existe_abre_otra(self):
-        resumed = zerochat.run_acp_turn(self.command, "x", cwd=str(self.dir), session_id="sess-old",
+    def prompts(self):
+        return [item["params"]["prompt"][0]["text"] for item in self.received() if item["method"] == "session/prompt"]
+
+    def test_continuar_recarga_la_sesion_sin_su_historial_ni_el_manual_y_si_no_existe_abre_otra_con_el(self):
+        resumed = zerochat.run_acp_turn(self.command, "x", cwd=str(self.dir), session_id="sess-old", system_prompt="Manual",
                                         on_permission=lambda call: "allow", env=self.env())
         self.assertEqual((resumed.session_id, resumed.text), ("sess-old", "hecho fin"))
         self.assertIn("session/load", [item["method"] for item in self.received()])
+        self.assertEqual(self.prompts(), ["x"], "Una sesión recargada ya tiene el manual")
         self.log.write_text("")
-        fallback = zerochat.run_acp_turn(self.command, "x", cwd=str(self.dir), session_id="sess-old",
+        fallback = zerochat.run_acp_turn(self.command, "x", cwd=str(self.dir), session_id="sess-old", system_prompt="Manual",
                                          on_permission=lambda call: "allow", env=self.env(FAKE_ACP_MODE="noload"))
         self.assertEqual(fallback.session_id, "sess-new")
         self.assertIn("session/new", [item["method"] for item in self.received()])
+        self.assertEqual(self.prompts(), ["Manual\n\n---\n\nx"], "Si la sesión ya no existe, la nueva recibe el manual")
 
     def test_el_plazo_o_la_cancelacion_envian_session_cancel_y_devuelven_cancelled(self):
         timed_out = zerochat.run_acp_turn(self.command, "x", cwd=str(self.dir), timeout=0.5, env=self.env(FAKE_ACP_MODE="hang"))
@@ -127,6 +135,13 @@ class AcpClientTest(unittest.TestCase):
         threading.Timer(0.5, stop.set).start()
         cancelled = zerochat.run_acp_turn(self.command, "x", cwd=str(self.dir), cancel=stop, env=self.env(FAKE_ACP_MODE="hang"))
         self.assertEqual(cancelled.stop_reason, "cancelled")
+
+    def test_una_parada_mata_a_los_agentes_en_marcha_aunque_vivan_en_su_propia_sesion(self):
+        client = zerochat.AcpClient(self.command, str(self.dir), self.env(), lambda update: None, lambda method, params: None)
+        client.start()
+        self.addCleanup(client.close)
+        zerochat.kill_active_agents()
+        self.assertIsNotNone(client.proc.wait(timeout=5))
 
     def test_un_ejecutable_inexistente_es_un_error_del_agente(self):
         with self.assertRaises(zerochat.AcpError):
@@ -189,7 +204,13 @@ class AcpRunTest(unittest.TestCase):
         self.assertEqual((session.status, session.result), ("completed", {"text": "hecho fin"}))
         self.assertEqual(session.usage["prompt_tokens"], 100)
         conv = zerochat.get_conversation("session_acp_1")
-        self.assertEqual([(m["role"], m["content"]) for m in conv["history"]], [("user", "Haz ls"), ("assistant", "hecho fin")])
+        self.assertEqual([m["role"] for m in conv["history"]], ["user", "assistant", "tool", "assistant"])
+        self.assertEqual((conv["history"][0]["content"], conv["history"][3]["content"]), ("Haz ls", "hecho fin"))
+        # El paso de agy queda como tarjeta con su nombre bajo agy_ (no la vista de run_command de ZeroChat) y su salida.
+        call = conv["history"][1]["tool_calls"][0]
+        self.assertEqual((call["function"]["name"], json.loads(call["function"]["arguments"])), ("agy_run_command", {"CommandLine": "ls"}))
+        self.assertEqual(json.loads(conv["history"][2]["content"]), {"success": True, "output": "a.txt"})
+        self.assertEqual(conv["history"][2]["tool_call_id"], call["id"])
         self.assertEqual((conv["agent"], conv["profileId"]), ("informes.linea", "Agy"))
         self.assertEqual(zerochat.get_conversation_acp("session_acp_1"), {"session": "sess-new"})
         prompts = [item["params"]["prompt"][0]["text"] for item in self.log_items() if item["method"] == "session/prompt"]
@@ -223,7 +244,7 @@ class AcpRunTest(unittest.TestCase):
         resumed = self.session(conversation_id="session_acp_1", tool_security=security)
         zerochat.run_acp(resumed)
         self.assertEqual((resumed.status, resumed.result), ("completed", {"text": "hecho fin"}))
-        self.assertEqual([m["role"] for m in zerochat.get_conversation("session_acp_1")["history"]], ["user", "assistant"])
+        self.assertEqual([m["role"] for m in zerochat.get_conversation("session_acp_1")["history"]], ["user", "assistant", "tool", "assistant"])
         self.assertEqual(zerochat.get_conversation_acp("session_acp_1"), {"session": "sess-new"})
         loads = [item for item in self.log_items() if item["method"] == "session/load"]
         self.assertEqual(loads[0]["params"]["sessionId"], "sess-new")
@@ -241,16 +262,36 @@ class AcpRunTest(unittest.TestCase):
         self.assertEqual(resumed.status, "needs_input")
 
     def test_sin_tarea_o_con_un_agente_que_no_arranca_la_ejecucion_falla_con_su_motivo(self):
+        # Un mensaje del usuario ya respondido no se vuelve a pedir.
         empty = self.session(conversation_id="session_vacia")
-        zerochat.save_conversation({"id": "session_vacia", "title": "x"}, [{"id": "a", "role": "assistant", "content": "hola"}])
+        zerochat.save_conversation({"id": "session_vacia", "title": "x"}, [
+            {"id": "u", "role": "user", "content": "Haz algo"}, {"id": "a", "role": "assistant", "content": "hecho"}])
         zerochat.run_acp(empty)
         self.assertEqual((empty.status, empty.error), ("error", zerochat.ACP_NO_TASK_ERROR))
+        self.assertFalse(self.log.exists(), "No se arranca el agente")
         with unittest.mock.patch.object(zerochat, "agy_command", return_value=[str(self.dir / "no-existe")]):
             failed = self.session(prompt="x", new_id="session_acp_2")
             zerochat.run_acp(failed)
         self.assertEqual(failed.status, "error")
         self.assertIn("could not start", failed.error)
         self.assertEqual([m["role"] for m in zerochat.get_conversation("session_acp_2")["history"]], ["user"])
+
+    def test_sin_permiso_de_escritura_en_el_proyecto_no_se_lanza_agy_que_edita_sin_preguntar(self):
+        zerochat.ACCESS_CONTROLLER.import_state({"directoryRules": [f"R:{self.ctx.workspace_dir}/**"]}, self.ctx)
+        session = self.session(prompt="Haz algo")
+        zerochat.run_acp(session)
+        self.assertEqual((session.status, session.error), ("error", zerochat.ACP_NO_WRITE_ERROR))
+        self.assertFalse(self.log.exists())
+
+    def test_el_reasoning_de_la_ejecucion_cambia_el_nivel_del_modelo_de_agy(self):
+        def model(name, reasoning):
+            data = {"settings": {"apiType": "agy-cli", "apiUrl": "agy-cli://local", "model": name}}
+            return zerochat.acp_profile_model(zerochat.RunSession(profile="Agy", profile_data=data, reasoning=reasoning))
+        self.assertEqual(model("claude-sonnet-5-5-low", "high"), "claude-sonnet-5-5-high")
+        self.assertEqual(model("claude-sonnet-5-5-medium", "none"), "claude-sonnet-5-5-low")
+        self.assertEqual(model("claude-sonnet-5-5-medium", None), "claude-sonnet-5-5-medium")
+        self.assertEqual(model("gemini-pro-orchestrator", "high"), "gemini-pro-orchestrator", "Sin nivel en el nombre no se toca")
+        self.assertIsNone(model("", "high"))
 
     def test_un_perfil_agy_cli_rechaza_lo_que_agy_no_puede_cumplir(self):
         class Parser:

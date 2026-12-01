@@ -924,25 +924,24 @@ def mark_conversation_server_run(session_id: str, profile_name: str | None = Non
     return _patch_conversation_extra(session_id, patch)
 
 
-def get_conversation_launch(session_id: str) -> dict | None:
-    """La petición de lanzamiento guardada de una conversación de agente, o None si no la tiene."""
+def _conversation_extra_object(session_id: str, key: str) -> dict | None:
+    """El objeto `key` del extra_json de una conversación, o None si no lo tiene."""
     clean_id = _validate_conversation_id(session_id)
     with open_storage() as conn:
         row = conn.execute("SELECT extra_json FROM conversations WHERE id = ?;", (clean_id,)).fetchone()
-    extra = json.loads(row["extra_json"]) if row and row["extra_json"] else {}
-    launch = extra.get("launch")
-    return launch if isinstance(launch, dict) else None
+    value = (json.loads(row["extra_json"]) if row and row["extra_json"] else {}).get(key)
+    return value if isinstance(value, dict) else None
+
+
+def get_conversation_launch(session_id: str) -> dict | None:
+    """La petición de lanzamiento guardada de una conversación de agente, o None si no la tiene."""
+    return _conversation_extra_object(session_id, "launch")
 
 
 def get_conversation_acp(session_id: str) -> dict:
     """Lo que una conversación de un agente CLI recuerda entre turnos: la sesión del agente (`session`) y la llamada que
     quedó a la espera de la persona (`pending`: tool y args). Vacío si no tiene."""
-    clean_id = _validate_conversation_id(session_id)
-    with open_storage() as conn:
-        row = conn.execute("SELECT extra_json FROM conversations WHERE id = ?;", (clean_id,)).fetchone()
-    extra = json.loads(row["extra_json"]) if row and row["extra_json"] else {}
-    acp = extra.get("acp")
-    return acp if isinstance(acp, dict) else {}
+    return _conversation_extra_object(session_id, "acp") or {}
 
 
 def set_conversation_acp(session_id: str, acp: dict) -> bool:

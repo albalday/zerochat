@@ -499,6 +499,18 @@ def profile_uses_acp(profile_name: str | None) -> bool:
     return bool(entry) and (entry.get("settings") or {}).get("apiType") == AGY_CLI_TYPE
 
 
+def require_run_executable(profile_name: str | None, *, for_model: bool) -> None:
+    """ValueError si falta lo que ejecuta la vuelta del perfil: agy para uno agy-cli y Node para los demás. Con
+    for_model el motivo va en inglés, para el modelo que llamó a launch_agent; si no, en castellano, para la interfaz."""
+    if profile_uses_acp(profile_name):
+        if not shutil.which(ACP_AGY_EXECUTABLE):
+            raise ValueError(f"{ACP_AGY_EXECUTABLE} is not installed or not in the PATH." if for_model
+                             else f"{ACP_AGY_EXECUTABLE} no está instalado o no está en el PATH.")
+    elif not find_node_executable():
+        raise ValueError(f"{NODE_REQUIRED_TOOL_ERROR} to launch agents." if for_model
+                         else f"Se necesita {NODE_REQUIRED_MESSAGE} para ejecutar tareas en segundo plano en el servidor.")
+
+
 def check_no_active_run(conv_id: str, own_run_id: str | None = None):
     """Una conversación solo tiene una ejecución en marcha. `own_run_id` es la del proceso que pregunta: el hijo que
     lanza zerochat/run/start ya está anotado con su run_id antes de arrancar y no se cuenta como otra."""
@@ -544,11 +556,7 @@ def start_server_run(params: dict) -> dict:
     if not isinstance(subagents, bool):
         raise ValueError("subagents debe ser true o false.")
 
-    if profile_uses_acp(profile_name):
-        if not shutil.which(ACP_AGY_EXECUTABLE):
-            raise ValueError(f"{ACP_AGY_EXECUTABLE} no está instalado o no está en el PATH.")
-    elif not find_node_executable():
-        raise ValueError(f"Se necesita {NODE_REQUIRED_MESSAGE} para ejecutar tareas en segundo plano en el servidor.")
+    require_run_executable(profile_name, for_model=False)
 
     project = conv.get("project")
     if project and not Path(project).is_dir():
@@ -619,11 +627,7 @@ def launch_run_file(request: dict, cwd: Path) -> dict:
     data = run_request_bytes(request)
     check_no_active_run(conv_id)
     check_run_capacity()
-    if profile_uses_acp(request.get("profile") or DEFAULT_RUN_PROFILE):
-        if not shutil.which(ACP_AGY_EXECUTABLE):
-            raise ValueError(f"{ACP_AGY_EXECUTABLE} is not installed or not in the PATH.")
-    elif not find_node_executable():
-        raise ValueError(f"{NODE_REQUIRED_TOOL_ERROR} to launch agents.")
+    require_run_executable(request.get("profile") or DEFAULT_RUN_PROFILE, for_model=True)
     run_id = secrets.token_urlsafe(24)
     env = {key: value for key, value in os.environ.items() if key not in ("ZEROCHAT_RUN_SECURITY", ZEROCHAT_RUN_SUBAGENTS_ENV)}
     env["ZEROCHAT_RUN_ID"] = run_id

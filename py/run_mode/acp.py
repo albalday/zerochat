@@ -23,8 +23,11 @@ ACP_REQUEST_TIMEOUT_SECONDS = 60.0
 ACP_CLOSE_GRACE_SECONDS = 2.0
 ACP_CANCEL_GRACE_SECONDS = 10.0
 ACP_MODELS_TIMEOUT_SECONDS = 30.0
-# Familias de agente que habla este cliente y su ejecutable.
-ACP_AGY_KIND = "agy"
+# Tope de cada contador de consumo, el mismo que el de la fila de runs (run_mode/state.py RUN_USAGE_MAX).
+ACP_USAGE_MAX = 10 ** 12
+# Lo que se guarda de la salida de cada paso del agente.
+ACP_STEP_OUTPUT_MAX = 4000
+# El ejecutable del agente que habla este cliente.
 ACP_AGY_EXECUTABLE = "agy"
 # Carpeta de configuración propia de ZeroChat para agy (bajo ~/.gemini): fija que pida permiso para cada comando y para
 # cada escritura fuera del proyecto, en lugar de los permisos que el usuario dio a su agy interactivo.
@@ -45,12 +48,13 @@ class AcpError(RuntimeError):
 
 @dataclass
 class AcpTurn:
-    """El resultado de un turno: la respuesta, por qué terminó, el consumo en la forma de las ejecuciones y la sesión."""
+    """El resultado de un turno: la respuesta, por qué terminó, el consumo en la forma de las ejecuciones, la sesión y
+    los pasos del agente que terminaron (id, name, kind, title, rawInput, status y output), en orden."""
     text: str = ""
     stop_reason: str = ""
     session_id: str = ""
     usage: dict = field(default_factory=dict)
-    tool_calls: int = 0
+    steps: list[dict] = field(default_factory=list)
 
 
 # Los agentes en marcha de este proceso: una señal de parada los mata sin esperar, porque sus procesos viven en una
@@ -79,7 +83,6 @@ class AcpClient:
         self._next_id = 0
         self._lock = threading.Lock()
         self._pending: dict[int, dict] = {}
-        self._closed = threading.Event()
 
     def start(self) -> None:
         try:
@@ -142,7 +145,6 @@ class AcpClient:
         except (OSError, ValueError):
             pass
         finally:
-            self._closed.set()
             with self._lock:
                 pending = list(self._pending.values())
             for slot in pending:
@@ -251,22 +253,41 @@ def _usage(raw) -> dict:
 
     def count(key: str) -> int:
         value = raw.get(key)
-        return value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else 0
+        return min(value, ACP_USAGE_MAX) if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else 0
 
     cached = count("cachedReadTokens")
     return {"model_calls": 1, "prompt_tokens": count("inputTokens") + cached, "completion_tokens": count("outputTokens"),
             "cached_tokens": cached, "reasoning_tokens": count("thoughtTokens"), "estimated": False}
 
 
+def _step_output(update: dict) -> str:
+    """El resultado legible de un paso: la salida del comando o el texto o diff de su contenido."""
+    raw = update.get("rawOutput")
+    if isinstance(raw, dict) and isinstance(raw.get("output"), str):
+        return raw["output"][:ACP_STEP_OUTPUT_MAX]
+    if isinstance(raw, str) and raw:
+        return raw[:ACP_STEP_OUTPUT_MAX]
+    parts = []
+    for item in update.get("content") or []:
+        if not isinstance(item, dict):
+            continue
+        if item.get("type") == "diff" and isinstance(item.get("newText"), str):
+            parts.append(f"{item.get('path', '')}\n{item['newText']}")
+        inner = item.get("content")
+        if isinstance(inner, dict) and isinstance(inner.get("text"), str):
+            parts.append(inner["text"])
+    return "\n".join(parts)[:ACP_STEP_OUTPUT_MAX]
+
+
 class _TurnCollector:
     """Reúne la respuesta y los pasos de un turno a partir de las notificaciones; ignora las de antes (la reproducción
-    del historial al cargar una sesión)."""
+    del historial al cargar una sesión). `on_step` recibe cada llamada a herramienta al empezar."""
 
     def __init__(self, on_step: StepHandler | None):
         self.on_step = on_step
         self.active = False
         self.text: list[str] = []
-        self.tool_calls: set[str] = set()
+        self.steps: dict[str, dict] = {}
 
     def __call__(self, update: dict) -> None:
         if not self.active:
@@ -276,22 +297,31 @@ class _TurnCollector:
             content = update.get("content")
             if isinstance(content, dict) and isinstance(content.get("text"), str):
                 self.text.append(content["text"])
-        elif kind in ("tool_call", "tool_call_update"):
-            call_id = update.get("toolCallId")
-            if isinstance(call_id, str):
-                self.tool_calls.add(call_id)
-        if self.on_step is not None and kind in ("tool_call", "tool_call_update", "agent_message_chunk", "agent_thought_chunk"):
-            self.on_step(update)
+        elif kind in ("tool_call", "tool_call_update") and isinstance(update.get("toolCallId"), str):
+            step = self.steps.setdefault(update["toolCallId"], {"id": update["toolCallId"]})
+            for key in ("name", "kind", "title", "rawInput", "status"):
+                if update.get(key) is not None:
+                    step[key] = update[key]
+            output = _step_output(update)
+            if output:
+                step["output"] = output
+            if kind == "tool_call" and self.on_step is not None:
+                self.on_step(update)
+
+    def finished_steps(self) -> list[dict]:
+        return [step for step in self.steps.values() if step.get("status") in ("completed", "failed")]
 
 
 def run_acp_turn(command: list[str], prompt: str, *, cwd: str, model: str | None = None, session_id: str | None = None,
-                 timeout: float | None = None, on_permission: PermissionHandler | None = None,
-                 on_step: StepHandler | None = None, env: dict[str, str] | None = None,
-                 cancel: threading.Event | None = None) -> AcpTurn:
+                 system_prompt: str | None = None, timeout: float | None = None,
+                 on_permission: PermissionHandler | None = None, on_step: StepHandler | None = None,
+                 env: dict[str, str] | None = None, cancel: threading.Event | None = None) -> AcpTurn:
     """Un turno completo: arranca el agente, abre (o recarga con `session_id`) su sesión, fija el modelo y envía el
-    prompt hasta su fin. `on_permission(tool_call)` devuelve 'allow' o 'deny' para cada petición de permiso (sin él se
-    deniegan todas); `on_step(update)` recibe los pasos; `cancel` o el plazo (`timeout`, en segundos) cancelan el turno
-    con `session/cancel` y devuelven stop_reason 'cancelled'. AcpError si el agente falla."""
+    prompt hasta su fin. El agente no tiene manual de sistema: `system_prompt` va delante del prompt cuando la sesión es
+    nueva (también si la de `session_id` ya no existe). `on_permission(tool_call)` devuelve 'allow' o 'deny' para cada
+    petición de permiso (sin él se deniegan todas); `on_step(update)` recibe cada llamada a herramienta; `cancel` o el
+    plazo (`timeout`, en segundos) cancelan el turno con `session/cancel` y devuelven stop_reason 'cancelled'. AcpError
+    si el agente falla."""
     collector = _TurnCollector(on_step)
 
     def handle_request(method: str, params: dict) -> dict | None:
@@ -304,29 +334,32 @@ def run_acp_turn(command: list[str], prompt: str, *, cwd: str, model: str | None
     try:
         client.request("initialize", {"protocolVersion": ACP_PROTOCOL_VERSION, "clientCapabilities": {},
                                       "clientInfo": {"name": "zerochat", "version": "1"}})
-        session = _open_session(client, cwd, session_id)
+        session, loaded = _open_session(client, cwd, session_id)
         if model:
             client.request("session/set_model", {"sessionId": session, "modelId": model})
+        if system_prompt and not loaded:
+            prompt = f"{system_prompt}\n\n---\n\n{prompt}"
         collector.active = True
         result = _prompt(client, session, prompt, timeout, cancel)
     finally:
         client.close()
     return AcpTurn(text="".join(collector.text).strip(), stop_reason=str(result.get("stopReason") or ""),
-                   session_id=session, usage=_usage(result.get("usage")), tool_calls=len(collector.tool_calls))
+                   session_id=session, usage=_usage(result.get("usage")), steps=collector.finished_steps())
 
 
-def _open_session(client: AcpClient, cwd: str, session_id: str | None) -> str:
+def _open_session(client: AcpClient, cwd: str, session_id: str | None) -> tuple[str, bool]:
+    """(sesión, si se recargó una existente)."""
     if session_id:
         try:
             client.request("session/load", {"sessionId": session_id, "cwd": cwd, "mcpServers": []})
-            return session_id
+            return session_id, True
         except AcpError:
             pass  # La sesión ya no existe en el agente: se abre una nueva.
     created = client.request("session/new", {"cwd": cwd, "mcpServers": []})
     opened = created.get("sessionId")
     if not isinstance(opened, str) or not opened:
         raise AcpError("The agent did not open a session.")
-    return opened
+    return opened, False
 
 
 def _prompt(client: AcpClient, session: str, prompt: str, timeout: float | None, cancel: threading.Event | None) -> dict:
