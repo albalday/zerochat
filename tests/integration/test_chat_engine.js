@@ -366,7 +366,8 @@ test('ChatEngine - switch_model cambia de perfil y de razonamiento desde el sigu
   const profile = (id, name, model, reasoningEffort) => ({
     id, name, version: 1, settings: { apiUrl: `http://${id}/v1`, apiType: 'openai', model, reasoningEffort, apiKey: `key-${id}` }
   });
-  const profiles = [profile('argon', 'Argon', 'argon-1', 'medium'), profile('gemini', 'Gemini', 'gemini-x', 'low'), profile('otro', 'Otro', 'otro-1', 'low')];
+  const profiles = [profile('argon', 'Argon', 'argon-1', 'medium'), profile('gemini', 'Gemini', 'gemini-x', 'low'), profile('otro', 'Otro', 'otro-1', 'low'),
+    { id: 'agy', name: 'Agy', version: 1, settings: { apiUrl: 'agy-cli://local', apiType: 'agy-cli', model: 'claude-sonnet-5-5-low' } }];
   t.mock.method(Profiles, 'list', () => profiles);
   t.mock.method(Profiles, 'get', id => profiles.find(item => item.id === id) || null);
   t.mock.method(Profiles, 'load', async id => profiles.find(item => item.id === id) || null);
@@ -379,6 +380,7 @@ test('ChatEngine - switch_model cambia de perfil y de razonamiento desde el sigu
     { profile: 'argon', reasoning: 'high' },
     { profile: 'Otro' },
     { profile: 'Desconocido' },
+    { profile: 'Agy' },
     { profile: 'Gemini', reasoning: 'medium' }
   ];
   const sent = [];
@@ -393,7 +395,7 @@ test('ChatEngine - switch_model cambia de perfil y de razonamiento desde el sigu
   const result = await runTurn({
     apiKey: 'key-inicio',
     appConfig: State.get('config'),
-    chatHistory: [{ role: 'user', content: 'Analiza con el perfil Argon y razonamiento alto; luego ejecútalo con gemini y razonamiento normal.' }],
+    chatHistory: [{ role: 'user', content: 'Analiza con el perfil Argon y razonamiento alto; luego pásalo a Agy y ejecútalo con gemini y razonamiento normal.' }],
     activateProfile: async id => {
       activated.push(id);
       ChatConfig.activateProfile(id, { sessionOnly: true });
@@ -406,6 +408,7 @@ test('ChatEngine - switch_model cambia de perfil y de razonamiento desde el sigu
     { model: 'argon-1', apiKey: 'key-argon', apiUrl: 'http://argon/v1', reasoningEffort: 'high' },
     { model: 'argon-1', apiKey: 'key-argon', apiUrl: 'http://argon/v1', reasoningEffort: 'high' },
     { model: 'argon-1', apiKey: 'key-argon', apiUrl: 'http://argon/v1', reasoningEffort: 'high' },
+    { model: 'argon-1', apiKey: 'key-argon', apiUrl: 'http://argon/v1', reasoningEffort: 'high' },
     { model: 'gemini-x', apiKey: 'key-gemini', apiUrl: 'http://gemini/v1', reasoningEffort: 'medium' }
   ]);
   assert.deepEqual(activated, ['argon', 'gemini']);
@@ -414,7 +417,9 @@ test('ChatEngine - switch_model cambia de perfil y de razonamiento desde el sigu
   assert.match(toolResults[1].error, /has not named the "Otro" profile/);
   // Un nombre que no existe no revela cuáles sí.
   assert.equal(toolResults[2].error, 'There is no profile named "Desconocido". Ask the user for the exact profile name.');
-  assert.equal(toolResults[3].model, 'gemini-x');
+  // Un agente externo no puede seguir a mitad del turno, aunque el usuario lo nombre: no se activa.
+  assert.match(toolResults[3].error, /external agent that runs whole turns/);
+  assert.equal(toolResults[4].model, 'gemini-x');
   assert.equal(ChatConfig.getActive().activeProfile.name, 'Gemini');
 });
 

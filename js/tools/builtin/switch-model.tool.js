@@ -56,6 +56,11 @@
 
     const profile = findProfile(profiles, name);
     if (!profile) return { error: `There is no profile named "${name}". Ask the user for the exact profile name.` };
+    // Un agente externo (agy…) hace su propio turno entero: no puede seguir a mitad del de este modelo.
+    const settings = profile.settings || {};
+    if (resolveDep('ChatProviders', './providers.js').registry.resolve(settings.apiUrl, settings.apiType).getCapabilities().serverOnly) {
+      return { error: `The "${profile.name}" profile is an external agent that runs whole turns on its own: it cannot take over in the middle of this one. Tell the user to switch to it for their next message.` };
+    }
     const texts = userMessages.map(messageText);
     if (!texts.some(text => mentions(text, profile.name.trim()))) {
       return { error: `The user has not named the "${profile.name}" profile in this conversation: only a profile the user names can be used.` };
