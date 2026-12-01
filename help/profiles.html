@@ -41,7 +41,8 @@
       <tr><td>Anthropic Claude</td><td><code>https://api.anthropic.com/v1</code> o cualquier servidor con la API Messages (<code>/v1/messages</code>), como llama.cpp</td><td>Clave API si el servidor la exige</td></tr>
       <tr><td>Google Gemini</td><td>Endpoint compatible con OpenAI</td><td>Clave API; <a href="gemini-free.html">cómo obtenerla</a></td></tr>
       <tr><td>WebLLM</td><td><code>webllm://local</code></td><td>WebGPU y modelo descargado</td></tr>
-      <tr><td>Espejo</td><td>Simulación local</td><td>Sin clave ni inferencia</td></tr></tbody></table></div>
+      <tr><td>Espejo</td><td>Simulación local</td><td>Sin clave ni inferencia</td></tr>
+      <tr><td>Agy CLI</td><td><code>agy-cli://local</code>, el agente de línea de comandos de Antigravity por el protocolo ACP</td><td>Servidor local con <code>agy</code> instalado y la sesión iniciada; solo en ejecución en segundo plano (consulta el apartado 7)</td></tr></tbody></table></div>
       <p>La compatibilidad de chat no implica que todos los modelos admitan imágenes, herramientas o razonamiento. También intervienen CORS, permisos de red local y restricciones del navegador.</p>
     </div>
 
@@ -77,6 +78,18 @@ ollama serve</code></pre></div>
       <h2>6. Perfil Espejo</h2>
       <p>Espejo es un perfil de prueba de solo lectura que muestra el mensaje y la estructura de la petición normalizada, sin llamar a un modelo. Sirve para revisar la interfaz y el formato del envío.</p>
       <p>No genera respuestas de IA ni valida un proveedor externo. Que Espejo funcione no prueba que la red o las credenciales estén bien configuradas.</p>
+    </div>
+
+    <div class="card">
+      <h2>7. Perfiles de agentes de línea de comandos (Agy CLI)</h2>
+      <p>Un perfil <strong>Agy CLI</strong> no conecta con un modelo: deja el turno a <code>agy</code>, el agente de línea de comandos de tu plan de Antigravity, con su propio bucle y sus propias herramientas. Lo ejecuta el servidor local por el protocolo ACP, sin clave de API: usa la sesión con la que iniciaste <code>agy</code> en ese equipo. Cada agente de línea de comandos tendrá su propio tipo de conexión.</p>
+      <ul>
+        <li><strong>Solo en el servidor.</strong> El navegador no puede ejecutarlo: el perfil solo aparece en la lista con el conmutador <strong>Ejecución en segundo plano</strong> activo. Si lo creas sin él, ZeroChat lo guarda y te avisa de dónde estará. También sirve para <code>--run-file</code> y para los subagentes de <code>launch_agent</code>.</li>
+        <li><strong>Modelo.</strong> Query muestra los modelos de <code>agy models</code>. Sin modelo, agy usa el suyo por defecto. El nivel de razonamiento va en el nombre del modelo (<code>-low</code>, <code>-medium</code>, <code>-high</code>); el <code>reasoning</code> de un run-file lo cambia. El editor no muestra ventana de contexto, prompt del sistema ni temperatura, y el panel de razonamiento no ofrece intensidad ni Subagentes, porque agy usa los suyos.</li>
+        <li><strong>Permisos.</strong> ZeroChat da a agy una configuración propia en la que pide permiso para cada comando y para cada escritura fuera del proyecto, y cada petición se decide con las reglas de tu proyecto: lo que no deciden pausa la ejecución con la tarjeta de aprobación de siempre. agy edita dentro del proyecto sin preguntar, así que solo se ejecuta si las reglas del proyecto permiten escribir en su carpeta. Lo que escribe en su carpeta de trabajo (<code>~/.gemini/antigravity-cli/brain</code>) ofrece permitir esa carpeta entera.</li>
+        <li><strong>Conversación.</strong> Se guardan la tarea, los pasos de agy como tarjetas y su respuesta, y la sesión de agy se reutiliza al continuar. No admite <code>controller</code>, <code>maxSteps</code>, <code>disabledTools</code>, <code>browserSession</code>, <code>fallbackProfile</code> ni <code>--export</code>.</li>
+      </ul>
+      <p>Si arrancas el servidor desde una sesión SSH, agy puede no encontrar su sesión (busca el token en el llavero del escritorio); el error aparece en la ejecución.</p>
     </div>
 
     <nav class="page-navigation" aria-label="Navegación de ayuda">
