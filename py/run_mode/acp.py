@@ -281,7 +281,7 @@ def _step_output(update: dict) -> str:
 
 class _TurnCollector:
     """Reúne la respuesta y los pasos de un turno a partir de las notificaciones; ignora las de antes (la reproducción
-    del historial al cargar una sesión). `on_step` recibe cada llamada a herramienta al empezar."""
+    del historial al cargar una sesión). `on_step` recibe cada llamada a herramienta y cada cambio de su estado."""
 
     def __init__(self, on_step: StepHandler | None):
         self.on_step = on_step
@@ -305,7 +305,7 @@ class _TurnCollector:
             output = _step_output(update)
             if output:
                 step["output"] = output
-            if kind == "tool_call" and self.on_step is not None:
+            if self.on_step is not None:
                 self.on_step(update)
 
     def finished_steps(self) -> list[dict]:
@@ -313,13 +313,15 @@ class _TurnCollector:
 
 
 def run_acp_turn(command: list[str], prompt: str, *, cwd: str, model: str | None = None, session_id: str | None = None,
-                 system_prompt: str | None = None, timeout: float | None = None,
+                 system_prompt: str | None = None, mcp_servers: list[dict] | None = None, timeout: float | None = None,
                  on_permission: PermissionHandler | None = None, on_step: StepHandler | None = None,
                  env: dict[str, str] | None = None, cancel: threading.Event | None = None) -> AcpTurn:
     """Un turno completo: arranca el agente, abre (o recarga con `session_id`) su sesión, fija el modelo y envía el
     prompt hasta su fin. El agente no tiene manual de sistema: `system_prompt` va delante del prompt cuando la sesión es
-    nueva (también si la de `session_id` ya no existe). `on_permission(tool_call)` devuelve 'allow' o 'deny' para cada
-    petición de permiso (sin él se deniegan todas); `on_step(update)` recibe cada llamada a herramienta; `cancel` o el
+    nueva (también si la de `session_id` ya no existe). `mcp_servers` son los servidores MCP que el agente arranca para
+    la sesión (los de session/new). `on_permission(tool_call)` devuelve 'allow' o 'deny' para cada
+    petición de permiso (sin él se deniegan todas); `on_step(update)` recibe cada llamada a herramienta y cada cambio
+    de su estado; `cancel` o el
     plazo (`timeout`, en segundos) cancelan el turno con `session/cancel` y devuelven stop_reason 'cancelled'. AcpError
     si el agente falla."""
     collector = _TurnCollector(on_step)
@@ -334,7 +336,7 @@ def run_acp_turn(command: list[str], prompt: str, *, cwd: str, model: str | None
     try:
         client.request("initialize", {"protocolVersion": ACP_PROTOCOL_VERSION, "clientCapabilities": {},
                                       "clientInfo": {"name": "zerochat", "version": "1"}})
-        session, loaded = _open_session(client, cwd, session_id)
+        session, loaded = _open_session(client, cwd, session_id, mcp_servers or [])
         if model:
             client.request("session/set_model", {"sessionId": session, "modelId": model})
         if system_prompt and not loaded:
@@ -347,15 +349,15 @@ def run_acp_turn(command: list[str], prompt: str, *, cwd: str, model: str | None
                    session_id=session, usage=_usage(result.get("usage")), steps=collector.finished_steps())
 
 
-def _open_session(client: AcpClient, cwd: str, session_id: str | None) -> tuple[str, bool]:
+def _open_session(client: AcpClient, cwd: str, session_id: str | None, mcp_servers: list[dict]) -> tuple[str, bool]:
     """(sesión, si se recargó una existente)."""
     if session_id:
         try:
-            client.request("session/load", {"sessionId": session_id, "cwd": cwd, "mcpServers": []})
+            client.request("session/load", {"sessionId": session_id, "cwd": cwd, "mcpServers": mcp_servers})
             return session_id, True
         except AcpError:
             pass  # La sesión ya no existe en el agente: se abre una nueva.
-    created = client.request("session/new", {"cwd": cwd, "mcpServers": []})
+    created = client.request("session/new", {"cwd": cwd, "mcpServers": mcp_servers})
     opened = created.get("sessionId")
     if not isinstance(opened, str) or not opened:
         raise AcpError("The agent did not open a session.")

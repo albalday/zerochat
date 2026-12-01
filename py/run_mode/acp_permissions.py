@@ -5,6 +5,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 
+from run_mode.acp_tools import acp_tool_name
 from security.context import SecurityContext
 from security.controller import ACCESS_CONTROLLER
 from security.rules import POLICY_ALLOW, POLICY_DENY
@@ -52,6 +53,10 @@ def acp_rule_offer(tool: str, args: dict, offer: dict | None, work_dir: str) -> 
 def decide_acp_permission(tool_call: dict, ctx: SecurityContext, ask: AskHandler | None = None) -> str:
     """'allow' o 'deny' para una petición de permiso de un agente externo, con las reglas del proyecto `ctx`: lo que
     permiten se concede, lo que prohíben se rechaza y lo demás se pregunta con `ask` (sin él, se rechaza)."""
+    # Las herramientas de ZeroChat las decide su propio servidor (acp_tools.py), que conoce sus argumentos y su servicio:
+    # aquí se dejan pasar para que la decisión se tome una sola vez.
+    if acp_tool_name(str(tool_call.get("name") or "")) is not None:
+        return ACP_ALLOW
     tool, args = acp_tool(tool_call)
     decision = ACCESS_CONTROLLER.evaluate_authorization(tool, args, ctx)
     if decision.status == POLICY_ALLOW:

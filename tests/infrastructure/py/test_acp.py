@@ -1,12 +1,13 @@
 import json
 import os
+import subprocess
 import sys
 import tempfile
 import threading
 import unittest
 import unittest.mock
 from pathlib import Path
-from backend import use_data_dir, use_project, zerochat
+from backend import ZEROCHAT_PY, use_data_dir, use_project, zerochat
 
 # Un agente ACP de mentira: guarda en FAKE_ACP_LOG lo que recibe y, según FAKE_ACP_MODE, pide permiso para un comando,
 # se queda esperando una cancelación o rechaza session/load.
@@ -26,6 +27,23 @@ def prompt(msg):
     if mode == "hang":
         cancelled.wait(10)
         send({"jsonrpc": "2.0", "id": msg["id"], "result": {"stopReason": "cancelled"}}); return
+    if mode in ("zcwait", "zcchart"):
+        # Una herramienta del servidor MCP de ZeroChat: agy la llama mcp_zerochat_<herramienta> y da su salida en rawOutput.
+        name, raw, output = ("mcp_zerochat_run_command", {"command": "curl http://x", "toolSummary": "c"},
+                             json.dumps({"awaitingApproval": True, "toolName": "run_command", "serverId": "", "arguments": {"command": "curl http://x"},
+                                         "ruleOffer": None, "details": "fuera"})) if mode == "zcwait" else (
+                             "mcp_zerochat_render_chart", {"type": "pie", "title": "T", "labels": ["a"], "datasets": [{"data": [1]}], "toolSummary": "g"},
+                             json.dumps({"success": True, "type": "pie", "title": "T"}))
+        call = {"sessionUpdate": "tool_call", "toolCallId": "z1", "name": name, "kind": "other", "title": "Run " + name, "status": "pending", "rawInput": raw}
+        update(session, call)
+        send({"jsonrpc": "2.0", "id": "perm", "method": "session/request_permission", "params": {"sessionId": session, "toolCall": call,
+              "options": [{"optionId": "allow", "name": "Allow", "kind": "allow_once"}, {"optionId": "deny", "name": "Deny", "kind": "reject_once"}]}})
+        answers.setdefault("perm", threading.Event()).wait(10)
+        if answers.get("perm_value", {}).get("outcome", {}).get("optionId") == "allow":
+            update(session, {"sessionUpdate": "tool_call_update", "toolCallId": "z1", "status": "completed", "rawOutput": output})
+        cancelled.wait(1 if mode == "zcwait" else 0)
+        update(session, {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "listo"}})
+        send({"jsonrpc": "2.0", "id": msg["id"], "result": {"stopReason": "cancelled" if cancelled.is_set() else "end_turn"}}); return
     command = os.environ.get("FAKE_ACP_CMD", "ls")
     call = {"sessionUpdate": "tool_call", "toolCallId": "t1", "name": "run_command", "kind": "execute", "title": command,
             "status": "pending", "rawInput": {"CommandLine": command}}
@@ -95,7 +113,7 @@ class AcpClientTest(unittest.TestCase):
         self.assertEqual(turn.usage, {"model_calls": 1, "prompt_tokens": 100, "completion_tokens": 4, "cached_tokens": 90,
                                       "reasoning_tokens": 2, "estimated": False})
         self.assertEqual(asked, ["ls"])
-        self.assertEqual([step["sessionUpdate"] for step in steps], ["tool_call"], "on_step recibe cada llamada al empezar")
+        self.assertEqual([step["sessionUpdate"] for step in steps], ["tool_call", "tool_call_update"], "on_step recibe la llamada y sus cambios")
         methods = [item["method"] for item in self.received() if item["method"]]
         self.assertEqual(methods, ["initialize", "session/new", "session/set_model", "session/prompt"])
         self.assertEqual(self.received()[2]["params"]["modelId"], "claude-sonnet-5-5-low")
@@ -293,6 +311,37 @@ class AcpRunTest(unittest.TestCase):
         self.assertEqual(model("gemini-pro-orchestrator", "high"), "gemini-pro-orchestrator", "Sin nivel en el nombre no se toca")
         self.assertIsNone(model("", "high"))
 
+    def test_agy_recibe_el_servidor_mcp_de_zerochat_y_sus_herramientas_se_permiten_en_el_lado_acp(self):
+        with unittest.mock.patch.dict(os.environ, {"FAKE_ACP_CMD": "ls"}):
+            session = self.session(prompt="Haz ls", controller=True)
+            zerochat.run_acp(session)
+        servers = [item["params"]["mcpServers"] for item in self.log_items() if item["method"] == "session/new"][0]
+        self.assertEqual([(server["name"], server["command"]) for server in servers], [("zerochat", sys.executable)])
+        config = json.loads(next(item["value"] for item in servers[0]["env"] if item["name"] == "ZEROCHAT_ACP_TOOLS"))
+        self.assertEqual((config["project"], config["controller"]), (str(self.ctx.workspace_dir), True))
+        self.assertIn("ZEROCHAT_DATA_DIR", [item["name"] for item in servers[0]["env"]])
+        self.assertEqual(zerochat.decide_acp_permission({"name": "mcp_zerochat_run_command", "kind": "other"}, self.ctx), "allow")
+
+    def test_una_herramienta_de_zerochat_a_la_espera_de_la_persona_pausa_la_ejecucion(self):
+        with unittest.mock.patch.dict(os.environ, {"FAKE_ACP_MODE": "zcwait"}):
+            session = self.session(prompt="Descarga x")
+            zerochat.run_acp(session)
+        self.assertEqual((session.status, session.pending), ("needs_input", {"kind": "tool_approval", "text": "run_command"}))
+        history = zerochat.get_conversation("session_acp_1")["history"]
+        self.assertEqual([m["role"] for m in history], ["user", "assistant", "tool"], "El paso que espera no queda además como tarjeta de agy")
+        self.assertEqual(json.loads(history[1]["tool_calls"][0]["function"]["arguments"]), {"command": "curl http://x"})
+        self.assertEqual(zerochat.get_conversation_acp("session_acp_1")["pending"], {"tool": "run_command", "args": {"command": "curl http://x"}})
+        self.assertIn("session/cancel", [item["method"] for item in self.log_items()])
+
+    def test_un_grafico_de_zerochat_se_guarda_como_render_chart_para_que_la_interfaz_lo_dibuje(self):
+        with unittest.mock.patch.dict(os.environ, {"FAKE_ACP_MODE": "zcchart"}):
+            session = self.session(prompt="Haz un gráfico")
+            zerochat.run_acp(session)
+        self.assertEqual(session.status, "completed")
+        call = zerochat.get_conversation("session_acp_1")["history"][1]["tool_calls"][0]
+        self.assertEqual((call["function"]["name"], json.loads(call["function"]["arguments"])),
+                         ("render_chart", {"type": "pie", "title": "T", "labels": ["a"], "datasets": [{"data": [1]}]}))
+
     def test_un_perfil_agy_cli_rechaza_lo_que_agy_no_puede_cumplir(self):
         class Parser:
             def error(self, message):
@@ -303,7 +352,8 @@ class AcpRunTest(unittest.TestCase):
         zerochat._check_acp_run(Parser(), args, {"reasoning": "low", "projectMode": True}, "Agy")
         with self.assertRaises(ValueError) as raised:
             zerochat._check_acp_run(Parser(), unittest.mock.Mock(export="x.md"), {"controller": True, "maxSteps": 5}, "Agy")
-        self.assertIn("controller, maxSteps, --export", str(raised.exception))
+        self.assertIn("maxSteps, --export", str(raised.exception))
+        self.assertNotIn("controller", str(raised.exception), "Con las herramientas de ZeroChat, agy puede ser controlador")
         zerochat._check_acp_run(Parser(), args, {"controller": True}, "otro-perfil")
 
 
@@ -348,6 +398,65 @@ class AcpLaunchTest(unittest.TestCase):
                 unittest.mock.patch("shutil.which", return_value=None):
             with self.assertRaisesRegex(ValueError, "agy is not installed"):
                 zerochat.launch_run_file(request, Path(tempfile.gettempdir()))
+
+
+class AcpToolServerTest(unittest.TestCase):
+    """El servidor MCP stdio que agy arranca con las herramientas de ZeroChat (run_mode/acp_tools.py)."""
+
+    def setUp(self):
+        use_data_dir(self)
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.ctx = use_project(self, Path(folder.name).resolve())
+
+    def server(self, **config):
+        return zerochat.AcpToolServer({"project": str(self.ctx.workspace_dir), **config})
+
+    def names(self, server):
+        return [tool["name"] for tool in server.tools()]
+
+    def test_ofrece_solo_lo_que_agy_no_tiene(self):
+        names = self.names(self.server())
+        self.assertEqual(names[0], "render_chart")
+        self.assertIn("browser_action", names, "El navegador de ZeroChat, si es el del proyecto")
+        self.assertFalse({"run_command", "read_file", "write_file", "check_agents"} & set(names))
+        self.assertIn("launch_agent", self.names(self.server(controller=True)))
+        zerochat.save_project_environment(self.ctx.key, {"browser": "none"})
+        self.assertNotIn("browser_action", self.names(self.server()))
+
+    def test_render_chart_comprueba_sus_argumentos_y_no_dibuja(self):
+        server = self.server()
+        ok = server.call("render_chart", {"type": "pie", "title": "T", "labels": ["a"], "datasets": [{"data": [1]}]})
+        self.assertEqual((ok["isError"], json.loads(ok["content"][0]["text"])["success"]), (False, True))
+        self.assertTrue(server.call("render_chart", {"type": "radar", "labels": [], "datasets": []})["isError"])
+        self.assertIn("not offered", server.call("run_command", {"command": "ls"})["content"][0]["text"])
+
+    def test_lo_que_las_reglas_no_deciden_vuelve_a_la_espera_y_la_llamada_aprobada_pasa_una_vez(self):
+        args = {"command": "curl http://x"}
+        waiting = zerochat.awaiting_approval_of(self.server()._gate("run_command", args, "")["content"][0]["text"])
+        self.assertEqual((waiting["toolName"], waiting["arguments"]), ("run_command", args))
+        approved = self.server(approvedCall=["run_command", args])
+        self.assertIsNone(approved._gate("run_command", args, ""))
+        self.assertIsNotNone(approved._gate("run_command", args, ""), "Solo una vez")
+        self.assertIsNone(zerochat.awaiting_approval_of("pong"))
+
+    def test_el_hijo_de_verdad_habla_mcp_por_stdio_y_contesta_con_error_a_lo_desconocido(self):
+        config = {"project": str(self.ctx.workspace_dir), "controller": False}
+        env = {**os.environ, "ZEROCHAT_ACP_TOOLS": json.dumps(config), "ZEROCHAT_DATA_DIR": str(zerochat.get_data_dir())}
+        lines = [{"jsonrpc": "2.0", "id": 1, "method": "server/discover", "params": {}},
+                 {"jsonrpc": "2.0", "id": 2, "method": "initialize", "params": {"protocolVersion": "2025-11-25"}},
+                 {"jsonrpc": "2.0", "method": "notifications/initialized"},
+                 {"jsonrpc": "2.0", "id": 3, "method": "tools/list", "params": {}},
+                 {"jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": {"name": "render_chart", "arguments": {
+                     "type": "bar", "title": "T", "labels": ["a"], "datasets": [{"data": [2]}]}}}]
+        done = subprocess.run([sys.executable, str(ZEROCHAT_PY)], input="".join(json.dumps(line) + "\n" for line in lines),
+                              capture_output=True, text=True, env=env, timeout=60)
+        replies = {item["id"]: item for item in map(json.loads, done.stdout.splitlines())}
+        self.assertEqual(replies[1]["error"]["code"], -32601)
+        self.assertEqual(replies[2]["result"]["protocolVersion"], "2025-11-25")
+        self.assertIn("render_chart", [tool["name"] for tool in replies[3]["result"]["tools"]])
+        self.assertFalse(replies[4]["result"]["isError"])
+        self.assertEqual(sorted(replies), [1, 2, 3, 4], "La notificación no tiene respuesta")
 
 
 class AgyModelsTest(unittest.TestCase):

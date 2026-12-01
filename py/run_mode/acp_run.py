@@ -9,10 +9,12 @@ import json
 import threading
 import time
 import uuid
+from types import SimpleNamespace
 
 from core.environment import get_no_project_dir
 from run_mode.acp import AcpError, AcpTurn, agy_command, agy_work_dir, run_acp_turn
 from run_mode.acp_permissions import ACP_ALLOW, ACP_DENY, acp_rule_offer, decide_acp_permission
+from run_mode.acp_tools import acp_tool_name, acp_tools_server, awaiting_approval_of
 from run_mode.state import RunSession
 from security.context import normalize_directory_path, project_context
 from security.controller import ACCESS_CONTROLLER
@@ -80,10 +82,10 @@ def _message(role: str, content: str, **extra) -> dict:
     return {"id": f"msg_{uuid.uuid4()}", "role": role, "content": content, **extra}
 
 
-def _pending_messages(partial: str, tool: str, args: dict, decision) -> list[dict]:
+def _pending_messages(partial: str, tool: str, args: dict, decision, server_id: str = "") -> list[dict]:
     """Lo que la interfaz dibuja como una herramienta a la espera de aprobación: la llamada del asistente y su resultado."""
     call_id = f"call_{uuid.uuid4().hex[:12]}"
-    result = {"awaitingApproval": True, "toolName": tool, "serverName": "mcp-proxy", "serverId": "", "arguments": args,
+    result = {"awaitingApproval": True, "toolName": tool, "serverName": server_id or "mcp-proxy", "serverId": server_id, "arguments": args,
               "ruleOffer": acp_rule_offer(tool, args, decision.rule_offer, agy_work_dir()), "details": decision.details,
               "content": [{"type": "text", "text": "This tool needs the user's approval: the run pauses until they answer."}],
               "isError": False}
@@ -99,8 +101,14 @@ def _step_messages(steps: list[dict]) -> list[dict]:
     calls, results = [], []
     for step in steps:
         call_id = f"call_{uuid.uuid4().hex[:12]}"
-        name = ACP_STEP_TOOL_PREFIX + str(step.get("name") or step.get("kind") or "tool")
+        raw_name = str(step.get("name") or step.get("kind") or "tool")
         args = step.get("rawInput") if isinstance(step.get("rawInput"), dict) else {"title": step.get("title") or ""}
+        # Una herramienta de ZeroChat se guarda con su nombre y sus argumentos: la interfaz la dibuja con su vista
+        # (render_chart, el gráfico). Las del agente, bajo agy_ como tarjetas genéricas.
+        own = acp_tool_name(raw_name)
+        name = own if own else ACP_STEP_TOOL_PREFIX + raw_name
+        if own:
+            args = {key: value for key, value in args.items() if key != "toolSummary"}
         calls.append({"id": call_id, "type": "function", "function": {"name": name, "arguments": json.dumps(args, ensure_ascii=False)}})
         result = {"success": step.get("status") == "completed", "output": step.get("output", "")}
         results.append(_message("tool", json.dumps(result, ensure_ascii=False), tool_call_id=call_id, name=name))
@@ -158,12 +166,28 @@ def run_acp(session: RunSession) -> None:
             return ACP_DENY
         return decide_acp_permission(call, ctx, ask)
 
+    def on_step(update: dict) -> None:
+        if update.get("sessionUpdate") == "tool_call":
+            session.set_step(str(update.get("title") or ""))
+            return
+        # Una herramienta de ZeroChat que las reglas no deciden vuelve a la espera de la persona: se pausa como las del
+        # agente, con su nombre, sus argumentos y la regla que se ofrece.
+        waiting = awaiting_approval_of(update.get("rawOutput"))
+        if waiting and not blocked:
+            blocked.update(id=update.get("toolCallId"), tool=str(waiting.get("toolName") or ""),
+                           args=waiting.get("arguments") if isinstance(waiting.get("arguments"), dict) else {},
+                           server_id=str(waiting.get("serverId") or ""),
+                           decision=SimpleNamespace(rule_offer=waiting.get("ruleOffer"), details=waiting.get("details") or ""))
+            cancel.set()
+
     remaining = None if session.timeout_seconds is None else max(1.0, session.started_monotonic + session.timeout_seconds - time.monotonic())
     try:
         turn = run_acp_turn(
             agy_command(), task, cwd=str(ctx.workspace_dir), model=acp_profile_model(session), session_id=agent_session,
             system_prompt=session.system_data_prompt, timeout=remaining, cancel=cancel, on_permission=on_permission,
-            on_step=lambda update: session.set_step(str(update.get("title") or "")))
+            on_step=on_step, mcp_servers=[acp_tools_server(str(ctx.workspace_dir), controller=session.controller,
+                                                           tool_security=session.tool_security,
+                                                           approved_call=session.approved_call())])
     except AcpError as exc:
         _save(session, stored, history)
         session.fail(str(exc)[:500])
@@ -180,7 +204,7 @@ def _record_turn(session: RunSession, stored: dict | None, history: list[dict], 
     history.extend(_step_messages([step for step in turn.steps if step["id"] != blocked.get("id")]))
     pending = None
     if blocked:
-        history.extend(_pending_messages(turn.text, blocked["tool"], blocked["args"], blocked["decision"]))
+        history.extend(_pending_messages(turn.text, blocked["tool"], blocked["args"], blocked["decision"], blocked.get("server_id", "")))
         pending = {"tool": blocked["tool"], "args": blocked["args"]}
     elif turn.text:
         history.append(_message("assistant", turn.text))

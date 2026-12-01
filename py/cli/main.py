@@ -36,6 +36,7 @@ from core.logging import console_log, current_console_control, mute_console, set
 from core.version import DEFAULT_UI_URL, UI_VERSION, VERSION, check_version, is_installed_runtime
 from run_mode.acp import kill_active_agents
 from run_mode.acp_run import is_acp_run, run_acp
+from run_mode.acp_tools import ACP_TOOLS_ENV, serve_acp_tools
 from run_mode.state import (
     DEFAULT_RUN_PROFILE,
     RUN_EXIT_ARGS,
@@ -222,7 +223,7 @@ def _run_fallback_profile(parser: ZeroChatArgumentParser, raw_fallback: str | No
 
 
 # Lo que el bucle de agy (no el runner de ZeroChat) no puede cumplir: se rechaza en lugar de ignorarse en silencio.
-_ACP_UNSUPPORTED_OPTIONS = ("controller", "maxSteps", "disabledTools", "browserSession", "fallbackProfile")
+_ACP_UNSUPPORTED_OPTIONS = ("maxSteps", "disabledTools", "browserSession", "fallbackProfile")
 
 
 def _check_acp_run(parser: ZeroChatArgumentParser, args, options: dict, profile_name: str | None) -> None:
@@ -576,6 +577,11 @@ def _prepare_run_environment(parser: ZeroChatArgumentParser, args, session: RunS
 
 
 def main():
+    # El hijo que arranca un agente CLI para usar las herramientas de ZeroChat (run_mode/acp_tools.py): no es una opción
+    # de la línea de órdenes, lo decide la ejecución agy-cli con su entorno.
+    if os.environ.get(ACP_TOOLS_ENV):
+        serve_acp_tools()
+        return
     parser = build_parser()
     args = parser.parse_args()
     # Los avisos no persisten entre ejecuciones del servidor.

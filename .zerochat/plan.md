@@ -38,5 +38,5 @@ Done when: Un chat de servidor, un `--run-file` y `launch_agent` pueden usar un 
 - [ ] M103-T6 Investigar los adaptadores de claude (stream-json, --permission-prompt-tool) y codex (app-server): informe de viabilidad con sonda barata
 - [x] M103-T7 Ayuda ES/EN, py/README y docs/architecture (2026-12-01)
 - [x] M103-T8 Arreglos de la revisión del 2026-12-01: permisos de escritura del proyecto con agy, sesión nueva sin manual, tarea repetida, pasos de agy como tarjetas, razonamiento y «Subagentes» con agy-cli, parada, capacidades serverOnly/modelOptional y código muerto (2026-12-01)
-- [ ] M103-T9 Herramientas de ZeroChat para agy por MCP stdio: modo zerochat --mcp-stdio (tools/list y tools/call con call_tool y sus permisos, error a lo desconocido), pasado en session/new con el proyecto y la ejecución por env; solo servicios MCP del proyecto, herramientas del controlador y render_chart (paso guardado como render_chart); awaitingApproval pausa la ejecución
+- [x] M103-T9 Herramientas de ZeroChat para agy por MCP stdio: modo zerochat --mcp-stdio (tools/list y tools/call con call_tool y sus permisos, error a lo desconocido), pasado en session/new con el proyecto y la ejecución por env; solo servicios MCP del proyecto, herramientas del controlador y render_chart (paso guardado como render_chart); awaitingApproval pausa la ejecución (2026-12-01)
 
