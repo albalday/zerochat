@@ -16,6 +16,7 @@
 
   const getContextManager = () => resolveDep('ChatContextManager', './context-manager.js');
   const getMessageTurns = () => resolveDep('ChatMessageTurns', './message-turns.js');
+  const getProviders = () => resolveDep('ChatProviders', './providers.js');
   const STATUS_CLASSES = ['status-warning', 'status-critical'];
   const LIMIT_SOURCE_KEYS = { server: 'context_limit_source_server', assumed: 'context_limit_source_assumed' };
   const HEALTH_KEYS = { ok: 'context_status_ok', warning: 'context_status_warning', critical: 'context_status_critical' };
@@ -49,24 +50,28 @@
    * tokens de prompt que haya informado el servidor.
    */
   function computeTelemetryViewModel({ stats, config, chatHistory }) {
+    const lastStats = stats || findLastSavedStats(chatHistory);
+    // Un agente externo informa del contexto que ocupa su sesión y de su tamaño: es lo único cierto, porque lo que
+    // envía a su modelo no es el historial de ZeroChat. Sin ese dato (antes de su primer turno) no se muestra nada.
+    const agentContext = lastStats?.contextLimit > 0 ? lastStats : null;
+    const managesOwnContext = getProviders().registry.resolve(config.apiUrl, config.apiType).getCapabilities().contextWindow === false;
     const livePromptTokens = stats?.promptTokens || 0;
     const diag = getContextManager().getContextDiagnostics(chatHistory, {
       model: config.model || '',
       providerType: config.apiType || 'openai',
-      totalContextLimit: config.modelContextLimit,
-      usedTokens: livePromptTokens > 0 ? livePromptTokens : null
+      totalContextLimit: agentContext ? agentContext.contextLimit : config.modelContextLimit,
+      usedTokens: agentContext ? agentContext.contextTokens || 0 : (livePromptTokens > 0 ? livePromptTokens : null)
     });
     const { totalLimit, usedTokens, percentUsed, isEstimated } = diag;
-    const contextLimitSource = config.modelContextLimit ? 'server' : 'assumed';
+    const contextLimitSource = agentContext || config.modelContextLimit ? 'server' : 'assumed';
     const prefix = isEstimated && usedTokens > 0 ? '~' : '';
-    const lastStats = stats || findLastSavedStats(chatHistory);
     const badgeCachedTokens = stats?.cachedTokens || 0;
     const cachedTokens = lastStats?.cachedTokens || 0;
     const turnReasoning = lastStats?.reasoningTokens || 0;
     const rawSessionUsage = getMessageTurns().summarizeHistoryUsage(chatHistory);
     const sessionUsage = rawSessionUsage
       ? {
-          modelCalls: rawSessionUsage.modelCalls,
+          modelCalls: rawSessionUsage.modelCallsUnknown ? null : rawSessionUsage.modelCalls,
           promptTokens: rawSessionUsage.promptTokens,
           cachedTokens: rawSessionUsage.cachedTokens,
           cachePercent: rawSessionUsage.promptTokens > 0
@@ -80,6 +85,7 @@
       : null;
 
     return {
+      hidden: managesOwnContext && !agentContext,
       usedTokens,
       totalLimit,
       remainingTokens: Math.max(0, totalLimit - usedTokens),
@@ -118,7 +124,7 @@
     elements.contextHubCacheVal.textContent = vm.badgeCachedFormatted;
     elements.contextHubCachePill.hidden = vm.badgeCachedTokens <= 0;
     elements.connectionTokensBadge.title = t('context_hub_btn_title');
-    elements.connectionTokensBadge.hidden = false;
+    elements.connectionTokensBadge.hidden = vm.hidden === true;
   }
 
   function updatePopover(elements, vm) {
@@ -154,7 +160,7 @@
         : tokens(0);
       elements.contextMetricSessionCompletionVal.textContent = tokens(session.completionTokens);
       elements.contextMetricSessionReasoningVal.textContent = formatReasoningTokens(session.reasoningTokens, session.reasoningEstimated);
-      elements.contextMetricSessionCallsVal.textContent = String(session.modelCalls);
+      elements.contextMetricSessionCallsVal.textContent = session.modelCalls === null ? '-' : String(session.modelCalls);
       elements.contextMetricSessionTimeVal.textContent = formatSeconds(session.totalSec);
     }
   }

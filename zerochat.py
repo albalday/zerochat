@@ -1845,6 +1845,12 @@ class AcpTurn:
     session_id: str = ""
     usage: dict = field(default_factory=dict)
     steps: list[dict] = field(default_factory=list)
+    # Lo que el agente informa además del consumo: el contexto que ocupa su sesión y su tamaño (usage_update), los
+    # tokens escritos en caché y lo que duró el turno.
+    context_used: int = 0
+    context_size: int = 0
+    cache_write_tokens: int = 0
+    seconds: float = 0.0
 
 
 # Los agentes en marcha de este proceso: una señal de parada los mata sin esperar, porque sus procesos viven en una
@@ -2046,7 +2052,8 @@ def _usage(raw) -> dict:
         return min(value, ACP_USAGE_MAX) if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else 0
 
     cached = count("cachedReadTokens")
-    return {"model_calls": 1, "prompt_tokens": count("inputTokens") + cached, "completion_tokens": count("outputTokens"),
+    # ACP no dice cuántas llamadas al modelo hizo el agente en el turno: 0 es «no se sabe» y la interfaz no lo muestra.
+    return {"model_calls": 0, "prompt_tokens": count("inputTokens") + cached, "completion_tokens": count("outputTokens"),
             "cached_tokens": cached, "reasoning_tokens": count("thoughtTokens"), "estimated": False}
 
 
@@ -2078,12 +2085,17 @@ class _TurnCollector:
         self.active = False
         self.text: list[str] = []
         self.steps: dict[str, dict] = {}
+        self.context: tuple[int, int] = (0, 0)
 
     def __call__(self, update: dict) -> None:
         if not self.active:
             return
         kind = update.get("sessionUpdate")
-        if kind == "agent_message_chunk":
+        if kind == "usage_update":
+            used, size = update.get("used"), update.get("size")
+            if isinstance(used, int) and isinstance(size, int) and not isinstance(used, bool) and size > 0:
+                self.context = (min(max(used, 0), ACP_USAGE_MAX), min(size, ACP_USAGE_MAX))
+        elif kind == "agent_message_chunk":
             content = update.get("content")
             if isinstance(content, dict) and isinstance(content.get("text"), str):
                 self.text.append(content["text"])
@@ -2132,11 +2144,17 @@ def run_acp_turn(command: list[str], prompt: str, *, cwd: str, model: str | None
         if system_prompt and not loaded:
             prompt = f"{system_prompt}\n\n---\n\n{prompt}"
         collector.active = True
+        started = time.monotonic()
         result = _prompt(client, session, prompt, timeout, cancel)
+        seconds = time.monotonic() - started
     finally:
         client.close()
+    raw_usage = result.get("usage") if isinstance(result.get("usage"), dict) else {}
+    cache_write = raw_usage.get("cachedWriteTokens")
     return AcpTurn(text="".join(collector.text).strip(), stop_reason=str(result.get("stopReason") or ""),
-                   session_id=session, usage=_usage(result.get("usage")), steps=collector.finished_steps())
+                   session_id=session, usage=_usage(raw_usage), steps=collector.finished_steps(),
+                   context_used=collector.context[0], context_size=collector.context[1], seconds=seconds,
+                   cache_write_tokens=cache_write if isinstance(cache_write, int) and not isinstance(cache_write, bool) and cache_write > 0 else 0)
 
 
 def _open_session(client: AcpClient, cwd: str, session_id: str | None, mcp_servers: list[dict]) -> tuple[str, bool]:
@@ -13683,11 +13701,26 @@ def run_acp(session: RunSession) -> None:
     _record_turn(session, stored, history, turn, blocked)
 
 
+def _turn_stats(turn: AcpTurn) -> dict:
+    """Las estadísticas del turno en el mensaje del asistente, con lo que el agente informa de verdad: tokens, caché,
+    duración y el contexto de su sesión. agentTurn marca un turno entero de un agente, del que no se sabe cuántas
+    llamadas al modelo hizo, así que la interfaz no las cuenta ni muestra velocidad ni latencia."""
+    usage = turn.usage
+    stats = {"agentTurn": True, "isEstimated": False, "promptTokens": usage.get("prompt_tokens", 0),
+             "completionTokens": usage.get("completion_tokens", 0), "cachedTokens": usage.get("cached_tokens", 0),
+             "cacheCreationTokens": turn.cache_write_tokens, "reasoningTokens": usage.get("reasoning_tokens", 0),
+             "totalSec": f"{turn.seconds:.2f}"}
+    if turn.context_size > 0:
+        stats.update(contextTokens=turn.context_used, contextLimit=turn.context_size)
+    return stats
+
+
 def _record_turn(session: RunSession, stored: dict | None, history: list[dict], turn: AcpTurn, blocked: dict) -> None:
     """Guarda el turno en la conversación (los pasos, la respuesta o la llamada a la espera de la persona) y deja su
     resultado en la sesión."""
     with session.lock:
         session.usage = turn.usage
+    turn_start = len(history)
     history.extend(_step_messages([step for step in turn.steps if step["id"] != blocked.get("id")]))
     pending = None
     if blocked:
@@ -13695,6 +13728,10 @@ def _record_turn(session: RunSession, stored: dict | None, history: list[dict], 
         pending = {"tool": blocked["tool"], "args": blocked["args"]}
     elif turn.text:
         history.append(_message("assistant", turn.text))
+    # Las estadísticas van en el último mensaje del asistente de este turno (la respuesta o la llamada que espera).
+    turn_assistant = [message for message in history[turn_start:] if message.get("role") == "assistant"]
+    if turn_assistant:
+        turn_assistant[-1]["stats"] = _turn_stats(turn)
     saved_id = _save(session, stored, history)
     set_conversation_acp(saved_id, {"session": turn.session_id, **({"pending": pending} if pending else {})})
     if pending:

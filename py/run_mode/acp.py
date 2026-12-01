@@ -55,6 +55,12 @@ class AcpTurn:
     session_id: str = ""
     usage: dict = field(default_factory=dict)
     steps: list[dict] = field(default_factory=list)
+    # Lo que el agente informa además del consumo: el contexto que ocupa su sesión y su tamaño (usage_update), los
+    # tokens escritos en caché y lo que duró el turno.
+    context_used: int = 0
+    context_size: int = 0
+    cache_write_tokens: int = 0
+    seconds: float = 0.0
 
 
 # Los agentes en marcha de este proceso: una señal de parada los mata sin esperar, porque sus procesos viven en una
@@ -256,7 +262,8 @@ def _usage(raw) -> dict:
         return min(value, ACP_USAGE_MAX) if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else 0
 
     cached = count("cachedReadTokens")
-    return {"model_calls": 1, "prompt_tokens": count("inputTokens") + cached, "completion_tokens": count("outputTokens"),
+    # ACP no dice cuántas llamadas al modelo hizo el agente en el turno: 0 es «no se sabe» y la interfaz no lo muestra.
+    return {"model_calls": 0, "prompt_tokens": count("inputTokens") + cached, "completion_tokens": count("outputTokens"),
             "cached_tokens": cached, "reasoning_tokens": count("thoughtTokens"), "estimated": False}
 
 
@@ -288,12 +295,17 @@ class _TurnCollector:
         self.active = False
         self.text: list[str] = []
         self.steps: dict[str, dict] = {}
+        self.context: tuple[int, int] = (0, 0)
 
     def __call__(self, update: dict) -> None:
         if not self.active:
             return
         kind = update.get("sessionUpdate")
-        if kind == "agent_message_chunk":
+        if kind == "usage_update":
+            used, size = update.get("used"), update.get("size")
+            if isinstance(used, int) and isinstance(size, int) and not isinstance(used, bool) and size > 0:
+                self.context = (min(max(used, 0), ACP_USAGE_MAX), min(size, ACP_USAGE_MAX))
+        elif kind == "agent_message_chunk":
             content = update.get("content")
             if isinstance(content, dict) and isinstance(content.get("text"), str):
                 self.text.append(content["text"])
@@ -342,11 +354,17 @@ def run_acp_turn(command: list[str], prompt: str, *, cwd: str, model: str | None
         if system_prompt and not loaded:
             prompt = f"{system_prompt}\n\n---\n\n{prompt}"
         collector.active = True
+        started = time.monotonic()
         result = _prompt(client, session, prompt, timeout, cancel)
+        seconds = time.monotonic() - started
     finally:
         client.close()
+    raw_usage = result.get("usage") if isinstance(result.get("usage"), dict) else {}
+    cache_write = raw_usage.get("cachedWriteTokens")
     return AcpTurn(text="".join(collector.text).strip(), stop_reason=str(result.get("stopReason") or ""),
-                   session_id=session, usage=_usage(result.get("usage")), steps=collector.finished_steps())
+                   session_id=session, usage=_usage(raw_usage), steps=collector.finished_steps(),
+                   context_used=collector.context[0], context_size=collector.context[1], seconds=seconds,
+                   cache_write_tokens=cache_write if isinstance(cache_write, int) and not isinstance(cache_write, bool) and cache_write > 0 else 0)
 
 
 def _open_session(client: AcpClient, cwd: str, session_id: str | None, mcp_servers: list[dict]) -> tuple[str, bool]:

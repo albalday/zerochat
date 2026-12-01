@@ -56,8 +56,9 @@ def prompt(msg):
                      "rawOutput": {"output": "a.txt" if chosen == "allow" else ""}})
     update(session, {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "hecho " if chosen == "allow" else "denegado "}})
     update(session, {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "fin"}})
+    update(session, {"sessionUpdate": "usage_update", "used": 1500, "size": 200000})
     send({"jsonrpc": "2.0", "id": msg["id"], "result": {"stopReason": "end_turn",
-          "usage": {"inputTokens": 10, "outputTokens": 4, "cachedReadTokens": 90, "thoughtTokens": 2, "totalTokens": 106}}})
+          "usage": {"inputTokens": 10, "outputTokens": 4, "cachedReadTokens": 90, "cachedWriteTokens": 7, "thoughtTokens": 2, "totalTokens": 106}}})
 for line in sys.stdin:
     msg = json.loads(line)
     log.write(json.dumps({"method": msg.get("method"), "params": msg.get("params"), "env": [k for k in os.environ if k.startswith(("SSH_", "ZEROCHAT_"))]}) + "\n"); log.flush()
@@ -110,8 +111,10 @@ class AcpClientTest(unittest.TestCase):
         self.assertEqual((turn.text, turn.stop_reason, turn.session_id), ("hecho fin", "end_turn", "sess-new"))
         self.assertEqual(turn.steps, [{"id": "t1", "name": "run_command", "kind": "execute", "title": "ls",
                                        "rawInput": {"CommandLine": "ls"}, "status": "completed", "output": "a.txt"}])
-        self.assertEqual(turn.usage, {"model_calls": 1, "prompt_tokens": 100, "completion_tokens": 4, "cached_tokens": 90,
-                                      "reasoning_tokens": 2, "estimated": False})
+        self.assertEqual(turn.usage, {"model_calls": 0, "prompt_tokens": 100, "completion_tokens": 4, "cached_tokens": 90,
+                                      "reasoning_tokens": 2, "estimated": False}, "ACP no dice cuántas llamadas hubo: 0")
+        self.assertEqual((turn.context_used, turn.context_size, turn.cache_write_tokens), (1500, 200000, 7))
+        self.assertGreater(turn.seconds, 0)
         self.assertEqual(asked, ["ls"])
         self.assertEqual([step["sessionUpdate"] for step in steps], ["tool_call", "tool_call_update"], "on_step recibe la llamada y sus cambios")
         methods = [item["method"] for item in self.received() if item["method"]]
@@ -224,6 +227,12 @@ class AcpRunTest(unittest.TestCase):
         conv = zerochat.get_conversation("session_acp_1")
         self.assertEqual([m["role"] for m in conv["history"]], ["user", "assistant", "tool", "assistant"])
         self.assertEqual((conv["history"][0]["content"], conv["history"][3]["content"]), ("Haz ls", "hecho fin"))
+        stats = conv["history"][3]["stats"]
+        self.assertEqual({key: stats[key] for key in ("agentTurn", "promptTokens", "completionTokens", "cachedTokens",
+                                                      "cacheCreationTokens", "reasoningTokens", "contextTokens", "contextLimit")},
+                         {"agentTurn": True, "promptTokens": 100, "completionTokens": 4, "cachedTokens": 90,
+                          "cacheCreationTokens": 7, "reasoningTokens": 2, "contextTokens": 1500, "contextLimit": 200000})
+        self.assertNotIn("stats", conv["history"][1], "Solo el último mensaje del asistente del turno")
         # El paso de agy queda como tarjeta con su nombre bajo agy_ (no la vista de run_command de ZeroChat) y su salida.
         call = conv["history"][1]["tool_calls"][0]
         self.assertEqual((call["function"]["name"], json.loads(call["function"]["arguments"])), ("agy_run_command", {"CommandLine": "ls"}))

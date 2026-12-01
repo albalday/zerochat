@@ -209,6 +209,8 @@
       if (message?.role !== 'assistant' || !message.stats || typeof message.stats !== 'object') continue;
       const st = message.stats;
       addStepUsage(summary, st);
+      // Un turno entero de un agente externo: sus llamadas al modelo no se conocen, así que el total tampoco.
+      if (st.agentTurn === true) summary.modelCallsUnknown = true;
       const sec = Number(st.totalSec);
       if (Number.isFinite(sec) && sec > 0) totalSecSum += sec;
       if (st.ttftSec && Number(st.ttftSec) > 0) lastTtftSec = String(st.ttftSec);

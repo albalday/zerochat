@@ -196,11 +196,26 @@ def run_acp(session: RunSession) -> None:
     _record_turn(session, stored, history, turn, blocked)
 
 
+def _turn_stats(turn: AcpTurn) -> dict:
+    """Las estadísticas del turno en el mensaje del asistente, con lo que el agente informa de verdad: tokens, caché,
+    duración y el contexto de su sesión. agentTurn marca un turno entero de un agente, del que no se sabe cuántas
+    llamadas al modelo hizo, así que la interfaz no las cuenta ni muestra velocidad ni latencia."""
+    usage = turn.usage
+    stats = {"agentTurn": True, "isEstimated": False, "promptTokens": usage.get("prompt_tokens", 0),
+             "completionTokens": usage.get("completion_tokens", 0), "cachedTokens": usage.get("cached_tokens", 0),
+             "cacheCreationTokens": turn.cache_write_tokens, "reasoningTokens": usage.get("reasoning_tokens", 0),
+             "totalSec": f"{turn.seconds:.2f}"}
+    if turn.context_size > 0:
+        stats.update(contextTokens=turn.context_used, contextLimit=turn.context_size)
+    return stats
+
+
 def _record_turn(session: RunSession, stored: dict | None, history: list[dict], turn: AcpTurn, blocked: dict) -> None:
     """Guarda el turno en la conversación (los pasos, la respuesta o la llamada a la espera de la persona) y deja su
     resultado en la sesión."""
     with session.lock:
         session.usage = turn.usage
+    turn_start = len(history)
     history.extend(_step_messages([step for step in turn.steps if step["id"] != blocked.get("id")]))
     pending = None
     if blocked:
@@ -208,6 +223,10 @@ def _record_turn(session: RunSession, stored: dict | None, history: list[dict], 
         pending = {"tool": blocked["tool"], "args": blocked["args"]}
     elif turn.text:
         history.append(_message("assistant", turn.text))
+    # Las estadísticas van en el último mensaje del asistente de este turno (la respuesta o la llamada que espera).
+    turn_assistant = [message for message in history[turn_start:] if message.get("role") == "assistant"]
+    if turn_assistant:
+        turn_assistant[-1]["stats"] = _turn_stats(turn)
     saved_id = _save(session, stored, history)
     set_conversation_acp(saved_id, {"session": turn.session_id, **({"pending": pending} if pending else {})})
     if pending:

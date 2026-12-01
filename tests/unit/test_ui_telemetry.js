@@ -64,4 +64,21 @@ describe('ChatUITelemetry - computeTelemetryViewModel', () => {
     assert.equal(vm.turnTotalSec, '1.20');
     assert.equal(vm.usedTokens, 4000);
   });
+
+  test('con un agente CLI, el contexto es el que informa su sesión, sin estimar; sin ese dato no se muestra', () => {
+    const agyConfig = { model: 'claude-sonnet-5-5-low', apiType: 'agy-cli', apiUrl: 'agy-cli://local', modelContextLimit: 128000 };
+    const before = UITelemetry.computeTelemetryViewModel({ stats: null, config: agyConfig, chatHistory: [{ role: 'user', content: 'Hola' }] });
+    assert.equal(before.hidden, true, 'Antes del primer turno no hay dato cierto que mostrar');
+    const agentTurn = { agentTurn: true, isEstimated: false, promptTokens: 47000, completionTokens: 300, cachedTokens: 39000,
+      cacheCreationTokens: 7, reasoningTokens: 0, totalSec: '12.50', contextTokens: 15962, contextLimit: 1000000 };
+    const chatHistory = [{ role: 'user', content: 'Hola' }, { role: 'assistant', content: 'Hecho', stats: agentTurn },
+      { role: 'user', content: 'Otra' }, { role: 'assistant', content: 'Hecho', stats: agentTurn }];
+    const vm = UITelemetry.computeTelemetryViewModel({ stats: null, config: agyConfig, chatHistory });
+    assert.equal(vm.hidden, false);
+    assert.deepEqual([vm.usedTokens, vm.totalLimit, vm.isEstimated, vm.contextLimitSource], [15962, 1000000, false, 'server']);
+    assert.equal(vm.cacheCreationTokens, 7);
+    assert.equal(vm.sessionUsage.modelCalls, null, 'Las llamadas al modelo de un agente no se conocen');
+    assert.equal(vm.sessionUsage.promptTokens, 94000);
+    assert.equal(UITelemetry.computeTelemetryViewModel({ stats: null, config: baseConfig, chatHistory: [] }).hidden, false);
+  });
 });
