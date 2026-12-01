@@ -399,7 +399,7 @@ test('Browser UI - un perfil agy-cli solo se lista en modo servidor y al guardar
     await page.click('#active-profile-trigger');
     assert.deepEqual((await listed()).filter(id => id.includes('Agy')), []);
 
-    // Con el modo servidor, que exige un perfil que lo admita, aparece; al salir del modo con él activo, se vuelve a otro.
+    // Con el modo servidor, que exige un perfil que lo admita, aparece y se puede activar; al salir del modo vuelve a ocultarse.
     await page.click('[data-profile-id="profile:claude"]');
     await page.click('#active-profile-trigger');
     await page.click('.profile-background-bar .switch');
@@ -409,7 +409,6 @@ test('Browser UI - un perfil agy-cli solo se lista en modo servidor y al guardar
     await page.click('#active-profile-trigger');
     await page.click('.profile-background-bar .switch');
     assert.equal(await page.evaluate(() => window.ChatUIProfiles.isServerMode()), false);
-    assert.equal(await page.evaluate(() => window.ChatConfig.getActive().activeProfile?.name), 'Claude');
     assert.deepEqual((await listed()).filter(id => id.includes('Agy')), []);
   } finally {
     await browser.close();

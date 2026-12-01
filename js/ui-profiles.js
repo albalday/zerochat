@@ -285,7 +285,7 @@
       const title = t(titleKey);
       return `<button type="button" class="btn-profile-item-action btn-profile-item-${action}" data-profile-action="${action}" data-target-id="${escapeHtml(profile.id)}" title="${escapeHtml(title)}" aria-label="${escapeHtml(`${title}: ${profile.name}`)}">${Icons.get(icon, { size: 14 })}</button>`;
     };
-    const listed = getProfiles().list().filter(profile => serverModeActive || profile.id === activeId || !isServerOnlyProfile(profile));
+    const listed = getProfiles().list().filter(profile => serverModeActive || !isServerOnlyProfile(profile));
     els.activeProfileList.innerHTML = listed.map(profile => {
       const active = profile.id === activeId;
       const description = profile.id === READONLY_PROFILE_ID ? t('profile_mirror_description') : profile.description;
@@ -408,15 +408,6 @@
     els.toggleBackgroundRun.checked = allowed && serverModeActive;
     els.profileBackgroundHint.hidden = allowed;
     els.profileBackgroundHint.textContent = allowed ? '' : t(reasonKey);
-  }
-
-  /** Al dejar el modo servidor, un perfil solo de servidor activo pasa al primer perfil que sí funciona en el navegador. */
-  function leaveServerOnlyProfile() {
-    if (serverModeActive || !isServerOnlyProfile(getProfiles().get(runtimeConfig().activeProfile?.id))) return;
-    const { READONLY_PROFILE_ID } = getProfiles();
-    const fallback = getProfiles().list().find(profile => !isServerOnlyProfile(profile) && profile.id !== READONLY_PROFILE_ID)
-      || getProfiles().get(READONLY_PROFILE_ID);
-    if (fallback) activateConnectionProfile(fallback.id);
   }
 
   function setServerMode(active) {
@@ -804,7 +795,6 @@
     });
     listen(els.toggleBackgroundRun, 'change', () => {
       setServerMode(els.toggleBackgroundRun.checked);
-      leaveServerOnlyProfile();
       renderProfileMenu();
       if (typeof options.onServerModeChanged === 'function') {
         options.onServerModeChanged(serverModeActive);
