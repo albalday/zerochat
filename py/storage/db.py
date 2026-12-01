@@ -1038,10 +1038,10 @@ AGENT_PURGE_OTHER_MS = 14 * 24 * 3600 * 1000
 AGENT_PURGE_DAY_KEY = "system:agent_purge_day"
 
 
-def purge_agent_conversations(now_ms: int | None = None) -> list[str]:
+def purge_agent_conversations() -> list[str]:
     """Una vez al día (el primero que llama, aunque sean varios procesos) borra las conversaciones de agentes antiguas
     con sus filas de runs y blobs propios, y devuelve sus ids. Nunca borra chats ni ejecuciones vivas o esperando."""
-    now_ms = int(time.time() * 1000) if now_ms is None else now_ms
+    now_ms = int(time.time() * 1000)
     today = time.strftime("%Y-%m-%d", time.localtime(now_ms / 1000))
     marks = ",".join("?" for _ in AGENT_PRUNE_PROTECTED)
     where = (

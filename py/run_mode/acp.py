@@ -16,6 +16,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from core.limits import RUN_USAGE_MAX
 from core.process import _kill_process_tree
 
 ACP_PROTOCOL_VERSION = 1
@@ -23,8 +24,6 @@ ACP_REQUEST_TIMEOUT_SECONDS = 60.0
 ACP_CLOSE_GRACE_SECONDS = 2.0
 ACP_CANCEL_GRACE_SECONDS = 10.0
 ACP_MODELS_TIMEOUT_SECONDS = 30.0
-# Tope de cada contador de consumo, el mismo que el de la fila de runs (run_mode/state.py RUN_USAGE_MAX).
-ACP_USAGE_MAX = 10 ** 12
 # Lo que se guarda de la salida de cada paso del agente.
 ACP_STEP_OUTPUT_MAX = 4000
 # Lo que se recoge de stderr cuando el agente falla o muere sin responder.
@@ -248,17 +247,16 @@ class AcpClient:
                 pass
 
 
-def acp_environment(base: dict[str, str] | None = None) -> dict[str, str]:
+def acp_environment() -> dict[str, str]:
     """El entorno del agente: el del servidor sin SSH_* (agy buscaría su token en un fichero y no en el llavero) ni
     ZEROCHAT_* (token, run_id y permisos de la ejecución)."""
-    source = os.environ if base is None else base
-    return {key: value for key, value in source.items() if not key.startswith(ACP_REMOVED_ENV_PREFIXES)}
+    return {key: value for key, value in os.environ.items() if not key.startswith(ACP_REMOVED_ENV_PREFIXES)}
 
 
-def ensure_agy_settings(home: Path | None = None) -> str:
+def ensure_agy_settings() -> str:
     """Escribe, si hace falta, los ajustes propios de ZeroChat para agy y devuelve el nombre de su carpeta bajo ~/.gemini
     (el valor de `--cli_dir_name`)."""
-    folder = (home or Path.home()) / ".gemini" / ACP_AGY_SETTINGS_DIR
+    folder = Path.home() / ".gemini" / ACP_AGY_SETTINGS_DIR
     path = folder / "settings.json"
     wanted = json.dumps(ACP_AGY_SETTINGS, indent=2) + "\n"
     try:
@@ -271,14 +269,14 @@ def ensure_agy_settings(home: Path | None = None) -> str:
     return ACP_AGY_SETTINGS_DIR
 
 
-def agy_work_dir(home: Path | None = None) -> str:
+def agy_work_dir() -> str:
     """La carpeta de trabajo propia de agy, donde deja sus borradores y resultados (brain/<sesión>/scratch)."""
-    return str((home or Path.home()) / ".gemini" / "antigravity-cli" / "brain")
+    return str(Path.home() / ".gemini" / "antigravity-cli" / "brain")
 
 
-def agy_command(executable: str = ACP_AGY_EXECUTABLE, home: Path | None = None) -> list[str]:
+def agy_command() -> list[str]:
     """`agy acp` con la carpeta de ajustes de ZeroChat; sin --sandbox, que no aporta con un permiso por llamada."""
-    return [executable, "acp", "--stdio", "--cli_dir_name", ensure_agy_settings(home)]
+    return [ACP_AGY_EXECUTABLE, "acp", "--stdio", "--cli_dir_name", ensure_agy_settings()]
 
 
 def parse_agy_models(output: str) -> list[dict]:
@@ -291,16 +289,17 @@ def parse_agy_models(output: str) -> list[dict]:
     return models
 
 
-def list_agy_models(executable: str = ACP_AGY_EXECUTABLE, timeout: float = ACP_MODELS_TIMEOUT_SECONDS) -> list[dict]:
+def list_agy_models() -> list[dict]:
     """Los modelos que ofrece agy a este usuario (`agy models`). AcpError si no está instalado, falla o no responde."""
     try:
-        done = subprocess.run([executable, "models"], capture_output=True, text=True, timeout=timeout,
-                              env=acp_environment(), stdin=subprocess.DEVNULL)
+        done = subprocess.run([ACP_AGY_EXECUTABLE, "models"], capture_output=True, text=True,
+                              timeout=ACP_MODELS_TIMEOUT_SECONDS, env=acp_environment(), stdin=subprocess.DEVNULL)
     except (OSError, subprocess.TimeoutExpired) as exc:
-        raise AcpError(f"{executable} models failed: {exc}") from exc
+        raise AcpError(f"{ACP_AGY_EXECUTABLE} models failed: {exc}") from exc
     models = parse_agy_models(done.stdout)
     if done.returncode != 0 or not models:
-        raise AcpError((done.stderr or done.stdout).strip().splitlines()[-1][:300] if (done.stderr or done.stdout).strip() else f"{executable} models returned no models.")
+        detail = (done.stderr or done.stdout).strip().splitlines()[-1][:300] if (done.stderr or done.stdout).strip() else f"{ACP_AGY_EXECUTABLE} models returned no models."
+        raise AcpError(detail)
     return models
 
 
@@ -310,7 +309,7 @@ def _usage(raw) -> dict:
 
     def count(key: str) -> int:
         value = raw.get(key)
-        return min(value, ACP_USAGE_MAX) if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else 0
+        return min(value, RUN_USAGE_MAX) if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else 0
 
     cached = count("cachedReadTokens")
     # ACP no dice cuántas llamadas al modelo hizo el agente en el turno: 0 es «no se sabe» y la interfaz no lo muestra.
@@ -355,7 +354,7 @@ class _TurnCollector:
         if kind == "usage_update":
             used, size = update.get("used"), update.get("size")
             if isinstance(used, int) and isinstance(size, int) and not isinstance(used, bool) and size > 0:
-                self.context = (min(max(used, 0), ACP_USAGE_MAX), min(size, ACP_USAGE_MAX))
+                self.context = (min(max(used, 0), RUN_USAGE_MAX), min(size, RUN_USAGE_MAX))
         elif kind == "agent_message_chunk":
             content = update.get("content")
             if isinstance(content, dict) and isinstance(content.get("text"), str):
@@ -378,7 +377,7 @@ class _TurnCollector:
 def run_acp_turn(command: list[str], prompt: str, *, cwd: str, model: str | None = None, session_id: str | None = None,
                  preamble: Preamble | None = None, mcp_servers: list[dict] | None = None, timeout: float | None = None,
                  on_permission: PermissionHandler | None = None, on_step: StepHandler | None = None,
-                 env: dict[str, str] | None = None, cancel: threading.Event | None = None) -> AcpTurn:
+                 cancel: threading.Event | None = None) -> AcpTurn:
     """Un turno completo: arranca el agente, abre (o recarga con `session_id`) su sesión, fija el modelo y envía el
     prompt hasta su fin. `preamble(loaded)` da lo que va delante del prompt según la sesión se haya recargado o sea
     nueva (también si la de `session_id` ya no existe): el agente no tiene manual de sistema ni el historial previo. `mcp_servers` son los servidores MCP que el agente arranca para
@@ -394,7 +393,7 @@ def run_acp_turn(command: list[str], prompt: str, *, cwd: str, model: str | None
             return _permission_reply(params, on_permission)
         return None
 
-    client = AcpClient(command, cwd, env if env is not None else acp_environment(), collector, handle_request)
+    client = AcpClient(command, cwd, acp_environment(), collector, handle_request)
     client.start()
     try:
         client.request("initialize", {"protocolVersion": ACP_PROTOCOL_VERSION, "clientCapabilities": {},

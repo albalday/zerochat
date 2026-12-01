@@ -22,9 +22,10 @@
   let projectHandlers = {};
 
   const getModal = elements => elements?.reasoningModal;
-  // Lo que admite el perfil activo: un agente CLI no usa el razonamiento ni las herramientas de ZeroChat (Subagentes).
+  // Lo que admite el perfil activo: un agente CLI gestiona su razonamiento, y «Subagentes» pide capacidad de herramientas.
   const activeCapabilities = config => Utils.resolveDep('ChatProviders', './providers.js').registry
-    .resolve(config.apiUrl, config.apiType).getCapabilities();
+    .resolve(config?.apiUrl, config?.apiType).getCapabilities();
+  const isSubagentsActive = config => config?.subagents === true && activeCapabilities(config).tools !== false;
 
   function getReasoningIntensity(level) {
     const index = INTENSITY_LEVELS.indexOf(String(level || 'none').toLowerCase().trim());
@@ -109,7 +110,7 @@
     const indicator = getProjectIndicator(config, project);
     if (indicator) button.setAttribute('data-project-indicator', indicator);
     else button.removeAttribute('data-project-indicator');
-    const subagentsOn = config.subagents === true && activeCapabilities(config).tools !== false;
+    const subagentsOn = isSubagentsActive(config);
     button.toggleAttribute('data-subagents', subagentsOn);
     elements.reasoningSubagentsBadge.toggleAttribute('hidden', !subagentsOn);
     const place = project.cwd ? t('welcome_project', { name: projectName(project.cwd) }) : '';
@@ -250,6 +251,7 @@
     updateReasoningUI,
     renderProjectPanel,
     syncProjectIndicator,
-    syncWelcomeProject
+    syncWelcomeProject,
+    isSubagentsActive
   };
 });

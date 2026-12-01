@@ -18,7 +18,7 @@ from pathlib import Path
 
 from browser.config import validate_browser_session_name
 from core.environment import DETECTED_OS, get_no_project_dir
-from core.limits import MAX_HTTP_BODY_BYTES
+from core.limits import MAX_HTTP_BODY_BYTES, RUN_USAGE_MAX
 from core.logging import console_error, log_event, timestamp_message
 from core.live_events import notify_live_change
 from core.process import _kill_process_tree, _pid_alive, _process_start_token, wait_pid_exit
@@ -65,7 +65,6 @@ RUN_NEEDS_INPUT_KINDS = ("ask_user", "tool_approval")
 RUN_EXIT_LIMIT = 6
 # Contadores de zerochat/run/usage (la suma de todas las llamadas al modelo de la ejecución) y su tope.
 RUN_USAGE_COUNTERS = ("model_calls", "prompt_tokens", "completion_tokens", "cached_tokens", "reasoning_tokens")
-RUN_USAGE_MAX = 10 ** 12
 # La conversación ya tiene otra ejecución en marcha (p. ej. dos cron solapados con el mismo conversation_id): no se lanza.
 RUN_EXIT_BUSY = 7
 # Perfil por defecto de --prompt cuando no se indica --profile.
@@ -273,8 +272,8 @@ def _disabled_tools(raw) -> list[str]:
     return names
 
 
-def parse_run_request(raw: bytes) -> dict:
-    """Valida el contenido de --run-file y devuelve sus campos limpios; ValueError con el motivo si no vale."""
+def parse_run_request_explicit(raw: bytes) -> tuple[dict, bool]:
+    """Valida el contenido de --run-file y devuelve (campos limpios, si indicó reasoning explícitamente)."""
     data = _run_request_object(raw)
     request = {}
     for key in RUN_FILE_TEXT_KEYS:
@@ -298,7 +297,12 @@ def parse_run_request(raw: bytes) -> dict:
             if isinstance(value, bool) or not isinstance(value, int) or not 1 <= value <= maximum:
                 raise ValueError(f"{key} debe ser un entero entre 1 y {maximum}")
             request[key] = value
-    return request
+    return request, "reasoning" in data
+
+
+def parse_run_request(raw: bytes) -> dict:
+    """Valida el contenido de --run-file y devuelve sus campos limpios; ValueError con el motivo si no vale."""
+    return parse_run_request_explicit(raw)[0]
 
 
 def run_process_alive(data: dict) -> bool:
@@ -755,7 +759,7 @@ class RunSession(ControllerState):
                  max_steps: int | None = None, timeout_seconds: int | None = None, project_mode: bool | None = None,
                  agent: str | None = None, launch: dict | None = None, controller: bool = False, disabled_tools: tuple[str, ...] = (),
                  track_run: bool = False, reasoning: str | None = None, subagents: bool = False, browser_session: str | None = None,
-                 fallback_profile: str | None = None):
+                 fallback_profile: str | None = None, reasoning_explicit: bool | None = None):
         super().__init__()
         env_run_id = os.environ.get("ZEROCHAT_RUN_ID", "").strip()
         self.run_id = run_id.strip() if (run_id and isinstance(run_id, str) and run_id.strip()) else (env_run_id or secrets.token_urlsafe(24))
@@ -785,8 +789,10 @@ class RunSession(ControllerState):
         # --conversation) deja el modo proyecto por defecto del runner.
         self.project_mode = project_mode
         # reasoning de --run-file (o de su lanzamiento al continuarla): el runner lo aplica tras activar el perfil;
-        # None (--prompt, --conversation de un chat) deja el del perfil.
+        # None (--prompt, --conversation de un chat) deja el del perfil. Un perfil agy-cli solo sustituye el sufijo
+        # de nivel cuando el reasoning se pidió de forma explícita.
         self.reasoning = reasoning
+        self.reasoning_explicit = (reasoning is not None) if reasoning_explicit is None else bool(reasoning_explicit)
         # Límites de --run-file: el de pasos lo aplica el bucle del runner y el de tiempo, run_supervisor.
         self.max_steps = max_steps
         self.timeout_seconds = timeout_seconds

@@ -100,6 +100,7 @@
       const parsed = Number(String(form.contextWindow).trim());
       contextWindow = Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : null;
     }
+    const credentials = getProviders().registry.get(apiType).getConnectionConfig().credentials !== false;
     return {
       ...base,
       apiType,
@@ -112,7 +113,7 @@
         context_window_size: selectOr(form.webllmContextWindow, base.webllmConfig?.context_window_size),
         prefill_chunk_size: selectOr(form.webllmPrefillChunk, base.webllmConfig?.prefill_chunk_size)
       },
-      apiKey: form.apiKey.trim(),
+      apiKey: credentials ? form.apiKey.trim() : '',
       apiKeyLocked: form.apiKeyLocked
     };
   }
@@ -223,6 +224,7 @@
     const credentials = connection.credentials !== false;
     els.settingApiKey.disabled = !credentials;
     els.settingApiKey.closest('.api-key-field').hidden = !credentials;
+    if (!credentials) els.settingApiKey.value = '';
     const apiKeyHintKey = ['openai', 'ollama'].includes(providerId) ? 'field_api_key_hint' : 'field_api_key_required_hint';
     els.apiKeyHintText.dataset.i18n = apiKeyHintKey;
     els.apiKeyHintText.textContent = t(apiKeyHintKey);
@@ -254,7 +256,8 @@
     try {
       const profile = await getProfiles().load(profileId);
       if (selectedProfileId() !== profileId) return;
-      const apiKey = profile?.settings?.apiKey || '';
+      const credentials = getAdapter().getConnectionConfig().credentials !== false;
+      const apiKey = credentials ? (profile?.settings?.apiKey || '') : '';
       els.settingApiKey.value = apiKey;
       updateEditor({ loadedApiKey: apiKey });
     } catch (error) {
@@ -578,7 +581,11 @@
     // Un perfil solo de servidor no se activa ni se lista fuera del modo servidor: se avisa de dónde estará.
     if (isServerOnlyProfile(saved) && !serverModeActive) {
       renderProfileMenu();
-      await getDialogs().alert(t('msg_profile_server_only_saved', { name: displayName }), { type: 'info' });
+      const serverOnlyNotice = t('msg_profile_server_only_saved', { name: displayName });
+      const alertText = pendingSync
+        ? `${serverOnlyNotice}\n\n${t('msg_profile_saved_pending_sync', { name: displayName })}`
+        : serverOnlyNotice;
+      await getDialogs().alert(alertText, { type: pendingSync ? 'warning' : 'info' });
       return true;
     }
     activateConnectionProfile(saved.id);

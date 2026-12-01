@@ -1304,7 +1304,7 @@
   /** El CLI agy (Antigravity) con su propio bucle: lo ejecuta el servidor local, que también da su lista de modelos. */
   class AgyCliProviderAdapter extends BaseProviderAdapter {
     constructor() {
-      super({ id: 'agy-cli', label: 'Agy CLI', connection: { endpoint: 'agy-cli://local', endpointReadOnly: true, credentials: false }, capabilities: { modelListing: true, embeddings: false, temperature: false, contextWindow: false, behavior: false, reasoning: false, tools: false, serverOnly: true, modelOptional: true } });
+      super({ id: 'agy-cli', label: 'Agy CLI', connection: { endpoint: 'agy-cli://local', endpointReadOnly: true, credentials: false }, capabilities: { modelListing: true, embeddings: false, temperature: false, contextWindow: false, behavior: false, reasoning: false, serverOnly: true, modelOptional: true } });
     }
 
     normalizeEndpoint() { return 'agy-cli://local'; }

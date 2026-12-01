@@ -53,17 +53,20 @@ test('Browser UI - perfiles: teclado, alineación, solo lectura y borrado', asyn
     assert.equal(await page.inputValue('#setting-api-url'), 'webllm://local');
     assert.equal(await page.inputValue('#setting-model'), 'model-cached');
     assert.deepEqual(await page.locator('#model-select-helper option').evaluateAll(options => options.map(option => option.value)), ['', 'model-cached']);
-    // Un agente CLI gestiona su contexto, su prompt y su muestreo: el editor no muestra esos campos.
+    // Un agente CLI gestiona su contexto, su prompt y su muestreo: el editor no muestra esos campos y limpia la clave.
+    await page.selectOption('#setting-api-type', 'openai');
+    await page.fill('#setting-api-key', 'sk-previa');
     await page.selectOption('#setting-api-type', 'agy-cli');
     assert.equal(await page.inputValue('#setting-api-url'), 'agy-cli://local');
+    assert.equal(await page.inputValue('#setting-api-key'), '');
     assert.equal(await page.locator('#setting-context-window').isHidden(), true);
     assert.equal(await page.locator('#profile-chapter-behavior').isHidden(), true);
     assert.equal(await page.locator('.api-key-field').isHidden(), true);
     await page.selectOption('#setting-api-type', 'openai');
     assert.equal(await page.locator('#setting-context-window').isVisible(), true);
     assert.equal(await page.locator('#profile-chapter-behavior').isVisible(), true);
-    await page.selectOption('#setting-api-type', 'openai');
     assert.equal(await page.inputValue('#setting-api-url'), 'http://localhost:1234/v1');
+    assert.equal(await page.inputValue('#setting-api-key'), '');
     assert.equal(await page.locator('.api-key-field').isVisible(), true);
     await page.click('#btn-close-profiles');
     await page.click('#notice-accept');
@@ -392,7 +395,9 @@ test('Browser UI - un perfil agy-cli solo se lista en modo servidor y al guardar
     await page.selectOption('#setting-api-type', 'agy-cli');
     await page.click('#btn-save-profile');
     await page.waitForSelector('#notice-dialog[open]');
-    assert.match(await page.locator('#notice-message').textContent(), /Agy.*solo de servidor|server-only/);
+    const noticeText = await page.locator('#notice-message').textContent();
+    assert.match(noticeText, /Agy.*solo de servidor|server-only/);
+    assert.match(noticeText, /sincronizará|sync/);
     await page.click('#notice-accept');
     assert.notEqual(await page.evaluate(() => window.ChatProfileRepository.findByName('Agy')), null, 'El perfil se ha creado');
     assert.equal(await page.evaluate(() => window.ChatConfig.getActive().activeProfile?.name), 'Espejo', 'No se activa');
@@ -406,10 +411,10 @@ test('Browser UI - un perfil agy-cli solo se lista en modo servidor y al guardar
     assert.equal((await listed()).filter(id => id.includes('Agy')).length, 1);
     await page.click('[data-profile-id="profile:Agy"]');
     assert.equal(await page.evaluate(() => window.ChatConfig.getActive().apiType), 'agy-cli');
-    // agy no usa el razonamiento ni las herramientas de ZeroChat: el panel no ofrece intensidad ni «Subagentes».
+    // agy gestiona su propio razonamiento, pero sí admite «Subagentes» en modo servidor.
     await page.click('#btn-reasoning');
     assert.equal(await page.locator('#reasoning-intensity').isHidden(), true);
-    assert.equal(await page.locator('#chk-subagents').isHidden(), true);
+    assert.equal(await page.locator('#chk-subagents').evaluate(el => el.closest('.settings-section-card').hidden), false);
     await page.click('#btn-close-reasoning');
     // Con él activo no se puede salir del modo servidor: el conmutador se bloquea y dice por qué.
     await page.click('#active-profile-trigger');

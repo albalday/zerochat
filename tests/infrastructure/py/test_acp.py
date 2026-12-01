@@ -96,9 +96,9 @@ class AcpClientTest(unittest.TestCase):
         (self.dir / "agent.py").write_text(FAKE_AGENT, encoding="utf-8")
         self.log = self.dir / "log.jsonl"
         self.command = [sys.executable, str(self.dir / "agent.py")]
-
-    def env(self, **extra):
-        return {**os.environ, "FAKE_ACP_LOG": str(self.log), **extra}
+        patcher = unittest.mock.patch.dict(os.environ, {"FAKE_ACP_LOG": str(self.log)})
+        patcher.start()
+        self.addCleanup(patcher.stop)
 
     def received(self):
         return [json.loads(line) for line in self.log.read_text().splitlines()]
@@ -111,7 +111,7 @@ class AcpClientTest(unittest.TestCase):
             return "allow"
 
         turn = zerochat.run_acp_turn(self.command, "Haz ls", cwd=str(self.dir), model="claude-sonnet-5-5-low",
-                                     on_permission=permission, on_step=steps.append, env=self.env())
+                                     on_permission=permission, on_step=steps.append)
         self.assertEqual((turn.text, turn.stop_reason, turn.session_id), ("hecho fin", "end_turn", "sess-new"))
         self.assertEqual(turn.steps, [{"id": "t1", "name": "run_command", "kind": "execute", "title": "ls",
                                        "rawInput": {"CommandLine": "ls"}, "status": "completed", "output": "a.txt"}])
@@ -127,13 +127,13 @@ class AcpClientTest(unittest.TestCase):
         self.assertEqual(self.received()[3]["params"]["prompt"], [{"type": "text", "text": "Haz ls"}])
 
     def test_sin_manejador_o_con_un_fallo_al_decidir_el_permiso_se_deniega(self):
-        denied = zerochat.run_acp_turn(self.command, "x", cwd=str(self.dir), env=self.env())
+        denied = zerochat.run_acp_turn(self.command, "x", cwd=str(self.dir))
         self.assertEqual(denied.text, "denegado fin")
 
         def broken(tool_call):
             raise RuntimeError("boom")
 
-        failed = zerochat.run_acp_turn(self.command, "x", cwd=str(self.dir), on_permission=broken, env=self.env())
+        failed = zerochat.run_acp_turn(self.command, "x", cwd=str(self.dir), on_permission=broken)
         self.assertEqual(failed.text, "denegado fin")
 
     def prompts(self):
@@ -141,28 +141,31 @@ class AcpClientTest(unittest.TestCase):
 
     def test_continuar_recarga_la_sesion_sin_su_historial_ni_el_manual_y_si_no_existe_abre_otra_con_el(self):
         resumed = zerochat.run_acp_turn(self.command, "x", cwd=str(self.dir), session_id="sess-old",
-                                        preamble=lambda loaded: "" if loaded else "Manual", on_permission=lambda call: "allow", env=self.env())
+                                        preamble=lambda loaded: "" if loaded else "Manual", on_permission=lambda call: "allow")
         self.assertEqual((resumed.session_id, resumed.text), ("sess-old", "hecho fin"))
         self.assertIn("session/load", [item["method"] for item in self.received()])
         self.assertEqual(self.prompts(), ["x"], "Una sesión recargada ya tiene el manual")
         self.log.write_text("")
-        fallback = zerochat.run_acp_turn(self.command, "x", cwd=str(self.dir), session_id="sess-old",
-                                         preamble=lambda loaded: "" if loaded else "Manual", on_permission=lambda call: "allow", env=self.env(FAKE_ACP_MODE="noload"))
+        with unittest.mock.patch.dict(os.environ, {"FAKE_ACP_MODE": "noload"}):
+            fallback = zerochat.run_acp_turn(self.command, "x", cwd=str(self.dir), session_id="sess-old",
+                                             preamble=lambda loaded: "" if loaded else "Manual", on_permission=lambda call: "allow")
         self.assertEqual(fallback.session_id, "sess-new")
         self.assertIn("session/new", [item["method"] for item in self.received()])
         self.assertEqual(self.prompts(), ["Manual\n\n---\n\nx"], "Si la sesión ya no existe, la nueva recibe el manual")
 
     def test_el_plazo_o_la_cancelacion_envian_session_cancel_y_devuelven_cancelled(self):
-        timed_out = zerochat.run_acp_turn(self.command, "x", cwd=str(self.dir), timeout=0.5, env=self.env(FAKE_ACP_MODE="hang"))
+        with unittest.mock.patch.dict(os.environ, {"FAKE_ACP_MODE": "hang"}):
+            timed_out = zerochat.run_acp_turn(self.command, "x", cwd=str(self.dir), timeout=0.5)
         self.assertEqual(timed_out.stop_reason, "cancelled")
         self.assertIn("session/cancel", [item["method"] for item in self.received()])
         stop = threading.Event()
         threading.Timer(0.5, stop.set).start()
-        cancelled = zerochat.run_acp_turn(self.command, "x", cwd=str(self.dir), cancel=stop, env=self.env(FAKE_ACP_MODE="hang"))
+        with unittest.mock.patch.dict(os.environ, {"FAKE_ACP_MODE": "hang"}):
+            cancelled = zerochat.run_acp_turn(self.command, "x", cwd=str(self.dir), cancel=stop)
         self.assertEqual(cancelled.stop_reason, "cancelled")
 
     def test_una_parada_mata_a_los_agentes_en_marcha_aunque_vivan_en_su_propia_sesion(self):
-        client = zerochat.AcpClient(self.command, str(self.dir), self.env(), lambda update: None, lambda method, params: None)
+        client = zerochat.AcpClient(self.command, str(self.dir), dict(os.environ), lambda update: None, lambda method, params: None)
         client.start()
         self.addCleanup(client.close)
         zerochat.kill_active_agents()
@@ -170,32 +173,43 @@ class AcpClientTest(unittest.TestCase):
 
     def test_un_ejecutable_inexistente_es_un_error_del_agente(self):
         with self.assertRaises(zerochat.AcpError):
-            zerochat.run_acp_turn([str(self.dir / "no-existe")], "x", cwd=str(self.dir), env=self.env())
+            zerochat.run_acp_turn([str(self.dir / "no-existe")], "x", cwd=str(self.dir))
         n = zerochat.ACP_STDERR_MAX_CHARS
         script = "import sys; sys.stderr.write(sys.argv[1]); sys.exit(1)"
         with self.assertRaises(zerochat.AcpError) as exact:
-            zerochat.run_acp_turn([sys.executable, "-c", script, "e" * n], "x", cwd=str(self.dir), env=self.env())
+            zerochat.run_acp_turn([sys.executable, "-c", script, "e" * n], "x", cwd=str(self.dir))
         self.assertIn("e" * n, str(exact.exception))
         self.assertNotIn("[…]", str(exact.exception))
         with self.assertRaises(zerochat.AcpError) as over:
-            zerochat.run_acp_turn([sys.executable, "-c", script, "e" * (n + 1)], "x", cwd=str(self.dir), env=self.env())
+            zerochat.run_acp_turn([sys.executable, "-c", script, "e" * (n + 1)], "x", cwd=str(self.dir))
         self.assertIn("e" * n + " […]", str(over.exception))
 
     def test_el_entorno_del_agente_no_hereda_ssh_ni_zerochat(self):
-        env = zerochat.acp_environment({"PATH": "/bin", "SSH_CONNECTION": "x", "SSH_TTY": "y", "ZEROCHAT_RUN_ID": "z", "HOME": "/h"})
-        self.assertEqual(env, {"PATH": "/bin", "HOME": "/h"})
-        zerochat.run_acp_turn(self.command, "x", cwd=str(self.dir), env=zerochat.acp_environment(self.env(SSH_CONNECTION="1", ZEROCHAT_RUN_ID="2")))
+        with unittest.mock.patch.dict(os.environ, {"PATH": "/bin", "SSH_CONNECTION": "x", "SSH_TTY": "y",
+                                                  "ZEROCHAT_RUN_ID": "z", "HOME": "/h"}, clear=True):
+            self.assertEqual(zerochat.acp_environment(), {"PATH": "/bin", "HOME": "/h"})
+        with unittest.mock.patch.dict(os.environ, {"SSH_CONNECTION": "1", "ZEROCHAT_RUN_ID": "2"}):
+            zerochat.run_acp_turn(self.command, "x", cwd=str(self.dir))
         self.assertEqual(self.received()[0]["env"], [])
 
     def test_los_ajustes_propios_de_agy_piden_permiso_y_el_comando_los_usa(self):
         home = self.dir / "home"
-        command = zerochat.agy_command("agy", home)
-        self.assertEqual(command, ["agy", "acp", "--stdio", "--cli_dir_name", "zerochat-acp"])
-        settings = json.loads((home / ".gemini" / "zerochat-acp" / "settings.json").read_text())
-        self.assertEqual((settings["toolPermission"], settings["permissions"]["allow"]), ("request-review", []))
-        (home / ".gemini" / "zerochat-acp" / "settings.json").write_text("{}")
-        zerochat.agy_command("agy", home)
-        self.assertEqual(json.loads((home / ".gemini" / "zerochat-acp" / "settings.json").read_text()), settings)
+        with unittest.mock.patch.object(Path, "home", return_value=home):
+            command = zerochat.agy_command()
+            self.assertEqual(command, ["agy", "acp", "--stdio", "--cli_dir_name", "zerochat-acp"])
+            settings = json.loads((home / ".gemini" / "zerochat-acp" / "settings.json").read_text())
+            self.assertEqual((settings["toolPermission"], settings["permissions"]["allow"]), ("request-review", []))
+            (home / ".gemini" / "zerochat-acp" / "settings.json").write_text("{}")
+            zerochat.agy_command()
+            self.assertEqual(json.loads((home / ".gemini" / "zerochat-acp" / "settings.json").read_text()), settings)
+
+    def test_topes_de_consumo_y_salida_de_pasos_en_el_borde(self):
+        n_usage = zerochat.RUN_USAGE_MAX
+        self.assertEqual(zerochat._usage({"inputTokens": n_usage, "outputTokens": n_usage + 1})["prompt_tokens"], n_usage)
+        self.assertEqual(zerochat._usage({"inputTokens": 0, "outputTokens": n_usage + 1})["completion_tokens"], n_usage)
+        n_step = zerochat.ACP_STEP_OUTPUT_MAX
+        self.assertEqual(len(zerochat._step_output({"rawOutput": "o" * n_step})), n_step)
+        self.assertEqual(len(zerochat._step_output({"rawOutput": "o" * (n_step + 1)})), n_step)
 
 
 class AcpRunTest(unittest.TestCase):
@@ -340,14 +354,31 @@ class AcpRunTest(unittest.TestCase):
         self.assertFalse(self.log.exists())
 
     def test_el_reasoning_de_la_ejecucion_cambia_el_nivel_del_modelo_de_agy(self):
-        def model(name, reasoning):
+        def model(name, reasoning, explicit=None):
             data = {"settings": {"apiType": "agy-cli", "apiUrl": "agy-cli://local", "model": name}}
-            return zerochat.acp_profile_model(zerochat.RunSession(profile="Agy", profile_data=data, reasoning=reasoning))
+            return zerochat.acp_profile_model(zerochat.RunSession(
+                profile="Agy", profile_data=data, reasoning=reasoning, reasoning_explicit=explicit))
         self.assertEqual(model("claude-sonnet-5-5-low", "high"), "claude-sonnet-5-5-high")
+        self.assertEqual(model("claude-sonnet-5-5-low", "medium", False), "claude-sonnet-5-5-low")
         self.assertEqual(model("claude-sonnet-5-5-medium", "none"), "claude-sonnet-5-5-low")
         self.assertEqual(model("claude-sonnet-5-5-medium", None), "claude-sonnet-5-5-medium")
         self.assertEqual(model("gemini-pro-orchestrator", "high"), "gemini-pro-orchestrator", "Sin nivel en el nombre no se toca")
         self.assertIsNone(model("", "high"))
+        zerochat.save_general_profile({"name": "AgyLow", "settings": {
+            "apiType": "agy-cli", "apiUrl": "agy-cli://local", "model": "claude-sonnet-5-5-low"}})
+        parser = zerochat.build_parser()
+        rf_default = self.dir / "default.md"
+        rf_default.write_text("---\nagent: ops.a\nprofile: AgyLow\n---\n<!-- prompt -->\nhola\n", encoding="utf-8")
+        s_default = zerochat.run_session_from_args(parser, parser.parse_args(["--run-file", str(rf_default)]))
+        self.assertFalse(s_default.reasoning_explicit)
+        self.assertEqual(zerochat.acp_profile_model(s_default), "claude-sonnet-5-5-low")
+        self.assertNotIn("reasoning", s_default.launch)
+        rf_explicit = self.dir / "explicit.md"
+        rf_explicit.write_text("---\nagent: ops.b\nprofile: AgyLow\nreasoning: medium\n---\n<!-- prompt -->\nhola\n", encoding="utf-8")
+        s_explicit = zerochat.run_session_from_args(parser, parser.parse_args(["--run-file", str(rf_explicit)]))
+        self.assertTrue(s_explicit.reasoning_explicit)
+        self.assertEqual(zerochat.acp_profile_model(s_explicit), "claude-sonnet-5-5-medium")
+        self.assertEqual(s_explicit.launch["reasoning"], "medium")
 
     def test_agy_recibe_el_servidor_mcp_de_zerochat_y_sus_herramientas_se_permiten_en_el_lado_acp(self):
         with unittest.mock.patch.dict(os.environ, {"FAKE_ACP_CMD": "ls"}):
@@ -390,13 +421,21 @@ class AcpRunTest(unittest.TestCase):
         self.assertNotIn("formato", text)
         self.assertNotIn("{...}", text)
         self.assertEqual(zerochat.history_transcript([{"role": "tool", "content": "x"}]), "")
-        long = [{"role": "user", "content": f"m{i} " + "x" * 9000} for i in range(10)]
-        cut = zerochat.history_transcript(long)
-        self.assertLessEqual(len(cut), zerochat.ACP_HISTORY_MAX_CHARS + 500)
+        n_msg = zerochat.ACP_HISTORY_MESSAGE_MAX_CHARS
+        self.assertNotIn(" […]", zerochat.history_transcript([{"role": "user", "content": "a" * n_msg}]))
+        over_msg = zerochat.history_transcript([{"role": "user", "content": "a" * (n_msg + 1)}])
+        self.assertIn("a" * n_msg + " […]", over_msg)
+        # "User: " (6) + 3994 == 4000 por entrada; 5 entradas == 20000 exactos, y la sexta lo rebasa.
+        unit_len = 4000 - len("User: ")
+        five = [{"role": "user", "content": f"m{i}_" + "x" * (unit_len - 3)} for i in range(5)]
+        exact_total = zerochat.history_transcript(five)
+        self.assertNotIn("[Earlier messages left out.]", exact_total)
+        self.assertIn("m0_", exact_total)
+        six = [{"role": "user", "content": "older"}, *five]
+        cut = zerochat.history_transcript(six)
         self.assertIn("[Earlier messages left out.]", cut)
-        self.assertIn("m9 ", cut, "Se quedan los más recientes")
-        self.assertNotIn("m0 ", cut)
-        self.assertIn(" […]", cut, "Cada mensaje largo se recorta")
+        self.assertNotIn("older", cut)
+        self.assertIn("m4_", cut, "Se quedan los más recientes")
 
     def prompts(self):
         return [item["params"]["prompt"][0]["text"] for item in self.log_items() if item["method"] == "session/prompt"]
@@ -643,15 +682,18 @@ class AgyModelsTest(unittest.TestCase):
         fake = Path(folder.name) / "agy"
         fake.write_text("#!/bin/sh\necho 'Fetching available models...'\nprintf 'claude-sonnet-5-5-low\\tClaude Sonnet 5.5 (Low)\\n'\n")
         fake.chmod(0o755)
-        self.assertEqual(zerochat.list_agy_models(str(fake)), [{"id": "claude-sonnet-5-5-low", "name": "Claude Sonnet 5.5 (Low)"}])
+        with unittest.mock.patch.object(zerochat, "ACP_AGY_EXECUTABLE", str(fake)):
+            self.assertEqual(zerochat.list_agy_models(), [{"id": "claude-sonnet-5-5-low", "name": "Claude Sonnet 5.5 (Low)"}])
         broken = Path(folder.name) / "broken"
         broken.write_text("#!/bin/sh\necho 'not logged in' >&2\nexit 1\n")
         broken.chmod(0o755)
-        with self.assertRaises(zerochat.AcpError) as raised:
-            zerochat.list_agy_models(str(broken))
+        with unittest.mock.patch.object(zerochat, "ACP_AGY_EXECUTABLE", str(broken)), \
+                self.assertRaises(zerochat.AcpError) as raised:
+            zerochat.list_agy_models()
         self.assertIn("not logged in", str(raised.exception))
-        with self.assertRaises(zerochat.AcpError):
-            zerochat.list_agy_models(str(Path(folder.name) / "no-existe"))
+        with unittest.mock.patch.object(zerochat, "ACP_AGY_EXECUTABLE", str(Path(folder.name) / "no-existe")), \
+                self.assertRaises(zerochat.AcpError):
+            zerochat.list_agy_models()
         with unittest.mock.patch.object(zerochat, "list_agy_models", return_value=[{"id": "m", "name": "M"}]):
             self.assertEqual(zerochat.LOCAL_METHODS["zerochat/agy/models"]({}, None)[0], {"models": [{"id": "m", "name": "M"}]})
         with unittest.mock.patch.object(zerochat, "list_agy_models", side_effect=zerochat.AcpError("agy models failed")):
@@ -674,7 +716,8 @@ class AcpPermissionTest(unittest.TestCase):
         self.assertEqual(zerochat.acp_tool({"kind": "other", "name": "zc_ping"}), ("zc_ping", {}))
 
     def test_lo_que_un_agente_escribe_en_su_carpeta_de_trabajo_ofrece_la_regla_de_toda_ella_con_lectura_y_escritura(self):
-        work_dir = zerochat.agy_work_dir(Path("/home/u"))
+        with unittest.mock.patch.object(Path, "home", return_value=Path("/home/u")):
+            work_dir = zerochat.agy_work_dir()
         self.assertEqual(work_dir, str(Path("/home/u/.gemini/antigravity-cli/brain")))
         scratch = "/home/u/.gemini/antigravity-cli/brain/abc/scratch/pie.svg"
         project_offer = {"type": "directory", "access": "W", "directoryRule": "W:/home/u/.gemini/antigravity-cli/brain/abc/scratch/**"}

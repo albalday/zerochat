@@ -52,7 +52,7 @@ from run_mode.state import (
     check_no_active_run,
     current_run_session,
     discard_unstarted_run,
-    parse_run_request,
+    parse_run_request_explicit,
     profile_uses_acp,
     run_error,
     run_outcome,
@@ -170,7 +170,7 @@ def _run_conversation(parser: ZeroChatArgumentParser, raw_id: str | None, prompt
     return conversation_id, conv, None
 
 
-def _run_file_request(parser: ZeroChatArgumentParser, path: str) -> dict:
+def _run_file_request(parser: ZeroChatArgumentParser, path: str) -> tuple[dict, bool]:
     """La petición de --run-file, leída del fichero o de stdin (-) sin pasar del tope y validada."""
     try:
         if path == "-":
@@ -178,7 +178,7 @@ def _run_file_request(parser: ZeroChatArgumentParser, path: str) -> dict:
         else:
             with open(Path(path).expanduser(), "rb") as handle:
                 raw = handle.read(RUN_FILE_MAX_BYTES + 1)
-        return parse_run_request(raw)
+        return parse_run_request_explicit(raw)
     except OSError as exc:
         parser.error(f"--run-file: no se pudo leer {path}: {exc}")
     except ValueError as exc:
@@ -248,13 +248,25 @@ def _run_export_path(parser: ZeroChatArgumentParser, args) -> Path | None:
     return export_path
 
 
+def _build_run_launch(request: dict, profile_name: str, fallback_profile: str | None, explicit_reasoning: bool) -> dict | None:
+    if not request.get("agent"):
+        return None
+    launch = {"profile": profile_name, **{key: request[key] for key in RUN_LAUNCH_KEYS if key in request}}
+    if profile_uses_acp(profile_name) and not explicit_reasoning:
+        launch.pop("reasoning", None)
+    if fallback_profile:
+        launch["fallbackProfile"] = fallback_profile
+    return launch
+
+
 def run_session_from_args(parser: ZeroChatArgumentParser, args) -> RunSession | None:
     """Valida las combinaciones de opciones y devuelve la sesión de --prompt, --conversation o --run-file, si la hay."""
     request: dict = {}
+    explicit_reasoning = False
     if args.run_file is not None:
         if args.prompt is not None or args.conversation is not None or args.profile is not None:
             parser.error("--run-file ya lleva el prompt, la conversación y el perfil: no se combina con --prompt, --conversation ni --profile")
-        request = _run_file_request(parser, args.run_file)
+        request, explicit_reasoning = _run_file_request(parser, args.run_file)
         if "prompt" not in request and "conversation_id" not in request:
             parser.error("--run-file necesita prompt o conversation_id")
         raw_prompt, raw_conversation, raw_profile = request.get("prompt"), request.get("conversation_id"), request.get("profile")
@@ -275,6 +287,7 @@ def run_session_from_args(parser: ZeroChatArgumentParser, args) -> RunSession | 
     options = request
     if args.run_file is None and conv is not None and conv.get("agent"):
         options = {"projectMode": False, "agent": conv["agent"], **(get_conversation_launch(conversation_id) or {})}
+        explicit_reasoning = "reasoning" in options
         launch_profile = options.get("profile")
         if launch_profile and raw_profile is not None and raw_profile.strip() != launch_profile:
             parser.error(f"la conversación '{conversation_id}' es del agente '{conv['agent']}' y se continúa con el perfil "
@@ -288,11 +301,7 @@ def run_session_from_args(parser: ZeroChatArgumentParser, args) -> RunSession | 
     export_path = _run_export_path(parser, args)
     if conversation_id and args.run_file is None:
         mark_conversation_server_run(conversation_id, profile_name)
-    launch = None
-    if args.run_file is not None and request.get("agent"):
-        launch = {"profile": profile_name, **{key: request[key] for key in RUN_LAUNCH_KEYS if key in request}}
-        if fallback_profile:
-            launch["fallbackProfile"] = fallback_profile
+    launch = _build_run_launch(request, profile_name, fallback_profile, explicit_reasoning) if args.run_file is not None else None
     subagents_env = os.environ.pop(ZEROCHAT_RUN_SUBAGENTS_ENV, None)
     subagents = (args.run_file is None and conversation_id is not None and not (conv and conv.get("agent"))
                  and subagents_env == "1")
@@ -302,7 +311,7 @@ def run_session_from_args(parser: ZeroChatArgumentParser, args) -> RunSession | 
                       project_mode=options.get("projectMode"), agent=options.get("agent"), launch=launch,
                       controller=bool(options.get("controller")), disabled_tools=tuple(options.get("disabledTools") or ()), track_run=args.run_file is not None,
                       reasoning=options.get("reasoning"), subagents=subagents, browser_session=options.get("browserSession"),
-                      fallback_profile=fallback_profile)
+                      fallback_profile=fallback_profile, reasoning_explicit=explicit_reasoning)
 
 
 def _require_no_active_run(conversation_id: str | None):

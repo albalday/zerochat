@@ -36,8 +36,10 @@ from run_mode.state import (
     current_run_session,
     format_run_request,
     launch_run_file,
-    run_request_bytes,
     parse_run_request,
+    parse_run_request_explicit,
+    profile_uses_acp,
+    run_request_bytes,
     run_process_alive,
     running_run_count,
     watch_run_exit,
@@ -563,7 +565,8 @@ def launch_agent(run_file: str | None = None, prompt: str | None = None, project
         try:
             fields.setdefault("agent", _default_agent(conversation_id))
             inline_keys = {INLINE_LAUNCH_FIELDS[key] for key in fields}
-            return _launch(_inline_request(fields, prompt), prompt, target, own_id, state, inline_keys=inline_keys)
+            return _launch(_inline_request(fields, prompt), prompt, target, own_id, state,
+                           inline_keys=inline_keys, explicit_reasoning="reasoning" in inline_keys)
         except ValueError as exc:
             return _tool_error(str(exc))
     if fields:
@@ -578,10 +581,10 @@ def launch_agent(run_file: str | None = None, prompt: str | None = None, project
             raise ValueError(f"This project's directory rules do not give R access to {path}.")
         with open(path, "rb") as handle:
             try:
-                request = parse_run_request(handle.read(RUN_FILE_MAX_BYTES + 1))
+                request, explicit_reasoning = parse_run_request_explicit(handle.read(RUN_FILE_MAX_BYTES + 1))
             except ValueError as exc:
                 raise ValueError(_format_run_error(exc, inline=False)) from None
-        return _launch(request, prompt, target, own_id, state)
+        return _launch(request, prompt, target, own_id, state, explicit_reasoning=explicit_reasoning)
     except OSError as exc:
         return _tool_error(f"Could not read the run-file: {exc}")
     except ValueError as exc:
@@ -620,8 +623,16 @@ def _apply_prompt(request: dict, prompt: str | None) -> str:
     return agent
 
 
+def _apply_stored_launch(request: dict, conv_id: str, inline_keys: set[str], explicit_reasoning: bool) -> bool:
+    stored = get_conversation_launch(conv_id) or {}
+    for key in ("profile", *RUN_LAUNCH_KEYS):
+        if key not in inline_keys and key in stored and (key != "disabledTools" or stored[key]):
+            request[key] = stored[key]
+    return explicit_reasoning or ("reasoning" not in inline_keys and "reasoning" in stored)
+
+
 def _launch(request: dict, prompt: str | None, target: SecurityContext, own_id: str, state: ControllerState,
-            *, inline_keys: set[str] | None = None) -> str:
+            *, inline_keys: set[str] | None = None, explicit_reasoning: bool = False) -> str:
     agent = _apply_prompt(request, prompt)
     if not get_project_environment(target.key)["saved"]:
         raise ValueError(f"The project {target.workspace_dir} has no saved environment: save its tools and permissions in the UI first.")
@@ -635,14 +646,13 @@ def _launch(request: dict, prompt: str | None, target: SecurityContext, own_id: 
     # Continuar en línea una conversación existente conserva el lanzamiento guardado (manual, disabledTools, perfil,
     # razonamiento y límites) salvo lo que la llamada sobreescriba de forma explícita.
     if inline_keys is not None and conv is not None:
-        stored = get_conversation_launch(conv_id) or {}
-        for key in ("profile", *RUN_LAUNCH_KEYS):
-            if key not in inline_keys and key in stored and (key != "disabledTools" or stored[key]):
-                request[key] = stored[key]
+        explicit_reasoning = _apply_stored_launch(request, conv_id, inline_keys, explicit_reasoning)
     for key in ("profile", "fallbackProfile"):
         profile = request.get(key)
         if isinstance(profile, str) and profile.strip() and not (get_general_profile(profile) or get_general_profile_by_name(profile)):
             raise ValueError(f"The profile {profile} does not exist on this server: use the name of one of its connection profiles.")
+    if profile_uses_acp(request.get("profile")) and not explicit_reasoning:
+        request.pop("reasoning", None)
     request["conversation_id"] = conv_id or f"session_{uuid.uuid4()}"
     try:
         check_no_active_run(request["conversation_id"])

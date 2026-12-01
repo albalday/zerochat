@@ -47,14 +47,14 @@ ACP_HISTORY_MESSAGE_MAX_CHARS = 4000
 
 
 def acp_profile_model(session: RunSession) -> str | None:
-    """El modelo del perfil agy-cli de la ejecución (None: el que tenga configurado agy), con el nivel del reasoning de
-    la ejecución en su sufijo si el modelo lleva uno."""
+    """El modelo del perfil agy-cli de la ejecución (None: el que tenga configurado agy), con el nivel del reasoning
+    explícito de la ejecución en su sufijo si el modelo lleva uno."""
     settings = (session.profile_data or {}).get("settings") or {}
     model = settings.get("model")
     if not isinstance(model, str) or not model:
         return None
     base, _, suffix = model.rpartition("-")
-    if base and suffix in ACP_REASONING_SUFFIXES and session.reasoning in ACP_REASONING_TO_SUFFIX:
+    if session.reasoning_explicit and base and suffix in ACP_REASONING_SUFFIXES and session.reasoning in ACP_REASONING_TO_SUFFIX:
         return f"{base}-{ACP_REASONING_TO_SUFFIX[session.reasoning]}"
     return model
 

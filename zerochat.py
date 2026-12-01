@@ -88,6 +88,8 @@ LONG_POLL_MAX_WAIT_MS = 30000
 # runner: el fetch de Node corta a los 300 s sin recibir cabeceras (headersTimeout de undici) y los navegadores tienen
 # plazos parecidos, así que un tope único por debajo vale para los dos.
 TOOL_WAIT_MAX_SECONDS = 240
+# Tope de cada contador de consumo de una ejecución (zerochat/run/usage y ACP).
+RUN_USAGE_MAX = 10 ** 12
 
 # --- core.live_events ---
 """Avisos de cambio del estado vivo que sigue el latido: cada dominio avisa y server/state despierta a quien espera."""
@@ -1813,8 +1815,6 @@ ACP_REQUEST_TIMEOUT_SECONDS = 60.0
 ACP_CLOSE_GRACE_SECONDS = 2.0
 ACP_CANCEL_GRACE_SECONDS = 10.0
 ACP_MODELS_TIMEOUT_SECONDS = 30.0
-# Tope de cada contador de consumo, el mismo que el de la fila de runs (run_mode/state.py RUN_USAGE_MAX).
-ACP_USAGE_MAX = 10 ** 12
 # Lo que se guarda de la salida de cada paso del agente.
 ACP_STEP_OUTPUT_MAX = 4000
 # Lo que se recoge de stderr cuando el agente falla o muere sin responder.
@@ -2038,17 +2038,16 @@ class AcpClient:
                 pass
 
 
-def acp_environment(base: dict[str, str] | None = None) -> dict[str, str]:
+def acp_environment() -> dict[str, str]:
     """El entorno del agente: el del servidor sin SSH_* (agy buscaría su token en un fichero y no en el llavero) ni
     ZEROCHAT_* (token, run_id y permisos de la ejecución)."""
-    source = os.environ if base is None else base
-    return {key: value for key, value in source.items() if not key.startswith(ACP_REMOVED_ENV_PREFIXES)}
+    return {key: value for key, value in os.environ.items() if not key.startswith(ACP_REMOVED_ENV_PREFIXES)}
 
 
-def ensure_agy_settings(home: Path | None = None) -> str:
+def ensure_agy_settings() -> str:
     """Escribe, si hace falta, los ajustes propios de ZeroChat para agy y devuelve el nombre de su carpeta bajo ~/.gemini
     (el valor de `--cli_dir_name`)."""
-    folder = (home or Path.home()) / ".gemini" / ACP_AGY_SETTINGS_DIR
+    folder = Path.home() / ".gemini" / ACP_AGY_SETTINGS_DIR
     path = folder / "settings.json"
     wanted = json.dumps(ACP_AGY_SETTINGS, indent=2) + "\n"
     try:
@@ -2061,14 +2060,14 @@ def ensure_agy_settings(home: Path | None = None) -> str:
     return ACP_AGY_SETTINGS_DIR
 
 
-def agy_work_dir(home: Path | None = None) -> str:
+def agy_work_dir() -> str:
     """La carpeta de trabajo propia de agy, donde deja sus borradores y resultados (brain/<sesión>/scratch)."""
-    return str((home or Path.home()) / ".gemini" / "antigravity-cli" / "brain")
+    return str(Path.home() / ".gemini" / "antigravity-cli" / "brain")
 
 
-def agy_command(executable: str = ACP_AGY_EXECUTABLE, home: Path | None = None) -> list[str]:
+def agy_command() -> list[str]:
     """`agy acp` con la carpeta de ajustes de ZeroChat; sin --sandbox, que no aporta con un permiso por llamada."""
-    return [executable, "acp", "--stdio", "--cli_dir_name", ensure_agy_settings(home)]
+    return [ACP_AGY_EXECUTABLE, "acp", "--stdio", "--cli_dir_name", ensure_agy_settings()]
 
 
 def parse_agy_models(output: str) -> list[dict]:
@@ -2081,16 +2080,17 @@ def parse_agy_models(output: str) -> list[dict]:
     return models
 
 
-def list_agy_models(executable: str = ACP_AGY_EXECUTABLE, timeout: float = ACP_MODELS_TIMEOUT_SECONDS) -> list[dict]:
+def list_agy_models() -> list[dict]:
     """Los modelos que ofrece agy a este usuario (`agy models`). AcpError si no está instalado, falla o no responde."""
     try:
-        done = subprocess.run([executable, "models"], capture_output=True, text=True, timeout=timeout,
-                              env=acp_environment(), stdin=subprocess.DEVNULL)
+        done = subprocess.run([ACP_AGY_EXECUTABLE, "models"], capture_output=True, text=True,
+                              timeout=ACP_MODELS_TIMEOUT_SECONDS, env=acp_environment(), stdin=subprocess.DEVNULL)
     except (OSError, subprocess.TimeoutExpired) as exc:
-        raise AcpError(f"{executable} models failed: {exc}") from exc
+        raise AcpError(f"{ACP_AGY_EXECUTABLE} models failed: {exc}") from exc
     models = parse_agy_models(done.stdout)
     if done.returncode != 0 or not models:
-        raise AcpError((done.stderr or done.stdout).strip().splitlines()[-1][:300] if (done.stderr or done.stdout).strip() else f"{executable} models returned no models.")
+        detail = (done.stderr or done.stdout).strip().splitlines()[-1][:300] if (done.stderr or done.stdout).strip() else f"{ACP_AGY_EXECUTABLE} models returned no models."
+        raise AcpError(detail)
     return models
 
 
@@ -2100,7 +2100,7 @@ def _usage(raw) -> dict:
 
     def count(key: str) -> int:
         value = raw.get(key)
-        return min(value, ACP_USAGE_MAX) if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else 0
+        return min(value, RUN_USAGE_MAX) if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else 0
 
     cached = count("cachedReadTokens")
     # ACP no dice cuántas llamadas al modelo hizo el agente en el turno: 0 es «no se sabe» y la interfaz no lo muestra.
@@ -2145,7 +2145,7 @@ class _TurnCollector:
         if kind == "usage_update":
             used, size = update.get("used"), update.get("size")
             if isinstance(used, int) and isinstance(size, int) and not isinstance(used, bool) and size > 0:
-                self.context = (min(max(used, 0), ACP_USAGE_MAX), min(size, ACP_USAGE_MAX))
+                self.context = (min(max(used, 0), RUN_USAGE_MAX), min(size, RUN_USAGE_MAX))
         elif kind == "agent_message_chunk":
             content = update.get("content")
             if isinstance(content, dict) and isinstance(content.get("text"), str):
@@ -2168,7 +2168,7 @@ class _TurnCollector:
 def run_acp_turn(command: list[str], prompt: str, *, cwd: str, model: str | None = None, session_id: str | None = None,
                  preamble: Preamble | None = None, mcp_servers: list[dict] | None = None, timeout: float | None = None,
                  on_permission: PermissionHandler | None = None, on_step: StepHandler | None = None,
-                 env: dict[str, str] | None = None, cancel: threading.Event | None = None) -> AcpTurn:
+                 cancel: threading.Event | None = None) -> AcpTurn:
     """Un turno completo: arranca el agente, abre (o recarga con `session_id`) su sesión, fija el modelo y envía el
     prompt hasta su fin. `preamble(loaded)` da lo que va delante del prompt según la sesión se haya recargado o sea
     nueva (también si la de `session_id` ya no existe): el agente no tiene manual de sistema ni el historial previo. `mcp_servers` son los servidores MCP que el agente arranca para
@@ -2184,7 +2184,7 @@ def run_acp_turn(command: list[str], prompt: str, *, cwd: str, model: str | None
             return _permission_reply(params, on_permission)
         return None
 
-    client = AcpClient(command, cwd, env if env is not None else acp_environment(), collector, handle_request)
+    client = AcpClient(command, cwd, acp_environment(), collector, handle_request)
     client.start()
     try:
         client.request("initialize", {"protocolVersion": ACP_PROTOCOL_VERSION, "clientCapabilities": {},
@@ -4129,10 +4129,10 @@ AGENT_PURGE_OTHER_MS = 14 * 24 * 3600 * 1000
 AGENT_PURGE_DAY_KEY = "system:agent_purge_day"
 
 
-def purge_agent_conversations(now_ms: int | None = None) -> list[str]:
+def purge_agent_conversations() -> list[str]:
     """Una vez al día (el primero que llama, aunque sean varios procesos) borra las conversaciones de agentes antiguas
     con sus filas de runs y blobs propios, y devuelve sus ids. Nunca borra chats ni ejecuciones vivas o esperando."""
-    now_ms = int(time.time() * 1000) if now_ms is None else now_ms
+    now_ms = int(time.time() * 1000)
     today = time.strftime("%Y-%m-%d", time.localtime(now_ms / 1000))
     marks = ",".join("?" for _ in AGENT_PRUNE_PROTECTED)
     where = (
@@ -6227,7 +6227,6 @@ RUN_NEEDS_INPUT_KINDS = ("ask_user", "tool_approval")
 RUN_EXIT_LIMIT = 6
 # Contadores de zerochat/run/usage (la suma de todas las llamadas al modelo de la ejecución) y su tope.
 RUN_USAGE_COUNTERS = ("model_calls", "prompt_tokens", "completion_tokens", "cached_tokens", "reasoning_tokens")
-RUN_USAGE_MAX = 10 ** 12
 # La conversación ya tiene otra ejecución en marcha (p. ej. dos cron solapados con el mismo conversation_id): no se lanza.
 RUN_EXIT_BUSY = 7
 # Perfil por defecto de --prompt cuando no se indica --profile.
@@ -6435,8 +6434,8 @@ def _disabled_tools(raw) -> list[str]:
     return names
 
 
-def parse_run_request(raw: bytes) -> dict:
-    """Valida el contenido de --run-file y devuelve sus campos limpios; ValueError con el motivo si no vale."""
+def parse_run_request_explicit(raw: bytes) -> tuple[dict, bool]:
+    """Valida el contenido de --run-file y devuelve (campos limpios, si indicó reasoning explícitamente)."""
     data = _run_request_object(raw)
     request = {}
     for key in RUN_FILE_TEXT_KEYS:
@@ -6460,7 +6459,12 @@ def parse_run_request(raw: bytes) -> dict:
             if isinstance(value, bool) or not isinstance(value, int) or not 1 <= value <= maximum:
                 raise ValueError(f"{key} debe ser un entero entre 1 y {maximum}")
             request[key] = value
-    return request
+    return request, "reasoning" in data
+
+
+def parse_run_request(raw: bytes) -> dict:
+    """Valida el contenido de --run-file y devuelve sus campos limpios; ValueError con el motivo si no vale."""
+    return parse_run_request_explicit(raw)[0]
 
 
 def run_process_alive(data: dict) -> bool:
@@ -6917,7 +6921,7 @@ class RunSession(ControllerState):
                  max_steps: int | None = None, timeout_seconds: int | None = None, project_mode: bool | None = None,
                  agent: str | None = None, launch: dict | None = None, controller: bool = False, disabled_tools: tuple[str, ...] = (),
                  track_run: bool = False, reasoning: str | None = None, subagents: bool = False, browser_session: str | None = None,
-                 fallback_profile: str | None = None):
+                 fallback_profile: str | None = None, reasoning_explicit: bool | None = None):
         super().__init__()
         env_run_id = os.environ.get("ZEROCHAT_RUN_ID", "").strip()
         self.run_id = run_id.strip() if (run_id and isinstance(run_id, str) and run_id.strip()) else (env_run_id or secrets.token_urlsafe(24))
@@ -6947,8 +6951,10 @@ class RunSession(ControllerState):
         # --conversation) deja el modo proyecto por defecto del runner.
         self.project_mode = project_mode
         # reasoning de --run-file (o de su lanzamiento al continuarla): el runner lo aplica tras activar el perfil;
-        # None (--prompt, --conversation de un chat) deja el del perfil.
+        # None (--prompt, --conversation de un chat) deja el del perfil. Un perfil agy-cli solo sustituye el sufijo
+        # de nivel cuando el reasoning se pidió de forma explícita.
         self.reasoning = reasoning
+        self.reasoning_explicit = (reasoning is not None) if reasoning_explicit is None else bool(reasoning_explicit)
         # Límites de --run-file: el de pasos lo aplica el bucle del runner y el de tiempo, run_supervisor.
         self.max_steps = max_steps
         self.timeout_seconds = timeout_seconds
@@ -10494,7 +10500,8 @@ def launch_agent(run_file: str | None = None, prompt: str | None = None, project
         try:
             fields.setdefault("agent", _default_agent(conversation_id))
             inline_keys = {INLINE_LAUNCH_FIELDS[key] for key in fields}
-            return _launch(_inline_request(fields, prompt), prompt, target, own_id, state, inline_keys=inline_keys)
+            return _launch(_inline_request(fields, prompt), prompt, target, own_id, state,
+                           inline_keys=inline_keys, explicit_reasoning="reasoning" in inline_keys)
         except ValueError as exc:
             return _tool_error(str(exc))
     if fields:
@@ -10509,10 +10516,10 @@ def launch_agent(run_file: str | None = None, prompt: str | None = None, project
             raise ValueError(f"This project's directory rules do not give R access to {path}.")
         with open(path, "rb") as handle:
             try:
-                request = parse_run_request(handle.read(RUN_FILE_MAX_BYTES + 1))
+                request, explicit_reasoning = parse_run_request_explicit(handle.read(RUN_FILE_MAX_BYTES + 1))
             except ValueError as exc:
                 raise ValueError(_format_run_error(exc, inline=False)) from None
-        return _launch(request, prompt, target, own_id, state)
+        return _launch(request, prompt, target, own_id, state, explicit_reasoning=explicit_reasoning)
     except OSError as exc:
         return _tool_error(f"Could not read the run-file: {exc}")
     except ValueError as exc:
@@ -10551,8 +10558,16 @@ def _apply_prompt(request: dict, prompt: str | None) -> str:
     return agent
 
 
+def _apply_stored_launch(request: dict, conv_id: str, inline_keys: set[str], explicit_reasoning: bool) -> bool:
+    stored = get_conversation_launch(conv_id) or {}
+    for key in ("profile", *RUN_LAUNCH_KEYS):
+        if key not in inline_keys and key in stored and (key != "disabledTools" or stored[key]):
+            request[key] = stored[key]
+    return explicit_reasoning or ("reasoning" not in inline_keys and "reasoning" in stored)
+
+
 def _launch(request: dict, prompt: str | None, target: SecurityContext, own_id: str, state: ControllerState,
-            *, inline_keys: set[str] | None = None) -> str:
+            *, inline_keys: set[str] | None = None, explicit_reasoning: bool = False) -> str:
     agent = _apply_prompt(request, prompt)
     if not get_project_environment(target.key)["saved"]:
         raise ValueError(f"The project {target.workspace_dir} has no saved environment: save its tools and permissions in the UI first.")
@@ -10566,14 +10581,13 @@ def _launch(request: dict, prompt: str | None, target: SecurityContext, own_id: 
     # Continuar en línea una conversación existente conserva el lanzamiento guardado (manual, disabledTools, perfil,
     # razonamiento y límites) salvo lo que la llamada sobreescriba de forma explícita.
     if inline_keys is not None and conv is not None:
-        stored = get_conversation_launch(conv_id) or {}
-        for key in ("profile", *RUN_LAUNCH_KEYS):
-            if key not in inline_keys and key in stored and (key != "disabledTools" or stored[key]):
-                request[key] = stored[key]
+        explicit_reasoning = _apply_stored_launch(request, conv_id, inline_keys, explicit_reasoning)
     for key in ("profile", "fallbackProfile"):
         profile = request.get(key)
         if isinstance(profile, str) and profile.strip() and not (get_general_profile(profile) or get_general_profile_by_name(profile)):
             raise ValueError(f"The profile {profile} does not exist on this server: use the name of one of its connection profiles.")
+    if profile_uses_acp(request.get("profile")) and not explicit_reasoning:
+        request.pop("reasoning", None)
     request["conversation_id"] = conv_id or f"session_{uuid.uuid4()}"
     try:
         check_no_active_run(request["conversation_id"])
@@ -13658,14 +13672,14 @@ ACP_HISTORY_MESSAGE_MAX_CHARS = 4000
 
 
 def acp_profile_model(session: RunSession) -> str | None:
-    """El modelo del perfil agy-cli de la ejecución (None: el que tenga configurado agy), con el nivel del reasoning de
-    la ejecución en su sufijo si el modelo lleva uno."""
+    """El modelo del perfil agy-cli de la ejecución (None: el que tenga configurado agy), con el nivel del reasoning
+    explícito de la ejecución en su sufijo si el modelo lleva uno."""
     settings = (session.profile_data or {}).get("settings") or {}
     model = settings.get("model")
     if not isinstance(model, str) or not model:
         return None
     base, _, suffix = model.rpartition("-")
-    if base and suffix in ACP_REASONING_SUFFIXES and session.reasoning in ACP_REASONING_TO_SUFFIX:
+    if session.reasoning_explicit and base and suffix in ACP_REASONING_SUFFIXES and session.reasoning in ACP_REASONING_TO_SUFFIX:
         return f"{base}-{ACP_REASONING_TO_SUFFIX[session.reasoning]}"
     return model
 
@@ -14792,7 +14806,7 @@ def _run_conversation(parser: ZeroChatArgumentParser, raw_id: str | None, prompt
     return conversation_id, conv, None
 
 
-def _run_file_request(parser: ZeroChatArgumentParser, path: str) -> dict:
+def _run_file_request(parser: ZeroChatArgumentParser, path: str) -> tuple[dict, bool]:
     """La petición de --run-file, leída del fichero o de stdin (-) sin pasar del tope y validada."""
     try:
         if path == "-":
@@ -14800,7 +14814,7 @@ def _run_file_request(parser: ZeroChatArgumentParser, path: str) -> dict:
         else:
             with open(Path(path).expanduser(), "rb") as handle:
                 raw = handle.read(RUN_FILE_MAX_BYTES + 1)
-        return parse_run_request(raw)
+        return parse_run_request_explicit(raw)
     except OSError as exc:
         parser.error(f"--run-file: no se pudo leer {path}: {exc}")
     except ValueError as exc:
@@ -14870,13 +14884,25 @@ def _run_export_path(parser: ZeroChatArgumentParser, args) -> Path | None:
     return export_path
 
 
+def _build_run_launch(request: dict, profile_name: str, fallback_profile: str | None, explicit_reasoning: bool) -> dict | None:
+    if not request.get("agent"):
+        return None
+    launch = {"profile": profile_name, **{key: request[key] for key in RUN_LAUNCH_KEYS if key in request}}
+    if profile_uses_acp(profile_name) and not explicit_reasoning:
+        launch.pop("reasoning", None)
+    if fallback_profile:
+        launch["fallbackProfile"] = fallback_profile
+    return launch
+
+
 def run_session_from_args(parser: ZeroChatArgumentParser, args) -> RunSession | None:
     """Valida las combinaciones de opciones y devuelve la sesión de --prompt, --conversation o --run-file, si la hay."""
     request: dict = {}
+    explicit_reasoning = False
     if args.run_file is not None:
         if args.prompt is not None or args.conversation is not None or args.profile is not None:
             parser.error("--run-file ya lleva el prompt, la conversación y el perfil: no se combina con --prompt, --conversation ni --profile")
-        request = _run_file_request(parser, args.run_file)
+        request, explicit_reasoning = _run_file_request(parser, args.run_file)
         if "prompt" not in request and "conversation_id" not in request:
             parser.error("--run-file necesita prompt o conversation_id")
         raw_prompt, raw_conversation, raw_profile = request.get("prompt"), request.get("conversation_id"), request.get("profile")
@@ -14897,6 +14923,7 @@ def run_session_from_args(parser: ZeroChatArgumentParser, args) -> RunSession | 
     options = request
     if args.run_file is None and conv is not None and conv.get("agent"):
         options = {"projectMode": False, "agent": conv["agent"], **(get_conversation_launch(conversation_id) or {})}
+        explicit_reasoning = "reasoning" in options
         launch_profile = options.get("profile")
         if launch_profile and raw_profile is not None and raw_profile.strip() != launch_profile:
             parser.error(f"la conversación '{conversation_id}' es del agente '{conv['agent']}' y se continúa con el perfil "
@@ -14910,11 +14937,7 @@ def run_session_from_args(parser: ZeroChatArgumentParser, args) -> RunSession | 
     export_path = _run_export_path(parser, args)
     if conversation_id and args.run_file is None:
         mark_conversation_server_run(conversation_id, profile_name)
-    launch = None
-    if args.run_file is not None and request.get("agent"):
-        launch = {"profile": profile_name, **{key: request[key] for key in RUN_LAUNCH_KEYS if key in request}}
-        if fallback_profile:
-            launch["fallbackProfile"] = fallback_profile
+    launch = _build_run_launch(request, profile_name, fallback_profile, explicit_reasoning) if args.run_file is not None else None
     subagents_env = os.environ.pop(ZEROCHAT_RUN_SUBAGENTS_ENV, None)
     subagents = (args.run_file is None and conversation_id is not None and not (conv and conv.get("agent"))
                  and subagents_env == "1")
@@ -14924,7 +14947,7 @@ def run_session_from_args(parser: ZeroChatArgumentParser, args) -> RunSession | 
                       project_mode=options.get("projectMode"), agent=options.get("agent"), launch=launch,
                       controller=bool(options.get("controller")), disabled_tools=tuple(options.get("disabledTools") or ()), track_run=args.run_file is not None,
                       reasoning=options.get("reasoning"), subagents=subagents, browser_session=options.get("browserSession"),
-                      fallback_profile=fallback_profile)
+                      fallback_profile=fallback_profile, reasoning_explicit=explicit_reasoning)
 
 
 def _require_no_active_run(conversation_id: str | None):

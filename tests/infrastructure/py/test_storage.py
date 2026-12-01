@@ -944,7 +944,8 @@ class AgentPurgeTest(unittest.TestCase):
             conn.execute("UPDATE conversations SET updated_at = 1 WHERE id = 'chat_old';")
             conn.commit()
 
-        purged = zerochat.purge_agent_conversations(self.now)
+        with unittest.mock.patch.object(zerochat.time, "time", return_value=self.now / 1000):
+            purged = zerochat.purge_agent_conversations()
 
         self.assertEqual(set(purged), {"ok_old", "err_old", "ctrl_old", "norun_old"})
         self.assertEqual(self.remaining(), {"ok_edge", "err_mid", "err_edge", "ctrl_mid", "running_old", "waiting_old", "chat_old"})
@@ -954,8 +955,10 @@ class AgentPurgeTest(unittest.TestCase):
 
     def test_solo_una_vez_al_dia(self):
         self.add("ok_old", zerochat.AGENT_PURGE_COMPLETED_MS + 1)
-        self.assertEqual(zerochat.purge_agent_conversations(self.now), ["ok_old"])
-        self.add("ok_old2", zerochat.AGENT_PURGE_COMPLETED_MS + 1)
-        self.assertEqual(zerochat.purge_agent_conversations(self.now), [])
+        with unittest.mock.patch.object(zerochat.time, "time", return_value=self.now / 1000):
+            self.assertEqual(zerochat.purge_agent_conversations(), ["ok_old"])
+            self.add("ok_old2", zerochat.AGENT_PURGE_COMPLETED_MS + 1)
+            self.assertEqual(zerochat.purge_agent_conversations(), [])
         self.assertEqual(self.remaining(), {"ok_old2"})
-        self.assertEqual(zerochat.purge_agent_conversations(self.now + 24 * 3600 * 1000), ["ok_old2"])
+        with unittest.mock.patch.object(zerochat.time, "time", return_value=self.now / 1000 + 24 * 3600):
+            self.assertEqual(zerochat.purge_agent_conversations(), ["ok_old2"])

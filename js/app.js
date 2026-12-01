@@ -470,7 +470,7 @@
         conversationId,
         profile: profile || getActiveProfileName(),
         toolDecision: sendOptions.toolDecision,
-        ...(!agent && getRuntimeConfig().subagents === true ? { subagents: true } : {})
+        ...(!agent && UIReasoning.isSubagentsActive(getRuntimeConfig()) ? { subagents: true } : {})
       }),
       ...sendOptions
     });

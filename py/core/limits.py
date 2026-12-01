@@ -15,3 +15,5 @@ LONG_POLL_MAX_WAIT_MS = 30000
 # runner: el fetch de Node corta a los 300 s sin recibir cabeceras (headersTimeout de undici) y los navegadores tienen
 # plazos parecidos, así que un tope único por debajo vale para los dos.
 TOOL_WAIT_MAX_SECONDS = 240
+# Tope de cada contador de consumo de una ejecución (zerochat/run/usage y ACP).
+RUN_USAGE_MAX = 10 ** 12
