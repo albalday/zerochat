@@ -93,9 +93,9 @@ test('Backend Higiene - el proceso no cambia de directorio ni lee el suyo fuera 
 test('Backend Higiene - paridad JS-Python de los niveles de razonamiento y del tope de ficheros del contexto de proyecto', () => {
   const Defaults = require('../../js/defaults.js');
   const ProjectContext = require('../../js/project-context.js');
-  const runState = fs.readFileSync(path.join(PY_DIR, 'run_mode', 'state.py'), 'utf8');
-  const levels = runState.match(/^RUN_REASONING_LEVELS\s*=\s*\(([^)]*)\)/m);
-  assert.ok(levels, 'RUN_REASONING_LEVELS debe existir en run_mode/state.py');
+  const storage = fs.readFileSync(path.join(PY_DIR, 'storage', 'db.py'), 'utf8');
+  const levels = storage.match(/^RUN_REASONING_LEVELS\s*=\s*\(([^)]*)\)/m);
+  assert.ok(levels, 'RUN_REASONING_LEVELS debe existir en storage/db.py');
   assert.deepEqual(levels[1].split(',').map(level => level.trim().replace(/^"|"$/g, '')).filter(Boolean), Object.keys(Defaults.REASONING_LEVEL_LABEL_KEYS));
   const filesystem = fs.readFileSync(path.join(PY_DIR, 'tools', 'filesystem.py'), 'utf8');
   const cap = filesystem.match(/^PROJECT_CONTEXT_MAX_BYTES\s*=\s*(\d+)\s*$/m);

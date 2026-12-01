@@ -2811,7 +2811,18 @@ STORAGE_MIGRATIONS: list[tuple[int, str, str | typing.Callable[[sqlite3.Connecti
 MAX_SECRET_LENGTH = 4096
 # Herramienta de navegación de cada proyecto (sección Navegador de Ajustes).
 BROWSER_TOOLS = ("none", "browser_action", "playwright")
-PROJECT_ENVIRONMENT_FIELDS = ("systemDataPrompt", "enabledTools", "mcpServers", "browser", "activeRagBranchIds")
+# Quién ejecuta a un agente (engine de --run-file y de los tipos de subagente): el runner de ZeroChat o el CLI agy, y
+# lo que cada uno admite: los niveles de razonamiento de ZeroChat y el identificador de modelo de `agy models`.
+AGY_ENGINE = "agy"
+RUN_ENGINES = ("zerochat", AGY_ENGINE)
+RUN_REASONING_LEVELS = ("none", "low", "medium", "high", "xhigh")
+AGY_MODEL_PATTERN = re.compile(r"[a-z0-9][a-z0-9._-]{0,63}")
+# Tipos de subagente de un proyecto: los que el controlador elige por nombre en launch_agent (agent_type).
+MAX_SUBAGENT_TYPES = 16
+MAX_SUBAGENT_TYPE_DESCRIPTION = 200
+SUBAGENT_TYPE_NAME_PATTERN = re.compile(r"[a-z0-9][a-z0-9_-]{0,31}")
+SUBAGENT_TYPE_KEYS = frozenset({"name", "description", "engine", "model", "profile", "reasoning"})
+PROJECT_ENVIRONMENT_FIELDS = ("systemDataPrompt", "enabledTools", "mcpServers", "browser", "activeRagBranchIds", "subagentTypes")
 PROJECT_ENVIRONMENT_KEYS = frozenset(PROJECT_ENVIRONMENT_FIELDS)
 MAX_PROJECT_PROMPT_LENGTH = 32768
 MAX_PROJECT_MCP_SERVERS = 64
@@ -4024,6 +4035,7 @@ def _empty_project_environment() -> dict:
         "mcpServers": [],
         "browser": "browser_action",
         "activeRagBranchIds": [],
+        "subagentTypes": [],
         "saved": False,
         "updatedAt": 0,
     }
@@ -4079,12 +4091,70 @@ def _validate_project_browser(browser) -> str:
     return browser
 
 
+def _validate_subagent_type(raw) -> dict:
+    """Un tipo de subagente: nombre, motor y, según el motor, su modelo (agy) o su perfil y razonamiento (zerochat)."""
+    if not isinstance(raw, dict):
+        raise ValueError("Cada tipo de subagente debe ser un objeto")
+    unknown = sorted(set(raw) - SUBAGENT_TYPE_KEYS)
+    if unknown:
+        raise ValueError(f"Campos desconocidos en un tipo de subagente: {', '.join(unknown)}")
+    name, engine = raw.get("name"), raw.get("engine")
+    if not isinstance(name, str) or not SUBAGENT_TYPE_NAME_PATTERN.fullmatch(name):
+        raise ValueError("El nombre de un tipo de subagente debe tener 1-32 caracteres: minúsculas, cifras, '_' o '-'")
+    if engine not in RUN_ENGINES:
+        raise ValueError(f"engine de un tipo de subagente debe ser uno de: {', '.join(RUN_ENGINES)}")
+    clean = {"name": name, "engine": engine}
+    description = raw.get("description")
+    if description is not None:
+        if not isinstance(description, str) or len(description.strip()) > MAX_SUBAGENT_TYPE_DESCRIPTION:
+            raise ValueError(f"description de un tipo de subagente debe ser un texto de hasta {MAX_SUBAGENT_TYPE_DESCRIPTION} caracteres")
+        if description.strip():
+            clean["description"] = description.strip()
+    return {**clean, **_subagent_type_engine_fields(raw, engine)}
+
+
+def _subagent_type_engine_fields(raw: dict, engine: str) -> dict:
+    """Los campos propios del motor de un tipo de subagente: su modelo (agy) o su perfil y razonamiento (zerochat). Cada
+    motor admite solo los suyos: lo que no cumpliría se rechaza en vez de ignorarse."""
+    allowed = ("model",) if engine == AGY_ENGINE else ("profile", "reasoning")
+    for key in ("model", "profile", "reasoning"):
+        if key in raw and key not in allowed:
+            raise ValueError(f"{key} no se usa en un tipo de subagente con engine {engine}")
+    fields = {}
+    if "model" in raw:
+        if not isinstance(raw["model"], str) or not AGY_MODEL_PATTERN.fullmatch(raw["model"]):
+            raise ValueError("model de un tipo de subagente debe ser un identificador de modelo de agy")
+        fields["model"] = raw["model"]
+    if "profile" in raw:
+        profile = raw["profile"]
+        if not isinstance(profile, str) or not profile.strip() or len(profile.strip()) > MAX_PROFILE_NAME_LENGTH or "\n" in profile or "\r" in profile:
+            raise ValueError(f"profile de un tipo de subagente debe ser el nombre de un perfil de hasta {MAX_PROFILE_NAME_LENGTH} caracteres")
+        fields["profile"] = profile.strip()
+    if "reasoning" in raw:
+        if raw["reasoning"] not in RUN_REASONING_LEVELS:
+            raise ValueError(f"reasoning de un tipo de subagente debe ser uno de: {', '.join(RUN_REASONING_LEVELS)}")
+        fields["reasoning"] = raw["reasoning"]
+    return fields
+
+
+def _validate_subagent_types(raw) -> list[dict]:
+    if not isinstance(raw, list):
+        raise ValueError("subagentTypes debe ser una lista")
+    if len(raw) > MAX_SUBAGENT_TYPES:
+        raise ValueError(f"Un proyecto no puede tener más de {MAX_SUBAGENT_TYPES} tipos de subagente")
+    types = [_validate_subagent_type(item) for item in raw]
+    if len({item["name"] for item in types}) != len(types):
+        raise ValueError("Los tipos de subagente no pueden repetir su nombre")
+    return types
+
+
 _PROJECT_ENV_VALIDATORS = {
     "systemDataPrompt": validate_project_prompt,
     "enabledTools": _validate_enabled_tools,
     "mcpServers": lambda raw: _validate_project_id_list(raw, "mcpServers", MAX_PROJECT_MCP_SERVERS),
     "browser": _validate_project_browser,
     "activeRagBranchIds": lambda raw: _validate_project_id_list(raw, "activeRagBranchIds", MAX_PROJECT_RAG_BRANCHES),
+    "subagentTypes": _validate_subagent_types,
 }
 
 
@@ -5731,10 +5801,7 @@ RUN_FILE_TEXT_KEYS = ("conversation_id", "prompt", "profile", "fallbackProfile",
 # engine: quién ejecuta al agente. zerochat (por defecto) es el runner de ZeroChat con su perfil, herramientas y permisos;
 # agy lanza el CLI `agy -p` con la sesión y el plan del usuario (M101-D2), sin nada de lo anterior: solo agent, prompt,
 # systemDataPrompt, conversation_id, timeout y model (el identificador de modelo de `agy models`).
-AGY_ENGINE = "agy"
 AGY_EXECUTABLE = "agy"
-RUN_ENGINES = ("zerochat", AGY_ENGINE)
-AGY_MODEL_PATTERN = re.compile(r"[a-z0-9][a-z0-9._-]{0,63}")
 _AGY_UNSUPPORTED_KEYS = ("profile", "fallbackProfile", "controller", "projectMode", "reasoning", "disabledTools", "browserSession", "maxSteps")
 # Límites opcionales de la ejecución: llamadas al modelo y segundos desde el arranque del proceso, con su máximo.
 RUN_FILE_LIMIT_KEYS = {"maxSteps": 1000, "timeout": 24 * 60 * 60}
@@ -5756,7 +5823,6 @@ RUN_LAUNCH_KEYS = ("engine", "model", "fallbackProfile", "systemDataPrompt", "pr
 MAX_DISABLED_TOOLS = MAX_PROJECT_ENABLED_TOOLS
 _DISABLED_TOOL_NAME = re.compile(rf"[^\s,]{{1,{MAX_PROJECT_TOOL_ID_LENGTH}}}")
 # Niveles de razonamiento de --run-file (los del selector de la interfaz) y el que usa si no indica ninguno.
-RUN_REASONING_LEVELS = ("none", "low", "medium", "high", "xhigh")
 DEFAULT_RUN_REASONING = "medium"
 # El prompt acaba en la conversación, que se guarda por HTTP: no cabe uno mayor que el cuerpo admitido.
 RUN_FILE_MAX_BYTES = MAX_HTTP_BODY_BYTES
@@ -10087,18 +10153,45 @@ def _default_agent(conversation_id: str | None) -> str:
     return conv["agent"] if conv and conv.get("agent") else time.strftime("sub.%Y%m%d-%H%M%S")
 
 
+def _agent_type_fields(agent_type: str, fields: dict, target: SecurityContext) -> dict:
+    """Los campos en línea (engine, model, profile, reasoning) del tipo de subagente `agent_type` del proyecto. ValueError
+    si no existe o si la llamada ya da alguno de esos campos: el tipo es lo que el usuario dejó permitido."""
+    types = {item["name"]: item for item in get_project_environment(target.key)["subagentTypes"]}
+    chosen = types.get(agent_type)
+    if chosen is None:
+        raise ValueError(f"The project has no subagent type {agent_type}: " + (f"use one of {', '.join(types)}." if types else "none is defined."))
+    given = [key for key in ("engine", "model", "profile", "reasoning") if key in fields]
+    if given:
+        raise ValueError(f"agent_type already sets the engine, model, profile and reasoning: do not give {', '.join(given)}.")
+    return {key: chosen[key] for key in ("engine", "model", "profile", "reasoning") if key in chosen}
+
+
+def _launch_inline(fields: dict, agent_type: str | None, prompt: str | None, target: SecurityContext, own_id: str,
+                   state: ControllerState) -> str:
+    """launch_agent con el agente dado en línea: su tipo de subagente si lo hay, y agent por defecto."""
+    try:
+        if agent_type is not None:
+            fields.update(_agent_type_fields(agent_type, fields, target))
+        fields.setdefault("agent", _default_agent(fields.get("conversation_id")))
+        inline_keys = {INLINE_LAUNCH_FIELDS[key] for key in fields}
+        return _launch(_inline_request(fields, prompt), prompt, target, own_id, state, inline_keys=inline_keys)
+    except ValueError as exc:
+        return _tool_error(str(exc))
+
+
 def launch_agent(run_file: str | None = None, prompt: str | None = None, project: str | None = None,
                  agent: str | None = None, system_prompt: str | None = None, profile: str | None = None,
                  fallback_profile: str | None = None, reasoning: str | None = None, max_steps: int | None = None,
                  timeout: int | None = None, conversation_id: str | None = None, disabled_tools: str | None = None,
                  browser_session: str | None = None, engine: str | None = None, model: str | None = None,
-                 ctx: SecurityContext | None = None) -> str:
+                 agent_type: str | None = None, ctx: SecurityContext | None = None) -> str:
     """Lanza un agente separado de este controlador y devuelve su conversation_id y run_id: el de su run-file
     `run_file` (ruta dentro del proyecto) o, sin él, el que se da en línea (prompt, con agent —sub.<fecha y hora> si
     falta—, system_prompt, profile,
     fallback_profile, reasoning, max_steps, timeout, conversation_id, disabled_tools, browser_session, engine y model
     opcionales; con engine agy lo ejecuta `agy` con la sesión del usuario, solo con agent, system_prompt, prompt,
-    conversation_id, timeout y model).
+    conversation_id, timeout y model). En línea, agent_type elige un tipo de subagente del proyecto (subagentTypes de su
+    entorno guardado), que fija engine, model, profile y reasoning.
     Con prompt sustituye el del fichero; con project, el agente se lanza en esa carpeta, con su entorno guardado y sus
     permisos."""
     fields = {key: value for key, value in (("agent", agent), ("system_prompt", system_prompt), ("profile", profile),
@@ -10113,14 +10206,10 @@ def launch_agent(run_file: str | None = None, prompt: str | None = None, project
     except ValueError as exc:
         return _tool_error(str(exc))
     if run_file is None:
-        try:
-            fields.setdefault("agent", _default_agent(conversation_id))
-            inline_keys = {INLINE_LAUNCH_FIELDS[key] for key in fields}
-            return _launch(_inline_request(fields, prompt), prompt, target, own_id, state, inline_keys=inline_keys)
-        except ValueError as exc:
-            return _tool_error(str(exc))
-    if fields:
-        return _tool_error(f"Give either run_file or the agent inline, not both: {', '.join(fields)} go without run_file.")
+        return _launch_inline(fields, agent_type, prompt, target, own_id, state)
+    if fields or agent_type is not None:
+        given = [*fields, *(["agent_type"] if agent_type is not None else [])]
+        return _tool_error(f"Give either run_file or the agent inline, not both: {', '.join(given)} go without run_file.")
     if not isinstance(run_file, str) or not run_file.strip():
         return _tool_error("run_file must be the path of the agent's run-file in the project, such as agents/report.md.")
     try:
@@ -12618,12 +12707,28 @@ LAUNCH_AGENT_DEFINITION = {
             "disabled_tools": {"type": "string", "maxLength": MAX_LAUNCH_PROMPT_LENGTH, "description": "Inline: comma-separated tools, MCP services or browser (browser_action, playwright) of the project that this agent does not get"},
             "browser_session": {"type": "string", "maxLength": 64, "description": "Inline: named persistent Playwright browser session for this project (letters, digits, '-' or '_')"},
             "engine": {"type": "string", "enum": list(RUN_ENGINES), "description": "Inline: who runs the agent: zerochat (default) or agy, the user's Antigravity CLI session, which takes only agent, system_prompt, prompt, conversation_id, timeout and model, works with the user's own permissions and needs a prompt on every launch"},
-            "model": {"type": "string", "maxLength": 64, "description": "Inline, only with engine agy: the model id from `agy models` (default: the one configured in agy)"}
+            "model": {"type": "string", "maxLength": 64, "description": "Inline, only with engine agy: the model id from `agy models` (default: the one configured in agy)"},
+            "agent_type": {"type": "string", "maxLength": 32, "description": "Inline: name of one of the project's subagent types, which sets engine, model, profile and reasoning (do not give them with it)"}
         }
     }
 }
 # Las de un controlador: en el servidor de la interfaz y en una ejecución controladora.
 CONTROLLER_TOOL_DEFINITIONS = (CHECK_AGENTS_DEFINITION, LAUNCH_AGENT_DEFINITION, STOP_AGENT_DEFINITION, PRUNE_AGENTS_DEFINITION)
+
+
+def controller_tool_definitions(subagent_types: list[dict]) -> list[dict]:
+    """Las herramientas del controlador; con tipos de subagente definidos en el proyecto, launch_agent los lista (con su
+    motor, modelo y descripción) y limita agent_type a sus nombres."""
+    if not subagent_types:
+        return list(CONTROLLER_TOOL_DEFINITIONS)
+    listing = "; ".join(
+        f"{item['name']} ({', '.join(str(item[key]) for key in ('engine', 'model', 'profile', 'reasoning') if key in item)})"
+        + (f": {item['description']}" if "description" in item else "") for item in subagent_types)
+    properties = {**LAUNCH_AGENT_DEFINITION["inputSchema"]["properties"],
+                  "agent_type": {**LAUNCH_AGENT_DEFINITION["inputSchema"]["properties"]["agent_type"], "enum": [item["name"] for item in subagent_types]}}
+    launch = {**LAUNCH_AGENT_DEFINITION, "description": f"{LAUNCH_AGENT_DEFINITION['description']} Subagent types of this project (agent_type): {listing}.",
+              "inputSchema": {**LAUNCH_AGENT_DEFINITION["inputSchema"], "properties": properties}}
+    return [launch if definition is LAUNCH_AGENT_DEFINITION else definition for definition in CONTROLLER_TOOL_DEFINITIONS]
 
 LOCAL_TOOL_HANDLERS = {
     "list_directory": list_directory,
@@ -12951,11 +13056,12 @@ decide quién atiende cada uno.
 
 
 
-def _local_tools() -> list[dict]:
+def _local_tools(ctx: SecurityContext) -> list[dict]:
     """Las herramientas locales y las del controlador, en el servidor de la interfaz o en una ejecución controladora,
-    marcadas con metadata.controller: la interfaz solo las ofrece al modelo con «Subagentes» encendido."""
+    marcadas con metadata.controller: la interfaz solo las ofrece al modelo con «Subagentes» encendido. launch_agent
+    lista los tipos de subagente del proyecto."""
     session = current_run_session()
-    extra = CONTROLLER_TOOL_DEFINITIONS if session is None or session.controller else ()
+    extra = controller_tool_definitions(get_project_environment(ctx.key)["subagentTypes"]) if session is None or session.controller else ()
     return [*(dict(definition) for definition in LOCAL_TOOLS_DEFINITIONS),
             *({**definition, "metadata": {"controller": True}} for definition in extra)]
 
@@ -12986,7 +13092,7 @@ def _initialize(_params: dict, ctx: SecurityContext) -> RpcOutcome:
         "capabilities": {
             "tools": {"listChanged": True},
         },
-        "tools": _local_tools(),
+        "tools": _local_tools(ctx),
         "policies": ACCESS_CONTROLLER.export_state(ctx),
         "projectContext": read_project_context(ctx),
         "projectEnvironment": run_project_environment(get_project_environment(ctx.key)),
@@ -13137,7 +13243,7 @@ LOCAL_METHODS = {
     "initialize": _initialize,
     "zerochat/heartbeat": _heartbeat,
     "zerochat/login": lambda params, _ctx: rpc_login(params),
-    "tools/list": lambda _params, _ctx: rpc_result({"tools": _local_tools() + GLOBAL_MCP_MANAGER.tools()}),
+    "tools/list": lambda _params, ctx: rpc_result({"tools": _local_tools(ctx) + GLOBAL_MCP_MANAGER.tools()}),
     "tools/call": call_tool,
     "zerochat/project/context": lambda _params, ctx: rpc_result(read_project_context(ctx)),
     "zerochat/project/environment/set": _set_project_environment,

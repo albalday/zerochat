@@ -23,14 +23,11 @@ from core.limits import TOOL_WAIT_MAX_SECONDS
 from core.live_events import live_change_seq, wait_live_change
 from core.process import _kill_process_tree
 from run_mode.state import (
-    AGY_ENGINE,
     MAX_CONCURRENT_RUNS,
     RUN_FILE_LIMIT_KEYS,
     RUN_FILE_MAX_BYTES,
     RUN_INTERRUPTED_ERROR,
-    RUN_ENGINES,
     RUN_LAUNCH_KEYS,
-    RUN_REASONING_LEVELS,
     INTERFACE_CONTROLLER,
     ControllerState,
     check_no_active_run,
@@ -48,6 +45,9 @@ from security.context import SecurityContext
 from security.controller import ACCESS_CONTROLLER
 from storage.db import (
     AGENT_PRUNE_PROTECTED,
+    AGY_ENGINE,
+    RUN_ENGINES,
+    RUN_REASONING_LEVELS,
     MAX_AGENT_ID_LENGTH,
     MAX_CONVERSATION_ID_LENGTH,
     MAX_PROJECT_PROMPT_LENGTH,
@@ -540,18 +540,45 @@ def _default_agent(conversation_id: str | None) -> str:
     return conv["agent"] if conv and conv.get("agent") else time.strftime("sub.%Y%m%d-%H%M%S")
 
 
+def _agent_type_fields(agent_type: str, fields: dict, target: SecurityContext) -> dict:
+    """Los campos en línea (engine, model, profile, reasoning) del tipo de subagente `agent_type` del proyecto. ValueError
+    si no existe o si la llamada ya da alguno de esos campos: el tipo es lo que el usuario dejó permitido."""
+    types = {item["name"]: item for item in get_project_environment(target.key)["subagentTypes"]}
+    chosen = types.get(agent_type)
+    if chosen is None:
+        raise ValueError(f"The project has no subagent type {agent_type}: " + (f"use one of {', '.join(types)}." if types else "none is defined."))
+    given = [key for key in ("engine", "model", "profile", "reasoning") if key in fields]
+    if given:
+        raise ValueError(f"agent_type already sets the engine, model, profile and reasoning: do not give {', '.join(given)}.")
+    return {key: chosen[key] for key in ("engine", "model", "profile", "reasoning") if key in chosen}
+
+
+def _launch_inline(fields: dict, agent_type: str | None, prompt: str | None, target: SecurityContext, own_id: str,
+                   state: ControllerState) -> str:
+    """launch_agent con el agente dado en línea: su tipo de subagente si lo hay, y agent por defecto."""
+    try:
+        if agent_type is not None:
+            fields.update(_agent_type_fields(agent_type, fields, target))
+        fields.setdefault("agent", _default_agent(fields.get("conversation_id")))
+        inline_keys = {INLINE_LAUNCH_FIELDS[key] for key in fields}
+        return _launch(_inline_request(fields, prompt), prompt, target, own_id, state, inline_keys=inline_keys)
+    except ValueError as exc:
+        return _tool_error(str(exc))
+
+
 def launch_agent(run_file: str | None = None, prompt: str | None = None, project: str | None = None,
                  agent: str | None = None, system_prompt: str | None = None, profile: str | None = None,
                  fallback_profile: str | None = None, reasoning: str | None = None, max_steps: int | None = None,
                  timeout: int | None = None, conversation_id: str | None = None, disabled_tools: str | None = None,
                  browser_session: str | None = None, engine: str | None = None, model: str | None = None,
-                 ctx: SecurityContext | None = None) -> str:
+                 agent_type: str | None = None, ctx: SecurityContext | None = None) -> str:
     """Lanza un agente separado de este controlador y devuelve su conversation_id y run_id: el de su run-file
     `run_file` (ruta dentro del proyecto) o, sin él, el que se da en línea (prompt, con agent —sub.<fecha y hora> si
     falta—, system_prompt, profile,
     fallback_profile, reasoning, max_steps, timeout, conversation_id, disabled_tools, browser_session, engine y model
     opcionales; con engine agy lo ejecuta `agy` con la sesión del usuario, solo con agent, system_prompt, prompt,
-    conversation_id, timeout y model).
+    conversation_id, timeout y model). En línea, agent_type elige un tipo de subagente del proyecto (subagentTypes de su
+    entorno guardado), que fija engine, model, profile y reasoning.
     Con prompt sustituye el del fichero; con project, el agente se lanza en esa carpeta, con su entorno guardado y sus
     permisos."""
     fields = {key: value for key, value in (("agent", agent), ("system_prompt", system_prompt), ("profile", profile),
@@ -566,14 +593,10 @@ def launch_agent(run_file: str | None = None, prompt: str | None = None, project
     except ValueError as exc:
         return _tool_error(str(exc))
     if run_file is None:
-        try:
-            fields.setdefault("agent", _default_agent(conversation_id))
-            inline_keys = {INLINE_LAUNCH_FIELDS[key] for key in fields}
-            return _launch(_inline_request(fields, prompt), prompt, target, own_id, state, inline_keys=inline_keys)
-        except ValueError as exc:
-            return _tool_error(str(exc))
-    if fields:
-        return _tool_error(f"Give either run_file or the agent inline, not both: {', '.join(fields)} go without run_file.")
+        return _launch_inline(fields, agent_type, prompt, target, own_id, state)
+    if fields or agent_type is not None:
+        given = [*fields, *(["agent_type"] if agent_type is not None else [])]
+        return _tool_error(f"Give either run_file or the agent inline, not both: {', '.join(given)} go without run_file.")
     if not isinstance(run_file, str) or not run_file.strip():
         return _tool_error("run_file must be the path of the agent's run-file in the project, such as agents/report.md.")
     try:

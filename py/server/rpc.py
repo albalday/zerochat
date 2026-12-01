@@ -42,16 +42,17 @@ from tools.filesystem import (
 from tools.jobs import JOBS
 from tools.jobs_rpc import dispatch_jobs
 from tools.project_files import dispatch_files
-from tools.registry import CONTROLLER_TOOL_DEFINITIONS, LOCAL_TOOLS_DEFINITIONS
+from tools.registry import LOCAL_TOOLS_DEFINITIONS, controller_tool_definitions
 from tools.sandbox import execute_js_sandbox
 from web.fetch import fetch_web_resource
 
 
-def _local_tools() -> list[dict]:
+def _local_tools(ctx: SecurityContext) -> list[dict]:
     """Las herramientas locales y las del controlador, en el servidor de la interfaz o en una ejecución controladora,
-    marcadas con metadata.controller: la interfaz solo las ofrece al modelo con «Subagentes» encendido."""
+    marcadas con metadata.controller: la interfaz solo las ofrece al modelo con «Subagentes» encendido. launch_agent
+    lista los tipos de subagente del proyecto."""
     session = current_run_session()
-    extra = CONTROLLER_TOOL_DEFINITIONS if session is None or session.controller else ()
+    extra = controller_tool_definitions(get_project_environment(ctx.key)["subagentTypes"]) if session is None or session.controller else ()
     return [*(dict(definition) for definition in LOCAL_TOOLS_DEFINITIONS),
             *({**definition, "metadata": {"controller": True}} for definition in extra)]
 
@@ -82,7 +83,7 @@ def _initialize(_params: dict, ctx: SecurityContext) -> RpcOutcome:
         "capabilities": {
             "tools": {"listChanged": True},
         },
-        "tools": _local_tools(),
+        "tools": _local_tools(ctx),
         "policies": ACCESS_CONTROLLER.export_state(ctx),
         "projectContext": read_project_context(ctx),
         "projectEnvironment": run_project_environment(get_project_environment(ctx.key)),
@@ -233,7 +234,7 @@ LOCAL_METHODS = {
     "initialize": _initialize,
     "zerochat/heartbeat": _heartbeat,
     "zerochat/login": lambda params, _ctx: rpc_login(params),
-    "tools/list": lambda _params, _ctx: rpc_result({"tools": _local_tools() + GLOBAL_MCP_MANAGER.tools()}),
+    "tools/list": lambda _params, ctx: rpc_result({"tools": _local_tools(ctx) + GLOBAL_MCP_MANAGER.tools()}),
     "tools/call": call_tool,
     "zerochat/project/context": lambda _params, ctx: rpc_result(read_project_context(ctx)),
     "zerochat/project/environment/set": _set_project_environment,

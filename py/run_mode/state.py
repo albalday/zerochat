@@ -25,6 +25,10 @@ from core.process import _kill_process_tree, _pid_alive, _process_start_token, w
 from core.rpc import INTERNAL_ERROR, INVALID_PARAMS, METHOD_NOT_FOUND, RpcOutcome, dispatch_table, rpc_error, rpc_result
 from security.context import SecurityContext, normalize_directory_path
 from storage.db import (
+    AGY_ENGINE,
+    AGY_MODEL_PATTERN,
+    RUN_ENGINES,
+    RUN_REASONING_LEVELS,
     MAX_PROJECT_ENABLED_TOOLS,
     MAX_PROJECT_TOOL_ID_LENGTH,
     _validate_conversation_id,
@@ -79,10 +83,7 @@ RUN_FILE_TEXT_KEYS = ("conversation_id", "prompt", "profile", "fallbackProfile",
 # engine: quién ejecuta al agente. zerochat (por defecto) es el runner de ZeroChat con su perfil, herramientas y permisos;
 # agy lanza el CLI `agy -p` con la sesión y el plan del usuario (M101-D2), sin nada de lo anterior: solo agent, prompt,
 # systemDataPrompt, conversation_id, timeout y model (el identificador de modelo de `agy models`).
-AGY_ENGINE = "agy"
 AGY_EXECUTABLE = "agy"
-RUN_ENGINES = ("zerochat", AGY_ENGINE)
-AGY_MODEL_PATTERN = re.compile(r"[a-z0-9][a-z0-9._-]{0,63}")
 _AGY_UNSUPPORTED_KEYS = ("profile", "fallbackProfile", "controller", "projectMode", "reasoning", "disabledTools", "browserSession", "maxSteps")
 # Límites opcionales de la ejecución: llamadas al modelo y segundos desde el arranque del proceso, con su máximo.
 RUN_FILE_LIMIT_KEYS = {"maxSteps": 1000, "timeout": 24 * 60 * 60}
@@ -104,7 +105,6 @@ RUN_LAUNCH_KEYS = ("engine", "model", "fallbackProfile", "systemDataPrompt", "pr
 MAX_DISABLED_TOOLS = MAX_PROJECT_ENABLED_TOOLS
 _DISABLED_TOOL_NAME = re.compile(rf"[^\s,]{{1,{MAX_PROJECT_TOOL_ID_LENGTH}}}")
 # Niveles de razonamiento de --run-file (los del selector de la interfaz) y el que usa si no indica ninguno.
-RUN_REASONING_LEVELS = ("none", "low", "medium", "high", "xhigh")
 DEFAULT_RUN_REASONING = "medium"
 # El prompt acaba en la conversación, que se guarda por HTTP: no cabe uno mayor que el cuerpo admitido.
 RUN_FILE_MAX_BYTES = MAX_HTTP_BODY_BYTES

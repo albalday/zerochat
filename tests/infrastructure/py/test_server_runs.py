@@ -549,7 +549,7 @@ class ServerRunsInfrastructureTest(unittest.TestCase):
     def test_check_agents_solo_con_controller_y_solo_agentes_del_proyecto(self):
         ctx = use_project(self, Path(tempfile.mkdtemp()))
         self.addCleanup(shutil.rmtree, ctx.workspace_dir, True)
-        names = lambda: [tool["name"] for tool in zerochat._local_tools()]
+        names = lambda: [tool["name"] for tool in zerochat._local_tools(ctx)]
         check = lambda **args: json.loads(zerochat.check_agents(**args, ctx=ctx))
 
         # En una ejecución que no es controladora no se publica ni responde.
@@ -985,7 +985,7 @@ class ServerRunsInfrastructureTest(unittest.TestCase):
         zerochat.save_conversation({"id": "jefe_fija", "title": "jefe", "project": ctx.key, "agent": "jefe",
                                     "launch": {"profile": "local", "controller": True}}, [{"id": "u", "role": "user", "content": "Coordina"}])
         (ctx.workspace_dir / "agents" / "fijo.md").write_text(run_md({"agent": "informes.diario", "conversation_id": "fija", "prompt": "Sigue"}))
-        names = lambda: [tool["name"] for tool in zerochat._local_tools()]
+        names = lambda: [tool["name"] for tool in zerochat._local_tools(ctx)]
         launch = lambda **args: json.loads(zerochat.launch_agent(**args, ctx=ctx))
         check = lambda **args: json.loads(zerochat.check_agents(**args, ctx=ctx))
         launched = []
@@ -1043,6 +1043,31 @@ class ServerRunsInfrastructureTest(unittest.TestCase):
                                     ({"agent": "jefe", "prompt": "x", "conversation_id": "jefe_fija"}, "not controllers")):
                 self.assertIn(reason, launch(**invalid)["error"], invalid)
             self.assertEqual(len(launched), 2)
+            # Un tipo de subagente del proyecto fija motor, modelo y razonamiento; lo da el usuario, así que no se mezcla con ellos.
+            zerochat.save_project_environment(ctx.key, {"subagentTypes": [
+                {"name": "rapido", "description": "Lecturas y resúmenes", "engine": "agy", "model": "claude-sonnet-5-5-low"},
+                {"name": "potente", "engine": "zerochat", "profile": "local", "reasoning": "high"}]})
+            zerochat.save_general_profile({"name": "local", "settings": {}})
+            launch(prompt="Resume", agent_type="rapido")
+            self.assertEqual({key: launched[-1][0][key] for key in ("engine", "model", "prompt")}, {"engine": "agy", "model": "claude-sonnet-5-5-low", "prompt": "Resume"})
+            launch(prompt="Piensa", agent_type="potente", agent="informes.linea")
+            self.assertEqual({key: launched[-1][0].get(key) for key in ("agent", "engine", "profile", "reasoning", "model")},
+                             {"agent": "informes.linea", "engine": "zerochat", "profile": "local", "reasoning": "high", "model": None})
+            count = len(launched)
+            for invalid, reason in (({"prompt": "x", "agent_type": "otro"}, "no subagent type otro: use one of rapido, potente"),
+                                    ({"prompt": "x", "agent_type": "rapido", "model": "m"}, "do not give model"),
+                                    ({"prompt": "x", "agent_type": "rapido", "engine": "agy", "reasoning": "low"}, "do not give engine, reasoning"),
+                                    ({"run_file": "agents/diario.md", "agent_type": "rapido"}, "not both")):
+                self.assertIn(reason, launch(**invalid)["error"], invalid)
+            self.assertEqual(len(launched), count)
+            # launch_agent lista los tipos con su motor, modelo y descripción y limita agent_type a sus nombres.
+            launch_tool = next(tool for tool in zerochat._local_tools(ctx) if tool["name"] == "launch_agent")
+            self.assertIn("rapido (agy, claude-sonnet-5-5-low): Lecturas y resúmenes; potente (zerochat, local, high)", launch_tool["description"])
+            self.assertEqual(launch_tool["inputSchema"]["properties"]["agent_type"]["enum"], ["rapido", "potente"])
+            zerochat.save_project_environment(ctx.key, {"subagentTypes": []})
+            self.assertIn("none is defined", launch(prompt="x", agent_type="rapido")["error"])
+            launch_tool = next(tool for tool in zerochat._local_tools(ctx) if tool["name"] == "launch_agent")
+            self.assertNotIn("enum", launch_tool["inputSchema"]["properties"]["agent_type"])
             # Sin agent, un lanzamiento nuevo es sub.<fecha y hora> y continuar una conversación sigue con su agente.
             with mock.patch("time.strftime", return_value="sub.20261201-130512"):
                 self.assertEqual(launch(prompt="Suelto")["agent"], "sub.20261201-130512")
@@ -1100,7 +1125,7 @@ class ServerRunsInfrastructureTest(unittest.TestCase):
         fake_launch = lambda request, cwd: {"run_id": "run_1", "pid": 1}
 
         # Sin ejecución, se publican todas marcadas como del controlador y se ejecutan sin reto: el permiso es «Subagentes».
-        tools = {tool["name"]: tool for tool in zerochat._local_tools()}
+        tools = {tool["name"]: tool for tool in zerochat._local_tools(ctx)}
         for tool_name in zerochat.CONTROLLER_TOOLS:
             self.assertEqual(tools[tool_name].get("metadata"), {"controller": True})
         self.assertNotIn("metadata", tools["read_file"])
