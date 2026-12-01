@@ -411,7 +411,14 @@ test('Browser UI - un perfil agy-cli solo se lista en modo servidor y al guardar
     assert.equal(await page.locator('#reasoning-intensity').isHidden(), true);
     assert.equal(await page.locator('#chk-subagents').isHidden(), true);
     await page.click('#btn-close-reasoning');
+    // Con él activo no se puede salir del modo servidor: el conmutador se bloquea y dice por qué.
     await page.click('#active-profile-trigger');
+    assert.equal(await page.isDisabled('#toggle-background-run'), true);
+    assert.match(await page.locator('#profile-background-hint').textContent(), /solo funciona en el servidor|only runs on the server/);
+    // Eligiendo otro perfil se desbloquea y, al salir del modo, el de agy vuelve a ocultarse.
+    await page.click('[data-profile-id="profile:claude"]');
+    await page.click('#active-profile-trigger');
+    assert.equal(await page.isDisabled('#toggle-background-run'), false);
     await page.click('.profile-background-bar .switch');
     assert.equal(await page.evaluate(() => window.ChatUIProfiles.isServerMode()), false);
     assert.deepEqual((await listed()).filter(id => id.includes('Agy')), []);
