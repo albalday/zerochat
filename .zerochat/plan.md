@@ -41,7 +41,8 @@ Done when: Un chat de servidor, un `--run-file` y `launch_agent` pueden usar un 
 - [x] M103-T9 Herramientas de ZeroChat para agy por MCP stdio: modo zerochat --mcp-stdio (tools/list y tools/call con call_tool y sus permisos, error a lo desconocido), pasado en session/new con el proyecto y la ejecución por env; solo servicios MCP del proyecto, herramientas del controlador y render_chart (paso guardado como render_chart); awaitingApproval pausa la ejecución (2026-12-01)
 - [x] M103-T10 Al pasar una conversación a agy, darle lo que no vio (mensajes y respuestas finales, tope de 20.000 caracteres) (2026-12-01)
 - [x] M103-T11 Arreglar acp_tools.py: redirigir stdout en serve_acp_tools, navegador/Playwright y filtro enabledTools/enabledByDefault, allow_server_always con server_id y own_id del controlador (2026-12-01)
-- [ ] M103-T12 Arreglar acp_run.py y acp.py: sufijo de modelo solo con reasoning explícito, bordes de _task/_preamble y projectMode/systemDataPrompt, eliminar sondeo de 200 ms en _prompt, stderr al fallar y cancelled sin timeout
+- [x] M103-T12 Arreglar acp_run.py y acp.py: bordes de _task/_preamble y projectMode/systemDataPrompt, eliminar sondeo de 200 ms en _prompt, stderr al fallar y cancelled sin timeout (2026-12-01)
 - [ ] M103-T13 Ajustar UI de perfiles agy-cli: alinear Subagentes (providers/ui-reasoning/app), limpiar apiKey al cambiar a perfil sin clave y mostrar pendingSync al guardar serverOnly fuera del modo servidor
 - [ ] M103-T14 Limpieza M103: retirar parámetros muertos o solo de pruebas en acp.py y db.py, unificar RUN_USAGE_MAX en core/limits.py, bordes N/N+1 en test_acp.py, línea duplicada en browser_profiles_settings y py/README.md
+- [ ] M103-T15 Sufijo de modelo en acp_run.py solo con reasoning explícito
 

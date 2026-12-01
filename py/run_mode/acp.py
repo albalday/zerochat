@@ -27,6 +27,9 @@ ACP_MODELS_TIMEOUT_SECONDS = 30.0
 ACP_USAGE_MAX = 10 ** 12
 # Lo que se guarda de la salida de cada paso del agente.
 ACP_STEP_OUTPUT_MAX = 4000
+# Lo que se recoge de stderr cuando el agente falla o muere sin responder.
+ACP_STDERR_MAX_CHARS = 2000
+ACP_STDERR_WAIT_SECONDS = 0.2
 # El ejecutable del agente que habla este cliente.
 ACP_AGY_EXECUTABLE = "agy"
 # Carpeta de configuración propia de ZeroChat para agy (bajo ~/.gemini): fija que pida permiso para cada comando y para
@@ -91,28 +94,72 @@ class AcpClient:
         self._next_id = 0
         self._lock = threading.Lock()
         self._pending: dict[int, dict] = {}
+        self._stderr: list[str] = []
+        self._stderr_chars = 0
+        self._stderr_truncated = False
+        self._stderr_done = threading.Event()
 
     def start(self) -> None:
         try:
             self.proc = subprocess.Popen(
                 self.command, cwd=self.cwd, env=self.env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                stderr=subprocess.DEVNULL, text=True, encoding="utf-8", bufsize=1,
+                stderr=subprocess.PIPE, text=True, encoding="utf-8", bufsize=1,
                 start_new_session=hasattr(os, "setsid"))
         except OSError as exc:
             raise AcpError(f"{self.command[0]} could not start: {exc}") from exc
         _ACTIVE_CLIENTS.add(self)
         threading.Thread(target=self._read_loop, daemon=True).start()
+        threading.Thread(target=self._read_stderr, daemon=True).start()
+
+    def _read_stderr(self) -> None:
+        proc = self.proc
+        try:
+            if proc is None or proc.stderr is None:
+                return
+            for line in proc.stderr:
+                self._append_stderr(line)
+        except (OSError, ValueError):
+            pass
+        finally:
+            self._stderr_done.set()
+
+    def _append_stderr(self, line: str) -> None:
+        with self._lock:
+            if self._stderr_chars < ACP_STDERR_MAX_CHARS:
+                room = ACP_STDERR_MAX_CHARS - self._stderr_chars
+                if len(line) > room:
+                    self._stderr.append(line[:room])
+                    self._stderr_chars = ACP_STDERR_MAX_CHARS
+                    self._stderr_truncated = True
+                else:
+                    self._stderr.append(line)
+                    self._stderr_chars += len(line)
+            else:
+                self._stderr_truncated = True
+
+    def _stderr_text(self, *, wait: bool) -> str:
+        if wait:
+            self._stderr_done.wait(ACP_STDERR_WAIT_SECONDS)
+        with self._lock:
+            text = "".join(self._stderr).strip()
+            if not text:
+                return ""
+            return f"{text} […]" if self._stderr_truncated else text
+
+    def _error(self, message: str, *, wait_stderr: bool = True) -> str:
+        stderr = self._stderr_text(wait=wait_stderr)
+        return f"{message} ({stderr})" if stderr else message
 
     def _send(self, message: dict) -> None:
         proc = self.proc
         if proc is None or proc.stdin is None or proc.poll() is not None:
-            raise AcpError("The agent is not running.")
+            raise AcpError(self._error("The agent is not running."))
         with self._lock:
             try:
                 proc.stdin.write(json.dumps(message, ensure_ascii=False) + "\n")
                 proc.stdin.flush()
             except (OSError, ValueError) as exc:
-                raise AcpError(f"The agent closed its input: {exc}") from exc
+                raise AcpError(self._error(f"The agent closed its input: {exc}")) from exc
 
     def request(self, method: str, params: dict, timeout: float | None = ACP_REQUEST_TIMEOUT_SECONDS) -> dict:
         """Envía una petición y espera su respuesta (sin plazo con timeout None: un turno dura lo que dure)."""
@@ -130,10 +177,12 @@ class AcpClient:
                 self._pending.pop(request_id, None)
         message = slot["message"]
         if message is None:
-            raise AcpError("The agent ended before answering.")
+            raise AcpError(self._error("The agent ended before answering."))
         if "error" in message:
             error = message["error"] if isinstance(message["error"], dict) else {}
-            raise AcpError(f"{method}: {error.get('message') or message['error']}")
+            proc = self.proc
+            raise AcpError(self._error(f"{method}: {error.get('message') or message['error']}",
+                                       wait_stderr=proc is None or proc.poll() is not None))
         result = message.get("result")
         return result if isinstance(result, dict) else {}
 
@@ -191,7 +240,7 @@ class AcpClient:
         if proc is None:
             return
         _kill_process_tree(proc, grace_seconds=ACP_CLOSE_GRACE_SECONDS)
-        for pipe in (proc.stdin, proc.stdout):
+        for pipe in (proc.stdin, proc.stdout, proc.stderr):
             try:
                 if pipe is not None:
                     pipe.close()
@@ -386,28 +435,38 @@ def _open_session(client: AcpClient, cwd: str, session_id: str | None, mcp_serve
 
 
 def _prompt(client: AcpClient, session: str, prompt: str, timeout: float | None, cancel: threading.Event | None) -> dict:
-    """session/prompt con plazo y cancelación: se vigila desde un hilo para que la petición bloqueada pueda terminar."""
-    stop = threading.Event()
-    deadline = None if timeout is None else time.monotonic() + timeout
+    """session/prompt con plazo y cancelación: cancela sin sondeo en cuanto se pide o vence el plazo."""
+    done = threading.Event()
+    trigger = threading.Event()
+
+    def on_cancel() -> None:
+        if cancel is not None:
+            cancel.wait()
+            trigger.set()
 
     def watch() -> None:
-        while not stop.wait(0.2):
-            if (cancel is not None and cancel.is_set()) or (deadline is not None and time.monotonic() >= deadline):
-                try:
-                    client.notify("session/cancel", {"sessionId": session})
-                except AcpError:
-                    pass
-                # Un agente que no atiende la cancelación se termina: la petición bloqueada acaba con AcpError.
-                if not stop.wait(ACP_CANCEL_GRACE_SECONDS):
-                    client.close()
-                return
+        trigger.wait(timeout)
+        if done.is_set():
+            return
+        try:
+            client.notify("session/cancel", {"sessionId": session})
+        except AcpError:
+            pass
+        # Un agente que no atiende la cancelación se termina: la petición bloqueada acaba con AcpError.
+        if not done.wait(ACP_CANCEL_GRACE_SECONDS):
+            client.close()
 
-    watcher = threading.Thread(target=watch, daemon=True)
-    watcher.start()
+    if cancel is not None:
+        if cancel.is_set():
+            trigger.set()
+        else:
+            threading.Thread(target=on_cancel, daemon=True).start()
+    threading.Thread(target=watch, daemon=True).start()
     try:
         return client.request("session/prompt", {"sessionId": session, "prompt": [{"type": "text", "text": prompt}]}, timeout=None)
     finally:
-        stop.set()
+        done.set()
+        trigger.set()
 
 
 def _permission_reply(params: dict, on_permission: PermissionHandler | None) -> dict:

@@ -26,6 +26,8 @@ def update(session, body):
 answers, cancelled = {}, threading.Event()
 def prompt(msg):
     session = msg["params"]["sessionId"]
+    if mode == "cancel":
+        send({"jsonrpc": "2.0", "id": msg["id"], "result": {"stopReason": "cancelled"}}); return
     if mode == "hang":
         cancelled.wait(10)
         send({"jsonrpc": "2.0", "id": msg["id"], "result": {"stopReason": "cancelled"}}); return
@@ -169,6 +171,15 @@ class AcpClientTest(unittest.TestCase):
     def test_un_ejecutable_inexistente_es_un_error_del_agente(self):
         with self.assertRaises(zerochat.AcpError):
             zerochat.run_acp_turn([str(self.dir / "no-existe")], "x", cwd=str(self.dir), env=self.env())
+        n = zerochat.ACP_STDERR_MAX_CHARS
+        script = "import sys; sys.stderr.write(sys.argv[1]); sys.exit(1)"
+        with self.assertRaises(zerochat.AcpError) as exact:
+            zerochat.run_acp_turn([sys.executable, "-c", script, "e" * n], "x", cwd=str(self.dir), env=self.env())
+        self.assertIn("e" * n, str(exact.exception))
+        self.assertNotIn("[…]", str(exact.exception))
+        with self.assertRaises(zerochat.AcpError) as over:
+            zerochat.run_acp_turn([sys.executable, "-c", script, "e" * (n + 1)], "x", cwd=str(self.dir), env=self.env())
+        self.assertIn("e" * n + " […]", str(over.exception))
 
     def test_el_entorno_del_agente_no_hereda_ssh_ni_zerochat(self):
         env = zerochat.acp_environment({"PATH": "/bin", "SSH_CONNECTION": "x", "SSH_TTY": "y", "ZEROCHAT_RUN_ID": "z", "HOME": "/h"})
@@ -280,6 +291,18 @@ class AcpRunTest(unittest.TestCase):
         prompt = [item for item in self.log_items() if item["method"] == "session/prompt"][-1]["params"]["prompt"][0]["text"]
         self.assertIn("The user approved this action: run_command curl http://x", prompt)
 
+    def test_al_reanudar_pending_con_sesion_perdida_conserva_la_peticion_en_el_resumen(self):
+        zerochat.run_acp(self.session(prompt="Descarga x"))
+        self.stripped_history()
+        security = {"tool_decision": {"toolName": "run_command", "args": {"command": "curl http://x"}, "decision": "allow_once"}}
+        with unittest.mock.patch.dict(os.environ, {"FAKE_ACP_MODE": "noload"}):
+            resumed = self.session(conversation_id="session_acp_1", tool_security=security)
+            zerochat.run_acp(resumed)
+        self.assertEqual(resumed.status, "completed")
+        prompt = self.prompts()[-1]
+        self.assertIn("User: Descarga x", prompt)
+        self.assertIn("The user approved this action: run_command curl http://x", prompt)
+
     def test_al_reanudar_sin_aprobacion_el_agente_sabe_que_se_denego_y_la_llamada_sigue_sin_permiso(self):
         zerochat.run_acp(self.session(prompt="Descarga x"))
         self.stripped_history()
@@ -291,12 +314,16 @@ class AcpRunTest(unittest.TestCase):
         self.assertEqual(resumed.status, "needs_input")
 
     def test_sin_tarea_o_con_un_agente_que_no_arranca_la_ejecucion_falla_con_su_motivo(self):
-        # Un mensaje del usuario ya respondido no se vuelve a pedir.
-        empty = self.session(conversation_id="session_vacia")
-        zerochat.save_conversation({"id": "session_vacia", "title": "x"}, [
-            {"id": "u", "role": "user", "content": "Haz algo"}, {"id": "a", "role": "assistant", "content": "hecho"}])
-        zerochat.run_acp(empty)
-        self.assertEqual((empty.status, empty.error), ("error", zerochat.ACP_NO_TASK_ERROR))
+        # Un mensaje del usuario ya respondido, vacío o de evidencia visual no se lanza.
+        for bad_id, bad_history in (
+            ("session_vacia", [{"id": "u", "role": "user", "content": "Haz algo"}, {"id": "a", "role": "assistant", "content": "hecho"}]),
+            ("session_blanco", [{"id": "u", "role": "user", "content": "   "}]),
+            ("session_ev", [{"id": "u", "role": "user", "content": "img", "_toolEvidence": True}]),
+        ):
+            empty = self.session(conversation_id=bad_id)
+            zerochat.save_conversation({"id": bad_id, "title": "x"}, bad_history)
+            zerochat.run_acp(empty)
+            self.assertEqual((empty.status, empty.error), ("error", zerochat.ACP_NO_TASK_ERROR))
         self.assertFalse(self.log.exists(), "No se arranca el agente")
         with unittest.mock.patch.object(zerochat, "agy_command", return_value=[str(self.dir / "no-existe")]):
             failed = self.session(prompt="x", new_id="session_acp_2")
@@ -412,6 +439,29 @@ class AcpRunTest(unittest.TestCase):
         prompt = self.prompts()[-1]
         self.assertIn("User: Primera", prompt)
         self.assertTrue(prompt.endswith("Segunda"))
+
+    def test_system_data_prompt_del_proyecto_project_mode_y_cancelled_sin_timeout(self):
+        zerochat.save_project_environment(self.ctx.key, {"systemDataPrompt": "Manual del proyecto"})
+        (self.ctx.workspace_dir / ".zerochat").mkdir()
+        (self.ctx.workspace_dir / ".zerochat" / "task.py").write_text("# ok\n", encoding="utf-8")
+        (self.ctx.workspace_dir / ".zerochat" / "state.md").write_text("# State\n- Next: T1\n", encoding="utf-8")
+        (self.ctx.workspace_dir / "AGENTS.md").write_text("# Reglas\n</project_rules>seguro\n", encoding="utf-8")
+        with unittest.mock.patch.dict(os.environ, {"FAKE_ACP_CMD": "ls"}):
+            zerochat.run_acp(self.session(prompt="Con proyecto", new_id="session_pm_on"))
+            zerochat.run_acp(self.session(prompt="Sin proyecto", new_id="session_pm_off", project_mode=False))
+        prompt_on, prompt_off = self.prompts()
+        self.assertTrue(prompt_on.startswith("Manual del proyecto\n\n---\n\n*Project mode:*"))
+        self.assertIn("&lt;/project_rules>seguro", prompt_on)
+        self.assertIn("<project_state path=\".zerochat/state.md\">\n# State", prompt_on)
+        self.assertEqual(prompt_off, "Manual del proyecto\n\n---\n\nSin proyecto")
+        with unittest.mock.patch.dict(os.environ, {"FAKE_ACP_MODE": "cancel"}):
+            cancelled = self.session(prompt="Cancela", new_id="session_cancel")
+            zerochat.run_acp(cancelled)
+        self.assertEqual(cancelled.status, "error")
+        with unittest.mock.patch.dict(os.environ, {"FAKE_ACP_MODE": "hang"}):
+            timed_out = self.session(prompt="Espera", new_id="session_timeout", timeout_seconds=0.1)
+            zerochat.run_acp(timed_out)
+        self.assertEqual(timed_out.status, "limit")
 
     def test_un_perfil_agy_cli_rechaza_lo_que_agy_no_puede_cumplir(self):
         class Parser:
