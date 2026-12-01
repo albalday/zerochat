@@ -353,6 +353,18 @@ class AcpPermissionTest(unittest.TestCase):
         self.assertEqual(zerochat.acp_tool({"kind": "read", "rawInput": {"path": "/d"}}), ("read_file", {"path": "/d"}))
         self.assertEqual(zerochat.acp_tool({"kind": "other", "name": "zc_ping"}), ("zc_ping", {}))
 
+    def test_lo_que_agy_escribe_en_su_carpeta_brain_ofrece_la_regla_de_toda_brain_con_lectura_y_escritura(self):
+        home = Path("/home/u")
+        scratch = "/home/u/.gemini/antigravity-cli/brain/abc/scratch/pie.svg"
+        project_offer = {"type": "directory", "access": "W", "directoryRule": "W:/home/u/.gemini/antigravity-cli/brain/abc/scratch/**"}
+        self.assertEqual(zerochat.acp_rule_offer("write_file", {"path": scratch}, project_offer, home),
+                         {"type": "directory", "access": "RW", "directoryRule": "RW:/home/u/.gemini/antigravity-cli/brain/**"})
+        other = {"type": "directory", "access": "W", "directoryRule": "W:/data/**"}
+        self.assertEqual(zerochat.acp_rule_offer("write_file", {"path": "/data/a.txt"}, other, home), other)
+        command = {"type": "command", "command": "ls /x"}
+        self.assertEqual(zerochat.acp_rule_offer("run_command", {"command": "ls /x"}, command, home), command)
+        self.assertIsNone(zerochat.acp_rule_offer("run_command", {"command": "a; b"}, None, home))
+
     def test_se_decide_con_las_reglas_del_proyecto_y_lo_que_no_deciden_se_pregunta(self):
         inside = str(self.ctx.workspace_dir / "a.txt")
         outside = str(Path(tempfile.gettempdir()) / "otro" / "a.txt")

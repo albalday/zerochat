@@ -9887,6 +9887,22 @@ def acp_tool(tool_call: dict) -> tuple[str, dict]:
     return name, {"path": str(path)}
 
 
+def agy_brain_dir(home: Path | None = None) -> str:
+    """La carpeta donde agy guarda sus borradores y resultados (brain/<sesión>/scratch), con barras normales."""
+    return str((home or Path.home()) / ".gemini" / "antigravity-cli" / "brain").replace("\\", "/")
+
+
+def acp_rule_offer(tool: str, args: dict, offer: dict | None, home: Path | None = None) -> dict | None:
+    """La regla que se ofrece al pausar una petición de agy. Lo que escribe en su carpeta brain/<sesión>/scratch cambia de
+    carpeta en cada sesión: la regla sugerida de la carpeta exacta no valdría la siguiente vez, así que se ofrece toda
+    brain con lectura y escritura. Lo demás conserva la regla que sugieren las reglas del proyecto."""
+    path = str(args.get("path") or "").replace("\\", "/")
+    brain = agy_brain_dir(home)
+    if tool in ("write_file", "read_file") and path.startswith(brain + "/"):
+        return {"type": "directory", "access": "RW", "directoryRule": f"RW:{brain}/**"}
+    return offer
+
+
 def decide_acp_permission(tool_call: dict, ctx: SecurityContext, ask: AskHandler | None = None) -> str:
     """'allow' o 'deny' para una petición de permiso de un agente externo, con las reglas del proyecto `ctx`: lo que
     permiten se concede, lo que prohíben se rechaza y lo demás se pregunta con `ask` (sin él, se rechaza)."""
@@ -9950,7 +9966,7 @@ def _pending_messages(partial: str, tool: str, args: dict, decision) -> list[dic
     """Lo que la interfaz dibuja como una herramienta a la espera de aprobación: la llamada del asistente y su resultado."""
     call_id = f"call_{uuid.uuid4().hex[:12]}"
     result = {"awaitingApproval": True, "toolName": tool, "serverName": "mcp-proxy", "serverId": "", "arguments": args,
-              "ruleOffer": decision.rule_offer, "details": decision.details,
+              "ruleOffer": acp_rule_offer(tool, args, decision.rule_offer), "details": decision.details,
               "content": [{"type": "text", "text": "This tool needs the user's approval: the run pauses until they answer."}],
               "isError": False}
     call = {"id": call_id, "type": "function", "function": {"name": tool, "arguments": json.dumps(args, ensure_ascii=False)}}

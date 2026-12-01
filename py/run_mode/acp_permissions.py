@@ -4,6 +4,7 @@ equivalente de ZeroChat (run_command, write_file, read_file) y se decide con las
 from __future__ import annotations
 
 from collections.abc import Callable
+from pathlib import Path
 
 from security.context import SecurityContext
 from security.controller import ACCESS_CONTROLLER
@@ -35,6 +36,22 @@ def acp_tool(tool_call: dict) -> tuple[str, dict]:
     first = locations[0].get("path") if locations and isinstance(locations[0], dict) else None
     path = raw.get("Path") or raw.get("path") or first or ""
     return name, {"path": str(path)}
+
+
+def agy_brain_dir(home: Path | None = None) -> str:
+    """La carpeta donde agy guarda sus borradores y resultados (brain/<sesión>/scratch), con barras normales."""
+    return str((home or Path.home()) / ".gemini" / "antigravity-cli" / "brain").replace("\\", "/")
+
+
+def acp_rule_offer(tool: str, args: dict, offer: dict | None, home: Path | None = None) -> dict | None:
+    """La regla que se ofrece al pausar una petición de agy. Lo que escribe en su carpeta brain/<sesión>/scratch cambia de
+    carpeta en cada sesión: la regla sugerida de la carpeta exacta no valdría la siguiente vez, así que se ofrece toda
+    brain con lectura y escritura. Lo demás conserva la regla que sugieren las reglas del proyecto."""
+    path = str(args.get("path") or "").replace("\\", "/")
+    brain = agy_brain_dir(home)
+    if tool in ("write_file", "read_file") and path.startswith(brain + "/"):
+        return {"type": "directory", "access": "RW", "directoryRule": f"RW:{brain}/**"}
+    return offer
 
 
 def decide_acp_permission(tool_call: dict, ctx: SecurityContext, ask: AskHandler | None = None) -> str:
