@@ -1032,7 +1032,7 @@ class ServerRunsInfrastructureTest(unittest.TestCase):
                                              "maxSteps": 5, "projectMode": False, "reasoning": "low", "disabledTools": ["imap", "run_command"],
                                              "conversation_id": result["conversation_id"]},
                                             ctx.workspace_dir))
-            for invalid, reason in (({}, "agent and prompt"), ({"agent": "informes.linea"}, "agent and prompt"),
+            for invalid, reason in (({}, "a prompt"), ({"agent": "informes.linea"}, "a prompt"),
                                     ({"run_file": "agents/diario.md", "agent": "informes.diario"}, "not both"),
                                     ({"agent": "informes.linea", "conversation_id": "no_existe"}, "does not exist yet"),
                                     ({"agent": "a.b.c", "prompt": "x"}, "agent must be"), ({"agent": "x", "prompt": "x", "reasoning": "max"}, "reasoning must be"),
@@ -1043,6 +1043,9 @@ class ServerRunsInfrastructureTest(unittest.TestCase):
                                     ({"agent": "jefe", "prompt": "x", "conversation_id": "jefe_fija"}, "not controllers")):
                 self.assertIn(reason, launch(**invalid)["error"], invalid)
             self.assertEqual(len(launched), 2)
+            # Sin agent, un lanzamiento nuevo es sub.<fecha y hora> y continuar una conversación sigue con su agente.
+            with mock.patch("time.strftime", return_value="sub.20261201-130512"):
+                self.assertEqual(launch(prompt="Suelto")["agent"], "sub.20261201-130512")
             # En línea, sin prompt, continúa una conversación existente conservando su launch guardado.
             zerochat.save_conversation({
                 "id": "linea_fija", "title": "linea", "project": ctx.key, "agent": "informes.linea",
@@ -1054,6 +1057,8 @@ class ServerRunsInfrastructureTest(unittest.TestCase):
                 "agent": "informes.linea", "conversation_id": "linea_fija", "maxSteps": 10, "projectMode": False,
                 "systemDataPrompt": "Manual guardado", "disabledTools": ["run_command"], "reasoning": "high", "timeout": 120,
             })
+
+            self.assertEqual(launch(conversation_id="linea_fija")["agent"], "informes.linea")
 
             # Un conversation_id fijo en marcha no se lanza otra vez.
             upsert_run({"run_id": "r_fija", "conversation_id": "fija", "status": "running", "pid": os.getpid(),
@@ -1963,3 +1968,112 @@ class FinishRunOutputTest(unittest.TestCase):
         self.assertEqual(capture(RuntimeError("fallo interno"), muted=True), "")
         self.assertEqual(capture(RuntimeError("fallo interno"), shutting_down=True), "")
         self.assertEqual(capture(ConnectionAbortedError("WinError 10053")), "")
+
+
+FAKE_AGY = """#!/usr/bin/env python3
+import json, os, sys, time
+with open(os.environ["FAKE_AGY_LOG"], "a") as log:
+    log.write(json.dumps({"argv": sys.argv[1:], "cwd": os.getcwd(), "leak": os.environ.get("ZEROCHAT_RUN_ID")}) + "\\n")
+time.sleep(float(os.environ.get("FAKE_AGY_SLEEP", "0")))
+print(os.environ["FAKE_AGY_OUTPUT"])
+"""
+
+
+class AgyEngineTest(unittest.TestCase):
+    def setUp(self):
+        use_data_dir(self)
+        zerochat.INTERFACE_CONTROLLER.__init__()
+        self.folder = Path(tempfile.mkdtemp()).resolve()
+        self.addCleanup(shutil.rmtree, self.folder, True)
+        use_project(self, self.folder)
+        self.log = self.folder / "agy.log"
+
+    def tearDown(self):
+        zerochat.RUN_SESSION = None
+
+    def parse(self, **fields):
+        return zerochat.parse_run_request(run_md(fields).encode())
+
+    def test_engine_agy_solo_admite_lo_que_agy_puede_cumplir(self):
+        request = self.parse(agent="informes", engine="agy", model="claude-sonnet-5-5-low", prompt="Hola", timeout=60)
+        self.assertEqual(request, {"agent": "informes", "engine": "agy", "model": "claude-sonnet-5-5-low", "prompt": "Hola", "timeout": 60})
+        self.assertEqual(zerochat.parse_run_request(zerochat.format_run_request(request).encode()), request)
+        self.assertEqual(self.parse(agent="informes", engine="zerochat", prompt="Hola")["engine"], "zerochat")
+        for extra in ({"profile": "local"}, {"fallbackProfile": "b"}, {"controller": True}, {"projectMode": True},
+                      {"reasoning": "low"}, {"disabledTools": "x"}, {"browserSession": "s"}, {"maxSteps": 3}):
+            with self.assertRaisesRegex(ValueError, "no se usa con engine agy"):
+                self.parse(agent="informes", engine="agy", prompt="Hola", **extra)
+        for fields, message in (({"engine": "otro"}, "engine debe ser"), ({"engine": "agy"}, "necesita agent"),
+                                ({"agent": "a", "model": "x"}, "solo se usa con engine agy"),
+                                ({"agent": "a", "engine": "agy", "model": "-x"}, "model debe ser"),
+                                ({"agent": "a", "engine": "agy", "model": "a" * 65}, "model debe ser")):
+            with self.assertRaisesRegex(ValueError, message):
+                self.parse(prompt="Hola", **fields)
+        self.parse(agent="a", engine="agy", model="a" * 64, prompt="Hola")
+
+    def session(self, conversation_id=None, **fields):
+        return zerochat.RunSession(
+            fields.pop("prompt", "Haz X"), None, conversation_id=conversation_id, new_conversation_id=None if conversation_id else "session_agy_1",
+            agent="informes", engine="agy", track_run=True, system_data_prompt=fields.pop("manual", None),
+            launch={"engine": "agy", "model": "claude-sonnet-5-5-low"}, model="claude-sonnet-5-5-low", **fields)
+
+    def run_with_fake_agy(self, session, output, sleep=0):
+        bin_dir = self.folder / "bin"
+        bin_dir.mkdir(exist_ok=True)
+        (bin_dir / "agy").write_text(FAKE_AGY)
+        (bin_dir / "agy").chmod(0o755)
+        env = {"PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}", "FAKE_AGY_LOG": str(self.log), "FAKE_AGY_SLEEP": str(sleep),
+               "FAKE_AGY_OUTPUT": json.dumps(output), "ZEROCHAT_RUN_ID": "no_debe_llegar"}
+        with mock.patch.dict(os.environ, env):
+            zerochat.run_agy(session)
+        return [json.loads(line) for line in self.log.read_text().splitlines()]
+
+    @unittest.skipIf(os.name == "nt", "El agy de la prueba es un script POSIX")
+    def test_una_vuelta_con_agy_guarda_la_conversacion_el_resultado_y_el_consumo_y_se_continua_con_su_conversacion(self):
+        ok = {"conversation_id": "aaa-111", "status": "SUCCESS", "response": "Hecho", "num_turns": 2,
+              "usage": {"input_tokens": 10, "output_tokens": 3, "thinking_tokens": 1, "cache_read_tokens": 7}}
+        calls = self.run_with_fake_agy(self.session(manual="Manual"), ok)
+        # Una ejecución sin servidor: cwd del proyecto, sin las variables ZEROCHAT_*, con el manual delante y el sandbox.
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(calls[0]["cwd"], str(self.folder))
+        self.assertIsNone(calls[0]["leak"])
+        self.assertEqual(calls[0]["argv"], ["--print=Manual\n\n---\n\nHaz X", "--output-format", "json", "--mode", "accept-edits",
+                                            "--sandbox", "--model", "claude-sonnet-5-5-low"])
+        row = zerochat.get_run_state("session_agy_1")
+        self.assertEqual((row["status"], row["result_text"]), ("completed", "Hecho"))
+        self.assertEqual(row["usage"], {"model_calls": 2, "prompt_tokens": 10, "completion_tokens": 3, "cached_tokens": 7,
+                                        "reasoning_tokens": 1, "estimated": False})
+        conv = zerochat.get_conversation("session_agy_1")
+        self.assertEqual([(m["role"], m["content"]) for m in conv["history"]], [("user", "Haz X"), ("assistant", "Hecho")])
+        self.assertEqual((conv["agent"], conv["project"]), ("informes", str(self.folder)))
+        self.assertEqual(zerochat.get_conversation_launch("session_agy_1"),
+                         {"engine": "agy", "model": "claude-sonnet-5-5-low", "agyConversation": "aaa-111"})
+
+        # Continuarla: --conversation de agy, sin repetir el manual, y la conversación crece por detrás.
+        resumed = self.session("session_agy_1", prompt="Y", manual="Manual")
+        calls = self.run_with_fake_agy(resumed, {**ok, "response": "Otra"})
+        self.assertEqual(calls[1]["argv"][0], "--print=Y")
+        self.assertEqual(calls[1]["argv"][-2:], ["--conversation", "aaa-111"])
+        self.assertEqual([m["content"] for m in zerochat.get_conversation("session_agy_1")["history"]], ["Haz X", "Hecho", "Y", "Otra"])
+
+    @unittest.skipIf(os.name == "nt", "El agy de la prueba es un script POSIX")
+    def test_un_fallo_de_agy_o_su_plazo_agotado_terminan_la_ejecucion_con_la_tarea_guardada(self):
+        failed = self.session()
+        self.run_with_fake_agy(failed, {"conversation_id": "bbb", "status": "ERROR", "response": "", "usage": {}})
+        row = zerochat.get_run_state("session_agy_1")
+        self.assertEqual((row["status"], row["error"]), ("error", "agy ended with status ERROR."))
+        self.assertEqual([m["role"] for m in zerochat.get_conversation("session_agy_1")["history"]], ["user"])
+
+        slow = zerochat.RunSession("Lenta", None, new_conversation_id="session_agy_2", agent="informes", engine="agy", track_run=True,
+                                   launch={"engine": "agy"}, timeout_seconds=1)
+        self.run_with_fake_agy(slow, {"status": "SUCCESS", "response": "tarde"}, sleep=5)
+        self.assertEqual(zerochat.get_run_state("session_agy_2")["status"], "limit")
+
+    def test_sin_agy_instalado_la_ejecucion_falla_y_launch_run_file_no_lanza_nada(self):
+        with mock.patch.dict(os.environ, {"PATH": str(self.folder)}):
+            session = self.session()
+            zerochat.run_agy(session)
+            self.assertEqual(zerochat.get_run_state("session_agy_1")["error"], "agy is not installed or not in the PATH.")
+            with self.assertRaisesRegex(ValueError, "agy is not installed"):
+                zerochat.launch_run_file({"agent": "informes", "engine": "agy", "prompt": "Hola", "conversation_id": "session_agy_3"}, self.folder)
+        self.assertIsNone(zerochat.get_run_state("session_agy_3"))

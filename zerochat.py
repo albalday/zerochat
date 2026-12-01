@@ -5727,13 +5727,21 @@ RUN_EXPORT_MAX_BODY_BYTES = 64 * 1024 * 1024
 # Petición de --run-file: lo que quien lanza la ejecución fija en ella. Nunca lleva permisos, herramientas ni servicios
 # MCP, que salen siempre del entorno guardado del proyecto, así que no puede ampliarlos.
 # fallbackProfile: el perfil de respaldo, que se usa solo si el modelo del principal (profile) no está listo al arrancar.
-RUN_FILE_TEXT_KEYS = ("conversation_id", "prompt", "profile", "fallbackProfile", "agent")
+RUN_FILE_TEXT_KEYS = ("conversation_id", "prompt", "profile", "fallbackProfile", "agent", "engine", "model")
+# engine: quién ejecuta al agente. zerochat (por defecto) es el runner de ZeroChat con su perfil, herramientas y permisos;
+# agy lanza el CLI `agy -p` con la sesión y el plan del usuario (M101-D2), sin nada de lo anterior: solo agent, prompt,
+# systemDataPrompt, conversation_id, timeout y model (el identificador de modelo de `agy models`).
+AGY_ENGINE = "agy"
+AGY_EXECUTABLE = "agy"
+RUN_ENGINES = ("zerochat", AGY_ENGINE)
+AGY_MODEL_PATTERN = re.compile(r"[a-z0-9][a-z0-9._-]{0,63}")
+_AGY_UNSUPPORTED_KEYS = ("profile", "fallbackProfile", "controller", "projectMode", "reasoning", "disabledTools", "browserSession", "maxSteps")
 # Límites opcionales de la ejecución: llamadas al modelo y segundos desde el arranque del proceso, con su máximo.
 RUN_FILE_LIMIT_KEYS = {"maxSteps": 1000, "timeout": 24 * 60 * 60}
 # El run-file es Markdown: una cabecera fija entre dos líneas '---' con estas claves (`clave: valor`) y un cuerpo con las
 # secciones <!-- system --> (systemDataPrompt, el manual del agente) y <!-- prompt --> (la tarea). El texto del cuerpo
 # que no va tras ningún marcador es el system.
-RUN_FILE_HEADER_KEYS = ("agent", "conversation_id", "profile", "fallbackProfile", "controller", "projectMode", "reasoning", "disabledTools", "browserSession") + tuple(RUN_FILE_LIMIT_KEYS)
+RUN_FILE_HEADER_KEYS = ("agent", "engine", "model", "conversation_id", "profile", "fallbackProfile", "controller", "projectMode", "reasoning", "disabledTools", "browserSession") + tuple(RUN_FILE_LIMIT_KEYS)
 RUN_FILE_SECTIONS = {"system": "systemDataPrompt", "prompt": "prompt"}
 _RUN_FILE_BOOLEAN_KEYS = ("controller", "projectMode")
 _RUN_FILE_SECTION = re.compile(r"<!--[ \t]*(system|prompt)[ \t]*-->[ \t]*")
@@ -5741,7 +5749,7 @@ _MARKDOWN_FENCE = re.compile(r"[ ]{0,3}(`{3,}|~{3,})(.*)")
 _MARKDOWN_FENCE_CLOSE = re.compile(r"[ ]{0,3}(`{3,}|~{3,})[ \t]*")
 # Lo que una conversación de agente guarda de su lanzamiento (además del perfil) y repite al continuarla: con
 # fallbackProfile, cada continuación vuelve a probar primero el principal.
-RUN_LAUNCH_KEYS = ("fallbackProfile", "systemDataPrompt", "projectMode", "controller", "reasoning", "disabledTools", "browserSession") + tuple(RUN_FILE_LIMIT_KEYS)
+RUN_LAUNCH_KEYS = ("engine", "model", "fallbackProfile", "systemDataPrompt", "projectMode", "controller", "reasoning", "disabledTools", "browserSession") + tuple(RUN_FILE_LIMIT_KEYS)
 # disabledTools: lo que se le quita a este agente del entorno guardado de su proyecto, separado por comas en la cabecera.
 # Cada nombre es una herramienta, un servicio MCP (todas sus herramientas, sin arrancarlo) o el navegador (browser_action
 # o playwright). Solo resta: lo que no está en el entorno no se añade.
@@ -5912,6 +5920,26 @@ def _agent_options(data: dict) -> dict:
     return options
 
 
+def _engine_options(data: dict, request: dict) -> dict:
+    """Las opciones del motor de la petición: las del runner de ZeroChat (_agent_options) o, con engine agy, solo el
+    motor y su modelo, rechazando lo que `agy` no puede cumplir (perfil, razonamiento, herramientas, pasos...)."""
+    engine = request.get("engine", "zerochat")
+    if engine not in RUN_ENGINES:
+        raise ValueError(f"engine debe ser uno de: {', '.join(RUN_ENGINES)}")
+    if engine != AGY_ENGINE:
+        if "model" in request:
+            raise ValueError("model solo se usa con engine agy")
+        return _agent_options(data)
+    if not request.get("agent"):
+        raise ValueError("engine agy necesita agent")
+    for key in _AGY_UNSUPPORTED_KEYS:
+        if key in data:
+            raise ValueError(f"{key} no se usa con engine agy")
+    if "model" in request and not AGY_MODEL_PATTERN.fullmatch(request["model"]):
+        raise ValueError("model debe ser un identificador de modelo de agy (minúsculas, dígitos, '.', '_' o '-', hasta 64 caracteres)")
+    return {}
+
+
 def _disabled_tools(raw) -> list[str]:
     """Los nombres de disabledTools, sin repetir; ValueError si alguno está vacío o no es un nombre."""
     names = [name.strip() for name in raw.split(",")] if isinstance(raw, str) else None
@@ -5941,7 +5969,7 @@ def parse_run_request(raw: bytes) -> dict:
         if not isinstance(data["systemDataPrompt"], str):
             raise ValueError("systemDataPrompt debe ser un texto")
         request["systemDataPrompt"] = validate_project_prompt(data["systemDataPrompt"])
-    request.update(_agent_options(data))
+    request.update(_engine_options(data, request))
     for key, maximum in RUN_FILE_LIMIT_KEYS.items():
         if key in data:
             value = data[key]
@@ -6260,7 +6288,10 @@ def launch_run_file(request: dict, cwd: Path) -> dict:
     data = run_request_bytes(request)
     check_no_active_run(conv_id)
     check_run_capacity()
-    if not find_node_executable():
+    if request.get("engine") == AGY_ENGINE:
+        if not shutil.which(AGY_EXECUTABLE):
+            raise ValueError(f"{AGY_EXECUTABLE} is not installed or not in the PATH.")
+    elif not find_node_executable():
         raise ValueError(f"{NODE_REQUIRED_TOOL_ERROR} to launch agents.")
     run_id = secrets.token_urlsafe(24)
     env = {key: value for key, value in os.environ.items() if key not in ("ZEROCHAT_RUN_SECURITY", ZEROCHAT_RUN_SUBAGENTS_ENV)}
@@ -6389,7 +6420,7 @@ class RunSession(ControllerState):
                  max_steps: int | None = None, timeout_seconds: int | None = None, project_mode: bool | None = None,
                  agent: str | None = None, launch: dict | None = None, controller: bool = False, disabled_tools: tuple[str, ...] = (),
                  track_run: bool = False, reasoning: str | None = None, subagents: bool = False, browser_session: str | None = None,
-                 fallback_profile: str | None = None):
+                 fallback_profile: str | None = None, engine: str = "zerochat", model: str | None = None):
         super().__init__()
         env_run_id = os.environ.get("ZEROCHAT_RUN_ID", "").strip()
         self.run_id = run_id.strip() if (run_id and isinstance(run_id, str) and run_id.strip()) else (env_run_id or secrets.token_urlsafe(24))
@@ -6406,6 +6437,9 @@ class RunSession(ControllerState):
         self.system_data_prompt = system_data_prompt
         # agent de --run-file: marca la conversación nueva como de ese agente (run_conversation_meta).
         self.agent = agent
+        # engine y model de --run-file (o de su lanzamiento al continuarla): con agy no hay runner de Node (run_agy).
+        self.engine = engine
+        self.model = model
         # Petición de lanzamiento de un agente (--run-file): finish_run la guarda en su conversación.
         self.launch = launch
         # Controladora: la de controller: true de --run-file o la de un chat lanzado en segundo plano con «Subagentes»
@@ -6500,6 +6534,30 @@ class RunSession(ControllerState):
         self.signal_finished()
         return True
 
+    def complete(self, text: str) -> bool:
+        """Termina la ejecución con su respuesta final; False si ya tenía resultado."""
+        with self.lock:
+            if self.result is not None:
+                return False
+            self.result = {"text": text}
+            self.status = "completed"
+            self.result_text = text
+            write_run_state(self)
+        self.signal_finished()
+        return True
+
+    def fail(self, error: str) -> bool:
+        """Termina la ejecución con un error de generación; False si ya tenía resultado."""
+        with self.lock:
+            if self.result is not None:
+                return False
+            self.result = {"error": error}
+            self.status = "error"
+            self.error = error
+            write_run_state(self)
+        self.signal_finished()
+        return True
+
     def signal_finished(self) -> None:
         """Marca la ejecución como terminada y despierta a quien la espera con set_wake_event."""
         self.finished.set()
@@ -6568,6 +6626,11 @@ def run_conversation_meta(session_meta):
         if session.used_profile:
             patched["profileId"] = session.used_profile
     return patched
+
+
+def conversation_project(ctx: SecurityContext) -> str:
+    """El proyecto de las conversaciones de esta ejecución: su carpeta, o vacío en la carpeta general."""
+    return "" if ctx.key == normalize_directory_path(str(get_no_project_dir())) else ctx.key
 
 
 def http_body_limit() -> int:
@@ -6715,25 +6778,17 @@ def _rpc_result(params: dict, session: RunSession) -> RpcOutcome:
         return rpc_result({"ok": True})
     if not (is_text or is_error or is_needs_input):
         return rpc_error(INVALID_PARAMS, "El resultado lleva text, error, needs_input con kind y text, o limit.")
-    with session.lock:
-        if session.result is not None:
-            return rpc_error(INVALID_PARAMS, "El resultado ya se recibió.")
-        if is_text:
-            session.result = {"text": text}
-            session.status = "completed"
-            session.result_text = text
-            write_run_state(session)
-        elif is_needs_input:
+    if is_needs_input:
+        with session.lock:
+            if session.result is not None:
+                return rpc_error(INVALID_PARAMS, "El resultado ya se recibió.")
             session.result = {"needs_input": needs_input}
             session.status = "needs_input"
             session.pending = needs_input
             write_run_state(session)
-        else:
-            session.result = {"error": error}
-            session.status = "error"
-            session.error = error
-            write_run_state(session)
-    session.signal_finished()
+        session.signal_finished()
+    elif not (session.complete(text) if is_text else session.fail(error)):
+        return rpc_error(INVALID_PARAMS, "El resultado ya se recibió.")
     return rpc_result({"ok": True})
 
 
@@ -6836,6 +6891,114 @@ def find_node_executable() -> str | None:
         return executable
     except (OSError, subprocess.SubprocessError):
         return None
+
+# --- run_mode.agy ---
+"""Ejecución de un agente con `agy -p` (engine: agy): el CLI Antigravity con la sesión y el plan del usuario, en lugar del
+runner de Node de ZeroChat. Una vuelta por proceso: lanza `agy`, guarda la tarea y su respuesta como conversación del
+agente y deja en runs el resultado y el consumo, como cualquier otra ejecución (M101-D2)."""
+
+
+
+
+# Identificador de conversación de agy: va como argumento de --conversation, así que no puede empezar por '-'.
+AGY_CONVERSATION_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,127}")
+AGY_ERROR_MAX = 500
+AGY_SUCCESS = "SUCCESS"
+# Lo que `agy` informa en usage, traducido a los contadores de la fila de runs.
+AGY_USAGE_COUNTERS = {"prompt_tokens": "input_tokens", "completion_tokens": "output_tokens",
+                      "cached_tokens": "cache_read_tokens", "reasoning_tokens": "thinking_tokens"}
+
+
+def _agy_command(executable: str, session: RunSession, prompt: str, agy_conversation: str | None) -> list[str]:
+    # --print=<texto> y no -p <texto>: una tarea que empiece por '-' no se lee como otra opción.
+    command = [executable, f"--print={prompt}", "--output-format", "json", "--mode", "accept-edits", "--sandbox"]
+    if session.model:
+        command += ["--model", session.model]
+    if agy_conversation:
+        command += ["--conversation", agy_conversation]
+    return command
+
+
+def _counter(value, default: int = 0) -> int:
+    """Un contador de consumo que informa agy, o default si no es un entero dentro del tope de la fila de runs."""
+    return value if isinstance(value, int) and not isinstance(value, bool) and 0 <= value <= RUN_USAGE_MAX else default
+
+
+def _usage(output: dict) -> dict:
+    raw = output.get("usage") if isinstance(output.get("usage"), dict) else {}
+    counters = {name: _counter(raw.get(key)) for name, key in AGY_USAGE_COUNTERS.items()}
+    return {"model_calls": _counter(output.get("num_turns"), 1), **counters, "estimated": False}
+
+
+def _launch_agy(command: list[str], timeout: int | None) -> tuple[dict | None, str | None]:
+    """Ejecuta agy en la carpeta del proyecto y devuelve su salida JSON, o el motivo del fallo. Pasado el plazo termina
+    su árbol de procesos."""
+    env = {key: value for key, value in os.environ.items() if not key.startswith("ZEROCHAT_")}
+    proc = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                            text=True, encoding="utf-8", errors="replace", env=env, cwd=str(project_context().workspace_dir))
+    try:
+        out, err = proc.communicate(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        _kill_process_tree(proc)
+        proc.communicate()
+        return None, "timeout"
+    try:
+        output = json.loads(out)
+    except ValueError:
+        output = None
+    if not isinstance(output, dict):
+        return None, (err.strip() or out.strip() or f"agy ended with code {proc.returncode} without a result.")[:AGY_ERROR_MAX]
+    return output, None
+
+
+def _save_turn(session: RunSession, task: str, answer: str | None, agy_conversation: str | None) -> None:
+    """Añade la tarea (y la respuesta, si la hubo) a la conversación del agente, creándola si es nueva, con su
+    lanzamiento y la conversación de agy para continuarla."""
+    conversation_id = session.conversation_id or session.new_conversation_id
+    stored = get_conversation(conversation_id) if session.conversation_id else None
+    history = list((stored or {}).get("history") or [])
+    history.append({"id": f"msg_{uuid.uuid4()}", "role": "user", "content": task})
+    if answer is not None:
+        history.append({"id": f"msg_{uuid.uuid4()}", "role": "assistant", "content": answer})
+    launch = {**(session.launch if session.launch is not None else get_conversation_launch(conversation_id) or {})}
+    if agy_conversation:
+        launch["agyConversation"] = agy_conversation
+    first_line = next((line for line in task.splitlines() if line.strip()), "")
+    save_conversation({"id": conversation_id, "title": first_line.strip()[:MAX_CONVERSATION_TITLE_LENGTH],
+                       "project": conversation_project(project_context()), "agent": session.agent, "launch": launch,
+                       "serverRun": True}, history)
+
+
+def run_agy(session: RunSession) -> None:
+    """Ejecuta la vuelta del agente con agy y la deja en la sesión: su respuesta o el motivo del fallo, el plazo
+    agotado como límite y el consumo. Con una conversación ya empezada la continúa con --conversation."""
+    executable = shutil.which(AGY_EXECUTABLE)
+    if executable is None:
+        session.fail(f"{AGY_EXECUTABLE} is not installed or not in the PATH.")
+        return
+    conversation_id = session.conversation_id
+    agy_conversation = (get_conversation_launch(conversation_id) or {}).get("agyConversation") if conversation_id else None
+    task = session.prompt or ""
+    # agy no tiene manual de sistema: el del agente va delante de la tarea, solo en la primera vuelta.
+    prompt = task if agy_conversation or not session.system_data_prompt else f"{session.system_data_prompt}\n\n---\n\n{task}"
+    output, failure = _launch_agy(_agy_command(executable, session, prompt, agy_conversation), session.timeout_seconds)
+    if output is not None:
+        returned = output.get("conversation_id")
+        agy_conversation = returned if isinstance(returned, str) and AGY_CONVERSATION_PATTERN.fullmatch(returned) else agy_conversation
+        with session.lock:
+            session.usage = _usage(output)
+        answer = output.get("response")
+        answer = answer.rstrip() if isinstance(answer, str) else answer
+        if output.get("status") == AGY_SUCCESS and isinstance(answer, str):
+            _save_turn(session, task, answer, agy_conversation)
+            session.complete(answer)
+            return
+        failure = f"agy ended with status {output.get('status')}."[:AGY_ERROR_MAX]
+    _save_turn(session, task, None, agy_conversation)
+    if failure == "timeout":
+        session.reach_limit(f"Límite de {session.timeout_seconds} s alcanzado.")
+    else:
+        session.fail(failure or "agy failed.")
 
 # --- storage.rpc ---
 """Métodos JSON-RPC de los datos guardados en SQLite: perfiles del servidor, conversaciones y blobs."""
@@ -9486,11 +9649,6 @@ def _clip(text: str, limit: int) -> tuple[str, bool]:
     return (text, False) if len(text) <= limit else (text[:limit], True)
 
 
-def _conversation_project(ctx: SecurityContext) -> str:
-    """El proyecto de las conversaciones de esta ejecución: su carpeta, o vacío en la carpeta general."""
-    return "" if ctx.key == normalize_directory_path(str(get_no_project_dir())) else ctx.key
-
-
 def _target_project(ctx: SecurityContext, project: str | None, access: str) -> SecurityContext:
     """El proyecto sobre el que actúa el controlador: el suyo o, con project, otra carpeta sobre la que sus reglas de
     directorio den `access` (R para consultar, X para lanzar, RW para borrar). ValueError con el motivo si no vale."""
@@ -9513,7 +9671,7 @@ def _target_project(ctx: SecurityContext, project: str | None, access: str) -> S
 def _agent_conversations(ctx: SecurityContext, own_id: str, state: ControllerState) -> list[dict]:
     """Conversaciones de agentes del proyecto, de la más reciente a la más antigua, sin la del propio controlador.
     Incluye las que este controlador lanzó y el agente aún no ha guardado: su fila de runs ya está en marcha."""
-    project = _conversation_project(ctx)
+    project = conversation_project(ctx)
     convs = [conv for conv in list_conversations()
              if conv["id"] != own_id and conv.get("agent") and (conv.get("project") or "") == project]
     saved = {conv["id"] for conv in convs}
@@ -9851,7 +10009,7 @@ def _detail(conv: dict, run: dict, controller: ControllerState, offset: int, inc
 INLINE_LAUNCH_FIELDS = {"agent": "agent", "system_prompt": "systemDataPrompt", "profile": "profile",
                         "fallback_profile": "fallbackProfile", "reasoning": "reasoning",
                         "max_steps": "maxSteps", "timeout": "timeout", "conversation_id": "conversation_id",
-                        "disabled_tools": "disabledTools", "browser_session": "browserSession"}
+                        "disabled_tools": "disabledTools", "browser_session": "browserSession", "engine": "engine", "model": "model"}
 _RUN_TO_INLINE_FIELDS = {run_key: inline_key for inline_key, run_key in INLINE_LAUNCH_FIELDS.items()}
 
 _RUN_ERROR_PHRASES = (
@@ -9859,6 +10017,10 @@ _RUN_ERROR_PHRASES = (
     ("identificador de la conversación no puede estar vacío", "conversation_id must be a non-empty string."),
     ("identificador no puede superar", f"conversation_id must not exceed {MAX_CONVERSATION_ID_LENGTH} characters."),
     ("reasoning debe ser", f"reasoning must be one of: {', '.join(RUN_REASONING_LEVELS)}."),
+    ("engine debe ser", f"engine must be one of: {', '.join(RUN_ENGINES)}."),
+    ("engine agy necesita agent", "engine agy needs an agent."),
+    ("model solo se usa con engine agy", "model is only used with engine agy."),
+    ("model debe ser un identificador", "model must be an agy model id: lowercase letters, digits, '.', '_' or '-', up to 64 characters."),
     ("no puede superar " + str(RUN_FILE_MAX_BYTES), f"The run-file must not exceed {RUN_FILE_MAX_BYTES} bytes."),
     ("no es texto UTF-8", "The run-file is not valid UTF-8 text."),
     ("debe empezar con su cabecera", "The run-file must start with a header between two '---' lines."),
@@ -9871,6 +10033,7 @@ _RUN_ERROR_PHRASES = (
 
 _RUN_FIELD_ERROR_TEMPLATES = (
     ("no puede superar", f"{{field}} must not exceed {MAX_PROJECT_PROMPT_LENGTH} characters."),
+    ("no se usa con engine agy", "{field} cannot be used with engine agy."),
     ("debe ser true o false", "{field} must be true or false."),
     ("debe ser un texto no vacío", "{field} must be a non-empty string."),
     ("debe ser una lista de nombres", f"{{field}} must be a comma-separated list of names, up to {MAX_PROJECT_TOOL_ID_LENGTH} characters without spaces."),
@@ -9901,11 +10064,11 @@ def _format_run_error(exc: ValueError, *, inline: bool) -> str:
 def _inline_request(fields: dict, prompt: str | None) -> dict:
     """La petición de un agente dado en línea: se escribe y se lee como su run-file, así que vale lo mismo que en él
     (nunca controller ni permisos, herramientas o servicios MCP, que no tienen argumento)."""
-    if not fields.get("agent") or (prompt is None and not fields.get("conversation_id")):
-        raise ValueError("Without run_file, give the agent inline: agent and prompt (or conversation_id to continue one).")
+    if prompt is None and not fields.get("conversation_id"):
+        raise ValueError("Without run_file, give the agent inline: a prompt (or conversation_id to continue one).")
     if not all(isinstance(value, str) for key, value in fields.items() if key not in ("max_steps", "timeout")):
-        raise ValueError("agent, system_prompt, profile, fallback_profile, reasoning, conversation_id, disabled_tools and "
-                         "browser_session must be texts.")
+        raise ValueError("agent, system_prompt, profile, fallback_profile, reasoning, conversation_id, disabled_tools, "
+                         "browser_session, engine and model must be texts.")
     if prompt is not None and (not isinstance(prompt, str) or not prompt.strip()):
         raise ValueError("prompt must be a non-empty text.")
     run_fields = {INLINE_LAUNCH_FIELDS[key]: value for key, value in fields.items()}
@@ -9917,20 +10080,31 @@ def _inline_request(fields: dict, prompt: str | None) -> dict:
         raise ValueError(_format_run_error(exc, inline=True)) from None
 
 
+def _default_agent(conversation_id: str | None) -> str:
+    """El agente de un lanzamiento en línea sin agent: el de la conversación que continúa o, si es nueva, sub.<fecha y
+    hora> para que cada subagente suelto quede con un nombre propio en el historial."""
+    conv = get_conversation(conversation_id) if isinstance(conversation_id, str) and conversation_id.strip() else None
+    return conv["agent"] if conv and conv.get("agent") else time.strftime("sub.%Y%m%d-%H%M%S")
+
+
 def launch_agent(run_file: str | None = None, prompt: str | None = None, project: str | None = None,
                  agent: str | None = None, system_prompt: str | None = None, profile: str | None = None,
                  fallback_profile: str | None = None, reasoning: str | None = None, max_steps: int | None = None,
                  timeout: int | None = None, conversation_id: str | None = None, disabled_tools: str | None = None,
-                 browser_session: str | None = None, ctx: SecurityContext | None = None) -> str:
+                 browser_session: str | None = None, engine: str | None = None, model: str | None = None,
+                 ctx: SecurityContext | None = None) -> str:
     """Lanza un agente separado de este controlador y devuelve su conversation_id y run_id: el de su run-file
-    `run_file` (ruta dentro del proyecto) o, sin él, el que se da en línea (agent, system_prompt y prompt, con profile,
-    fallback_profile, reasoning, max_steps, timeout, conversation_id, disabled_tools y browser_session opcionales).
+    `run_file` (ruta dentro del proyecto) o, sin él, el que se da en línea (prompt, con agent —sub.<fecha y hora> si
+    falta—, system_prompt, profile,
+    fallback_profile, reasoning, max_steps, timeout, conversation_id, disabled_tools, browser_session, engine y model
+    opcionales; con engine agy lo ejecuta `agy` con la sesión del usuario, solo con agent, system_prompt, prompt,
+    conversation_id, timeout y model).
     Con prompt sustituye el del fichero; con project, el agente se lanza en esa carpeta, con su entorno guardado y sus
     permisos."""
     fields = {key: value for key, value in (("agent", agent), ("system_prompt", system_prompt), ("profile", profile),
               ("fallback_profile", fallback_profile), ("reasoning", reasoning), ("max_steps", max_steps),
               ("timeout", timeout), ("conversation_id", conversation_id),
-              ("disabled_tools", disabled_tools), ("browser_session", browser_session))
+              ("disabled_tools", disabled_tools), ("browser_session", browser_session), ("engine", engine), ("model", model))
               if value is not None}
     # Lanzar en otra carpeta es ejecutar en ella: el agente corre con su entorno y sus permisos, y prompt sustituye
     # las instrucciones del run-file.
@@ -9940,6 +10114,7 @@ def launch_agent(run_file: str | None = None, prompt: str | None = None, project
         return _tool_error(str(exc))
     if run_file is None:
         try:
+            fields.setdefault("agent", _default_agent(conversation_id))
             inline_keys = {INLINE_LAUNCH_FIELDS[key] for key in fields}
             return _launch(_inline_request(fields, prompt), prompt, target, own_id, state, inline_keys=inline_keys)
         except ValueError as exc:
@@ -9975,7 +10150,7 @@ def _target_conversation(conv_id: str | None, agent: str, target: SecurityContex
     conv = get_conversation(conv_id)
     if conv is None:
         return None
-    if (conv.get("project") or "") != _conversation_project(target) or conv.get("agent") != agent:
+    if (conv.get("project") or "") != conversation_project(target) or conv.get("agent") != agent:
         raise ValueError(f"The conversation {conv_id} belongs to another project or agent.")
     if (get_conversation_launch(conv_id) or {}).get("controller"):
         raise ValueError(f"The conversation {conv_id} is of a controller: a controller only launches agents, not controllers.")
@@ -9995,6 +10170,8 @@ def _apply_prompt(request: dict, prompt: str | None) -> str:
         request["prompt"] = prompt.strip()
     if "prompt" not in request and "conversation_id" not in request:
         raise ValueError("The run-file needs a prompt (or give one in prompt).")
+    if request.get("engine") == AGY_ENGINE and "prompt" not in request:
+        raise ValueError("An agy agent runs one task per launch: give prompt.")
     return agent
 
 
@@ -10033,7 +10210,7 @@ def _launch(request: dict, prompt: str | None, target: SecurityContext, own_id: 
         raise ValueError(_format_run_error(exc, inline=inline_keys is not None)) from None
     launched = launch_run_file(request, Path(target.workspace_dir))
     state.remember_launch(request["conversation_id"], {
-        "agent": agent, "project": _conversation_project(target), "run_id": launched["run_id"],
+        "agent": agent, "project": conversation_project(target), "run_id": launched["run_id"],
         "updatedAt": int(time.time() * 1000)})
     return json.dumps({"success": True, "agent": agent, "conversation_id": request["conversation_id"], "new": conv is None,
                        "run_id": launched["run_id"], "project": target.key, "runs": _runs(),
@@ -12430,7 +12607,7 @@ LAUNCH_AGENT_DEFINITION = {
             "run_file": {"type": "string", "maxLength": MAX_PATH_LENGTH, "description": "Path of the agent's run-file (.md) inside the project; leave it out to give the agent inline"},
             "prompt": {"type": "string", "maxLength": MAX_LAUNCH_PROMPT_LENGTH, "description": "Task for this run (optional when continuing an existing conversation_id; with run_file, instead of the run-file's task)"},
             "project": {"type": "string", "maxLength": MAX_PATH_LENGTH, "description": "Folder of another project to launch the agent in (default: this project); its directory rules must give X, and R to read run_file"},
-            "agent": {"type": "string", "maxLength": MAX_AGENT_ID_LENGTH, "description": "Inline: agent id (<name> or <set>.<name>)"},
+            "agent": {"type": "string", "maxLength": MAX_AGENT_ID_LENGTH, "description": "Inline: agent id (<name> or <set>.<name>); default: the agent of conversation_id, or sub.<date and time> for a new one"},
             "system_prompt": {"type": "string", "maxLength": MAX_PROJECT_PROMPT_LENGTH, "description": "Inline: the agent's manual, instead of the project's system data prompt"},
             "profile": {"type": "string", "maxLength": MAX_PROFILE_NAME_LENGTH, "description": "Inline: server profile name or id (default: local)"},
             "fallback_profile": {"type": "string", "maxLength": MAX_PROFILE_NAME_LENGTH, "description": "Inline: server profile used instead only if the model of profile is not ready when the run starts"},
@@ -12439,7 +12616,9 @@ LAUNCH_AGENT_DEFINITION = {
             "timeout": {"type": "integer", "description": f"Inline: seconds from the start before it stops (1 to {RUN_FILE_LIMIT_KEYS['timeout']})"},
             "conversation_id": {"type": "string", "maxLength": MAX_CONVERSATION_ID_LENGTH, "description": "Inline: continue this conversation of the agent, or create it with this id (default: a new one)"},
             "disabled_tools": {"type": "string", "maxLength": MAX_LAUNCH_PROMPT_LENGTH, "description": "Inline: comma-separated tools, MCP services or browser (browser_action, playwright) of the project that this agent does not get"},
-            "browser_session": {"type": "string", "maxLength": 64, "description": "Inline: named persistent Playwright browser session for this project (letters, digits, '-' or '_')"}
+            "browser_session": {"type": "string", "maxLength": 64, "description": "Inline: named persistent Playwright browser session for this project (letters, digits, '-' or '_')"},
+            "engine": {"type": "string", "enum": list(RUN_ENGINES), "description": "Inline: who runs the agent: zerochat (default) or agy, the user's Antigravity CLI session, which takes only agent, system_prompt, prompt, conversation_id, timeout and model, works with the user's own permissions and needs a prompt on every launch"},
+            "model": {"type": "string", "maxLength": 64, "description": "Inline, only with engine agy: the model id from `agy models` (default: the one configured in agy)"}
         }
     }
 }
@@ -13653,6 +13832,18 @@ def _run_fallback_profile(parser: ZeroChatArgumentParser, raw_fallback: str | No
     return match["name"]
 
 
+def _run_profiles(parser: ZeroChatArgumentParser, args, options: dict, raw_profile: str | None, conv: dict | None,
+                  prompt: str | None) -> tuple[str | None, dict | None, str | None]:
+    """El perfil, su perfil con clave y el de respaldo de la ejecución; engine agy no usa perfiles de ZeroChat ni su
+    exportación, y cada vuelta es una tarea nueva: sin prompt no hay nada que hacer."""
+    if options.get("engine") == AGY_ENGINE:
+        if prompt is None or args.export is not None:
+            parser.error("engine agy necesita prompt y no se combina con --export")
+        return None, None, None
+    profile_name, profile_data = _run_profile(parser, raw_profile, conv)
+    return profile_name, profile_data, _run_fallback_profile(parser, options.get("fallbackProfile"), profile_name)
+
+
 def _run_export_path(parser: ZeroChatArgumentParser, args) -> Path | None:
     if args.export is None:
         return None
@@ -13698,14 +13889,14 @@ def run_session_from_args(parser: ZeroChatArgumentParser, args) -> RunSession | 
         raw_profile = launch_profile or raw_profile
     _check_run_flags(parser, args)
     _require_no_active_run(conversation_id or new_conversation_id)
-    profile_name, profile_data = _run_profile(parser, raw_profile, conv)
-    fallback_profile = _run_fallback_profile(parser, options.get("fallbackProfile"), profile_name)
+    engine = options.get("engine", "zerochat")
+    profile_name, profile_data, fallback_profile = _run_profiles(parser, args, options, raw_profile, conv, prompt)
     export_path = _run_export_path(parser, args)
     if conversation_id and args.run_file is None:
         mark_conversation_server_run(conversation_id, profile_name)
     launch = None
     if args.run_file is not None and request.get("agent"):
-        launch = {"profile": profile_name, **{key: request[key] for key in RUN_LAUNCH_KEYS if key in request}}
+        launch = {**({"profile": profile_name} if profile_name else {}), **{key: request[key] for key in RUN_LAUNCH_KEYS if key in request}}
         if fallback_profile:
             launch["fallbackProfile"] = fallback_profile
     subagents_env = os.environ.pop(ZEROCHAT_RUN_SUBAGENTS_ENV, None)
@@ -13717,7 +13908,7 @@ def run_session_from_args(parser: ZeroChatArgumentParser, args) -> RunSession | 
                       project_mode=options.get("projectMode"), agent=options.get("agent"), launch=launch,
                       controller=bool(options.get("controller")), disabled_tools=tuple(options.get("disabledTools") or ()), track_run=args.run_file is not None,
                       reasoning=options.get("reasoning"), subagents=subagents, browser_session=options.get("browserSession"),
-                      fallback_profile=fallback_profile)
+                      fallback_profile=fallback_profile, engine=engine, model=options.get("model"))
 
 
 def _require_no_active_run(conversation_id: str | None):
@@ -13999,11 +14190,23 @@ def main():
     session = run_session_from_args(parser, args)
     set_run_session(session)
     try:
-        _start(parser, args, session)
+        if session is not None and session.engine == AGY_ENGINE:
+            _start_agy(parser, args, session)
+        else:
+            _start(parser, args, session)
     except SystemExit:
         # Salir antes de lanzar el runner (entorno sin guardar, sin Node, puerto ocupado...) no deja fila en runs.
         discard_unstarted_run(session)
         raise
+
+
+def _start_agy(parser: ZeroChatArgumentParser, args, session: RunSession):
+    """Una ejecución con engine agy: sin servidor ni runner de Node, `agy` hace la vuelta y esta sale con su resultado."""
+    _prepare_run_environment(parser, args, session)
+    result_out = redirect_log(args)
+    session.runner_started = True  # La fila de runs sigue aunque salga con error: es su resultado.
+    run_agy(session)
+    finish_run(result_out)
 
 
 def _start(parser: ZeroChatArgumentParser, args, session: RunSession | None):

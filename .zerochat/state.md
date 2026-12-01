@@ -1,5 +1,5 @@
 # Current state
-- Milestone: M101 Mejoras en agentes
-- Next task: M101-T2 Usar agy -c como subagente
-- Last closed: M100 (2026-12-01)
+- Milestone: M102 Panel de proyecto y tipos de subagente
+- Next task: M102-T1 Panel de razonamiento: mostrar el proyecto arriba y destacado
+- Last closed: M101 (2026-12-01)
 - Last updated: 2026-12-01
