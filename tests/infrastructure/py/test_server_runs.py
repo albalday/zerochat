@@ -2096,6 +2096,10 @@ class AgyEngineTest(unittest.TestCase):
         self.run_with_fake_agy(failed, {"conversation_id": "bbb", "status": "ERROR", "response": "", "usage": {}})
         row = zerochat.get_run_state("session_agy_1")
         self.assertEqual((row["status"], row["error"]), ("error", "agy ended with status ERROR."))
+        # Con el motivo de agy, el controlador puede corregirlo (aquí un modelo que no existe).
+        zerochat.remove_run_state("session_agy_1")
+        self.run_with_fake_agy(self.session(), {"conversation_id": "", "status": "ERROR", "response": "", "error": "invalid model selection\nAvailable models:\n  X"})
+        self.assertEqual(zerochat.get_run_state("session_agy_1")["error"], "agy ended with status ERROR: invalid model selection")
         self.assertEqual([m["role"] for m in zerochat.get_conversation("session_agy_1")["history"]], ["user"])
 
         slow = zerochat.RunSession("Lenta", None, new_conversation_id="session_agy_2", agent="informes", engine="agy", track_run=True,

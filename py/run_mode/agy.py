@@ -109,7 +109,10 @@ def run_agy(session: RunSession) -> None:
             _save_turn(session, task, answer, agy_conversation)
             session.complete(answer)
             return
-        failure = f"agy ended with status {output.get('status')}."[:AGY_ERROR_MAX]
+        # agy explica el fallo en `error` (p. ej. un modelo no reconocido): sin ello el controlador no puede corregirlo.
+        reason = output.get("error")
+        reason = reason.strip().splitlines()[0] if isinstance(reason, str) and reason.strip() else ""
+        failure = f"agy ended with status {output.get('status')}{': ' + reason if reason else '.'}"[:AGY_ERROR_MAX]
     _save_turn(session, task, None, agy_conversation)
     if failure == "timeout":
         session.reach_limit(f"Límite de {session.timeout_seconds} s alcanzado.")

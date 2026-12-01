@@ -339,7 +339,7 @@ LAUNCH_AGENT_DEFINITION = {
             "disabled_tools": {"type": "string", "maxLength": MAX_LAUNCH_PROMPT_LENGTH, "description": "Inline: comma-separated tools, MCP services or browser (browser_action, playwright) of the project that this agent does not get"},
             "browser_session": {"type": "string", "maxLength": 64, "description": "Inline: named persistent Playwright browser session for this project (letters, digits, '-' or '_')"},
             "engine": {"type": "string", "enum": list(RUN_ENGINES), "description": "Inline: who runs the agent: zerochat (default) or agy, the user's Antigravity CLI session, which takes only agent, system_prompt, prompt, conversation_id, timeout and model, works with the user's own permissions and needs a prompt on every launch"},
-            "model": {"type": "string", "maxLength": 64, "description": "Inline, only with engine agy: the model id from `agy models` (default: the one configured in agy)"},
+            "model": {"type": "string", "maxLength": 64, "description": "Inline, only with engine agy: the exact model id from `agy models`, with dashes and no dots, e.g. claude-sonnet-5-5-low (default: the one configured in agy)"},
             "agent_type": {"type": "string", "maxLength": 32, "description": "Inline: name of one of the project's subagent types, which sets engine, model, profile and reasoning (do not give them with it)"}
         }
     }
