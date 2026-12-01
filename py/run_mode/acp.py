@@ -39,6 +39,8 @@ ACP_REMOVED_ENV_PREFIXES = ("SSH_", "ZEROCHAT_")
 ACP_METHOD_NOT_FOUND = -32601
 
 PermissionHandler = Callable[[dict], str]
+# preamble(loaded) -> texto que va delante del prompt: depende de si la sesión del agente se recargó o es nueva.
+Preamble = Callable[[bool], str]
 StepHandler = Callable[[dict], None]
 
 
@@ -325,12 +327,12 @@ class _TurnCollector:
 
 
 def run_acp_turn(command: list[str], prompt: str, *, cwd: str, model: str | None = None, session_id: str | None = None,
-                 system_prompt: str | None = None, mcp_servers: list[dict] | None = None, timeout: float | None = None,
+                 preamble: Preamble | None = None, mcp_servers: list[dict] | None = None, timeout: float | None = None,
                  on_permission: PermissionHandler | None = None, on_step: StepHandler | None = None,
                  env: dict[str, str] | None = None, cancel: threading.Event | None = None) -> AcpTurn:
     """Un turno completo: arranca el agente, abre (o recarga con `session_id`) su sesión, fija el modelo y envía el
-    prompt hasta su fin. El agente no tiene manual de sistema: `system_prompt` va delante del prompt cuando la sesión es
-    nueva (también si la de `session_id` ya no existe). `mcp_servers` son los servidores MCP que el agente arranca para
+    prompt hasta su fin. `preamble(loaded)` da lo que va delante del prompt según la sesión se haya recargado o sea
+    nueva (también si la de `session_id` ya no existe): el agente no tiene manual de sistema ni el historial previo. `mcp_servers` son los servidores MCP que el agente arranca para
     la sesión (los de session/new). `on_permission(tool_call)` devuelve 'allow' o 'deny' para cada
     petición de permiso (sin él se deniegan todas); `on_step(update)` recibe cada llamada a herramienta y cada cambio
     de su estado; `cancel` o el
@@ -351,8 +353,9 @@ def run_acp_turn(command: list[str], prompt: str, *, cwd: str, model: str | None
         session, loaded = _open_session(client, cwd, session_id, mcp_servers or [])
         if model:
             client.request("session/set_model", {"sessionId": session, "modelId": model})
-        if system_prompt and not loaded:
-            prompt = f"{system_prompt}\n\n---\n\n{prompt}"
+        before = preamble(loaded) if preamble is not None else ""
+        if before:
+            prompt = f"{before}\n\n---\n\n{prompt}"
         collector.active = True
         started = time.monotonic()
         result = _prompt(client, session, prompt, timeout, cancel)

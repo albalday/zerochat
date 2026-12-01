@@ -136,14 +136,14 @@ class AcpClientTest(unittest.TestCase):
         return [item["params"]["prompt"][0]["text"] for item in self.received() if item["method"] == "session/prompt"]
 
     def test_continuar_recarga_la_sesion_sin_su_historial_ni_el_manual_y_si_no_existe_abre_otra_con_el(self):
-        resumed = zerochat.run_acp_turn(self.command, "x", cwd=str(self.dir), session_id="sess-old", system_prompt="Manual",
-                                        on_permission=lambda call: "allow", env=self.env())
+        resumed = zerochat.run_acp_turn(self.command, "x", cwd=str(self.dir), session_id="sess-old",
+                                        preamble=lambda loaded: "" if loaded else "Manual", on_permission=lambda call: "allow", env=self.env())
         self.assertEqual((resumed.session_id, resumed.text), ("sess-old", "hecho fin"))
         self.assertIn("session/load", [item["method"] for item in self.received()])
         self.assertEqual(self.prompts(), ["x"], "Una sesión recargada ya tiene el manual")
         self.log.write_text("")
-        fallback = zerochat.run_acp_turn(self.command, "x", cwd=str(self.dir), session_id="sess-old", system_prompt="Manual",
-                                         on_permission=lambda call: "allow", env=self.env(FAKE_ACP_MODE="noload"))
+        fallback = zerochat.run_acp_turn(self.command, "x", cwd=str(self.dir), session_id="sess-old",
+                                         preamble=lambda loaded: "" if loaded else "Manual", on_permission=lambda call: "allow", env=self.env(FAKE_ACP_MODE="noload"))
         self.assertEqual(fallback.session_id, "sess-new")
         self.assertIn("session/new", [item["method"] for item in self.received()])
         self.assertEqual(self.prompts(), ["Manual\n\n---\n\nx"], "Si la sesión ya no existe, la nueva recibe el manual")
@@ -239,7 +239,7 @@ class AcpRunTest(unittest.TestCase):
         self.assertEqual(json.loads(conv["history"][2]["content"]), {"success": True, "output": "a.txt"})
         self.assertEqual(conv["history"][2]["tool_call_id"], call["id"])
         self.assertEqual((conv["agent"], conv["profileId"]), ("informes.linea", "Agy"))
-        self.assertEqual(zerochat.get_conversation_acp("session_acp_1"), {"session": "sess-new"})
+        self.assertEqual(zerochat.get_conversation_acp("session_acp_1"), {"session": "sess-new", "seen": 4})
         prompts = [item["params"]["prompt"][0]["text"] for item in self.log_items() if item["method"] == "session/prompt"]
         self.assertEqual(prompts, ["Manual\n\n---\n\nHaz ls"])
         self.assertEqual([item["params"]["modelId"] for item in self.log_items() if item["method"] == "session/set_model"], ["claude-sonnet-5-5-low"])
@@ -272,7 +272,7 @@ class AcpRunTest(unittest.TestCase):
         zerochat.run_acp(resumed)
         self.assertEqual((resumed.status, resumed.result), ("completed", {"text": "hecho fin"}))
         self.assertEqual([m["role"] for m in zerochat.get_conversation("session_acp_1")["history"]], ["user", "assistant", "tool", "assistant"])
-        self.assertEqual(zerochat.get_conversation_acp("session_acp_1"), {"session": "sess-new"})
+        self.assertEqual(zerochat.get_conversation_acp("session_acp_1"), {"session": "sess-new", "seen": 4})
         loads = [item for item in self.log_items() if item["method"] == "session/load"]
         self.assertEqual(loads[0]["params"]["sessionId"], "sess-new")
         prompt = [item for item in self.log_items() if item["method"] == "session/prompt"][-1]["params"]["prompt"][0]["text"]
@@ -350,6 +350,65 @@ class AcpRunTest(unittest.TestCase):
         call = zerochat.get_conversation("session_acp_1")["history"][1]["tool_calls"][0]
         self.assertEqual((call["function"]["name"], json.loads(call["function"]["arguments"])),
                          ("render_chart", {"type": "pie", "title": "T", "labels": ["a"], "datasets": [{"data": [1]}]}))
+
+    def test_el_resumen_lleva_solo_mensajes_y_respuestas_finales_los_mas_recientes_con_tope(self):
+        messages = [{"role": "system", "content": "formato"}, {"role": "user", "content": "Hola"},
+                    {"role": "assistant", "content": "", "tool_calls": [{"id": "c"}]}, {"role": "tool", "content": "{...}"},
+                    {"role": "assistant", "content": "Respuesta"}]
+        text = zerochat.history_transcript(messages)
+        self.assertIn("User: Hola\n\nAssistant: Respuesta", text)
+        self.assertNotIn("formato", text)
+        self.assertNotIn("{...}", text)
+        self.assertEqual(zerochat.history_transcript([{"role": "tool", "content": "x"}]), "")
+        long = [{"role": "user", "content": f"m{i} " + "x" * 9000} for i in range(10)]
+        cut = zerochat.history_transcript(long)
+        self.assertLessEqual(len(cut), zerochat.ACP_HISTORY_MAX_CHARS + 500)
+        self.assertIn("[Earlier messages left out.]", cut)
+        self.assertIn("m9 ", cut, "Se quedan los más recientes")
+        self.assertNotIn("m0 ", cut)
+        self.assertIn(" […]", cut, "Cada mensaje largo se recorta")
+
+    def prompts(self):
+        return [item["params"]["prompt"][0]["text"] for item in self.log_items() if item["method"] == "session/prompt"]
+
+    def test_una_conversacion_de_otro_modelo_que_pasa_a_agy_le_da_lo_hablado_antes(self):
+        zerochat.save_conversation({"id": "session_mix", "title": "x"}, [
+            {"id": "u1", "role": "user", "content": "Analiza el fichero"},
+            {"id": "a1", "role": "assistant", "content": "Tiene tres funciones"},
+            {"id": "u2", "role": "user", "content": "Ahora impleméntalo"}])
+        with unittest.mock.patch.dict(os.environ, {"FAKE_ACP_CMD": "ls"}):
+            zerochat.run_acp(self.session(conversation_id="session_mix"))
+        prompt = self.prompts()[-1]
+        self.assertIn("User: Analiza el fichero\n\nAssistant: Tiene tres funciones", prompt)
+        self.assertTrue(prompt.endswith("---\n\nAhora impleméntalo"), "La tarea va al final y no se repite en el resumen")
+        self.assertEqual(prompt.count("Ahora impleméntalo"), 1)
+        self.assertEqual(zerochat.get_conversation_acp("session_mix")["seen"], 6)
+
+    def test_al_volver_a_agy_tras_otro_modelo_solo_recibe_lo_nuevo_y_nada_si_no_hubo(self):
+        with unittest.mock.patch.dict(os.environ, {"FAKE_ACP_CMD": "ls"}):
+            zerochat.run_acp(self.session(prompt="Primera"))
+            # Sigue agy directamente: su sesión ya lo tiene todo.
+            zerochat.run_acp(self.session(conversation_id="session_acp_1", prompt="Segunda"))
+            self.assertEqual(self.prompts()[-1], "Segunda")
+            # Otro modelo habla en medio: al volver, agy recibe solo eso.
+            conv = zerochat.get_conversation("session_acp_1")
+            zerochat.save_conversation({"id": "session_acp_1", "title": conv["title"]}, [
+                *conv["history"], {"id": "u3", "role": "user", "content": "Pregunta al otro"},
+                {"id": "a3", "role": "assistant", "content": "Respuesta del otro"}])
+            zerochat.run_acp(self.session(conversation_id="session_acp_1", prompt="Tercera"))
+        prompt = self.prompts()[-1]
+        self.assertIn("User: Pregunta al otro\n\nAssistant: Respuesta del otro", prompt)
+        self.assertNotIn("Primera", prompt)
+        self.assertTrue(prompt.endswith("Tercera"))
+
+    def test_si_la_sesion_de_agy_se_perdio_la_nueva_recibe_toda_la_conversacion(self):
+        with unittest.mock.patch.dict(os.environ, {"FAKE_ACP_CMD": "ls"}):
+            zerochat.run_acp(self.session(prompt="Primera"))
+            with unittest.mock.patch.dict(os.environ, {"FAKE_ACP_MODE": "noload"}):
+                zerochat.run_acp(self.session(conversation_id="session_acp_1", prompt="Segunda"))
+        prompt = self.prompts()[-1]
+        self.assertIn("User: Primera", prompt)
+        self.assertTrue(prompt.endswith("Segunda"))
 
     def test_un_perfil_agy_cli_rechaza_lo_que_agy_no_puede_cumplir(self):
         class Parser:

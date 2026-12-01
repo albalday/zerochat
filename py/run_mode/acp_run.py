@@ -37,6 +37,10 @@ ACP_REASONING_TO_SUFFIX = {"none": "low", "low": "low", "medium": "medium", "hig
 # Las herramientas del agente se guardan con su nombre propio bajo este prefijo: la interfaz las dibuja como tarjetas
 # genéricas y no con las vistas de las herramientas de ZeroChat del mismo nombre, cuyos argumentos son otros.
 ACP_STEP_TOOL_PREFIX = "agy_"
+# Lo que se le pasa al agente de la conversación que no vio (la previa a su sesión, o la de otro modelo desde su último
+# turno): solo mensajes del usuario y respuestas finales, los más recientes, con estos topes.
+ACP_HISTORY_MAX_CHARS = 20000
+ACP_HISTORY_MESSAGE_MAX_CHARS = 4000
 
 
 def acp_profile_model(session: RunSession) -> str | None:
@@ -76,6 +80,47 @@ def _task(session: RunSession, history: list[dict], pending: dict | None) -> tup
     # Sin prompt, la tarea es el mensaje del usuario que la interfaz guardó al final; uno ya respondido no se repite.
     last = history[-1] if history else None
     return (last["content"] if last and last.get("role") == "user" and isinstance(last.get("content"), str) else None), False
+
+
+def history_transcript(messages: list[dict]) -> str:
+    """La conversación que el agente no vio, como texto: los mensajes del usuario y las respuestas finales del
+    asistente (sin herramientas, resultados ni razonamiento), los más recientes hasta ACP_HISTORY_MAX_CHARS."""
+    entries = []
+    for message in messages:
+        content = message.get("content")
+        if message.get("role") not in ("user", "assistant") or not isinstance(content, str) or not content.strip():
+            continue
+        text = content.strip()
+        if len(text) > ACP_HISTORY_MESSAGE_MAX_CHARS:
+            text = text[:ACP_HISTORY_MESSAGE_MAX_CHARS] + " […]"
+        entries.append(f"{'User' if message['role'] == 'user' else 'Assistant'}: {text}")
+    kept, size = [], 0
+    for entry in reversed(entries):
+        if size + len(entry) > ACP_HISTORY_MAX_CHARS:
+            break
+        kept.append(entry)
+        size += len(entry)
+    if not kept:
+        return ""
+    omitted = "[Earlier messages left out.]\n\n" if len(kept) < len(entries) else ""
+    return ("Earlier in this conversation, without you (user messages and final answers only; tool calls and results "
+            "left out):\n\n" + omitted + "\n\n".join(reversed(kept)))
+
+
+def _preamble(session: RunSession, history: list[dict], is_new_message: bool, state: dict):
+    """Lo que va delante de la tarea: con una sesión nueva, el manual y toda la conversación previa; con una recargada,
+    lo que otro modelo habló desde el último turno del agente (`seen`). El mensaje de la tarea va en el prompt."""
+    # Copia: el historial recibe después el mensaje de la tarea y los pasos del turno.
+    previous = list(history if is_new_message else history[:-1] if history and history[-1].get("role") == "user" else history)
+    seen = state.get("seen")
+    seen = seen if isinstance(seen, int) and 0 <= seen <= len(previous) else len(previous)
+
+    def preamble(loaded: bool) -> str:
+        parts = [history_transcript(previous[seen:] if loaded else previous)]
+        if not loaded and session.system_data_prompt:
+            parts.insert(0, session.system_data_prompt)
+        return "\n\n---\n\n".join(part for part in parts if part)
+    return preamble
 
 
 def _message(role: str, content: str, **extra) -> dict:
@@ -149,6 +194,7 @@ def run_acp(session: RunSession) -> None:
     if not ACCESS_CONTROLLER.allows_path("W", str(ctx.workspace_dir / ".zerochat-agy-write"), ctx):
         session.fail(ACP_NO_WRITE_ERROR)
         return
+    preamble = _preamble(session, history, is_new_message, state)
     if is_new_message:
         history.append(_message("user", task))
 
@@ -184,7 +230,7 @@ def run_acp(session: RunSession) -> None:
     try:
         turn = run_acp_turn(
             agy_command(), task, cwd=str(ctx.workspace_dir), model=acp_profile_model(session), session_id=agent_session,
-            system_prompt=session.system_data_prompt, timeout=remaining, cancel=cancel, on_permission=on_permission,
+            preamble=preamble, timeout=remaining, cancel=cancel, on_permission=on_permission,
             on_step=on_step, mcp_servers=[acp_tools_server(str(ctx.workspace_dir), controller=session.controller,
                                                            tool_security=session.tool_security,
                                                            approved_call=session.approved_call())])
@@ -228,7 +274,8 @@ def _record_turn(session: RunSession, stored: dict | None, history: list[dict], 
     if turn_assistant:
         turn_assistant[-1]["stats"] = _turn_stats(turn)
     saved_id = _save(session, stored, history)
-    set_conversation_acp(saved_id, {"session": turn.session_id, **({"pending": pending} if pending else {})})
+    # seen: hasta dónde vio el agente la conversación, para pasarle solo lo nuevo si otro modelo sigue antes que él.
+    set_conversation_acp(saved_id, {"session": turn.session_id, "seen": len(history), **({"pending": pending} if pending else {})})
     if pending:
         session.pause({"kind": "tool_approval", "text": pending["tool"]})
     elif turn.stop_reason == "cancelled":
