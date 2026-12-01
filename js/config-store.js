@@ -23,6 +23,20 @@
     return [...new Set(value.filter(id => typeof id === 'string').map(id => id.trim()).filter(Boolean))];
   }
 
+  const SUBAGENT_TYPE_FIELDS = Object.freeze(['name', 'description', 'engine', 'model', 'profile', 'reasoning']);
+
+  /** Tipos de subagente como los valida el servidor: solo cadenas con contenido, de los campos conocidos. */
+  function normalizeSubagentTypes(value) {
+    if (!Array.isArray(value)) return [];
+    return value.filter(item => item && typeof item === 'object' && !Array.isArray(item)).map(item => {
+      const type = {};
+      for (const field of SUBAGENT_TYPE_FIELDS) {
+        if (typeof item[field] === 'string' && item[field].trim()) type[field] = item[field].trim();
+      }
+      return type;
+    });
+  }
+
   function normalizeProjectEnvironment(env = {}) {
     const source = env && typeof env === 'object' && !Array.isArray(env) ? env : {};
     const enabledTools = {};
@@ -38,6 +52,7 @@
       mcpServers: normalizeUniqueIdList(source.mcpServers),
       browser: Defaults.BROWSER_TOOLS.includes(source.browser) ? source.browser : DEFAULTS.browser,
       activeRagBranchIds: normalizeUniqueIdList(source.activeRagBranchIds),
+      subagentTypes: normalizeSubagentTypes(source.subagentTypes),
       updatedAt: Number.isFinite(Number(source.updatedAt)) ? Number(source.updatedAt) : 0
     };
   }
@@ -62,14 +77,16 @@
           enabledTools: clone(source.enabledTools),
           mcpServers: clone(source.mcpServers),
           browser: source.browser,
-          activeRagBranchIds: clone(source.activeRagBranchIds)
+          activeRagBranchIds: clone(source.activeRagBranchIds),
+          subagentTypes: clone(source.subagentTypes)
         }
       : {
           systemDataPrompt: DEFAULTS.systemDataPrompt,
           enabledTools: {},
           mcpServers: [],
           browser: DEFAULTS.browser,
-          activeRagBranchIds: []
+          activeRagBranchIds: [],
+          subagentTypes: []
         };
   }
 
@@ -112,7 +129,7 @@
     next.enableContextCache = next.enableContextCache !== false;
     Object.assign(next, Utils.normalizeConnectionSettings(next));
     next.projectMode = next.projectMode !== false;
-    next.subagents = next.subagents === true;
+    next.subagentTypes = normalizeSubagentTypes(next.subagentTypes);
     next.activeRagBranchIds = normalizeUniqueIdList(next.activeRagBranchIds);
     next.mcpServers = normalizeUniqueIdList(next.mcpServers);
     next.browser = Defaults.BROWSER_TOOLS.includes(next.browser) ? next.browser : DEFAULTS.browser;
@@ -147,8 +164,7 @@
     'backendUrl',
     'useProxy',
     'proxyKey',
-    'projectMode',
-    'subagents'
+    'projectMode'
   ]);
 
   function pickGlobalPreferences(source) {

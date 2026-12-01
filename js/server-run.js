@@ -97,13 +97,12 @@
   }
 
   /** Arranca la ejecución con la política de herramientas vigente y, al reanudar, la decisión del usuario. */
-  function start({ conversationId, profile, toolDecision = null, subagents = false }) {
+  function start({ conversationId, profile, toolDecision = null }) {
     const snapshot = getToolSecurity().snapshot();
     return getMcpManager().startServerRun({
       conversationId,
       profile,
-      toolSecurity: toolDecision ? { ...snapshot, tool_decision: toolDecision } : snapshot,
-      subagents
+      toolSecurity: toolDecision ? { ...snapshot, tool_decision: toolDecision } : snapshot
     });
   }
 

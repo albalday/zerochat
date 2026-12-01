@@ -277,10 +277,10 @@
   return {
     definition,
     category: 'agent',
-    // Se enciende con «Subagentes» en el panel de razonamiento, no en Ajustes › Herramientas, y solo sin las herramientas del
-    // servidor local: con ellas, «Subagentes» da las del controlador (js/mcp.js). Una ejecución en el servidor nunca la tiene.
-    settings: { showInSettings: false },
-    isAvailable: config => config.subagents === true && !resolveDep('ChatMCP', './mcp.js').localToolsAvailable(),
+    // Se enciende en Ajustes › Herramientas (apagada por defecto) y solo sin las herramientas del servidor local: con ellas,
+    // los tipos de subagente del proyecto dan las del controlador (js/mcp.js). Una ejecución en el servidor nunca la tiene.
+    settings: { showInSettings: true, defaultEnabled: false, titleKey: 'agent_delegate_task_title', descKey: 'agent_delegate_task_desc' },
+    isAvailable: () => !resolveDep('ChatMCP', './mcp.js').localToolsAvailable(),
     promptGuide: '- `delegate_task(task="...")`: Delegates a self-contained research task to a read-only subagent with a fresh context and returns only its final report. Use it for broad investigations that need many reads; it cannot see this conversation.',
     execute: runSubagent,
     result: {

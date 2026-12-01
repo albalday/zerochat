@@ -33,6 +33,7 @@ from storage.db import (
     MAX_PROJECT_TOOL_ID_LENGTH,
     _validate_conversation_id,
     get_conversation_launch,
+    get_project_environment,
     validate_agent_id,
     validate_project_prompt,
     delete_orphan_run_states,
@@ -560,9 +561,6 @@ def start_server_run(params: dict) -> dict:
     tool_security = params.get("tool_security")
     if tool_security is not None and not isinstance(tool_security, dict):
         raise ValueError("tool_security debe ser un objeto o null.")
-    subagents = params.get("subagents", False)
-    if not isinstance(subagents, bool):
-        raise ValueError("subagents debe ser true o false.")
 
     if not find_node_executable():
         raise ValueError(f"Se necesita {NODE_REQUIRED_MESSAGE} para ejecutar tareas en segundo plano en el servidor.")
@@ -580,7 +578,9 @@ def start_server_run(params: dict) -> dict:
     env["ZEROCHAT_RUN_ID"] = run_id
     if tool_security:
         env["ZEROCHAT_RUN_SECURITY"] = json.dumps(tool_security, ensure_ascii=False)
-    if subagents and not conv.get("agent"):
+    # Un chat es controlador si su proyecto define tipos de subagente: sin tipos no se publican las herramientas.
+    project_key = normalize_directory_path(project or str(get_no_project_dir()))
+    if not conv.get("agent") and get_project_environment(project_key)["subagentTypes"]:
         env[ZEROCHAT_RUN_SUBAGENTS_ENV] = "1"
     else:
         env.pop(ZEROCHAT_RUN_SUBAGENTS_ENV, None)
@@ -1027,7 +1027,7 @@ def _rpc_prompt(params: dict, session: RunSession) -> RpcOutcome:
                        # El listado no lleva API keys; la del que active la pide con zerochat/run/profile.
                        "profiles": list_general_profiles(),
                        "export": export_format, "max_steps": session.max_steps, "project_mode": session.project_mode,
-                       "reasoning": session.reasoning, "subagents": session.controller, "disabled_tools": list(session.disabled_tools)})
+                       "reasoning": session.reasoning, "disabled_tools": list(session.disabled_tools)})
 
 
 def _rpc_profile(params: dict, session: RunSession) -> RpcOutcome:

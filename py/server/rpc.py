@@ -49,10 +49,11 @@ from web.fetch import fetch_web_resource
 
 def _local_tools(ctx: SecurityContext) -> list[dict]:
     """Las herramientas locales y las del controlador, en el servidor de la interfaz o en una ejecución controladora,
-    marcadas con metadata.controller: la interfaz solo las ofrece al modelo con «Subagentes» encendido. launch_agent
-    lista los tipos de subagente del proyecto."""
+    marcadas con metadata.controller. En el servidor de la interfaz solo se publican si el proyecto define tipos de
+    subagente; launch_agent los lista."""
     session = current_run_session()
-    extra = controller_tool_definitions(get_project_environment(ctx.key)["subagentTypes"]) if session is None or session.controller else ()
+    types = get_project_environment(ctx.key)["subagentTypes"]
+    extra = controller_tool_definitions(types) if (types if session is None else session.controller) else ()
     return [*(dict(definition) for definition in LOCAL_TOOLS_DEFINITIONS),
             *({**definition, "metadata": {"controller": True}} for definition in extra)]
 

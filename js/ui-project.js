@@ -22,6 +22,7 @@
   const getProjectContext = () => resolveDep('ChatProjectContext', './project-context.js');
   const getUIReasoning = () => resolveDep('ChatUIReasoning', './ui-reasoning.js');
   const getFolderPicker = () => resolveDep('ChatUIFolderPicker', './ui-folder-picker.js');
+  const getProfileRepository = () => resolveDep('ChatProfileRepository', './profile-repository.js');
   const getFilesPage = () => resolveDep('ChatFilesPage', './files-page.js');
 
   const getServerCwd = () => getState().get('mcp').serverInfo?.cwd || '';
@@ -87,6 +88,18 @@
       canDeleteProject: ProjectContext.canDeleteProject(),
       busy: State.isConversationBusy()
     });
+    renderSubagentTypes(elements);
+  }
+
+  /** Tipos de subagente del proyecto activo: solo se editan con servidor, que es quien los guarda. */
+  function renderSubagentTypes(elements) {
+    if (!elements.reasoningModal || elements.reasoningModal.hidden) return;
+    getUIReasoning().renderSubagentTypes(elements, {
+      types: getConfig().getActive().subagentTypes,
+      profileNames: getProfileRepository().list().map(profile => profile.name).filter(Boolean),
+      connected: Boolean(getState().get('project').cwd),
+      busy: getState().isConversationBusy()
+    });
   }
 
   function createPanelHandlers({ elements, createNewSession, removeProjectSessions, getChatHistory, submitComposerText }) {
@@ -121,6 +134,20 @@
     };
 
     return {
+      renderSubagentTypes: () => renderSubagentTypes(elements),
+      showError: message => Dialogs.alert(message, { type: 'error' }),
+      /** Guarda los tipos de subagente en el entorno del proyecto; devuelve el error o '' si se guardaron. */
+      async saveSubagentTypes(types) {
+        try {
+          const saved = await getMCP().manager.saveProjectEnvironment({ subagentTypes: types });
+          Config.updateRuntime({ subagentTypes: saved.subagentTypes });
+          renderSubagentTypes(elements);
+          return '';
+        } catch (error) {
+          console.error('[App] Could not save the subagent types:', error);
+          return t('subagent_type_save_failed', { error: getMCP().errorReason(error) });
+        }
+      },
       toggle(enabled) {
         Config.updateRuntime({ projectMode: Boolean(enabled) });
       },

@@ -358,7 +358,7 @@
         const isLocalWait = isProxy && toolName === LOCAL_WAIT_TOOL;
         const isBrowserAction = isProxy && toolName === BROWSER_ACTION_TOOL;
         const usesBrowser = isBrowserAction || (isProxy && getAgentCore().PLAYWRIGHT_LOCAL_TOOLS.has(toolName)) || (external && sourceServer === PLAYWRIGHT_SERVER_ID);
-        // check_agents, launch_agent…: el servidor las marca; se encienden con «Subagentes», no en Ajustes.
+        // check_agents, launch_agent…: el servidor las marca y solo las publica si el proyecto define tipos de subagente; no se activan en Ajustes.
         const isController = isProxy && rt.metadata?.controller === true;
         const namespacedName = publicToolName(isProxy ? null : sourceServer, toolName);
         if (external && rt.name !== namespacedName) throw new Error('Invalid external MCP public name');
@@ -378,8 +378,7 @@
           category: 'mcp',
           // Una espera tiene que verse sin desplegarla.
           displayMode: isLocalWait ? 'expanded' : undefined,
-          isAvailable: config => (!isProxy || localToolsAvailable()) && (!isBrowserAction || browserActionAvailable())
-            && (!isController || config?.subagents === true),
+          isAvailable: config => (!isProxy || localToolsAvailable()) && (!isBrowserAction || browserActionAvailable()),
           // Un servicio externo declara en su service.json si la herramienta empieza activada.
           settings: { showInSettings: !isController, defaultEnabled: !external || rt.metadata?.enabledByDefault !== false },
           metadata: {
@@ -487,7 +486,11 @@
       const projectKey = currentProject();
       if (this.isProxyConnected()) {
         const res = await this.requestExternalControl('zerochat/project/environment/set', patch);
-        if (res?.projectEnvironment) return Config.saveProjectEnvironmentBackup(projectKey, res.projectEnvironment);
+        if (res?.projectEnvironment) {
+          const saved = Config.saveProjectEnvironmentBackup(projectKey, res.projectEnvironment);
+          if (Object.hasOwn(patch, 'subagentTypes')) await this.refreshProxyTools();
+          return saved;
+        }
       }
       const base = Config.getProjectEnvironment(projectKey) || {};
       return Config.saveProjectEnvironmentBackup(projectKey, { ...base, ...patch, updatedAt: Date.now() });
@@ -506,6 +509,23 @@
     setSessionToken(token) {
       this.sessionToken = token ? String(token).trim() : null;
       for (const client of this.clients.values()) client.token = this.sessionToken;
+    }
+
+    /**
+     * Vuelve a pedir `tools/list` al servidor local: el controlador de subagentes (y los tipos que lista `launch_agent`)
+     * depende de los tipos del proyecto, que cambian al guardarlos o al cambiar de proyecto.
+     */
+    async refreshProxyTools() {
+      const client = this.clients.get(PROXY_ID);
+      if (!client) return;
+      try {
+        const tools = await client.listTools();
+        getAgentCore().registry.unregisterProvider(`mcp_prov_${PROXY_ID}`);
+        const summaries = await this.registerClient(client, { tools, onTransportFailure: failure => this.markProxyUnavailable(failure) });
+        getState().set('mcp', { tools: summaries });
+      } catch (error) {
+        console.warn('[ChatMCP] Could not refresh the local server tools:', error);
+      }
     }
 
     /** Cierra el cliente y retira del registro las herramientas de su proveedor. */
@@ -901,6 +921,7 @@
         getSecurity().manager.applyPolicies(probe.policies);
         await this.applyLiveState(probe.liveState);
         await this.reconcileProjectServers();
+        await this.refreshProxyTools();
         this.onProjectLost?.({ project: lost, fallback: probe.serverInfo?.cwd || '' });
         return true;
       })().finally(() => { this.projectRecovery = null; });
@@ -983,6 +1004,7 @@
       this.applyProjectEnvironment(result?.cwd, result?.projectEnvironment);
       await this.applyLiveState({ cwd: result?.cwd, policies: result?.policies });
       await this.reconcileProjectServers();
+      await this.refreshProxyTools();
       return result;
     }
 
@@ -1014,13 +1036,12 @@
      * Lanza en segundo plano en el servidor local un turno de continuación (`zerochat --conversation <id>`).
      * Actualiza el estado vivo de `serverRuns` y mantiene activo el seguimiento por long-poll.
      */
-    async startServerRun({ conversationId, profile, prompt = null, toolSecurity = null, subagents = false }) {
+    async startServerRun({ conversationId, profile, prompt = null, toolSecurity = null }) {
       const params = {
         conversation_id: conversationId,
         profile,
         ...(prompt ? { prompt } : {}),
-        ...(toolSecurity ? { tool_security: toolSecurity } : {}),
-        ...(subagents === true ? { subagents: true } : {})
+        ...(toolSecurity ? { tool_security: toolSecurity } : {})
       };
       const result = await this.requestExternalControl('zerochat/run/start', params);
       this.liveStateSeq += 1;

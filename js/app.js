@@ -141,15 +141,13 @@
     attachmentsContainer: 'attachments-container',
     // Razonamiento y modo proyecto
     btnReasoning: 'btn-reasoning',
-    reasoningSubagentsBadge: 'reasoning-subagents-badge',
     reasoningLabel: 'reasoning-label',
     reasoningProjectLabel: 'reasoning-project-label',
-    reasoningSubagentsLabel: 'reasoning-subagents-label',
     reasoningModal: 'reasoning-modal',
     reasoningIntensity: 'reasoning-intensity',
     reasoningIntensityValue: 'reasoning-intensity-value',
     btnCloseReasoning: 'btn-close-reasoning',
-    chkSubagents: 'chk-subagents',
+    subagentTypesPanel: 'subagent-types-panel',
     projectModePanel: 'project-mode-panel',
     // Panel de Debug & Logs
     btnToggleDebug: 'btn-toggle-debug',
@@ -468,8 +466,7 @@
       startServerRun: ({ conversationId, profile }) => ServerRun.start({
         conversationId,
         profile: profile || getActiveProfileName(),
-        toolDecision: sendOptions.toolDecision,
-        ...(!agent && getRuntimeConfig().subagents === true ? { subagents: true } : {})
+        toolDecision: sendOptions.toolDecision
       }),
       ...sendOptions
     });
@@ -753,7 +750,6 @@
     // Razonamiento (Thinking)
     UIReasoning.mount(elements, {
       onSelectLevel: level => Config.updateRuntime({ reasoningEffort: level }),
-      onToggleSubagents: enabled => Config.updateRuntime({ subagents: enabled }),
       handlers: UIProject.createPanelHandlers({
         elements,
         createNewSession,
@@ -773,7 +769,8 @@
     document.addEventListener('click', event => {
       const modal = elements.reasoningModal;
       if (!modal || modal.hidden) return;
-      if (!modal.contains(event.target) && !elements.btnReasoning.contains(event.target)) {
+      // Un botón del panel que se vuelve a dibujar con su clic ya no está dentro: no es un clic fuera.
+      if (event.target.isConnected && !modal.contains(event.target) && !elements.btnReasoning.contains(event.target)) {
         UIReasoning.closeReasoningMenu(elements);
       }
     });

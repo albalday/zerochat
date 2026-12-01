@@ -462,23 +462,24 @@ test('Browser UI - confirmar cambio de proyecto al abrir chat, enlace de fichero
     assert.equal(await page.locator('#chk-project-mode').isChecked(), false);
     assert.equal(await page.evaluate(() => window.ChatConfig.getActive().projectMode), true);
 
-    // «Subagentes», apagado por defecto, se enciende y se apaga desde el mismo panel y se refleja en #btn-reasoning.
-    assert.equal(await page.locator('#chk-subagents').isChecked(), false);
-    assert.equal(await page.locator('#btn-reasoning').getAttribute('data-subagents'), null);
-    assert.equal(await page.locator('#reasoning-subagents-badge').isHidden(), true);
-    await page.locator('#chk-subagents').evaluate(input => input.click());
-    assert.equal(await page.evaluate(() => window.ChatConfig.getActive().subagents), true);
-    assert.equal(await page.locator('#btn-reasoning').getAttribute('data-subagents'), '');
-    assert.equal(await page.locator('#reasoning-subagents-badge').getAttribute('hidden'), null);
-    assert.match(await page.locator('#btn-reasoning').getAttribute('title'), /Subagentes|Subagents/);
-    await page.click('#btn-close-reasoning');
-    assert.equal(await page.locator('#reasoning-subagents-badge').isVisible(), true);
-    await page.click('#btn-reasoning');
-    assert.equal(await page.locator('#chk-subagents').isChecked(), true);
-    await page.locator('#chk-subagents').evaluate(input => input.click());
-    assert.equal(await page.evaluate(() => window.ChatConfig.getActive().subagents), false);
-    assert.equal(await page.locator('#btn-reasoning').getAttribute('data-subagents'), null);
-    assert.equal(await page.locator('#reasoning-subagents-badge').isHidden(), true);
+    // Tipos de subagente del proyecto: sin ninguno se dice; se añade uno de agy, se guarda en el entorno y se quita.
+    assert.equal(await page.locator('#subagent-types-panel').isVisible(), true);
+    assert.equal(await page.locator('#chk-subagents').count(), 0, 'El interruptor «Subagentes» ya no existe');
+    assert.equal(await page.locator('#subagent-types-panel .subagent-type').count(), 0);
+    await page.click('[data-subagent-action="add"]');
+    await page.fill('#subagent-name', 'Mal nombre');
+    await page.click('[data-subagent-form] button[type="submit"]');
+    assert.equal(await page.locator('#subagent-types-panel .subagent-type').count(), 0, 'Un nombre no válido no se guarda');
+    assert.match(await page.locator('.subagent-error').textContent(), /1 a 32|1 to 32/);
+    await page.selectOption('#subagent-engine', 'agy');
+    await page.fill('#subagent-name', 'rapido');
+    await page.fill('#subagent-model', 'claude-sonnet-5-5-low');
+    await page.click('[data-subagent-form] button[type="submit"]');
+    await page.waitForSelector('#subagent-types-panel .subagent-type');
+    assert.deepEqual(await page.evaluate(() => window.ChatConfig.getActive().subagentTypes), [{ name: 'rapido', engine: 'agy', model: 'claude-sonnet-5-5-low' }]);
+    assert.match(await page.locator('#subagent-types-panel .subagent-type').first().textContent(), /rapido[\s\S]*agy · claude-sonnet-5-5-low/);
+    await page.click('[data-subagent-action="delete"]');
+    await page.waitForFunction(() => window.ChatConfig.getActive().subagentTypes.length === 0);
   });
 });
 

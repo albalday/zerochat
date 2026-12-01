@@ -274,7 +274,7 @@ class ServerRunsInfrastructureTest(unittest.TestCase):
             prompt_only = zerochat.run_session_from_args(parser, parser.parse_args(["--prompt", "Hola"]))
             self.assertNotIn(zerochat.ZEROCHAT_RUN_SUBAGENTS_ENV, os.environ)
         self.assertFalse(prompt_only.controller)
-        self.assertFalse(zerochat._rpc_prompt({}, prompt_only)[0]["subagents"])
+        self.assertNotIn("subagents", zerochat._rpc_prompt({}, prompt_only)[0])
 
     def test_la_plantilla_de_agente_del_modo_agentes_es_un_run_file_valido(self):
         # agents/template.md de templates/project/mode-agent-templates.txt, con sus marcadores rellenos como haría el modelo.
@@ -1124,7 +1124,10 @@ class ServerRunsInfrastructureTest(unittest.TestCase):
         zerochat.save_project_environment(ctx.key, {"systemDataPrompt": "Prompt"})
         fake_launch = lambda request, cwd: {"run_id": "run_1", "pid": 1}
 
-        # Sin ejecución, se publican todas marcadas como del controlador y se ejecutan sin reto: el permiso es «Subagentes».
+        # Sin tipos de subagente en el proyecto, la interfaz no publica el controlador.
+        self.assertFalse([tool for tool in zerochat._local_tools(ctx) if tool["name"] in zerochat.CONTROLLER_TOOLS])
+        zerochat.save_project_environment(ctx.key, {"subagentTypes": [{"name": "rapido", "engine": "agy"}]})
+        # Con tipos, se publican todas marcadas como del controlador y se ejecutan sin reto: el permiso son los tipos.
         tools = {tool["name"]: tool for tool in zerochat._local_tools(ctx)}
         for tool_name in zerochat.CONTROLLER_TOOLS:
             self.assertEqual(tools[tool_name].get("metadata"), {"controller": True})
@@ -1590,12 +1593,20 @@ class ServerRunsInfrastructureTest(unittest.TestCase):
             zerochat.remove_run_state("conv_proj")
             mock_popen.reset_mock()
 
+            # Sin tipos de subagente en su proyecto, el chat no es controlador: la variable no se entrega.
+            general_key = zerochat.normalize_directory_path(str(zerochat.get_no_project_dir()))
+            _, err_none, _ = dispatch_run("zerochat/run/start", {"conversation_id": "conv_val", "profile": "valid-profile"})
+            self.assertIsNone(err_none)
+            self.assertNotIn(zerochat.ZEROCHAT_RUN_SUBAGENTS_ENV, mock_popen.call_args.kwargs["env"])
+            zerochat.remove_run_state("conv_val")
+            mock_popen.reset_mock()
+            zerochat.save_project_environment(general_key, {"subagentTypes": [{"name": "rapido", "engine": "agy"}]})
+
             res, err, _ = dispatch_run("zerochat/run/start", {
                 "conversation_id": "conv_val",
                 "profile": "valid-profile",
                 "prompt": "Genera reporte",
-                "tool_security": {"directoryRules": ["R:/test"]},
-                "subagents": True
+                "tool_security": {"directoryRules": ["R:/test"]}
             })
             self.assertIsNone(err)
             self.assertTrue(res["ok"])
@@ -1617,18 +1628,16 @@ class ServerRunsInfrastructureTest(unittest.TestCase):
             self.assertEqual(env["ZEROCHAT_RUN_ID"], run_id)
             self.assertEqual(json.loads(env["ZEROCHAT_RUN_SECURITY"])["directoryRules"], ["R:/test"])
             self.assertEqual(env[zerochat.ZEROCHAT_RUN_SUBAGENTS_ENV], "1")
-            # Una conversación de agente nunca recibe subagents aunque se pida en zerochat/run/start ni aunque esté en el entorno.
+            # Una conversación de agente nunca recibe subagents, aunque el proyecto tenga tipos ni esté en el entorno.
             zerochat.save_conversation({"id": "conv_agente_srv", "title": "Agente", "agent": "diario"}, [{"id": "u", "role": "user", "content": "H"}])
             mock_popen.reset_mock()
-            _, err_ag, _ = dispatch_run("zerochat/run/start", {"conversation_id": "conv_agente_srv", "profile": "valid-profile", "subagents": True})
+            _, err_ag, _ = dispatch_run("zerochat/run/start", {"conversation_id": "conv_agente_srv", "profile": "valid-profile"})
             self.assertIsNone(err_ag)
             self.assertNotIn(zerochat.ZEROCHAT_RUN_SUBAGENTS_ENV, mock_popen.call_args.kwargs["env"])
             zerochat.remove_run_state("conv_agente_srv")
-            # Con «Subagentes», solo una ejecución interactiva (sin agent ni --run-file) es controladora y entrega subagents=True.
-            interactive = zerochat.RunSession(conversation_id="conv_val", subagents=True)
-            self.assertEqual((interactive.controller, zerochat._rpc_prompt({}, interactive)[0]["subagents"]), (True, True))
-            agent_run = zerochat.RunSession("H", agent="diario", track_run=True, subagents=True)
-            self.assertEqual((agent_run.controller, zerochat._rpc_prompt({}, agent_run)[0]["subagents"]), (False, False))
+            # Solo una ejecución interactiva (sin agent ni --run-file) es controladora.
+            self.assertTrue(zerochat.RunSession(conversation_id="conv_val", subagents=True).controller)
+            self.assertFalse(zerochat.RunSession("H", agent="diario", track_run=True, subagents=True).controller)
 
             self.assertIsNotNone(zerochat.get_run_state("conv_val"))
             conv_data = zerochat.get_conversation("conv_val")

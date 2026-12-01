@@ -549,18 +549,6 @@
   background-color: var(--warning);
 }
 
-/* «Subagentes»: el botón se ensancha para el icono del agente junto al medidor, a la misma altura y en su color. */
-.btn-reasoning[data-subagents] {
-  width: auto;
-  padding: 0 8px;
-  gap: 3px;
-}
-
-.btn-reasoning .ui-icon.reasoning-subagents-badge {
-  display: block;
-  flex-shrink: 0;
-}
-
 .reasoning-gauge {
   overflow: visible;
 }
@@ -777,6 +765,49 @@
 .btn-project-directory:disabled {
   opacity: 0.45;
   cursor: not-allowed;
+}
+
+.subagent-types-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.subagent-type {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+}
+
+.subagent-type-info {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+}
+
+.subagent-type-name {
+  font-family: var(--font-mono);
+  font-size: 0.85rem;
+  overflow-wrap: anywhere;
+}
+
+.subagent-form {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.subagent-error {
+  margin: 0;
+  font-size: 0.8rem;
+  color: var(--danger);
+}
+
+.subagent-field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
 }
 
 .project-init-controls {
