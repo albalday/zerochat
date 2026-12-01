@@ -17,9 +17,11 @@ import sys
 import threading
 from pathlib import Path
 
+from browser.config import PLAYWRIGHT_SERVER_ID
 from core.environment import get_data_dir
-from run_mode.acp import ACP_METHOD_NOT_FOUND
 from mcp.manager import GLOBAL_MCP_MANAGER
+from run_mode.acp import ACP_METHOD_NOT_FOUND
+from run_mode.state import RunSession, current_run_session, set_run_session
 from security.context import project_context, set_default_project_dir
 from security.controller import ACCESS_CONTROLLER
 from security.rules import POLICY_ALLOW, POLICY_DENY
@@ -52,13 +54,12 @@ CHART_TOOL_DEFINITION = {
         "required": ["type", "title", "labels", "datasets"],
     },
 }
-ACP_BROWSER_TOOLS = ("browser_action", *sorted(PLAYWRIGHT_LOCAL_TOOLS))
 
 
-def acp_tools_server(project: str, *, controller: bool = False, tool_security: dict | None = None,
-                     approved_call: tuple[str, dict] | None = None) -> dict:
+def acp_tools_server(project: str, *, controller: bool = False, own_id: str = "",
+                     tool_security: dict | None = None, approved_call: tuple[str, dict] | None = None) -> dict:
     """La entrada de `mcpServers` de session/new: este zerochat.py como servidor MCP stdio del proyecto."""
-    config = {"project": project, "controller": controller, "toolSecurity": tool_security,
+    config = {"project": project, "controller": controller, "ownId": own_id, "toolSecurity": tool_security,
               "approvedCall": list(approved_call) if approved_call else None}
     env = [{"name": ACP_TOOLS_ENV, "value": json.dumps(config, ensure_ascii=False)},
            # El entorno de agy no lleva las variables de ZeroChat: el hijo necesita la misma carpeta de datos.
@@ -83,34 +84,66 @@ def awaiting_approval_of(output) -> dict | None:
 class AcpToolServer:
     """El servidor MCP stdio de una ejecución: su proyecto, sus permisos y la llamada aprobada al reanudar."""
 
-    def __init__(self, config: dict):
+    def __init__(self, config: dict, *, out=None):
         self.ctx = project_context()
         self.controller = config.get("controller") is True
+        self.own_id = str(config.get("ownId") or "")
+        self.out = out
         approved = config.get("approvedCall")
         self.approved = (approved[0], approved[1]) if isinstance(approved, list) and len(approved) == 2 else None
         self.lock = threading.Lock()
         self.write_lock = threading.Lock()
         self.environment = get_project_environment(self.ctx.key)
-        security = config.get("toolSecurity")
-        if isinstance(security, dict):
-            ACCESS_CONTROLLER.apply_session_overlay(security, self.ctx)
-            ACCESS_CONTROLLER.apply_tool_decision(security.get("tool_decision"), self.ctx)
-        # Como en cualquier ejecución desatendida, nada se autoriza solo: deciden las reglas guardadas y la persona.
-        ACCESS_CONTROLLER.apply_session_overlay({"allowAll": False}, self.ctx)
-        for server_id in self.environment.get("mcpServers") or []:
+        servers = list(self.environment.get("mcpServers") or [])
+        if self.environment.get("browser") == PLAYWRIGHT_SERVER_ID and PLAYWRIGHT_SERVER_ID not in servers:
+            servers.append(PLAYWRIGHT_SERVER_ID)
+        for server_id in servers:
             try:
                 GLOBAL_MCP_MANAGER.start(server_id)
             except Exception as exc:  # noqa: BLE001 - un servicio que no arranca no deja sin las demás herramientas.
                 sys.stderr.write(f"[acp-tools] {server_id}: {exc}\n")
+        security = config.get("toolSecurity")
+        if isinstance(security, dict):
+            ACCESS_CONTROLLER.apply_session_overlay(security, self.ctx)
+            self._apply_tool_decision(security.get("tool_decision"))
+        # Como en cualquier ejecución desatendida, nada se autoriza solo: deciden las reglas guardadas y la persona.
+        ACCESS_CONTROLLER.apply_session_overlay({"allowAll": False}, self.ctx)
+        self.session = RunSession(
+            conversation_id=self.own_id or None,
+            controller=self.controller,
+            tool_security=security if isinstance(security, dict) else None,
+        )
+
+    def _apply_tool_decision(self, tool_decision) -> None:
+        if not isinstance(tool_decision, dict):
+            return
+        tool_name = tool_decision.get("toolName") or ""
+        server_id = GLOBAL_MCP_MANAGER.server_of(tool_name) or ""
+        ACCESS_CONTROLLER.apply_tool_decision(tool_decision, self.ctx, server_id=server_id)
+
+    def _external_tools(self, enabled: dict, browser: str | None) -> list[dict]:
+        tools = []
+        for tool in GLOBAL_MCP_MANAGER.tools():
+            meta = tool.get("metadata") or {}
+            if meta.get("mcpServerId") == PLAYWRIGHT_SERVER_ID and browser != PLAYWRIGHT_SERVER_ID:
+                continue
+            if _is_tool_enabled(enabled, tool["name"], meta.get("enabledByDefault") is not False):
+                tools.append({key: value for key, value in tool.items() if key != "metadata"})
+        return tools
 
     def tools(self) -> list[dict]:
-        tools = [CHART_TOOL_DEFINITION]
-        if self.environment.get("browser") == "browser_action":
-            tools += [_mcp_definition(item) for item in LOCAL_TOOLS_DEFINITIONS if item["name"] in ACP_BROWSER_TOOLS]
+        enabled = self.environment.get("enabledTools") or {}
+        browser = self.environment.get("browser")
+        tools = [CHART_TOOL_DEFINITION] if _is_tool_enabled(enabled, CHART_TOOL) else []
+        if browser == "browser_action" and _is_tool_enabled(enabled, "browser_action"):
+            tools += [_mcp_definition(item) for item in LOCAL_TOOLS_DEFINITIONS if item["name"] == "browser_action"]
+        elif browser == PLAYWRIGHT_SERVER_ID:
+            tools += [_mcp_definition(item) for item in LOCAL_TOOLS_DEFINITIONS
+                      if item["name"] in PLAYWRIGHT_LOCAL_TOOLS and _is_tool_enabled(enabled, item["name"])]
         if self.controller:
-            tools += [_mcp_definition(item) for item in CONTROLLER_TOOL_DEFINITIONS]
-        tools += [{key: value for key, value in tool.items() if key != "metadata"} for tool in GLOBAL_MCP_MANAGER.tools()]
-        return tools
+            tools += [_mcp_definition(item) for item in CONTROLLER_TOOL_DEFINITIONS
+                      if _is_tool_enabled(enabled, item["name"])]
+        return tools + self._external_tools(enabled, browser)
 
     def offered(self) -> set[str]:
         return {tool["name"] for tool in self.tools()}
@@ -126,7 +159,7 @@ class AcpToolServer:
             blocked = self._gate(name, args, server_id)
             if blocked is not None:
                 return blocked
-        result, error, _ = execute_tool(origin, name, args, self.ctx)
+        result, error, _ = execute_tool(origin, name, args, self.ctx, self.own_id)
         if error:
             return _text_result(str(error.get("message") or error), error=True)
         return result or _text_result("")
@@ -171,28 +204,40 @@ class AcpToolServer:
         except Exception as exc:  # noqa: BLE001 - un fallo de una llamada se contesta; el servidor sigue.
             response = {"jsonrpc": "2.0", "id": message.get("id"), "error": {"code": -32603, "message": str(exc)}}
         if response is not None:
+            stream = self.out if self.out is not None else sys.stdout
             with self.write_lock:
-                sys.stdout.write(json.dumps(response, ensure_ascii=False) + "\n")
-                sys.stdout.flush()
+                stream.write(json.dumps(response, ensure_ascii=False) + "\n")
+                stream.flush()
 
     def serve(self, stream) -> None:
         """Atiende las peticiones de agy hasta que cierra la entrada; cada tools/call en su hilo (check_agents espera)."""
+        previous = current_run_session()
+        set_run_session(self.session)
         workers = []
-        for line in stream:
-            try:
-                message = json.loads(line)
-            except ValueError:
-                continue
-            if not isinstance(message, dict):
-                continue
-            if message.get("method") == "tools/call":
-                worker = threading.Thread(target=self.reply, args=(message,), daemon=True)
-                worker.start()
-                workers.append(worker)
-            else:
-                self.reply(message)
-        for worker in workers:
-            worker.join()
+        try:
+            for line in stream:
+                try:
+                    message = json.loads(line)
+                except ValueError:
+                    continue
+                if not isinstance(message, dict):
+                    continue
+                if message.get("method") == "tools/call":
+                    worker = threading.Thread(target=self.reply, args=(message,), daemon=True)
+                    worker.start()
+                    workers.append(worker)
+                else:
+                    self.reply(message)
+        finally:
+            for worker in workers:
+                worker.join()
+            set_run_session(previous)
+
+
+def _is_tool_enabled(enabled_tools: dict, name: str, default: bool = True) -> bool:
+    if name in enabled_tools:
+        return enabled_tools[name] is not False
+    return default
 
 
 def _mcp_definition(definition: dict) -> dict:
@@ -216,9 +261,13 @@ def _chart_result(args: dict) -> dict:
 
 def serve_acp_tools() -> None:
     """Punto de entrada del hijo que arranca agy: lee ZEROCHAT_ACP_TOOLS y sirve hasta que agy cierra."""
-    config = json.loads(os.environ.get(ACP_TOOLS_ENV) or "{}")
-    set_default_project_dir(Path(config["project"]))
+    out = sys.stdout
+    # En MCP stdio stdout es el canal JSON-RPC: cualquier registro o print del backend va a stderr.
+    sys.stdout = sys.stderr
     try:
-        AcpToolServer(config).serve(sys.stdin)
+        config = json.loads(os.environ.get(ACP_TOOLS_ENV) or "{}")
+        set_default_project_dir(Path(config["project"]))
+        AcpToolServer(config, out=out).serve(sys.stdin)
     finally:
         GLOBAL_MCP_MANAGER.close()
+        sys.stdout = out

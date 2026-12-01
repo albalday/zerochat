@@ -232,6 +232,7 @@ def run_acp(session: RunSession) -> None:
             agy_command(), task, cwd=str(ctx.workspace_dir), model=acp_profile_model(session), session_id=agent_session,
             preamble=preamble, timeout=remaining, cancel=cancel, on_permission=on_permission,
             on_step=on_step, mcp_servers=[acp_tools_server(str(ctx.workspace_dir), controller=session.controller,
+                                                           own_id=conversation_id,
                                                            tool_security=session.tool_security,
                                                            approved_call=session.approved_call())])
     except AcpError as exc:

@@ -1,3 +1,4 @@
+import io
 import json
 import os
 import subprocess
@@ -12,6 +13,7 @@ from backend import ZEROCHAT_PY, use_data_dir, use_project, zerochat
 # Un agente ACP de mentira: guarda en FAKE_ACP_LOG lo que recibe y, según FAKE_ACP_MODE, pide permiso para un comando,
 # se queda esperando una cancelación o rechaza session/load.
 FAKE_AGENT = r'''
+import io
 import json, os, sys, threading
 log = open(os.environ["FAKE_ACP_LOG"], "a")
 mode = os.environ.get("FAKE_ACP_MODE", "")
@@ -327,7 +329,8 @@ class AcpRunTest(unittest.TestCase):
         servers = [item["params"]["mcpServers"] for item in self.log_items() if item["method"] == "session/new"][0]
         self.assertEqual([(server["name"], server["command"]) for server in servers], [("zerochat", sys.executable)])
         config = json.loads(next(item["value"] for item in servers[0]["env"] if item["name"] == "ZEROCHAT_ACP_TOOLS"))
-        self.assertEqual((config["project"], config["controller"]), (str(self.ctx.workspace_dir), True))
+        self.assertEqual((config["project"], config["controller"], config["ownId"]),
+                         (str(self.ctx.workspace_dir), True, "session_acp_1"))
         self.assertIn("ZEROCHAT_DATA_DIR", [item["name"] for item in servers[0]["env"]])
         self.assertEqual(zerochat.decide_acp_permission({"name": "mcp_zerochat_run_command", "kind": "other"}, self.ctx), "allow")
 
@@ -487,10 +490,35 @@ class AcpToolServerTest(unittest.TestCase):
         names = self.names(self.server())
         self.assertEqual(names[0], "render_chart")
         self.assertIn("browser_action", names, "El navegador de ZeroChat, si es el del proyecto")
+        self.assertNotIn("browser_fill_secret", names, "browser_action no arrastra las locales de Playwright")
         self.assertFalse({"run_command", "read_file", "write_file", "check_agents"} & set(names))
         self.assertIn("launch_agent", self.names(self.server(controller=True)))
+        mcp_tools = [
+            {"name": "playwright_browser_navigate", "description": "", "inputSchema": {"type": "object"},
+             "metadata": {"mcpServerId": "playwright", "enabledByDefault": True}},
+            {"name": "playwright_browser_run_code_unsafe", "description": "", "inputSchema": {"type": "object"},
+             "metadata": {"mcpServerId": "playwright", "enabledByDefault": False}},
+            {"name": "mail_read", "description": "", "inputSchema": {"type": "object"},
+             "metadata": {"mcpServerId": "mail", "enabledByDefault": True}},
+            {"name": "mail_send", "description": "", "inputSchema": {"type": "object"},
+             "metadata": {"mcpServerId": "mail", "enabledByDefault": False}},
+        ]
+        zerochat.save_project_environment(self.ctx.key, {
+            "browser": "playwright",
+            "mcpServers": ["mail"],
+            "enabledTools": {"render_chart": False, "mail_send": True, "browser_session": False},
+        })
+        with unittest.mock.patch.object(zerochat.GLOBAL_MCP_MANAGER, "start") as start_mock, \
+                unittest.mock.patch.object(zerochat.GLOBAL_MCP_MANAGER, "tools", return_value=mcp_tools):
+            pw_names = self.names(self.server())
+        self.assertEqual([c.args[0] for c in start_mock.call_args_list], ["mail", "playwright"])
+        self.assertEqual(pw_names, ["browser_fill_secret", "playwright_browser_navigate", "mail_read", "mail_send"])
         zerochat.save_project_environment(self.ctx.key, {"browser": "none"})
-        self.assertNotIn("browser_action", self.names(self.server()))
+        with unittest.mock.patch.object(zerochat.GLOBAL_MCP_MANAGER, "tools", return_value=mcp_tools[:1]):
+            none_names = self.names(self.server())
+        self.assertNotIn("browser_action", none_names)
+        self.assertNotIn("browser_fill_secret", none_names)
+        self.assertNotIn("playwright_browser_navigate", none_names)
 
     def test_render_chart_comprueba_sus_argumentos_y_no_dibuja(self):
         server = self.server()
@@ -507,9 +535,32 @@ class AcpToolServerTest(unittest.TestCase):
         self.assertIsNone(approved._gate("run_command", args, ""))
         self.assertIsNotNone(approved._gate("run_command", args, ""), "Solo una vez")
         self.assertIsNone(zerochat.awaiting_approval_of("pong"))
+        with unittest.mock.patch.object(zerochat.GLOBAL_MCP_MANAGER, "server_of", return_value="mail"):
+            self.server(toolSecurity={"tool_decision": {
+                "toolName": "mail_send", "args": {}, "decision": {"decision": "allow_server_always"},
+            }})
+        self.assertTrue(zerochat.ACCESS_CONTROLLER.evaluate_authorization("mail_read", {}, self.ctx, server_id="mail").allowed)
+
+    def test_controlador_conoce_su_own_id_al_servir(self):
+        zerochat.save_project_environment(self.ctx.key, {})
+        zerochat.save_conversation({
+            "id": "conv_ctrl", "title": "Ctrl", "project": str(self.ctx.workspace_dir), "agent": "ops.ctrl",
+        }, [{"id": "m1", "role": "user", "content": "hola"}])
+        out = io.StringIO()
+        server = zerochat.AcpToolServer({"project": str(self.ctx.workspace_dir), "controller": True, "ownId": "conv_ctrl"}, out=out)
+        req = {"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+               "params": {"name": "launch_agent", "arguments": {"agent": "ops.ctrl", "conversation_id": "conv_ctrl", "prompt": "hola"}}}
+        server.serve(io.StringIO(json.dumps(req) + "\n"))
+        reply = json.loads(out.getvalue())
+        self.assertIn("own conversation", reply["result"]["content"][0]["text"])
 
     def test_el_hijo_de_verdad_habla_mcp_por_stdio_y_contesta_con_error_a_lo_desconocido(self):
-        config = {"project": str(self.ctx.workspace_dir), "controller": False}
+        config = {
+            "project": str(self.ctx.workspace_dir),
+            "controller": False,
+            # Un aviso en apply_tool_decision imprime en console_log: sin redirigir stdout rompería el JSON-RPC.
+            "toolSecurity": {"tool_decision": {"toolName": "run_command", "args": {"command": "ls"}, "decision": "allow_always"}},
+        }
         env = {**os.environ, "ZEROCHAT_ACP_TOOLS": json.dumps(config), "ZEROCHAT_DATA_DIR": str(zerochat.get_data_dir())}
         lines = [{"jsonrpc": "2.0", "id": 1, "method": "server/discover", "params": {}},
                  {"jsonrpc": "2.0", "id": 2, "method": "initialize", "params": {"protocolVersion": "2025-11-25"}},
@@ -525,6 +576,7 @@ class AcpToolServerTest(unittest.TestCase):
         self.assertIn("render_chart", [tool["name"] for tool in replies[3]["result"]["tools"]])
         self.assertFalse(replies[4]["result"]["isError"])
         self.assertEqual(sorted(replies), [1, 2, 3, 4], "La notificación no tiene respuesta")
+        self.assertIn("allow_always_requires_command_pattern", done.stderr)
 
 
 class AgyModelsTest(unittest.TestCase):
