@@ -4,7 +4,7 @@
  * el modelo está listo (ui.profileCheck: estado y motivo) y su límite de contexto (config.modelContextLimit), real si
  * el servidor lo publica y, si no, null para que el gestor de contexto use el calculado. No guarda nada en el perfil.
  * La interfaz la repite con recheck() al pulsar el perfil activo o inspeccionarlo, y si quedó en error, al volver a
- * la pestaña o terminar un turno.
+ * la pestaña o terminar un turno. Un perfil que solo funciona en el servidor local se repite además al conectar con él.
  */
 (function (root, factory) {
   if (typeof exports === 'object' && typeof module !== 'undefined') {
@@ -26,6 +26,10 @@
   let sequence = 0;
   let latest = Promise.resolve();
   let unsubscribe = null;
+  let unsubscribeConnection = null;
+
+  // Un perfil que solo funciona en el servidor local (un agente CLI) se comprueba a través de él.
+  const isServerOnly = config => getProviders().registry.resolve(config.apiUrl, config.apiType).getCapabilities().serverOnly === true;
 
   /** Lo que decide la comprobación: cambia al activar otro perfil, al guardarlo de nuevo o al cambiar su conexión. */
   const checkKey = config => JSON.stringify([
@@ -96,9 +100,16 @@
   /** Comprueba el perfil activo ahora y cada vez que cambien el perfil o su conexión. */
   function start() {
     unsubscribe?.();
+    unsubscribeConnection?.();
     latest = run(getConfig().getActive());
     unsubscribe = getConfig().subscribe((next, previous) => {
       if (checkKey(next) !== checkKey(previous)) latest = run(next);
+    });
+    // La primera comprobación llega antes que la conexión con el servidor local: un perfil que depende de él se
+    // vuelve a comprobar al conectar, en vez de quedarse en error hasta que se pulse.
+    unsubscribeConnection = getState().subscribe(state => state.mcp.status, status => {
+      const config = getConfig().getActive();
+      if (status === 'connected' && isServerOnly(config)) latest = run(config);
     });
   }
 

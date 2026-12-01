@@ -112,3 +112,23 @@ test('ChatProviders - agy-cli lista sus modelos pidiéndolos al servidor local y
   globalThis.ChatMCP = { manager: { requestExternalControl: async () => { throw new Error('agy models failed'); } } };
   assert.deepEqual(await adapter.listModels(), { success: false, error: 'agy models failed' });
 });
+
+test('ProfileCheck - un perfil que solo funciona en el servidor local se vuelve a comprobar al conectar con él', async t => {
+  State.set('mcp', { ...State.get('mcp'), status: 'disconnected' });
+  const connected = () => State.get('mcp').status === 'connected';
+  const calls = await checkWith(t, { apiType: 'agy-cli', apiUrl: 'agy-cli://local', model: 'claude-sonnet-5-5-low' }, () => (connected()
+    ? { success: true, models: [{ id: 'claude-sonnet-5-5-low' }] }
+    : { success: false, error: 'The local tool server is not connected.' }));
+  assert.equal(checkState().status, 'error', 'Antes de conectar, la lista de modelos no llega');
+  State.set('mcp', { ...State.get('mcp'), status: 'connected' });
+  await ProfileCheck.settled();
+  assert.equal(checkState().status, 'ready', 'Al conectar se repite sin pulsar el perfil');
+  const before = calls.length;
+  ChatConfig.updateRuntime(OPENAI);
+  await ProfileCheck.settled();
+  State.set('mcp', { ...State.get('mcp'), status: 'disconnected' });
+  State.set('mcp', { ...State.get('mcp'), status: 'connected' });
+  await ProfileCheck.settled();
+  assert.equal(calls.length, before + 1, 'Un perfil de red no se repite al conectar: solo por su cambio de conexión');
+  State.set('mcp', { ...State.get('mcp'), status: 'disconnected' });
+});
