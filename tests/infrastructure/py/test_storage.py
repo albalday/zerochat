@@ -893,3 +893,56 @@ class StorageEngineTest(unittest.TestCase):
             conn.commit()
         with self.assertRaisesRegex(RuntimeError, "corrupto"):
             zerochat.get_project_environment(ctx_a.key)
+
+
+class AgentPurgeTest(unittest.TestCase):
+    def setUp(self):
+        use_data_dir(self)
+        self.now = 1_800_000_000_000
+
+    def add(self, conv_id, age_ms, agent="informes.diario", status="completed", controller=False):
+        """Conversación con su fila de runs (status None: sin ella) y la última grabación hace age_ms."""
+        zerochat.save_conversation({"id": conv_id, "agent": agent}, [{"id": f"{conv_id}_u", "role": "user", "content": "x"}])
+        with zerochat.open_storage() as conn:
+            conn.execute("UPDATE conversations SET updated_at = ?, extra_json = json_set(extra_json, '$.launch', json(?)) WHERE id = ?;",
+                         (self.now - age_ms, '{"controller": %s}' % str(controller).lower(), conv_id))
+            conn.commit()
+        if status:
+            zerochat.upsert_run_state({"conversation_id": conv_id, "run_id": "r", "pid": None, "pid_start": None, "started_at": 1,
+                                       "updated_at": 1, "status": status, "step_text": "", "pending": None, "error": None})
+
+    def remaining(self):
+        return {conv["id"] for conv in zerochat.list_conversations()}
+
+    def test_plazos_por_estado_y_tipo(self):
+        ok, other = zerochat.AGENT_PURGE_COMPLETED_MS, zerochat.AGENT_PURGE_OTHER_MS
+        self.add("ok_old", ok + 1)
+        self.add("ok_edge", ok)
+        self.add("err_mid", ok + 1, status="error")
+        self.add("err_old", other + 1, status="error")
+        self.add("err_edge", other, status="error")
+        self.add("ctrl_mid", ok + 1, controller=True)
+        self.add("ctrl_old", other + 1, controller=True)
+        self.add("norun_old", other + 1, status=None)
+        self.add("running_old", other + 1, status="running")
+        self.add("waiting_old", other + 1, status="needs_input")
+        zerochat.save_conversation({"id": "chat_old"}, [{"id": "chat_u", "role": "user", "content": "x"}])
+        with zerochat.open_storage() as conn:
+            conn.execute("UPDATE conversations SET updated_at = 1 WHERE id = 'chat_old';")
+            conn.commit()
+
+        purged = zerochat.purge_agent_conversations(self.now)
+
+        self.assertEqual(set(purged), {"ok_old", "err_old", "ctrl_old", "norun_old"})
+        self.assertEqual(self.remaining(), {"ok_edge", "err_mid", "err_edge", "ctrl_mid", "running_old", "waiting_old", "chat_old"})
+        # Sus filas de runs se van con ellas.
+        runs = {run["conversation_id"] for run in zerochat.list_run_states()}
+        self.assertEqual(runs, {"ok_edge", "err_mid", "err_edge", "ctrl_mid", "running_old", "waiting_old"})
+
+    def test_solo_una_vez_al_dia(self):
+        self.add("ok_old", zerochat.AGENT_PURGE_COMPLETED_MS + 1)
+        self.assertEqual(zerochat.purge_agent_conversations(self.now), ["ok_old"])
+        self.add("ok_old2", zerochat.AGENT_PURGE_COMPLETED_MS + 1)
+        self.assertEqual(zerochat.purge_agent_conversations(self.now), [])
+        self.assertEqual(self.remaining(), {"ok_old2"})
+        self.assertEqual(zerochat.purge_agent_conversations(self.now + 24 * 3600 * 1000), ["ok_old2"])

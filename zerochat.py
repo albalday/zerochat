@@ -3608,6 +3608,40 @@ def delete_conversations(project: str | None, agents: bool,
         return _delete_conversations(conn, " AND ".join(where), params)
 
 
+# Estados en los que la ejecución de un agente sigue viva o espera a una persona: su conversación no se borra.
+AGENT_PRUNE_PROTECTED = ("running", "needs_input")
+# Limpieza diaria de las conversaciones de agentes, por la fecha de su última grabación: la de un agente que no es
+# controlador y terminó bien, a los 2 días; las demás (errores, límites, controladores), a los 14.
+AGENT_PURGE_COMPLETED_MS = 2 * 24 * 3600 * 1000
+AGENT_PURGE_OTHER_MS = 14 * 24 * 3600 * 1000
+AGENT_PURGE_DAY_KEY = "system:agent_purge_day"
+
+
+def purge_agent_conversations(now_ms: int | None = None) -> list[str]:
+    """Una vez al día (el primero que llama, aunque sean varios procesos) borra las conversaciones de agentes antiguas
+    con sus filas de runs y blobs propios, y devuelve sus ids. Nunca borra chats ni ejecuciones vivas o esperando."""
+    now_ms = int(time.time() * 1000) if now_ms is None else now_ms
+    today = time.strftime("%Y-%m-%d", time.localtime(now_ms / 1000))
+    marks = ",".join("?" for _ in AGENT_PRUNE_PROTECTED)
+    where = (
+        "json_extract(extra_json, '$.agent') IS NOT NULL "  # noqa: S608
+        f"AND id NOT IN (SELECT conversation_id FROM runs WHERE status IN ({marks})) "
+        "AND (updated_at < ? OR (updated_at < ? AND COALESCE(json_extract(extra_json, '$.launch.controller'), 0) = 0 "
+        "AND id IN (SELECT conversation_id FROM runs WHERE status = 'completed')))"
+    )
+    params = (*AGENT_PRUNE_PROTECTED, now_ms - AGENT_PURGE_OTHER_MS, now_ms - AGENT_PURGE_COMPLETED_MS)
+    with open_storage() as conn, _immediate_transaction(conn):
+        row = conn.execute("SELECT value_json FROM settings WHERE key = ?;", (AGENT_PURGE_DAY_KEY,)).fetchone()
+        if row and json.loads(row["value_json"]) == today:
+            return []
+        _write_setting_on_conn(conn, AGENT_PURGE_DAY_KEY, today, now_ms)
+        ids = _delete_conversations_in_transaction(conn, where, params)
+        conn.executemany("DELETE FROM runs WHERE conversation_id = ?;", [(conv_id,) for conv_id in ids])
+    if ids:
+        notify_live_change()
+    return ids
+
+
 def _validate_blob_id(blob_id: str) -> str:
     """Valida que el identificador del blob sea un hash SHA-256 en hexadecimal (64 caracteres)."""
     if not isinstance(blob_id, str) or not re.match(r"^[0-9a-f]{64}$", blob_id.strip().lower()):
@@ -6915,8 +6949,18 @@ def _rpc_rename_conversation(params: dict) -> RpcOutcome:
     return rpc_result({"renamed": renamed, **({"updatedAt": updated_at} if updated_at is not None else {})})
 
 
+def _rpc_list_conversations(_params: dict) -> RpcOutcome:
+    # La limpieza diaria de agentes antiguos va antes de listar, así la interfaz recibe ya la lista limpia; si falla,
+    # se registra y el listado sigue.
+    try:
+        forget_conversations(purge_agent_conversations())
+    except Exception as exc:
+        log_event(f"No se pudo limpiar las conversaciones de agentes antiguas: {exc}")
+    return rpc_result({"conversations": list_conversations()})
+
+
 CONVERSATION_METHODS = {
-    "zerochat/conversations/list": lambda _params: rpc_result({"conversations": list_conversations()}),
+    "zerochat/conversations/list": _rpc_list_conversations,
     "zerochat/conversations/get": lambda params: rpc_result({"conversation": get_conversation(params.get("id"))}),
     "zerochat/conversations/save": _rpc_save_conversation,
     "zerochat/conversations/save_chunk": lambda params: rpc_result(save_conversation_chunk(params)),
@@ -9434,8 +9478,6 @@ AGENT_PRUNE_KEEP_MAX = 1000
 # Lo que se da al agente para cerrar antes de matarlo al detenerlo (stop_agent), y el error con que queda su ejecución.
 AGENT_STOP_GRACE_SECONDS = 2.0
 AGENT_STOPPED_ERROR = "Stopped by its controller."
-# Estados que la limpieza nunca borra: una ejecución en marcha o una pausa que espera a una persona.
-AGENT_PRUNE_PROTECTED = ("running", "needs_input")
 
 
 

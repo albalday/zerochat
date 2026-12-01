@@ -47,6 +47,6 @@ Done when: Las tareas abiertas de M100 quedan resueltas o descartadas con el usu
 
 Goal: Mejorar el ciclo de vida de los agentes (limpieza de logs y agentes efímeros) y ampliar los subagentes con el CLI `agy -c`.
 Done when: Las tareas de M101 quedan resueltas o descartadas con el usuario, con sus pruebas aplicables de `AGENTS.md` §4 en verde.
-- [ ] M101-T1 Borrado de logs de agentes y agentes efímeros
+- [x] M101-T1 Borrado de logs de agentes y agentes efímeros (2026-12-01)
 - [ ] M101-T2 Usar agy -c como subagente
 

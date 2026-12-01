@@ -18,6 +18,7 @@ from storage.db import (
     get_conversation_updated_at,
     has_blobs,
     list_conversations,
+    purge_agent_conversations,
     list_general_profiles,
     put_blob,
     rename_conversation,
@@ -133,8 +134,18 @@ def _rpc_rename_conversation(params: dict) -> RpcOutcome:
     return rpc_result({"renamed": renamed, **({"updatedAt": updated_at} if updated_at is not None else {})})
 
 
+def _rpc_list_conversations(_params: dict) -> RpcOutcome:
+    # La limpieza diaria de agentes antiguos va antes de listar, así la interfaz recibe ya la lista limpia; si falla,
+    # se registra y el listado sigue.
+    try:
+        forget_conversations(purge_agent_conversations())
+    except Exception as exc:
+        log_event(f"No se pudo limpiar las conversaciones de agentes antiguas: {exc}")
+    return rpc_result({"conversations": list_conversations()})
+
+
 CONVERSATION_METHODS = {
-    "zerochat/conversations/list": lambda _params: rpc_result({"conversations": list_conversations()}),
+    "zerochat/conversations/list": _rpc_list_conversations,
     "zerochat/conversations/get": lambda params: rpc_result({"conversation": get_conversation(params.get("id"))}),
     "zerochat/conversations/save": _rpc_save_conversation,
     "zerochat/conversations/save_chunk": lambda params: rpc_result(save_conversation_chunk(params)),

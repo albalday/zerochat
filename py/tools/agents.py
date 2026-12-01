@@ -45,6 +45,7 @@ from run_mode.state import (
 from security.context import SecurityContext, normalize_directory_path
 from security.controller import ACCESS_CONTROLLER
 from storage.db import (
+    AGENT_PRUNE_PROTECTED,
     MAX_AGENT_ID_LENGTH,
     MAX_CONVERSATION_ID_LENGTH,
     MAX_PROJECT_PROMPT_LENGTH,
@@ -91,8 +92,6 @@ AGENT_PRUNE_KEEP_MAX = 1000
 # Lo que se da al agente para cerrar antes de matarlo al detenerlo (stop_agent), y el error con que queda su ejecución.
 AGENT_STOP_GRACE_SECONDS = 2.0
 AGENT_STOPPED_ERROR = "Stopped by its controller."
-# Estados que la limpieza nunca borra: una ejecución en marcha o una pausa que espera a una persona.
-AGENT_PRUNE_PROTECTED = ("running", "needs_input")
 
 
 
