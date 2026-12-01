@@ -415,6 +415,23 @@ test('Browser UI - un perfil agy-cli solo se lista en modo servidor y al guardar
     await page.click('#active-profile-trigger');
     assert.equal(await page.isDisabled('#toggle-background-run'), true);
     assert.match(await page.locator('#profile-background-hint').textContent(), /solo funciona en el servidor|only runs on the server/);
+    // Lo que hace la interfaz al recargar o al abrir una conversación que no era de servidor (setServerMode(false)):
+    // con el perfil de agy activo y conexión, el modo servidor sigue encendido.
+    await page.evaluate(() => window.ChatUIProfiles.setServerMode(false));
+    assert.equal(await page.evaluate(() => window.ChatUIProfiles.isServerMode()), true);
+    // Al recargar el modo servidor empieza apagado; en cuanto hay conexión, se enciende solo.
+    await page.click('#btn-menu-close-profiles');
+    await page.reload({ waitUntil: 'load' });
+    await waitForAppReady(page);
+    assert.equal(await page.evaluate(() => window.ChatConfig.getActive().apiType), 'agy-cli');
+    assert.equal(await page.evaluate(() => window.ChatUIProfiles.isServerMode()), false, 'Sin conexión no hay modo servidor');
+    await page.evaluate(() => {
+      window.ChatMCP.manager.isProxyConnected = () => true;
+      window.ChatState.set('mcp', { status: 'connected' });
+    });
+    await page.waitForFunction(() => window.ChatUIProfiles.isServerMode());
+    assert.equal(await page.locator('#active-profile-trigger.server-mode').count(), 1);
+    await page.click('#active-profile-trigger');
     // Eligiendo otro perfil se desbloquea y, al salir del modo, el de agy vuelve a ocultarse.
     await page.click('[data-profile-id="profile:claude"]');
     await page.click('#active-profile-trigger');

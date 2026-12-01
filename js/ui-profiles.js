@@ -405,7 +405,7 @@
     if (!allowed && serverModeActive) serverModeActive = false;
     // Con un perfil que solo funciona en el servidor, salir del modo servidor dejaría el chat sin poder usarlo: el
     // conmutador se bloquea y se dice por qué. Para salir, primero se elige otro perfil.
-    const locked = allowed && serverModeActive && isServerOnlyProfile(getProfiles().get(runtimeConfig().activeProfile?.id));
+    const locked = allowed && serverModeActive && serverOnlyActive();
     const hintKey = !allowed ? reasonKey : locked ? 'profile_background_server_only' : '';
     els.toggleBackgroundRun.disabled = !allowed || locked;
     els.toggleBackgroundRun.checked = allowed && serverModeActive;
@@ -413,10 +413,15 @@
     els.profileBackgroundHint.textContent = hintKey ? t(hintKey) : '';
   }
 
+  /** Si el perfil activo solo funciona en el servidor: entonces el modo servidor no se puede apagar. */
+  const serverOnlyActive = () => isServerOnlyProfile(getProfiles().get(runtimeConfig().activeProfile?.id));
+
   function setServerMode(active) {
     const connected = getMCP().manager.isProxyConnected();
     const { allowed } = getBackgroundEligibility(runtimeConfig(), connected);
-    serverModeActive = Boolean(active) && allowed;
+    // Con un perfil que solo funciona en el servidor, el modo servidor se enciende en cuanto hay conexión (al recargar
+    // o al abrir una conversación que no era de servidor): sin él, el chat no podría usarlo.
+    serverModeActive = (Boolean(active) || serverOnlyActive()) && allowed;
     syncActiveProfileTrigger();
   }
 
@@ -424,9 +429,11 @@
     if (!els?.activeProfileTrigger || !els?.activeProfileName) return;
     const cfg = runtimeConfig?.();
     const displayName = formatProfileDisplayName(cfg?.activeProfile);
-    if (serverModeActive) {
+    if (serverModeActive || serverOnlyActive()) {
+      // Un perfil que solo funciona en el servidor lo enciende en cuanto hay conexión, también al recargar sin
+      // conversación abierta (setServerMode no llega a llamarse).
       const { allowed } = getBackgroundEligibility(cfg, getMCP().manager.isProxyConnected());
-      if (!allowed) serverModeActive = false;
+      serverModeActive = allowed && (serverModeActive || serverOnlyActive());
     }
     els.activeProfileTrigger.classList.toggle('server-mode', serverModeActive);
     els.activeProfileName.textContent = displayName;
