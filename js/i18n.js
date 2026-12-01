@@ -52,7 +52,7 @@
       welcome_help_href: 'help/index.html',
 
       // Barra de herramientas superior
-      server_run_active_banner: 'Ejecutándose en el servidor: tarea {id}',
+      server_run_active_banner: 'Ejecutándose en el servidor',
       server_run_error_banner: 'Error en la ejecución en el servidor: {error}',
       server_run_limit_banner: 'Ejecución en el servidor detenida: {reason}',
       profile_badge_title: 'Perfil activo',
@@ -1063,7 +1063,7 @@
       welcome_help_href: 'help/en/index.html',
 
       // Barra de herramientas superior
-      server_run_active_banner: 'Running on server: task {id}',
+      server_run_active_banner: 'Running on server',
       server_run_error_banner: 'Server run error: {error}',
       server_run_limit_banner: 'Server run stopped: {reason}',
       profile_badge_title: 'Active profile',

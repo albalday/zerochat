@@ -658,8 +658,7 @@
         ? t('server_run_limit_banner', { reason })
         : t('server_run_error_banner', { error: reason });
     } else {
-      const runId = focus?.run_id || activeRun.runId || '';
-      wrapper.querySelector('.server-run-banner-title').textContent = t('server_run_active_banner', { id: runId });
+      wrapper.querySelector('.server-run-banner-title').textContent = t('server_run_active_banner');
     }
 
     const stepEl = wrapper.querySelector('.server-run-step');

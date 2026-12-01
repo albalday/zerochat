@@ -170,7 +170,7 @@ describe('Browser UI - ejecución en servidor', { concurrency: 2 }, () => {
       sidebarRunningIcon: Boolean(document.querySelector(`.sidebar-chat-item[data-session-id="${window.ChatState.get('sessions').activeId}"] .sidebar-chat-status-icon.running`))
     }));
     assert.deepEqual(liveView, {
-      banner: 'Ejecutándose en el servidor: tarea srv_run_1',
+      banner: 'Ejecutándose en el servidor',
       step: '1',
       heartbeatActive: true,
       sendDisabled: true,
