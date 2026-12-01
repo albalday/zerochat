@@ -53,6 +53,15 @@ test('Browser UI - perfiles: teclado, alineación, solo lectura y borrado', asyn
     assert.equal(await page.inputValue('#setting-api-url'), 'webllm://local');
     assert.equal(await page.inputValue('#setting-model'), 'model-cached');
     assert.deepEqual(await page.locator('#model-select-helper option').evaluateAll(options => options.map(option => option.value)), ['', 'model-cached']);
+    // Un agente CLI gestiona su contexto, su prompt y su muestreo: el editor no muestra esos campos.
+    await page.selectOption('#setting-api-type', 'agy-cli');
+    assert.equal(await page.inputValue('#setting-api-url'), 'agy-cli://local');
+    assert.equal(await page.locator('#setting-context-window').isHidden(), true);
+    assert.equal(await page.locator('#profile-chapter-behavior').isHidden(), true);
+    assert.equal(await page.locator('.api-key-field').isHidden(), true);
+    await page.selectOption('#setting-api-type', 'openai');
+    assert.equal(await page.locator('#setting-context-window').isVisible(), true);
+    assert.equal(await page.locator('#profile-chapter-behavior').isVisible(), true);
     await page.selectOption('#setting-api-type', 'openai');
     assert.equal(await page.inputValue('#setting-api-url'), 'http://localhost:1234/v1');
     assert.equal(await page.locator('.api-key-field').isVisible(), true);

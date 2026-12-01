@@ -200,6 +200,7 @@
     modelDatalist: 'model-datalist',
     modelSelectHelper: 'model-select-helper',
     webllmParamsPanel: 'webllm-params-panel',
+    profileChapterBehavior: 'profile-chapter-behavior',
     profileChapterConnection: 'profile-chapter-connection',
     profileSummaryConnection: 'profile-summary-connection',
     profileSummaryWebllm: 'profile-summary-webllm',

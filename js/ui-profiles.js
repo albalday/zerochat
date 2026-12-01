@@ -230,6 +230,12 @@
     els.apiKeyFreeHelpLink.hidden = !helpUrl;
     if (helpUrl) els.apiKeyFreeHelpLink.href = helpUrl;
 
+    // Un agente CLI gestiona su contexto, su prompt y su muestreo: esos campos no se muestran ni se guardan.
+    const { contextWindow, behavior } = getAdapter().getCapabilities();
+    els.settingContextWindow.closest('.form-field').hidden = contextWindow === false;
+    if (contextWindow === false) els.settingContextWindow.value = '';
+    els.profileChapterBehavior.hidden = behavior === false;
+
     const isWebLLM = providerId === 'webllm';
     els.webllmLocalHint.hidden = !isWebLLM;
     els.webllmHelpLink.hidden = !isWebLLM;
