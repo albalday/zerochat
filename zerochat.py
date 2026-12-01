@@ -1811,6 +1811,7 @@ ACP_PROTOCOL_VERSION = 1
 ACP_REQUEST_TIMEOUT_SECONDS = 60.0
 ACP_CLOSE_GRACE_SECONDS = 2.0
 ACP_CANCEL_GRACE_SECONDS = 10.0
+ACP_MODELS_TIMEOUT_SECONDS = 30.0
 # Familias de agente que habla este cliente y su ejecutable.
 ACP_AGY_KIND = "agy"
 ACP_AGY_EXECUTABLE = "agy"
@@ -1990,6 +1991,29 @@ def ensure_agy_settings(home: Path | None = None) -> str:
 def agy_command(executable: str = ACP_AGY_EXECUTABLE, home: Path | None = None) -> list[str]:
     """`agy acp` con la carpeta de ajustes de ZeroChat; sin --sandbox, que no aporta con un permiso por llamada."""
     return [executable, "acp", "--stdio", "--cli_dir_name", ensure_agy_settings(home)]
+
+
+def parse_agy_models(output: str) -> list[dict]:
+    """Los modelos de `agy models`: una línea `<id>\t<nombre>` por modelo, tras una línea de aviso que se ignora."""
+    models = []
+    for line in output.splitlines():
+        model_id, _, name = line.partition("\t")
+        if model_id and name and " " not in model_id:
+            models.append({"id": model_id.strip(), "name": name.strip()})
+    return models
+
+
+def list_agy_models(executable: str = ACP_AGY_EXECUTABLE, timeout: float = ACP_MODELS_TIMEOUT_SECONDS) -> list[dict]:
+    """Los modelos que ofrece agy a este usuario (`agy models`). AcpError si no está instalado, falla o no responde."""
+    try:
+        done = subprocess.run([executable, "models"], capture_output=True, text=True, timeout=timeout,
+                              env=acp_environment(), stdin=subprocess.DEVNULL)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise AcpError(f"{executable} models failed: {exc}") from exc
+    models = parse_agy_models(done.stdout)
+    if done.returncode != 0 or not models:
+        raise AcpError((done.stderr or done.stdout).strip().splitlines()[-1][:300] if (done.stderr or done.stdout).strip() else f"{executable} models returned no models.")
+    return models
 
 
 def _usage(raw) -> dict:
@@ -2959,11 +2983,11 @@ def reveal_secret(stored: str) -> str:
 _STORAGE_LOCK = threading.RLock()
 _INITIALIZED_DB: Path | None = None
 READONLY_PROFILE_ID = "profile:mirror"
-# Perfil de un agente externo con su propio bucle (M103): sin clave, solo en ejecuciones del servidor. apiUrl nombra la
-# familia (agent-cli://agy) y model es el identificador de modelo del agente.
-AGENT_CLI_TYPE = "agent-cli"
-AGENT_CLI_KINDS = ("agy",)
-AGENT_CLI_MODEL_PATTERN = re.compile(r"[a-z0-9][a-z0-9._-]{0,63}")
+# Perfil de un agente externo con su propio bucle (M103): cada CLI tiene su tipo de conexión (agy-cli), sin clave y solo
+# en ejecuciones del servidor; model es el identificador de modelo del agente.
+AGY_CLI_TYPE = "agy-cli"
+AGY_CLI_URL = "agy-cli://local"
+AGY_CLI_MODEL_PATTERN = re.compile(r"[a-z0-9][a-z0-9._-]{0,63}")
 MIRROR_PROFILE_NAME = "Espejo"
 MAX_PROFILE_NAME_LENGTH = 128
 MAX_PROFILE_DESCRIPTION_LENGTH = 2048
@@ -3248,17 +3272,17 @@ def _parse_optional_timestamp(value, field_name: str) -> int | None:
     return int(value)
 
 
-def _validate_agent_cli_settings(settings: dict, api_key: str | None) -> None:
-    """Un perfil agent-cli nombra su familia en apiUrl, solo admite un modelo de ese agente y nunca lleva clave."""
-    if settings.get("apiType") != AGENT_CLI_TYPE:
+def _validate_agy_cli_settings(settings: dict, api_key: str | None) -> None:
+    """Un perfil agy-cli tiene su dirección fija, solo admite un modelo de agy y nunca lleva clave."""
+    if settings.get("apiType") != AGY_CLI_TYPE:
         return
-    if settings.get("apiUrl") not in {f"agent-cli://{kind}" for kind in AGENT_CLI_KINDS}:
-        raise ValueError(f"apiUrl de un perfil agent-cli debe ser uno de: {', '.join(f'agent-cli://{kind}' for kind in AGENT_CLI_KINDS)}")
+    if settings.get("apiUrl") != AGY_CLI_URL:
+        raise ValueError(f"apiUrl de un perfil agy-cli debe ser {AGY_CLI_URL}")
     model = settings.get("model")
-    if model not in (None, "") and not (isinstance(model, str) and AGENT_CLI_MODEL_PATTERN.fullmatch(model)):
-        raise ValueError("model de un perfil agent-cli debe ser un identificador de modelo del agente (minúsculas, dígitos, '.', '_' o '-')")
+    if model not in (None, "") and not (isinstance(model, str) and AGY_CLI_MODEL_PATTERN.fullmatch(model)):
+        raise ValueError("model de un perfil agy-cli debe ser un identificador de modelo de agy (minúsculas, dígitos, '.', '_' o '-')")
     if api_key:
-        raise ValueError("Un perfil agent-cli no usa clave de API")
+        raise ValueError("Un perfil agy-cli no usa clave de API")
 
 
 def validate_profile_payload(record: dict) -> tuple[str, str, str, dict, str | None]:
@@ -3289,7 +3313,7 @@ def validate_profile_payload(record: dict) -> tuple[str, str, str, dict, str | N
     if raw_key is None:
         raw_key = record.get("apiKey")
     api_key = str(raw_key or "").strip() if has_api_key else None
-    _validate_agent_cli_settings(settings, api_key)
+    _validate_agy_cli_settings(settings, api_key)
     return profile_id, name, description, settings, api_key
 
 
@@ -6514,9 +6538,9 @@ def start_server_run(params: dict) -> dict:
         raise ValueError("Parámetros no válidos.")
     clean_conv_id, conv, profile_name = _run_target(params)
     profile = get_general_profile_by_name(profile_name)
-    if profile and (profile.get("settings") or {}).get("apiType") == AGENT_CLI_TYPE:
+    if profile and (profile.get("settings") or {}).get("apiType") == AGY_CLI_TYPE:
         # Su cliente ACP ya existe (acp.py) pero aún no hay ejecución que lo use (M103-T4).
-        raise ValueError("Los perfiles de agente externo aún no se pueden ejecutar en el servidor.")
+        raise ValueError("Los perfiles agy-cli aún no se pueden ejecutar en el servidor.")
     check_no_active_run(clean_conv_id)
     check_run_capacity()
 
@@ -13178,6 +13202,14 @@ def _local_tools() -> list[dict]:
             *({**definition, "metadata": {"controller": True}} for definition in extra)]
 
 
+def _agy_models(_params: dict, _ctx: SecurityContext) -> RpcOutcome:
+    """zerochat/agy/models: los modelos de `agy models` para el editor de perfiles agy-cli."""
+    try:
+        return rpc_result({"models": list_agy_models()})
+    except AcpError as exc:
+        return rpc_error(INTERNAL_ERROR, str(exc), str(exc))
+
+
 def rpc_login(params: dict) -> RpcOutcome:
     """zerochat/login: identificación con la cuenta del sistema; se atiende también sin token."""
     try:
@@ -13369,6 +13401,7 @@ LOCAL_METHODS = {
     "zerochat/diff/open": _open_diff,
     "zerochat/diff/configure": _configure_diff,
     "zerochat/web/fetch": _web_fetch,
+    "zerochat/agy/models": _agy_models,
     "zerochat/sandbox/execute": _sandbox_execute,
 }
 

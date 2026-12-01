@@ -16,6 +16,7 @@ from core.rpc import INTERNAL_ERROR, INVALID_PARAMS, RpcOutcome, parse_nonneg_in
 from core.version import VERSION
 from mcp.manager import GLOBAL_MCP_MANAGER
 from mcp.rpc import SERVER_CONTROL_METHODS, dispatch_server_control
+from run_mode.acp import AcpError, list_agy_models
 from run_mode.state import current_run_session, dispatch_run, forget_conversations, run_project_environment
 from security.context import SecurityContext
 from security.controller import ACCESS_CONTROLLER
@@ -54,6 +55,14 @@ def _local_tools() -> list[dict]:
     extra = CONTROLLER_TOOL_DEFINITIONS if session is None or session.controller else ()
     return [*(dict(definition) for definition in LOCAL_TOOLS_DEFINITIONS),
             *({**definition, "metadata": {"controller": True}} for definition in extra)]
+
+
+def _agy_models(_params: dict, _ctx: SecurityContext) -> RpcOutcome:
+    """zerochat/agy/models: los modelos de `agy models` para el editor de perfiles agy-cli."""
+    try:
+        return rpc_result({"models": list_agy_models()})
+    except AcpError as exc:
+        return rpc_error(INTERNAL_ERROR, str(exc), str(exc))
 
 
 def rpc_login(params: dict) -> RpcOutcome:
@@ -247,6 +256,7 @@ LOCAL_METHODS = {
     "zerochat/diff/open": _open_diff,
     "zerochat/diff/configure": _configure_diff,
     "zerochat/web/fetch": _web_fetch,
+    "zerochat/agy/models": _agy_models,
     "zerochat/sandbox/execute": _sandbox_execute,
 }
 

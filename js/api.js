@@ -665,7 +665,7 @@
       return streamResult();
     }
 
-    if (detectedType === 'agent-cli') throw new Error(I18n.t('profile_agent_cli_browser_unsupported'));
+    if (detectedType === 'agy-cli') throw new Error(I18n.t('profile_agy_cli_browser_unsupported'));
 
     if (detectedType === 'mirror') {
       const accumulatedText = mirrorResponse(payload);

@@ -76,8 +76,8 @@ test('ProfileCheck - WebLLM usa su ventana de contexto, Espejo quedan sin compro
 
   const mirror = await checkWith(t, { apiType: 'mirror', apiUrl: 'mirror://local', model: 'mirror' }, null);
   assert.deepEqual([checkState().status, limit(), mirror.length], ['unchecked', null, 0]);
-  const agent = await checkWith(t, { apiType: 'agent-cli', apiUrl: 'agent-cli://agy', model: 'claude-sonnet-5-5-low' }, null);
-  assert.deepEqual([checkState().status, limit(), agent.length], ['unchecked', null, 0], 'Un agente externo no se comprueba por red');
+  const agy = await checkWith(t, { apiType: 'agy-cli', apiUrl: 'agy-cli://local', model: '' }, null);
+  assert.deepEqual([checkState().status, limit(), agy.length], ['unchecked', null, 0], 'agy sin modelo usa el suyo y no se busca');
 
   // Si el perfil no se puede cargar (perfil de sesión cuyo servidor no responde) no se consulta y se informa del fallo.
   t.mock.method(Profiles, 'load', async () => { throw new Error('the local server did not answer'); });
@@ -97,4 +97,18 @@ test('ProfileCheck - recheck vuelve a consultar el perfil activo sin que cambie 
   assert.equal(calls.length, before + 1);
   assert.deepEqual(checkState(), { status: 'ready', reason: '', message: '' });
   assert.equal(limit(), 32768);
+});
+
+test('ChatProviders - agy-cli lista sus modelos pidiéndolos al servidor local y informa de sus fallos', async t => {
+  const Providers = require('../../js/providers.js');
+  const adapter = Providers.registry.get('agy-cli');
+  assert.deepEqual([adapter.getCapabilities().modelListing, adapter.getConnectionConfig().endpoint], [true, 'agy-cli://local']);
+  const previous = globalThis.ChatMCP;
+  t.after(() => { globalThis.ChatMCP = previous; });
+  const calls = [];
+  globalThis.ChatMCP = { manager: { requestExternalControl: async method => { calls.push(method); return { models: [{ id: 'claude-sonnet-5-5-low', name: 'Claude Sonnet 5.5 (Low)' }] }; } } };
+  assert.deepEqual(await adapter.listModels(), { success: true, models: [{ id: 'claude-sonnet-5-5-low', name: 'Claude Sonnet 5.5 (Low)' }], count: 1, endpoint: 'agy-cli://local' });
+  assert.deepEqual(calls, ['zerochat/agy/models']);
+  globalThis.ChatMCP = { manager: { requestExternalControl: async () => { throw new Error('agy models failed'); } } };
+  assert.deepEqual(await adapter.listModels(), { success: false, error: 'agy models failed' });
 });

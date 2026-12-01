@@ -22,6 +22,7 @@ ACP_PROTOCOL_VERSION = 1
 ACP_REQUEST_TIMEOUT_SECONDS = 60.0
 ACP_CLOSE_GRACE_SECONDS = 2.0
 ACP_CANCEL_GRACE_SECONDS = 10.0
+ACP_MODELS_TIMEOUT_SECONDS = 30.0
 # Familias de agente que habla este cliente y su ejecutable.
 ACP_AGY_KIND = "agy"
 ACP_AGY_EXECUTABLE = "agy"
@@ -201,6 +202,29 @@ def ensure_agy_settings(home: Path | None = None) -> str:
 def agy_command(executable: str = ACP_AGY_EXECUTABLE, home: Path | None = None) -> list[str]:
     """`agy acp` con la carpeta de ajustes de ZeroChat; sin --sandbox, que no aporta con un permiso por llamada."""
     return [executable, "acp", "--stdio", "--cli_dir_name", ensure_agy_settings(home)]
+
+
+def parse_agy_models(output: str) -> list[dict]:
+    """Los modelos de `agy models`: una línea `<id>\t<nombre>` por modelo, tras una línea de aviso que se ignora."""
+    models = []
+    for line in output.splitlines():
+        model_id, _, name = line.partition("\t")
+        if model_id and name and " " not in model_id:
+            models.append({"id": model_id.strip(), "name": name.strip()})
+    return models
+
+
+def list_agy_models(executable: str = ACP_AGY_EXECUTABLE, timeout: float = ACP_MODELS_TIMEOUT_SECONDS) -> list[dict]:
+    """Los modelos que ofrece agy a este usuario (`agy models`). AcpError si no está instalado, falla o no responde."""
+    try:
+        done = subprocess.run([executable, "models"], capture_output=True, text=True, timeout=timeout,
+                              env=acp_environment(), stdin=subprocess.DEVNULL)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise AcpError(f"{executable} models failed: {exc}") from exc
+    models = parse_agy_models(done.stdout)
+    if done.returncode != 0 or not models:
+        raise AcpError((done.stderr or done.stdout).strip().splitlines()[-1][:300] if (done.stderr or done.stdout).strip() else f"{executable} models returned no models.")
+    return models
 
 
 def _usage(raw) -> dict:

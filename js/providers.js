@@ -1297,16 +1297,28 @@
     }
   }
 
-  /** Agente externo con su propio bucle (agy…): lo ejecuta el servidor local; la interfaz solo guarda el perfil. */
-  class AgentCliProviderAdapter extends BaseProviderAdapter {
+  /** El CLI agy (Antigravity) con su propio bucle: lo ejecuta el servidor local, que también da su lista de modelos. */
+  class AgyCliProviderAdapter extends BaseProviderAdapter {
     constructor() {
-      super({ id: 'agent-cli', label: 'Agente externo (CLI)', connection: { endpoint: 'agent-cli://agy', endpointReadOnly: true, credentials: false }, capabilities: { modelListing: false, embeddings: false } });
+      super({ id: 'agy-cli', label: 'Agy CLI', connection: { endpoint: 'agy-cli://local', endpointReadOnly: true, credentials: false }, capabilities: { modelListing: true, embeddings: false } });
     }
 
-    normalizeEndpoint() { return 'agent-cli://agy'; }
+    normalizeEndpoint() { return 'agy-cli://local'; }
 
     async inspect() {
-      return { success: false, error: 'An external agent runs on the local server and has no endpoint to inspect.' };
+      return { success: false, error: 'agy runs on the local server and has no endpoint to inspect.' };
+    }
+
+    /** Los modelos de `agy models`, que ejecuta el servidor local. */
+    async listModels() {
+      try {
+        const result = await Utils.resolveDep('ChatMCP', './mcp.js').manager.requestExternalControl('zerochat/agy/models');
+        const models = Array.isArray(result?.models) ? result.models : [];
+        if (!models.length) return { success: false, error: 'agy did not return any model.' };
+        return { success: true, models, count: models.length, endpoint: 'agy-cli://local' };
+      } catch (error) {
+        return { success: false, error: error?.message || String(error) };
+      }
     }
   }
 
@@ -1323,7 +1335,7 @@
       this.register(new OpenRouterProviderAdapter());
       this.register(new BaseProviderAdapter({ id: 'custom', label: 'Personalizado' }));
       this.register(new MirrorProviderAdapter());
-      this.register(new AgentCliProviderAdapter());
+      this.register(new AgyCliProviderAdapter());
     }
 
     /**

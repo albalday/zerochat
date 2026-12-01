@@ -52,6 +52,8 @@
       return { status: 'unchecked', reason: '', message: '', contextLimit: size };
     }
     const unchecked = reason => ({ status: 'unchecked', reason, message: '', contextLimit: manualLimit });
+    // Sin modelo, agy usa el que tiene configurado: no hay nada que buscar en su lista.
+    if (config.apiType === 'agy-cli' && !config.model) return unchecked('');
     if (getProviders().registry.resolve(config.apiUrl, config.apiType).getCapabilities().modelListing === false) return unchecked('');
     let listing;
     try {

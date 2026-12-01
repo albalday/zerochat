@@ -4,6 +4,7 @@ import sys
 import tempfile
 import threading
 import unittest
+import unittest.mock
 from pathlib import Path
 from backend import use_data_dir, use_project, zerochat
 
@@ -145,6 +146,35 @@ class AcpClientTest(unittest.TestCase):
         (home / ".gemini" / "zerochat-acp" / "settings.json").write_text("{}")
         zerochat.agy_command("agy", home)
         self.assertEqual(json.loads((home / ".gemini" / "zerochat-acp" / "settings.json").read_text()), settings)
+
+
+class AgyModelsTest(unittest.TestCase):
+    def test_los_modelos_de_agy_se_leen_de_su_listado_ignorando_el_aviso(self):
+        output = "Fetching available models...\nclaude-sonnet-5-5-low\tClaude Sonnet 5.5 (Low)\ngemini-4-neon-high\tGemini 4 Neon (High)\n"
+        self.assertEqual(zerochat.parse_agy_models(output), [
+            {"id": "claude-sonnet-5-5-low", "name": "Claude Sonnet 5.5 (Low)"}, {"id": "gemini-4-neon-high", "name": "Gemini 4 Neon (High)"}])
+        self.assertEqual(zerochat.parse_agy_models("Error: not logged in\n"), [])
+
+    @unittest.skipIf(os.name == "nt", "El agy de la prueba es un script POSIX")
+    def test_list_agy_models_y_su_rpc_usan_el_ejecutable_y_dan_error_si_falla(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        fake = Path(folder.name) / "agy"
+        fake.write_text("#!/bin/sh\necho 'Fetching available models...'\nprintf 'claude-sonnet-5-5-low\\tClaude Sonnet 5.5 (Low)\\n'\n")
+        fake.chmod(0o755)
+        self.assertEqual(zerochat.list_agy_models(str(fake)), [{"id": "claude-sonnet-5-5-low", "name": "Claude Sonnet 5.5 (Low)"}])
+        broken = Path(folder.name) / "broken"
+        broken.write_text("#!/bin/sh\necho 'not logged in' >&2\nexit 1\n")
+        broken.chmod(0o755)
+        with self.assertRaises(zerochat.AcpError) as raised:
+            zerochat.list_agy_models(str(broken))
+        self.assertIn("not logged in", str(raised.exception))
+        with self.assertRaises(zerochat.AcpError):
+            zerochat.list_agy_models(str(Path(folder.name) / "no-existe"))
+        with unittest.mock.patch.object(zerochat, "list_agy_models", return_value=[{"id": "m", "name": "M"}]):
+            self.assertEqual(zerochat.LOCAL_METHODS["zerochat/agy/models"]({}, None)[0], {"models": [{"id": "m", "name": "M"}]})
+        with unittest.mock.patch.object(zerochat, "list_agy_models", side_effect=zerochat.AcpError("agy models failed")):
+            self.assertIn("agy models failed", zerochat.LOCAL_METHODS["zerochat/agy/models"]({}, None)[1]["message"])
 
 
 class AcpPermissionTest(unittest.TestCase):
