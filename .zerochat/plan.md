@@ -20,7 +20,7 @@
 
 ## M99 Validación 10.50.0..HEAD: closed 2026-11-28
 
-## M100 Ajustes de 11.0.0
+## M100 Ajustes de 11.0.0: closed 2026-12-01
 
 Goal: Consolidar la serie 11.0.0 con ajustes de documentación, interfaz, agentes y correcciones pequeñas surgidas del uso real.
 Done when: Las tareas abiertas de M100 quedan resueltas o descartadas con el usuario, con sus pruebas aplicables de `AGENTS.md` §4 en verde.
@@ -42,4 +42,11 @@ Done when: Las tareas abiertas de M100 quedan resueltas o descartadas con el usu
 - [x] M100-T16 Quitar el icono de carpeta de las cabeceras de proyecto en el historial y darles un fondo gris suave diferenciado (2026-11-30)
 - [x] M100-T17 Composer: Enter inserts a line break, Ctrl/Cmd+Enter sends (2026-11-30)
 - [x] M100-T18 update_plan stale notice: fire once per plan when it has open items after STALE_PLAN_STEPS steps AND STALE_PLAN_MS since its last update (clock in the agent loop, reset on resume), and log it to the debug panel (2026-11-30)
+
+## M101 Mejoras en agentes
+
+Goal: Mejorar el ciclo de vida de los agentes (limpieza de logs y agentes efímeros) y ampliar los subagentes con el CLI `agy -c`.
+Done when: Las tareas de M101 quedan resueltas o descartadas con el usuario, con sus pruebas aplicables de `AGENTS.md` §4 en verde.
+- [ ] M101-T1 Borrado de logs de agentes y agentes efímeros
+- [ ] M101-T2 Usar agy -c como subagente
 

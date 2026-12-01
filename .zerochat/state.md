@@ -1,5 +1,5 @@
 # Current state
-- Milestone: M100 Ajustes de 11.0.0
-- Next task: none pending
-- Last closed: M97 (2026-11-29)
-- Last updated: 2026-11-30
+- Milestone: M101 Mejoras en agentes
+- Next task: M101-T1 Borrado de logs de agentes y agentes efímeros
+- Last closed: M100 (2026-12-01)
+- Last updated: 2026-12-01
