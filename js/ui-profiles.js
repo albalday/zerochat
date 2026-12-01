@@ -25,6 +25,8 @@
   const getState = () => resolveDep('ChatState', './state.js');
 
   // Texto de la comprobación del perfil activo (ChatProfileCheck) por estado o, si lo hay, por motivo.
+  // Tipo de conexión de los perfiles que solo se ejecutan en el servidor (un agente CLI).
+  const SERVER_ONLY_API_TYPE = 'agy-cli';
   const PROFILE_CHECK_KEYS = {
     checking: 'profile_check_checking', ready: 'profile_check_ready', unreachable: 'profile_check_unreachable', auth: 'profile_check_auth',
     server: 'profile_check_server', model_not_found: 'profile_check_model_not_found'
@@ -272,6 +274,9 @@
     options.resetTelemetryDisplay();
   }
 
+  /** Un perfil de agente CLI solo se ejecuta en el servidor: sin el modo servidor no se ofrece en la lista. */
+  const isServerOnlyProfile = profile => profile?.settings?.apiType === SERVER_ONLY_API_TYPE;
+
   /** Menú del perfil activo: cada perfil con inspeccionar, editar y, salvo Espejo, borrar. */
   function renderProfileMenu() {
     const { READONLY_PROFILE_ID } = getProfiles();
@@ -280,7 +285,8 @@
       const title = t(titleKey);
       return `<button type="button" class="btn-profile-item-action btn-profile-item-${action}" data-profile-action="${action}" data-target-id="${escapeHtml(profile.id)}" title="${escapeHtml(title)}" aria-label="${escapeHtml(`${title}: ${profile.name}`)}">${Icons.get(icon, { size: 14 })}</button>`;
     };
-    els.activeProfileList.innerHTML = getProfiles().list().map(profile => {
+    const listed = getProfiles().list().filter(profile => serverModeActive || profile.id === activeId || !isServerOnlyProfile(profile));
+    els.activeProfileList.innerHTML = listed.map(profile => {
       const active = profile.id === activeId;
       const description = profile.id === READONLY_PROFILE_ID ? t('profile_mirror_description') : profile.description;
       const displayName = formatProfileDisplayName(profile);
@@ -402,6 +408,15 @@
     els.toggleBackgroundRun.checked = allowed && serverModeActive;
     els.profileBackgroundHint.hidden = allowed;
     els.profileBackgroundHint.textContent = allowed ? '' : t(reasonKey);
+  }
+
+  /** Al dejar el modo servidor, un perfil solo de servidor activo pasa al primer perfil que sí funciona en el navegador. */
+  function leaveServerOnlyProfile() {
+    if (serverModeActive || !isServerOnlyProfile(getProfiles().get(runtimeConfig().activeProfile?.id))) return;
+    const { READONLY_PROFILE_ID } = getProfiles();
+    const fallback = getProfiles().list().find(profile => !isServerOnlyProfile(profile) && profile.id !== READONLY_PROFILE_ID)
+      || getProfiles().get(READONLY_PROFILE_ID);
+    if (fallback) activateConnectionProfile(fallback.id);
   }
 
   function setServerMode(active) {
@@ -558,8 +573,14 @@
     populateProfileSelector(saved.id);
     updateEditor({ dirty: false, loadedApiKey: settings.apiKey });
     setProfileQueryState(false);
-    activateConnectionProfile(saved.id);
     const displayName = formatProfileDisplayName(saved);
+    // Un perfil solo de servidor no se activa ni se lista fuera del modo servidor: se avisa de dónde estará.
+    if (isServerOnlyProfile(saved) && !serverModeActive) {
+      renderProfileMenu();
+      await getDialogs().alert(t('msg_profile_server_only_saved', { name: displayName }), { type: 'info' });
+      return true;
+    }
+    activateConnectionProfile(saved.id);
     showProfileFeedback(t(pendingSync ? 'msg_profile_saved_pending_sync' : 'msg_profile_saved', { name: displayName }), pendingSync ? 'warning' : 'success');
     return true;
   }
@@ -783,6 +804,8 @@
     });
     listen(els.toggleBackgroundRun, 'change', () => {
       setServerMode(els.toggleBackgroundRun.checked);
+      leaveServerOnlyProfile();
+      renderProfileMenu();
       if (typeof options.onServerModeChanged === 'function') {
         options.onServerModeChanged(serverModeActive);
       }

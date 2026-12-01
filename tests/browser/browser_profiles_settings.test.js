@@ -370,6 +370,52 @@ test('Browser UI - el selector único incluye switch superior de ejecución en s
   }
 });
 
+test('Browser UI - un perfil agy-cli solo se lista en modo servidor y al guardarlo se avisa de dónde estará', async () => {
+  const browser = await createTestBrowser();
+  try {
+    const page = await browser.newPage();
+    await page.goto(getIndexUrl(), { waitUntil: 'load' });
+    await waitForAppReady(page);
+    await page.evaluate(async () => {
+      const repo = window.ChatProfileRepository;
+      await repo.saveEditable({ id: 'profile:claude', name: 'Claude', settings: { apiType: 'claude', model: 'claude-3-5-sonnet', apiKey: 'sk-1' } });
+      window.ChatMCP.manager.isProxyConnected = () => true;
+      window.ChatState.set('mcp', { status: 'connected' });
+    });
+    const listed = () => page.locator('#active-profile-list [data-profile-id]').evaluateAll(items => items.map(item => item.dataset.profileId));
+
+    // Crear un perfil agy-cli fuera del modo servidor: se guarda, avisa y no se lista ni se activa.
+    await page.click('#active-profile-trigger');
+    await page.click('#btn-menu-new-profile');
+    await page.waitForFunction(() => document.getElementById('profiles-dialog').open);
+    await page.fill('#setting-profile-name', 'Agy');
+    await page.selectOption('#setting-api-type', 'agy-cli');
+    await page.click('#btn-save-profile');
+    await page.waitForSelector('#notice-dialog[open]');
+    assert.match(await page.locator('#notice-message').textContent(), /Agy.*solo de servidor|server-only/);
+    await page.click('#notice-accept');
+    assert.notEqual(await page.evaluate(() => window.ChatProfileRepository.findByName('Agy')), null, 'El perfil se ha creado');
+    assert.equal(await page.evaluate(() => window.ChatConfig.getActive().activeProfile?.name), 'Espejo', 'No se activa');
+    await page.click('#active-profile-trigger');
+    assert.deepEqual((await listed()).filter(id => id.includes('Agy')), []);
+
+    // Con el modo servidor, que exige un perfil que lo admita, aparece; al salir del modo con él activo, se vuelve a otro.
+    await page.click('[data-profile-id="profile:claude"]');
+    await page.click('#active-profile-trigger');
+    await page.click('.profile-background-bar .switch');
+    assert.equal((await listed()).filter(id => id.includes('Agy')).length, 1);
+    await page.click('[data-profile-id="profile:Agy"]');
+    assert.equal(await page.evaluate(() => window.ChatConfig.getActive().apiType), 'agy-cli');
+    await page.click('#active-profile-trigger');
+    await page.click('.profile-background-bar .switch');
+    assert.equal(await page.evaluate(() => window.ChatUIProfiles.isServerMode()), false);
+    assert.equal(await page.evaluate(() => window.ChatConfig.getActive().activeProfile?.name), 'Claude');
+    assert.deepEqual((await listed()).filter(id => id.includes('Agy')), []);
+  } finally {
+    await browser.close();
+  }
+});
+
 test('Browser UI - cambiar de serverId con perfiles previos pregunta antes de fusionar y cancelar conserva los locales', async () => {
   const browser = await createTestBrowser();
   try {
