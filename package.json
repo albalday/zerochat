@@ -1,7 +1,7 @@
 {
   "name": "zerochat",
   "private": true,
-  "version": "11.3.1",
+  "version": "11.4.0",
   "description": "ZeroChat - Entorno personal y privado de IA: chat web multimodelo, WebLLM, RAG local, proyectos MCP, CLI y orquestación de agentes",
   "scripts": {
     "build:vendor": "node scripts/build-vendor.mjs",
