@@ -331,15 +331,15 @@ test('MCP Tools - «Subagentes» da las herramientas del controlador con el serv
     const checkAgents = tools.find(tool => tool.name === 'check_agents');
     const delegate = AgentCore.registry.getTool('delegate_task');
     const enabled = config => [readFile, checkAgents, delegate].map(tool => AgentCore.registry.isToolEnabledNow(tool, config));
-    const on = ChatConfig.normalize({ enabledTools: { delegate_task: true } });
-    const off = ChatConfig.normalize({});
+    const on = ChatConfig.normalize({ subagents: true });
+    const off = ChatConfig.normalize({ subagents: false, enabledTools: { check_agents: true } });
 
-    assert.equal(checkAgents.settings.showInSettings, false, 'Sin interruptor en Ajustes: el servidor solo las publica si el proyecto tiene tipos');
+    assert.equal(checkAgents.settings.showInSettings, false, 'Sin interruptor en Ajustes: lo enciende «Subagentes»');
     ChatState.set('mcp', { status: 'connected', serverInfo: { cwd: '/home/user/proj' } });
     assert.deepEqual(enabled(on), [true, true, false], 'Con servidor local, agentes del controlador y nunca delegate_task');
+    assert.deepEqual(enabled(off), [true, false, false], 'Apagado, ni un enabledTools guardado las enciende');
     ChatState.set('mcp', { status: 'disconnected' });
-    assert.deepEqual(enabled(on), [false, false, true], 'Sin servidor local, delegate_task si se activó en Ajustes › Herramientas');
-    assert.deepEqual(enabled(off), [false, false, false], 'delegate_task está apagada por defecto');
+    assert.deepEqual(enabled(on), [false, false, true], 'Sin servidor local, delegate_task');
   } finally {
     global.fetch = originalFetch;
     ChatState.set('mcp', previousMcp);

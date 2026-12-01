@@ -4,15 +4,8 @@ from __future__ import annotations
 
 from core.environment import DETECTED_OS
 from core.limits import MAX_COMMAND_LENGTH, MAX_PATH_LENGTH, MAX_TOOL_TEXT_ARG_LENGTH
-from run_mode.state import DEFAULT_RUN_REASONING, RUN_FILE_LIMIT_KEYS
-from storage.db import (
-    MAX_AGENT_ID_LENGTH,
-    MAX_CONVERSATION_ID_LENGTH,
-    MAX_PROFILE_NAME_LENGTH,
-    MAX_PROJECT_PROMPT_LENGTH,
-    RUN_ENGINES,
-    RUN_REASONING_LEVELS,
-)
+from run_mode.state import DEFAULT_RUN_REASONING, RUN_FILE_LIMIT_KEYS, RUN_REASONING_LEVELS
+from storage.db import MAX_AGENT_ID_LENGTH, MAX_CONVERSATION_ID_LENGTH, MAX_PROFILE_NAME_LENGTH, MAX_PROJECT_PROMPT_LENGTH
 from tools.agents import (
     AGENT_LIST_RESULT_MAX_CHARS,
     AGENT_LIST_TOTAL_CHARS,
@@ -337,30 +330,12 @@ LAUNCH_AGENT_DEFINITION = {
             "timeout": {"type": "integer", "description": f"Inline: seconds from the start before it stops (1 to {RUN_FILE_LIMIT_KEYS['timeout']})"},
             "conversation_id": {"type": "string", "maxLength": MAX_CONVERSATION_ID_LENGTH, "description": "Inline: continue this conversation of the agent, or create it with this id (default: a new one)"},
             "disabled_tools": {"type": "string", "maxLength": MAX_LAUNCH_PROMPT_LENGTH, "description": "Inline: comma-separated tools, MCP services or browser (browser_action, playwright) of the project that this agent does not get"},
-            "browser_session": {"type": "string", "maxLength": 64, "description": "Inline: named persistent Playwright browser session for this project (letters, digits, '-' or '_')"},
-            "engine": {"type": "string", "enum": list(RUN_ENGINES), "description": "Inline: who runs the agent: zerochat (default) or agy, the user's Antigravity CLI session, which takes only agent, system_prompt, prompt, conversation_id, timeout and model, works with the user's own permissions and needs a prompt on every launch"},
-            "model": {"type": "string", "maxLength": 64, "description": "Inline, only with engine agy: the exact model id from `agy models`, with dashes and no dots, e.g. claude-sonnet-5-5-low (default: the one configured in agy)"},
-            "agent_type": {"type": "string", "maxLength": 32, "description": "Inline: name of one of the project's subagent types, which sets engine, model, profile and reasoning (do not give them with it)"}
+            "browser_session": {"type": "string", "maxLength": 64, "description": "Inline: named persistent Playwright browser session for this project (letters, digits, '-' or '_')"}
         }
     }
 }
 # Las de un controlador: en el servidor de la interfaz y en una ejecución controladora.
 CONTROLLER_TOOL_DEFINITIONS = (CHECK_AGENTS_DEFINITION, LAUNCH_AGENT_DEFINITION, STOP_AGENT_DEFINITION, PRUNE_AGENTS_DEFINITION)
-
-
-def controller_tool_definitions(subagent_types: list[dict]) -> list[dict]:
-    """Las herramientas del controlador; con tipos de subagente definidos en el proyecto, launch_agent los lista (con su
-    motor, modelo y descripción) y limita agent_type a sus nombres."""
-    if not subagent_types:
-        return list(CONTROLLER_TOOL_DEFINITIONS)
-    listing = "; ".join(
-        f"{item['name']} ({', '.join(str(item[key]) for key in ('engine', 'model', 'profile', 'reasoning') if key in item)})"
-        + (f": {item['description']}" if "description" in item else "") for item in subagent_types)
-    properties = {**LAUNCH_AGENT_DEFINITION["inputSchema"]["properties"],
-                  "agent_type": {**LAUNCH_AGENT_DEFINITION["inputSchema"]["properties"]["agent_type"], "enum": [item["name"] for item in subagent_types]}}
-    launch = {**LAUNCH_AGENT_DEFINITION, "description": f"{LAUNCH_AGENT_DEFINITION['description']} Subagent types of this project (agent_type): {listing}.",
-              "inputSchema": {**LAUNCH_AGENT_DEFINITION["inputSchema"], "properties": properties}}
-    return [launch if definition is LAUNCH_AGENT_DEFINITION else definition for definition in CONTROLLER_TOOL_DEFINITIONS]
 
 LOCAL_TOOL_HANDLERS = {
     "list_directory": list_directory,

@@ -148,10 +148,14 @@
         max_steps: maxSteps = null,
         project_mode: projectMode = null,
         reasoning = null,
+        subagents = false,
         disabled_tools: disabledTools = []
       } = await send('zerochat/run/prompt');
       // --run-file decide si se inyectan las normas y el estado del proyecto; --prompt y --conversation, no (null).
       if (typeof projectMode === 'boolean') getConfig().updateRuntime({ projectMode });
+      // «Subagentes» solo en una ejecución controladora (controller: true o un chat lanzado con «Subagentes»): ofrece las
+      // herramientas del controlador que publica su servidor. Nunca delegate_task, que no se ofrece con servidor local.
+      getConfig().updateRuntime({ subagents: subagents === true });
 
       const isConversationMode = Boolean(conversationId);
       if (!isConversationMode && (typeof prompt !== 'string' || !prompt)) {

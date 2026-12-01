@@ -39,7 +39,7 @@ const REVIEWED_USES = {
   'js/ui-inspector.js': 12,
   'js/ui-mcp.js': 6,
   'js/ui-profiles.js': 2,
-  'js/ui-reasoning.js': 2,
+  'js/ui-reasoning.js': 1,
   'js/ui-settings.js': 2,
   'js/ui-sidebar.js': 2,
   'js/ui-transfer.js': 1,

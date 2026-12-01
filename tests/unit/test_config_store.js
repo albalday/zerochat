@@ -123,26 +123,24 @@ test('ChatConfig - el modo proyecto es global: se normaliza y no cambia al activ
   assert.equal(config.projectMode, false);
 });
 
-test('ChatConfig - delegate_task está apagada por defecto y solo la enciende Ajustes › Herramientas', () => {
+test('ChatConfig - «Subagentes» es global y está apagado salvo un true explícito, y delegate_task solo se ofrece encendido', () => {
   const AgentCore = require('../../js/agent-core.js');
   require('../../js/tools/builtin/delegate-task.tool.js');
   const delegate = AgentCore.registry.getTool('delegate_task');
-  assert.equal(AgentCore.registry.isToolEnabledNow(delegate, ChatConfig.normalize({})), false);
-  assert.equal(AgentCore.registry.isToolEnabledNow(delegate, ChatConfig.normalize({ enabledTools: { delegate_task: true } })), true);
-  assert.equal(delegate.settings.showInSettings, true);
-  assert.equal(ChatConfig.normalize({}).subagents, undefined, 'El interruptor global ya no existe');
-});
+  for (const [value, expected] of [[undefined, false], [false, false], ['true', false], [1, false], [true, true]]) {
+    const config = ChatConfig.normalize({ subagents: value });
+    assert.equal(config.subagents, expected, String(value));
+    assert.equal(AgentCore.registry.isToolEnabledNow(delegate, config), expected, String(value));
+  }
+  assert.equal(delegate.settings.showInSettings, false, 'No tiene interruptor en Ajustes › Herramientas');
+  assert.equal(AgentCore.registry.isToolEnabledNow(delegate, ChatConfig.normalize({ subagents: false, enabledTools: { delegate_task: true } })), false,
+    'Un enabledTools guardado antes no lo enciende');
 
-test('ChatConfig - los tipos de subagente son del proyecto y se normalizan', () => {
-  assert.deepEqual(ChatConfig.normalize({}).subagentTypes, []);
-  assert.deepEqual(ChatConfig.normalize({ subagentTypes: 'x' }).subagentTypes, []);
-  assert.deepEqual(ChatConfig.normalize({ subagentTypes: [
-    { name: ' rapido ', engine: 'agy', model: 'm', extra: 1, description: '  ' }, null, 3, { name: 'p', engine: 'zerochat', profile: 'local', reasoning: 'low' }
-  ] }).subagentTypes, [{ name: 'rapido', engine: 'agy', model: 'm' }, { name: 'p', engine: 'zerochat', profile: 'local', reasoning: 'low' }]);
-  const saved = ChatConfig.saveProjectEnvironmentBackup('/home/user/proj', { subagentTypes: [{ name: 'a', engine: 'agy' }] });
-  assert.deepEqual(saved.subagentTypes, [{ name: 'a', engine: 'agy' }]);
-  assert.deepEqual(ChatConfig.applyProjectEnvironment('/home/user/proj', { saved: true, subagentTypes: [{ name: 'b', engine: 'agy' }] }).subagentTypes, [{ name: 'b', engine: 'agy' }]);
-  assert.deepEqual(ChatConfig.applyProjectEnvironment('/home/user/otro', null).subagentTypes, [], 'Otro proyecto sin entorno no arrastra los tipos');
+  initializeWithOffice();
+  ChatConfig.updateRuntime({ subagents: true });
+  assert.equal(ChatConfig.activateProfile('office').subagents, true, 'Un perfil no lo cambia');
+  assert.equal(Storage.loadRuntimeConfigV2().subagents, true, 'Se guarda como preferencia');
+  ChatConfig.updateRuntime({ subagents: false });
 });
 
 test('ChatDefaults - el contexto WebLLM predeterminado es 4K en móviles y 16K en el resto', () => {
@@ -170,7 +168,6 @@ test('ChatConfig - el respaldo offline de entornos por proyecto normaliza, separ
     mcpServers: ['memory', 'brave'],
     browser: 'browser_action',
     activeRagBranchIds: ['b1', 'b2'],
-    subagentTypes: [],
     updatedAt: 100
   });
 

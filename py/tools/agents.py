@@ -19,6 +19,7 @@ import time
 import uuid
 from pathlib import Path
 
+from core.environment import get_no_project_dir
 from core.limits import TOOL_WAIT_MAX_SECONDS
 from core.live_events import live_change_seq, wait_live_change
 from core.process import _kill_process_tree
@@ -28,10 +29,10 @@ from run_mode.state import (
     RUN_FILE_MAX_BYTES,
     RUN_INTERRUPTED_ERROR,
     RUN_LAUNCH_KEYS,
+    RUN_REASONING_LEVELS,
     INTERFACE_CONTROLLER,
     ControllerState,
     check_no_active_run,
-    conversation_project,
     current_run_session,
     format_run_request,
     launch_run_file,
@@ -41,13 +42,10 @@ from run_mode.state import (
     running_run_count,
     watch_run_exit,
 )
-from security.context import SecurityContext
+from security.context import SecurityContext, normalize_directory_path
 from security.controller import ACCESS_CONTROLLER
 from storage.db import (
     AGENT_PRUNE_PROTECTED,
-    AGY_ENGINE,
-    RUN_ENGINES,
-    RUN_REASONING_LEVELS,
     MAX_AGENT_ID_LENGTH,
     MAX_CONVERSATION_ID_LENGTH,
     MAX_PROJECT_PROMPT_LENGTH,
@@ -102,6 +100,11 @@ def _clip(text: str, limit: int) -> tuple[str, bool]:
     return (text, False) if len(text) <= limit else (text[:limit], True)
 
 
+def _conversation_project(ctx: SecurityContext) -> str:
+    """El proyecto de las conversaciones de esta ejecución: su carpeta, o vacío en la carpeta general."""
+    return "" if ctx.key == normalize_directory_path(str(get_no_project_dir())) else ctx.key
+
+
 def _target_project(ctx: SecurityContext, project: str | None, access: str) -> SecurityContext:
     """El proyecto sobre el que actúa el controlador: el suyo o, con project, otra carpeta sobre la que sus reglas de
     directorio den `access` (R para consultar, X para lanzar, RW para borrar). ValueError con el motivo si no vale."""
@@ -124,7 +127,7 @@ def _target_project(ctx: SecurityContext, project: str | None, access: str) -> S
 def _agent_conversations(ctx: SecurityContext, own_id: str, state: ControllerState) -> list[dict]:
     """Conversaciones de agentes del proyecto, de la más reciente a la más antigua, sin la del propio controlador.
     Incluye las que este controlador lanzó y el agente aún no ha guardado: su fila de runs ya está en marcha."""
-    project = conversation_project(ctx)
+    project = _conversation_project(ctx)
     convs = [conv for conv in list_conversations()
              if conv["id"] != own_id and conv.get("agent") and (conv.get("project") or "") == project]
     saved = {conv["id"] for conv in convs}
@@ -462,7 +465,7 @@ def _detail(conv: dict, run: dict, controller: ControllerState, offset: int, inc
 INLINE_LAUNCH_FIELDS = {"agent": "agent", "system_prompt": "systemDataPrompt", "profile": "profile",
                         "fallback_profile": "fallbackProfile", "reasoning": "reasoning",
                         "max_steps": "maxSteps", "timeout": "timeout", "conversation_id": "conversation_id",
-                        "disabled_tools": "disabledTools", "browser_session": "browserSession", "engine": "engine", "model": "model"}
+                        "disabled_tools": "disabledTools", "browser_session": "browserSession"}
 _RUN_TO_INLINE_FIELDS = {run_key: inline_key for inline_key, run_key in INLINE_LAUNCH_FIELDS.items()}
 
 _RUN_ERROR_PHRASES = (
@@ -470,10 +473,6 @@ _RUN_ERROR_PHRASES = (
     ("identificador de la conversación no puede estar vacío", "conversation_id must be a non-empty string."),
     ("identificador no puede superar", f"conversation_id must not exceed {MAX_CONVERSATION_ID_LENGTH} characters."),
     ("reasoning debe ser", f"reasoning must be one of: {', '.join(RUN_REASONING_LEVELS)}."),
-    ("engine debe ser", f"engine must be one of: {', '.join(RUN_ENGINES)}."),
-    ("engine agy necesita agent", "engine agy needs an agent."),
-    ("model solo se usa con engine agy", "model is only used with engine agy."),
-    ("model debe ser un identificador", "model must be an agy model id: lowercase letters, digits, '.', '_' or '-', up to 64 characters."),
     ("no puede superar " + str(RUN_FILE_MAX_BYTES), f"The run-file must not exceed {RUN_FILE_MAX_BYTES} bytes."),
     ("no es texto UTF-8", "The run-file is not valid UTF-8 text."),
     ("debe empezar con su cabecera", "The run-file must start with a header between two '---' lines."),
@@ -486,7 +485,6 @@ _RUN_ERROR_PHRASES = (
 
 _RUN_FIELD_ERROR_TEMPLATES = (
     ("no puede superar", f"{{field}} must not exceed {MAX_PROJECT_PROMPT_LENGTH} characters."),
-    ("no se usa con engine agy", "{field} cannot be used with engine agy."),
     ("debe ser true o false", "{field} must be true or false."),
     ("debe ser un texto no vacío", "{field} must be a non-empty string."),
     ("debe ser una lista de nombres", f"{{field}} must be a comma-separated list of names, up to {MAX_PROJECT_TOOL_ID_LENGTH} characters without spaces."),
@@ -520,8 +518,8 @@ def _inline_request(fields: dict, prompt: str | None) -> dict:
     if prompt is None and not fields.get("conversation_id"):
         raise ValueError("Without run_file, give the agent inline: a prompt (or conversation_id to continue one).")
     if not all(isinstance(value, str) for key, value in fields.items() if key not in ("max_steps", "timeout")):
-        raise ValueError("agent, system_prompt, profile, fallback_profile, reasoning, conversation_id, disabled_tools, "
-                         "browser_session, engine and model must be texts.")
+        raise ValueError("agent, system_prompt, profile, fallback_profile, reasoning, conversation_id, disabled_tools and "
+                         "browser_session must be texts.")
     if prompt is not None and (not isinstance(prompt, str) or not prompt.strip()):
         raise ValueError("prompt must be a non-empty text.")
     run_fields = {INLINE_LAUNCH_FIELDS[key]: value for key, value in fields.items()}
@@ -540,51 +538,20 @@ def _default_agent(conversation_id: str | None) -> str:
     return conv["agent"] if conv and conv.get("agent") else time.strftime("sub.%Y%m%d-%H%M%S")
 
 
-def _agent_type_fields(agent_type: str, fields: dict, target: SecurityContext) -> dict:
-    """Los campos en línea (engine, model, profile, reasoning) del tipo de subagente `agent_type` del proyecto. ValueError
-    si no existe o si la llamada ya da alguno de esos campos: el tipo es lo que el usuario dejó permitido."""
-    types = {item["name"]: item for item in get_project_environment(target.key)["subagentTypes"]}
-    chosen = types.get(agent_type)
-    if chosen is None:
-        raise ValueError(f"The project has no subagent type {agent_type}: " + (f"use one of {', '.join(types)}." if types else "none is defined."))
-    given = [key for key in ("engine", "model", "profile", "reasoning") if key in fields]
-    if given:
-        raise ValueError(f"agent_type already sets the engine, model, profile and reasoning: do not give {', '.join(given)}.")
-    return {key: chosen[key] for key in ("engine", "model", "profile", "reasoning") if key in chosen}
-
-
-def _launch_inline(fields: dict, agent_type: str | None, prompt: str | None, target: SecurityContext, own_id: str,
-                   state: ControllerState) -> str:
-    """launch_agent con el agente dado en línea: su tipo de subagente si lo hay, y agent por defecto."""
-    try:
-        if agent_type is not None:
-            fields.update(_agent_type_fields(agent_type, fields, target))
-        fields.setdefault("agent", _default_agent(fields.get("conversation_id")))
-        inline_keys = {INLINE_LAUNCH_FIELDS[key] for key in fields}
-        return _launch(_inline_request(fields, prompt), prompt, target, own_id, state, inline_keys=inline_keys)
-    except ValueError as exc:
-        return _tool_error(str(exc))
-
-
 def launch_agent(run_file: str | None = None, prompt: str | None = None, project: str | None = None,
                  agent: str | None = None, system_prompt: str | None = None, profile: str | None = None,
                  fallback_profile: str | None = None, reasoning: str | None = None, max_steps: int | None = None,
                  timeout: int | None = None, conversation_id: str | None = None, disabled_tools: str | None = None,
-                 browser_session: str | None = None, engine: str | None = None, model: str | None = None,
-                 agent_type: str | None = None, ctx: SecurityContext | None = None) -> str:
+                 browser_session: str | None = None, ctx: SecurityContext | None = None) -> str:
     """Lanza un agente separado de este controlador y devuelve su conversation_id y run_id: el de su run-file
-    `run_file` (ruta dentro del proyecto) o, sin él, el que se da en línea (prompt, con agent —sub.<fecha y hora> si
-    falta—, system_prompt, profile,
-    fallback_profile, reasoning, max_steps, timeout, conversation_id, disabled_tools, browser_session, engine y model
-    opcionales; con engine agy lo ejecuta `agy` con la sesión del usuario, solo con agent, system_prompt, prompt,
-    conversation_id, timeout y model). En línea, agent_type elige un tipo de subagente del proyecto (subagentTypes de su
-    entorno guardado), que fija engine, model, profile y reasoning.
+    `run_file` (ruta dentro del proyecto) o, sin él, el que se da en línea (agent, system_prompt y prompt, con profile,
+    fallback_profile, reasoning, max_steps, timeout, conversation_id, disabled_tools y browser_session opcionales).
     Con prompt sustituye el del fichero; con project, el agente se lanza en esa carpeta, con su entorno guardado y sus
     permisos."""
     fields = {key: value for key, value in (("agent", agent), ("system_prompt", system_prompt), ("profile", profile),
               ("fallback_profile", fallback_profile), ("reasoning", reasoning), ("max_steps", max_steps),
               ("timeout", timeout), ("conversation_id", conversation_id),
-              ("disabled_tools", disabled_tools), ("browser_session", browser_session), ("engine", engine), ("model", model))
+              ("disabled_tools", disabled_tools), ("browser_session", browser_session))
               if value is not None}
     # Lanzar en otra carpeta es ejecutar en ella: el agente corre con su entorno y sus permisos, y prompt sustituye
     # las instrucciones del run-file.
@@ -593,10 +560,14 @@ def launch_agent(run_file: str | None = None, prompt: str | None = None, project
     except ValueError as exc:
         return _tool_error(str(exc))
     if run_file is None:
-        return _launch_inline(fields, agent_type, prompt, target, own_id, state)
-    if fields or agent_type is not None:
-        given = [*fields, *(["agent_type"] if agent_type is not None else [])]
-        return _tool_error(f"Give either run_file or the agent inline, not both: {', '.join(given)} go without run_file.")
+        try:
+            fields.setdefault("agent", _default_agent(conversation_id))
+            inline_keys = {INLINE_LAUNCH_FIELDS[key] for key in fields}
+            return _launch(_inline_request(fields, prompt), prompt, target, own_id, state, inline_keys=inline_keys)
+        except ValueError as exc:
+            return _tool_error(str(exc))
+    if fields:
+        return _tool_error(f"Give either run_file or the agent inline, not both: {', '.join(fields)} go without run_file.")
     if not isinstance(run_file, str) or not run_file.strip():
         return _tool_error("run_file must be the path of the agent's run-file in the project, such as agents/report.md.")
     try:
@@ -626,7 +597,7 @@ def _target_conversation(conv_id: str | None, agent: str, target: SecurityContex
     conv = get_conversation(conv_id)
     if conv is None:
         return None
-    if (conv.get("project") or "") != conversation_project(target) or conv.get("agent") != agent:
+    if (conv.get("project") or "") != _conversation_project(target) or conv.get("agent") != agent:
         raise ValueError(f"The conversation {conv_id} belongs to another project or agent.")
     if (get_conversation_launch(conv_id) or {}).get("controller"):
         raise ValueError(f"The conversation {conv_id} is of a controller: a controller only launches agents, not controllers.")
@@ -646,8 +617,6 @@ def _apply_prompt(request: dict, prompt: str | None) -> str:
         request["prompt"] = prompt.strip()
     if "prompt" not in request and "conversation_id" not in request:
         raise ValueError("The run-file needs a prompt (or give one in prompt).")
-    if request.get("engine") == AGY_ENGINE and "prompt" not in request:
-        raise ValueError("An agy agent runs one task per launch: give prompt.")
     return agent
 
 
@@ -686,7 +655,7 @@ def _launch(request: dict, prompt: str | None, target: SecurityContext, own_id: 
         raise ValueError(_format_run_error(exc, inline=inline_keys is not None)) from None
     launched = launch_run_file(request, Path(target.workspace_dir))
     state.remember_launch(request["conversation_id"], {
-        "agent": agent, "project": conversation_project(target), "run_id": launched["run_id"],
+        "agent": agent, "project": _conversation_project(target), "run_id": launched["run_id"],
         "updatedAt": int(time.time() * 1000)})
     return json.dumps({"success": True, "agent": agent, "conversation_id": request["conversation_id"], "new": conv is None,
                        "run_id": launched["run_id"], "project": target.key, "runs": _runs(),

@@ -864,24 +864,6 @@ class StorageEngineTest(unittest.TestCase):
         _, err, _ = zerochat.dispatch_local("zerochat/project/environment/set", {"activeRagBranchIds": [*max_branches, "extra"]}, ctx_b)
         self.assertEqual(err["code"], -32602)
 
-        # Tipos de subagente: cada motor admite solo sus campos y los topes se prueban en el borde exacto.
-        set_types = lambda types: zerochat.dispatch_local("zerochat/project/environment/set", {"subagentTypes": types}, ctx_b)[1]
-        valid = [{"name": "rapido", "description": " Lee ", "engine": "agy", "model": "claude-sonnet-5-5-low"},
-                 {"name": "potente", "engine": "zerochat", "profile": " local ", "reasoning": "high"}]
-        self.assertIsNone(set_types(valid))
-        self.assertEqual(zerochat.get_project_environment(ctx_b.key)["subagentTypes"], [
-            {"name": "rapido", "engine": "agy", "description": "Lee", "model": "claude-sonnet-5-5-low"},
-            {"name": "potente", "engine": "zerochat", "profile": "local", "reasoning": "high"}])
-        edge = lambda **fields: [{"name": "a", "engine": "agy", **fields}]
-        self.assertIsNone(set_types([{"name": f"t{i}", "engine": "agy"} for i in range(zerochat.MAX_SUBAGENT_TYPES)]))
-        self.assertIsNone(set_types([edge(name="n" * 32)[0], edge(description="d" * zerochat.MAX_SUBAGENT_TYPE_DESCRIPTION)[0] | {"name": "b"}]))
-        for invalid in ([{"name": f"t{i}", "engine": "agy"} for i in range(zerochat.MAX_SUBAGENT_TYPES + 1)], edge(name="n" * 33),
-                        edge(description="d" * (zerochat.MAX_SUBAGENT_TYPE_DESCRIPTION + 1)), edge(model="a" * 65), edge(model="-x"),
-                        edge(profile="local"), edge(reasoning="low"), edge(extra=1), edge(name="Mayus"), edge(engine="otro"),
-                        [{"name": "a", "engine": "zerochat", "model": "x"}], [{"name": "a", "engine": "zerochat", "reasoning": "max"}],
-                        edge() + edge(), "no es lista", ["no es objeto"]):
-            self.assertEqual(set_types(invalid)["code"], -32602, invalid)
-
         max_tools = {f"tool_{i}": True for i in range(zerochat.MAX_PROJECT_ENABLED_TOOLS)}
         _, err, _ = zerochat.dispatch_local("zerochat/project/environment/set", {"enabledTools": max_tools}, ctx_b)
         self.assertIsNone(err)

@@ -198,18 +198,7 @@ STORAGE_MIGRATIONS: list[tuple[int, str, str | typing.Callable[[sqlite3.Connecti
 MAX_SECRET_LENGTH = 4096
 # Herramienta de navegación de cada proyecto (sección Navegador de Ajustes).
 BROWSER_TOOLS = ("none", "browser_action", "playwright")
-# Quién ejecuta a un agente (engine de --run-file y de los tipos de subagente): el runner de ZeroChat o el CLI agy, y
-# lo que cada uno admite: los niveles de razonamiento de ZeroChat y el identificador de modelo de `agy models`.
-AGY_ENGINE = "agy"
-RUN_ENGINES = ("zerochat", AGY_ENGINE)
-RUN_REASONING_LEVELS = ("none", "low", "medium", "high", "xhigh")
-AGY_MODEL_PATTERN = re.compile(r"[a-z0-9][a-z0-9._-]{0,63}")
-# Tipos de subagente de un proyecto: los que el controlador elige por nombre en launch_agent (agent_type).
-MAX_SUBAGENT_TYPES = 16
-MAX_SUBAGENT_TYPE_DESCRIPTION = 200
-SUBAGENT_TYPE_NAME_PATTERN = re.compile(r"[a-z0-9][a-z0-9_-]{0,31}")
-SUBAGENT_TYPE_KEYS = frozenset({"name", "description", "engine", "model", "profile", "reasoning"})
-PROJECT_ENVIRONMENT_FIELDS = ("systemDataPrompt", "enabledTools", "mcpServers", "browser", "activeRagBranchIds", "subagentTypes")
+PROJECT_ENVIRONMENT_FIELDS = ("systemDataPrompt", "enabledTools", "mcpServers", "browser", "activeRagBranchIds")
 PROJECT_ENVIRONMENT_KEYS = frozenset(PROJECT_ENVIRONMENT_FIELDS)
 MAX_PROJECT_PROMPT_LENGTH = 32768
 MAX_PROJECT_MCP_SERVERS = 64
@@ -1422,7 +1411,6 @@ def _empty_project_environment() -> dict:
         "mcpServers": [],
         "browser": "browser_action",
         "activeRagBranchIds": [],
-        "subagentTypes": [],
         "saved": False,
         "updatedAt": 0,
     }
@@ -1478,70 +1466,12 @@ def _validate_project_browser(browser) -> str:
     return browser
 
 
-def _validate_subagent_type(raw) -> dict:
-    """Un tipo de subagente: nombre, motor y, según el motor, su modelo (agy) o su perfil y razonamiento (zerochat)."""
-    if not isinstance(raw, dict):
-        raise ValueError("Cada tipo de subagente debe ser un objeto")
-    unknown = sorted(set(raw) - SUBAGENT_TYPE_KEYS)
-    if unknown:
-        raise ValueError(f"Campos desconocidos en un tipo de subagente: {', '.join(unknown)}")
-    name, engine = raw.get("name"), raw.get("engine")
-    if not isinstance(name, str) or not SUBAGENT_TYPE_NAME_PATTERN.fullmatch(name):
-        raise ValueError("El nombre de un tipo de subagente debe tener 1-32 caracteres: minúsculas, cifras, '_' o '-'")
-    if engine not in RUN_ENGINES:
-        raise ValueError(f"engine de un tipo de subagente debe ser uno de: {', '.join(RUN_ENGINES)}")
-    clean = {"name": name, "engine": engine}
-    description = raw.get("description")
-    if description is not None:
-        if not isinstance(description, str) or len(description.strip()) > MAX_SUBAGENT_TYPE_DESCRIPTION:
-            raise ValueError(f"description de un tipo de subagente debe ser un texto de hasta {MAX_SUBAGENT_TYPE_DESCRIPTION} caracteres")
-        if description.strip():
-            clean["description"] = description.strip()
-    return {**clean, **_subagent_type_engine_fields(raw, engine)}
-
-
-def _subagent_type_engine_fields(raw: dict, engine: str) -> dict:
-    """Los campos propios del motor de un tipo de subagente: su modelo (agy) o su perfil y razonamiento (zerochat). Cada
-    motor admite solo los suyos: lo que no cumpliría se rechaza en vez de ignorarse."""
-    allowed = ("model",) if engine == AGY_ENGINE else ("profile", "reasoning")
-    for key in ("model", "profile", "reasoning"):
-        if key in raw and key not in allowed:
-            raise ValueError(f"{key} no se usa en un tipo de subagente con engine {engine}")
-    fields = {}
-    if "model" in raw:
-        if not isinstance(raw["model"], str) or not AGY_MODEL_PATTERN.fullmatch(raw["model"]):
-            raise ValueError("model de un tipo de subagente debe ser un identificador de modelo de agy")
-        fields["model"] = raw["model"]
-    if "profile" in raw:
-        profile = raw["profile"]
-        if not isinstance(profile, str) or not profile.strip() or len(profile.strip()) > MAX_PROFILE_NAME_LENGTH or "\n" in profile or "\r" in profile:
-            raise ValueError(f"profile de un tipo de subagente debe ser el nombre de un perfil de hasta {MAX_PROFILE_NAME_LENGTH} caracteres")
-        fields["profile"] = profile.strip()
-    if "reasoning" in raw:
-        if raw["reasoning"] not in RUN_REASONING_LEVELS:
-            raise ValueError(f"reasoning de un tipo de subagente debe ser uno de: {', '.join(RUN_REASONING_LEVELS)}")
-        fields["reasoning"] = raw["reasoning"]
-    return fields
-
-
-def _validate_subagent_types(raw) -> list[dict]:
-    if not isinstance(raw, list):
-        raise ValueError("subagentTypes debe ser una lista")
-    if len(raw) > MAX_SUBAGENT_TYPES:
-        raise ValueError(f"Un proyecto no puede tener más de {MAX_SUBAGENT_TYPES} tipos de subagente")
-    types = [_validate_subagent_type(item) for item in raw]
-    if len({item["name"] for item in types}) != len(types):
-        raise ValueError("Los tipos de subagente no pueden repetir su nombre")
-    return types
-
-
 _PROJECT_ENV_VALIDATORS = {
     "systemDataPrompt": validate_project_prompt,
     "enabledTools": _validate_enabled_tools,
     "mcpServers": lambda raw: _validate_project_id_list(raw, "mcpServers", MAX_PROJECT_MCP_SERVERS),
     "browser": _validate_project_browser,
     "activeRagBranchIds": lambda raw: _validate_project_id_list(raw, "activeRagBranchIds", MAX_PROJECT_RAG_BRANCHES),
-    "subagentTypes": _validate_subagent_types,
 }
 
 

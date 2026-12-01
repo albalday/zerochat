@@ -23,17 +23,12 @@ from core.logging import console_error, log_event, timestamp_message
 from core.live_events import notify_live_change
 from core.process import _kill_process_tree, _pid_alive, _process_start_token, wait_pid_exit
 from core.rpc import INTERNAL_ERROR, INVALID_PARAMS, METHOD_NOT_FOUND, RpcOutcome, dispatch_table, rpc_error, rpc_result
-from security.context import SecurityContext, normalize_directory_path
+from security.context import SecurityContext
 from storage.db import (
-    AGY_ENGINE,
-    AGY_MODEL_PATTERN,
-    RUN_ENGINES,
-    RUN_REASONING_LEVELS,
     MAX_PROJECT_ENABLED_TOOLS,
     MAX_PROJECT_TOOL_ID_LENGTH,
     _validate_conversation_id,
     get_conversation_launch,
-    get_project_environment,
     validate_agent_id,
     validate_project_prompt,
     delete_orphan_run_states,
@@ -80,18 +75,13 @@ RUN_EXPORT_MAX_BODY_BYTES = 64 * 1024 * 1024
 # Petición de --run-file: lo que quien lanza la ejecución fija en ella. Nunca lleva permisos, herramientas ni servicios
 # MCP, que salen siempre del entorno guardado del proyecto, así que no puede ampliarlos.
 # fallbackProfile: el perfil de respaldo, que se usa solo si el modelo del principal (profile) no está listo al arrancar.
-RUN_FILE_TEXT_KEYS = ("conversation_id", "prompt", "profile", "fallbackProfile", "agent", "engine", "model")
-# engine: quién ejecuta al agente. zerochat (por defecto) es el runner de ZeroChat con su perfil, herramientas y permisos;
-# agy lanza el CLI `agy -p` con la sesión y el plan del usuario (M101-D2), sin nada de lo anterior: solo agent, prompt,
-# systemDataPrompt, conversation_id, timeout y model (el identificador de modelo de `agy models`).
-AGY_EXECUTABLE = "agy"
-_AGY_UNSUPPORTED_KEYS = ("profile", "fallbackProfile", "controller", "projectMode", "reasoning", "disabledTools", "browserSession", "maxSteps")
+RUN_FILE_TEXT_KEYS = ("conversation_id", "prompt", "profile", "fallbackProfile", "agent")
 # Límites opcionales de la ejecución: llamadas al modelo y segundos desde el arranque del proceso, con su máximo.
 RUN_FILE_LIMIT_KEYS = {"maxSteps": 1000, "timeout": 24 * 60 * 60}
 # El run-file es Markdown: una cabecera fija entre dos líneas '---' con estas claves (`clave: valor`) y un cuerpo con las
 # secciones <!-- system --> (systemDataPrompt, el manual del agente) y <!-- prompt --> (la tarea). El texto del cuerpo
 # que no va tras ningún marcador es el system.
-RUN_FILE_HEADER_KEYS = ("agent", "engine", "model", "conversation_id", "profile", "fallbackProfile", "controller", "projectMode", "reasoning", "disabledTools", "browserSession") + tuple(RUN_FILE_LIMIT_KEYS)
+RUN_FILE_HEADER_KEYS = ("agent", "conversation_id", "profile", "fallbackProfile", "controller", "projectMode", "reasoning", "disabledTools", "browserSession") + tuple(RUN_FILE_LIMIT_KEYS)
 RUN_FILE_SECTIONS = {"system": "systemDataPrompt", "prompt": "prompt"}
 _RUN_FILE_BOOLEAN_KEYS = ("controller", "projectMode")
 _RUN_FILE_SECTION = re.compile(r"<!--[ \t]*(system|prompt)[ \t]*-->[ \t]*")
@@ -99,13 +89,14 @@ _MARKDOWN_FENCE = re.compile(r"[ ]{0,3}(`{3,}|~{3,})(.*)")
 _MARKDOWN_FENCE_CLOSE = re.compile(r"[ ]{0,3}(`{3,}|~{3,})[ \t]*")
 # Lo que una conversación de agente guarda de su lanzamiento (además del perfil) y repite al continuarla: con
 # fallbackProfile, cada continuación vuelve a probar primero el principal.
-RUN_LAUNCH_KEYS = ("engine", "model", "fallbackProfile", "systemDataPrompt", "projectMode", "controller", "reasoning", "disabledTools", "browserSession") + tuple(RUN_FILE_LIMIT_KEYS)
+RUN_LAUNCH_KEYS = ("fallbackProfile", "systemDataPrompt", "projectMode", "controller", "reasoning", "disabledTools", "browserSession") + tuple(RUN_FILE_LIMIT_KEYS)
 # disabledTools: lo que se le quita a este agente del entorno guardado de su proyecto, separado por comas en la cabecera.
 # Cada nombre es una herramienta, un servicio MCP (todas sus herramientas, sin arrancarlo) o el navegador (browser_action
 # o playwright). Solo resta: lo que no está en el entorno no se añade.
 MAX_DISABLED_TOOLS = MAX_PROJECT_ENABLED_TOOLS
 _DISABLED_TOOL_NAME = re.compile(rf"[^\s,]{{1,{MAX_PROJECT_TOOL_ID_LENGTH}}}")
 # Niveles de razonamiento de --run-file (los del selector de la interfaz) y el que usa si no indica ninguno.
+RUN_REASONING_LEVELS = ("none", "low", "medium", "high", "xhigh")
 DEFAULT_RUN_REASONING = "medium"
 # El prompt acaba en la conversación, que se guarda por HTTP: no cabe uno mayor que el cuerpo admitido.
 RUN_FILE_MAX_BYTES = MAX_HTTP_BODY_BYTES
@@ -269,26 +260,6 @@ def _agent_options(data: dict) -> dict:
     return options
 
 
-def _engine_options(data: dict, request: dict) -> dict:
-    """Las opciones del motor de la petición: las del runner de ZeroChat (_agent_options) o, con engine agy, solo el
-    motor y su modelo, rechazando lo que `agy` no puede cumplir (perfil, razonamiento, herramientas, pasos...)."""
-    engine = request.get("engine", "zerochat")
-    if engine not in RUN_ENGINES:
-        raise ValueError(f"engine debe ser uno de: {', '.join(RUN_ENGINES)}")
-    if engine != AGY_ENGINE:
-        if "model" in request:
-            raise ValueError("model solo se usa con engine agy")
-        return _agent_options(data)
-    if not request.get("agent"):
-        raise ValueError("engine agy necesita agent")
-    for key in _AGY_UNSUPPORTED_KEYS:
-        if key in data:
-            raise ValueError(f"{key} no se usa con engine agy")
-    if "model" in request and not AGY_MODEL_PATTERN.fullmatch(request["model"]):
-        raise ValueError("model debe ser un identificador de modelo de agy (minúsculas, dígitos, '.', '_' o '-', hasta 64 caracteres)")
-    return {}
-
-
 def _disabled_tools(raw) -> list[str]:
     """Los nombres de disabledTools, sin repetir; ValueError si alguno está vacío o no es un nombre."""
     names = [name.strip() for name in raw.split(",")] if isinstance(raw, str) else None
@@ -318,7 +289,7 @@ def parse_run_request(raw: bytes) -> dict:
         if not isinstance(data["systemDataPrompt"], str):
             raise ValueError("systemDataPrompt debe ser un texto")
         request["systemDataPrompt"] = validate_project_prompt(data["systemDataPrompt"])
-    request.update(_engine_options(data, request))
+    request.update(_agent_options(data))
     for key, maximum in RUN_FILE_LIMIT_KEYS.items():
         if key in data:
             value = data[key]
@@ -561,6 +532,9 @@ def start_server_run(params: dict) -> dict:
     tool_security = params.get("tool_security")
     if tool_security is not None and not isinstance(tool_security, dict):
         raise ValueError("tool_security debe ser un objeto o null.")
+    subagents = params.get("subagents", False)
+    if not isinstance(subagents, bool):
+        raise ValueError("subagents debe ser true o false.")
 
     if not find_node_executable():
         raise ValueError(f"Se necesita {NODE_REQUIRED_MESSAGE} para ejecutar tareas en segundo plano en el servidor.")
@@ -578,9 +552,7 @@ def start_server_run(params: dict) -> dict:
     env["ZEROCHAT_RUN_ID"] = run_id
     if tool_security:
         env["ZEROCHAT_RUN_SECURITY"] = json.dumps(tool_security, ensure_ascii=False)
-    # Un chat es controlador si su proyecto define tipos de subagente: sin tipos no se publican las herramientas.
-    project_key = normalize_directory_path(project or str(get_no_project_dir()))
-    if not conv.get("agent") and get_project_environment(project_key)["subagentTypes"]:
+    if subagents and not conv.get("agent"):
         env[ZEROCHAT_RUN_SUBAGENTS_ENV] = "1"
     else:
         env.pop(ZEROCHAT_RUN_SUBAGENTS_ENV, None)
@@ -636,10 +608,7 @@ def launch_run_file(request: dict, cwd: Path) -> dict:
     data = run_request_bytes(request)
     check_no_active_run(conv_id)
     check_run_capacity()
-    if request.get("engine") == AGY_ENGINE:
-        if not shutil.which(AGY_EXECUTABLE):
-            raise ValueError(f"{AGY_EXECUTABLE} is not installed or not in the PATH.")
-    elif not find_node_executable():
+    if not find_node_executable():
         raise ValueError(f"{NODE_REQUIRED_TOOL_ERROR} to launch agents.")
     run_id = secrets.token_urlsafe(24)
     env = {key: value for key, value in os.environ.items() if key not in ("ZEROCHAT_RUN_SECURITY", ZEROCHAT_RUN_SUBAGENTS_ENV)}
@@ -768,7 +737,7 @@ class RunSession(ControllerState):
                  max_steps: int | None = None, timeout_seconds: int | None = None, project_mode: bool | None = None,
                  agent: str | None = None, launch: dict | None = None, controller: bool = False, disabled_tools: tuple[str, ...] = (),
                  track_run: bool = False, reasoning: str | None = None, subagents: bool = False, browser_session: str | None = None,
-                 fallback_profile: str | None = None, engine: str = "zerochat", model: str | None = None):
+                 fallback_profile: str | None = None):
         super().__init__()
         env_run_id = os.environ.get("ZEROCHAT_RUN_ID", "").strip()
         self.run_id = run_id.strip() if (run_id and isinstance(run_id, str) and run_id.strip()) else (env_run_id or secrets.token_urlsafe(24))
@@ -785,9 +754,6 @@ class RunSession(ControllerState):
         self.system_data_prompt = system_data_prompt
         # agent de --run-file: marca la conversación nueva como de ese agente (run_conversation_meta).
         self.agent = agent
-        # engine y model de --run-file (o de su lanzamiento al continuarla): con agy no hay runner de Node (run_agy).
-        self.engine = engine
-        self.model = model
         # Petición de lanzamiento de un agente (--run-file): finish_run la guarda en su conversación.
         self.launch = launch
         # Controladora: la de controller: true de --run-file o la de un chat lanzado en segundo plano con «Subagentes»
@@ -882,30 +848,6 @@ class RunSession(ControllerState):
         self.signal_finished()
         return True
 
-    def complete(self, text: str) -> bool:
-        """Termina la ejecución con su respuesta final; False si ya tenía resultado."""
-        with self.lock:
-            if self.result is not None:
-                return False
-            self.result = {"text": text}
-            self.status = "completed"
-            self.result_text = text
-            write_run_state(self)
-        self.signal_finished()
-        return True
-
-    def fail(self, error: str) -> bool:
-        """Termina la ejecución con un error de generación; False si ya tenía resultado."""
-        with self.lock:
-            if self.result is not None:
-                return False
-            self.result = {"error": error}
-            self.status = "error"
-            self.error = error
-            write_run_state(self)
-        self.signal_finished()
-        return True
-
     def signal_finished(self) -> None:
         """Marca la ejecución como terminada y despierta a quien la espera con set_wake_event."""
         self.finished.set()
@@ -976,11 +918,6 @@ def run_conversation_meta(session_meta):
     return patched
 
 
-def conversation_project(ctx: SecurityContext) -> str:
-    """El proyecto de las conversaciones de esta ejecución: su carpeta, o vacío en la carpeta general."""
-    return "" if ctx.key == normalize_directory_path(str(get_no_project_dir())) else ctx.key
-
-
 def http_body_limit() -> int:
     """Tope del cuerpo que se lee: el general, o el de la exportación mientras se espera (ff-server
     rechaza después cualquier otro método que supere el general)."""
@@ -1027,7 +964,7 @@ def _rpc_prompt(params: dict, session: RunSession) -> RpcOutcome:
                        # El listado no lleva API keys; la del que active la pide con zerochat/run/profile.
                        "profiles": list_general_profiles(),
                        "export": export_format, "max_steps": session.max_steps, "project_mode": session.project_mode,
-                       "reasoning": session.reasoning, "disabled_tools": list(session.disabled_tools)})
+                       "reasoning": session.reasoning, "subagents": session.controller, "disabled_tools": list(session.disabled_tools)})
 
 
 def _rpc_profile(params: dict, session: RunSession) -> RpcOutcome:
@@ -1126,17 +1063,25 @@ def _rpc_result(params: dict, session: RunSession) -> RpcOutcome:
         return rpc_result({"ok": True})
     if not (is_text or is_error or is_needs_input):
         return rpc_error(INVALID_PARAMS, "El resultado lleva text, error, needs_input con kind y text, o limit.")
-    if is_needs_input:
-        with session.lock:
-            if session.result is not None:
-                return rpc_error(INVALID_PARAMS, "El resultado ya se recibió.")
+    with session.lock:
+        if session.result is not None:
+            return rpc_error(INVALID_PARAMS, "El resultado ya se recibió.")
+        if is_text:
+            session.result = {"text": text}
+            session.status = "completed"
+            session.result_text = text
+            write_run_state(session)
+        elif is_needs_input:
             session.result = {"needs_input": needs_input}
             session.status = "needs_input"
             session.pending = needs_input
             write_run_state(session)
-        session.signal_finished()
-    elif not (session.complete(text) if is_text else session.fail(error)):
-        return rpc_error(INVALID_PARAMS, "El resultado ya se recibió.")
+        else:
+            session.result = {"error": error}
+            session.status = "error"
+            session.error = error
+            write_run_state(session)
+    session.signal_finished()
     return rpc_result({"ok": True})
 
 

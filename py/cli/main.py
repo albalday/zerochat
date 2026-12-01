@@ -34,7 +34,6 @@ from core.environment import (
 )
 from core.logging import console_log, current_console_control, mute_console, set_console_control, timestamp_message
 from core.version import DEFAULT_UI_URL, UI_VERSION, VERSION, check_version, is_installed_runtime
-from run_mode.agy import run_agy
 from run_mode.state import (
     DEFAULT_RUN_PROFILE,
     RUN_EXIT_ARGS,
@@ -67,7 +66,6 @@ from server.state import (
     stop_zerochat_server,
 )
 from storage.db import (
-    AGY_ENGINE,
     _validate_conversation_id,
     get_conversation,
     get_conversation_launch,
@@ -219,18 +217,6 @@ def _run_fallback_profile(parser: ZeroChatArgumentParser, raw_fallback: str | No
     return match["name"]
 
 
-def _run_profiles(parser: ZeroChatArgumentParser, args, options: dict, raw_profile: str | None, conv: dict | None,
-                  prompt: str | None) -> tuple[str | None, dict | None, str | None]:
-    """El perfil, su perfil con clave y el de respaldo de la ejecución; engine agy no usa perfiles de ZeroChat ni su
-    exportación, y cada vuelta es una tarea nueva: sin prompt no hay nada que hacer."""
-    if options.get("engine") == AGY_ENGINE:
-        if prompt is None or args.export is not None:
-            parser.error("engine agy necesita prompt y no se combina con --export")
-        return None, None, None
-    profile_name, profile_data = _run_profile(parser, raw_profile, conv)
-    return profile_name, profile_data, _run_fallback_profile(parser, options.get("fallbackProfile"), profile_name)
-
-
 def _run_export_path(parser: ZeroChatArgumentParser, args) -> Path | None:
     if args.export is None:
         return None
@@ -276,14 +262,14 @@ def run_session_from_args(parser: ZeroChatArgumentParser, args) -> RunSession | 
         raw_profile = launch_profile or raw_profile
     _check_run_flags(parser, args)
     _require_no_active_run(conversation_id or new_conversation_id)
-    engine = options.get("engine", "zerochat")
-    profile_name, profile_data, fallback_profile = _run_profiles(parser, args, options, raw_profile, conv, prompt)
+    profile_name, profile_data = _run_profile(parser, raw_profile, conv)
+    fallback_profile = _run_fallback_profile(parser, options.get("fallbackProfile"), profile_name)
     export_path = _run_export_path(parser, args)
     if conversation_id and args.run_file is None:
         mark_conversation_server_run(conversation_id, profile_name)
     launch = None
     if args.run_file is not None and request.get("agent"):
-        launch = {**({"profile": profile_name} if profile_name else {}), **{key: request[key] for key in RUN_LAUNCH_KEYS if key in request}}
+        launch = {"profile": profile_name, **{key: request[key] for key in RUN_LAUNCH_KEYS if key in request}}
         if fallback_profile:
             launch["fallbackProfile"] = fallback_profile
     subagents_env = os.environ.pop(ZEROCHAT_RUN_SUBAGENTS_ENV, None)
@@ -295,7 +281,7 @@ def run_session_from_args(parser: ZeroChatArgumentParser, args) -> RunSession | 
                       project_mode=options.get("projectMode"), agent=options.get("agent"), launch=launch,
                       controller=bool(options.get("controller")), disabled_tools=tuple(options.get("disabledTools") or ()), track_run=args.run_file is not None,
                       reasoning=options.get("reasoning"), subagents=subagents, browser_session=options.get("browserSession"),
-                      fallback_profile=fallback_profile, engine=engine, model=options.get("model"))
+                      fallback_profile=fallback_profile)
 
 
 def _require_no_active_run(conversation_id: str | None):
@@ -577,23 +563,11 @@ def main():
     session = run_session_from_args(parser, args)
     set_run_session(session)
     try:
-        if session is not None and session.engine == AGY_ENGINE:
-            _start_agy(parser, args, session)
-        else:
-            _start(parser, args, session)
+        _start(parser, args, session)
     except SystemExit:
         # Salir antes de lanzar el runner (entorno sin guardar, sin Node, puerto ocupado...) no deja fila en runs.
         discard_unstarted_run(session)
         raise
-
-
-def _start_agy(parser: ZeroChatArgumentParser, args, session: RunSession):
-    """Una ejecución con engine agy: sin servidor ni runner de Node, `agy` hace la vuelta y esta sale con su resultado."""
-    _prepare_run_environment(parser, args, session)
-    result_out = redirect_log(args)
-    session.runner_started = True  # La fila de runs sigue aunque salga con error: es su resultado.
-    run_agy(session)
-    finish_run(result_out)
 
 
 def _start(parser: ZeroChatArgumentParser, args, session: RunSession | None):
