@@ -26,8 +26,9 @@ def prompt(msg):
     if mode == "hang":
         cancelled.wait(10)
         send({"jsonrpc": "2.0", "id": msg["id"], "result": {"stopReason": "cancelled"}}); return
-    call = {"sessionUpdate": "tool_call", "toolCallId": "t1", "name": "run_command", "kind": "execute", "title": "ls",
-            "status": "pending", "rawInput": {"CommandLine": "ls"}}
+    command = os.environ.get("FAKE_ACP_CMD", "ls")
+    call = {"sessionUpdate": "tool_call", "toolCallId": "t1", "name": "run_command", "kind": "execute", "title": command,
+            "status": "pending", "rawInput": {"CommandLine": command}}
     update(session, call)
     send({"jsonrpc": "2.0", "id": "perm", "method": "session/request_permission", "params": {"sessionId": session, "toolCall": call,
           "options": [{"optionId": "allow", "name": "Allow", "kind": "allow_once"}, {"optionId": "deny", "name": "Deny", "kind": "reject_once"}]}})
@@ -146,6 +147,166 @@ class AcpClientTest(unittest.TestCase):
         (home / ".gemini" / "zerochat-acp" / "settings.json").write_text("{}")
         zerochat.agy_command("agy", home)
         self.assertEqual(json.loads((home / ".gemini" / "zerochat-acp" / "settings.json").read_text()), settings)
+
+
+class AcpRunTest(unittest.TestCase):
+    """run_acp: el turno de una ejecución con un perfil agy-cli, con el agente falso en lugar de agy."""
+
+    def setUp(self):
+        use_data_dir(self)
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.dir = Path(folder.name)
+        (self.dir / "agent.py").write_text(FAKE_AGENT, encoding="utf-8")
+        self.log = self.dir / "log.jsonl"
+        (self.dir / "proj").mkdir()
+        self.ctx = use_project(self, self.dir / "proj")
+        env = {"FAKE_ACP_LOG": str(self.log), "FAKE_ACP_CMD": "curl http://x"}
+        patcher = unittest.mock.patch.dict(os.environ, env)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        command = unittest.mock.patch.object(zerochat, "agy_command", return_value=[sys.executable, str(self.dir / "agent.py")])
+        command.start()
+        self.addCleanup(command.stop)
+
+    def session(self, conversation_id=None, new_id="session_acp_1", **options):
+        data = {"settings": {"apiType": "agy-cli", "apiUrl": "agy-cli://local", "model": "claude-sonnet-5-5-low"}}
+        return zerochat.RunSession(profile="Agy", profile_data=data, conversation_id=conversation_id,
+                                   new_conversation_id=None if conversation_id else new_id, **options)
+
+    def test_el_perfil_agy_cli_se_reconoce_por_su_tipo(self):
+        zerochat.save_general_profile({"name": "Agy", "settings": {"apiType": "agy-cli", "apiUrl": "agy-cli://local"}})
+        zerochat.save_general_profile({"name": "Otro", "settings": {"apiType": "openai"}})
+        self.assertEqual((zerochat.profile_uses_acp("Agy"), zerochat.profile_uses_acp("Otro"), zerochat.profile_uses_acp("nada"),
+                          zerochat.profile_uses_acp(None)), (True, False, False, False))
+        self.assertTrue(zerochat.is_acp_run(self.session()))
+        self.assertFalse(zerochat.is_acp_run(zerochat.RunSession(profile="Otro", profile_data={"settings": {"apiType": "openai"}})))
+
+    def test_un_turno_permitido_guarda_la_conversacion_el_consumo_y_la_sesion(self):
+        with unittest.mock.patch.dict(os.environ, {"FAKE_ACP_CMD": "ls"}):
+            session = self.session(prompt="Haz ls", system_data_prompt="Manual", agent="informes.linea", launch={"profile": "Agy"})
+            zerochat.run_acp(session)
+        self.assertEqual((session.status, session.result), ("completed", {"text": "hecho fin"}))
+        self.assertEqual(session.usage["prompt_tokens"], 100)
+        conv = zerochat.get_conversation("session_acp_1")
+        self.assertEqual([(m["role"], m["content"]) for m in conv["history"]], [("user", "Haz ls"), ("assistant", "hecho fin")])
+        self.assertEqual((conv["agent"], conv["profileId"]), ("informes.linea", "Agy"))
+        self.assertEqual(zerochat.get_conversation_acp("session_acp_1"), {"session": "sess-new"})
+        prompts = [item["params"]["prompt"][0]["text"] for item in self.log_items() if item["method"] == "session/prompt"]
+        self.assertEqual(prompts, ["Manual\n\n---\n\nHaz ls"])
+        self.assertEqual([item["params"]["modelId"] for item in self.log_items() if item["method"] == "session/set_model"], ["claude-sonnet-5-5-low"])
+
+    def log_items(self):
+        return [json.loads(line) for line in self.log.read_text().splitlines()]
+
+    def test_un_permiso_que_las_reglas_no_deciden_pausa_la_ejecucion_con_la_tarjeta_de_aprobacion(self):
+        session = self.session(prompt="Descarga x")
+        zerochat.run_acp(session)
+        self.assertEqual((session.status, session.pending), ("needs_input", {"kind": "tool_approval", "text": "run_command"}))
+        history = zerochat.get_conversation("session_acp_1")["history"]
+        self.assertEqual([m["role"] for m in history], ["user", "assistant", "tool"])
+        call = history[1]["tool_calls"][0]
+        self.assertEqual((call["function"]["name"], json.loads(call["function"]["arguments"])), ("run_command", {"command": "curl http://x"}))
+        result = json.loads(history[2]["content"])
+        self.assertEqual((result["awaitingApproval"], history[2]["tool_call_id"], result["arguments"]), (True, call["id"], {"command": "curl http://x"}))
+        self.assertEqual(zerochat.get_conversation_acp("session_acp_1")["pending"], {"tool": "run_command", "args": {"command": "curl http://x"}})
+
+    def stripped_history(self):
+        """Lo que la interfaz deja al aprobar: la conversación sin el paso pausado."""
+        conv = zerochat.get_conversation("session_acp_1")
+        zerochat.save_conversation({"id": "session_acp_1", "title": conv["title"]}, conv["history"][:1])
+
+    def test_al_reanudar_con_la_llamada_aprobada_se_ejecuta_en_la_misma_sesion_y_sin_pendiente(self):
+        zerochat.run_acp(self.session(prompt="Descarga x"))
+        self.stripped_history()
+        security = {"tool_decision": {"toolName": "run_command", "args": {"command": "curl http://x"}, "decision": "allow_once"}}
+        resumed = self.session(conversation_id="session_acp_1", tool_security=security)
+        zerochat.run_acp(resumed)
+        self.assertEqual((resumed.status, resumed.result), ("completed", {"text": "hecho fin"}))
+        self.assertEqual([m["role"] for m in zerochat.get_conversation("session_acp_1")["history"]], ["user", "assistant"])
+        self.assertEqual(zerochat.get_conversation_acp("session_acp_1"), {"session": "sess-new"})
+        loads = [item for item in self.log_items() if item["method"] == "session/load"]
+        self.assertEqual(loads[0]["params"]["sessionId"], "sess-new")
+        prompt = [item for item in self.log_items() if item["method"] == "session/prompt"][-1]["params"]["prompt"][0]["text"]
+        self.assertIn("The user approved this action: run_command curl http://x", prompt)
+
+    def test_al_reanudar_sin_aprobacion_el_agente_sabe_que_se_denego_y_la_llamada_sigue_sin_permiso(self):
+        zerochat.run_acp(self.session(prompt="Descarga x"))
+        self.stripped_history()
+        resumed = self.session(conversation_id="session_acp_1")
+        zerochat.run_acp(resumed)
+        prompt = [item for item in self.log_items() if item["method"] == "session/prompt"][-1]["params"]["prompt"][0]["text"]
+        self.assertIn("The user denied this action: run_command curl http://x", prompt)
+        # La misma llamada vuelve a pedir permiso (no hay aprobación): se pausa otra vez en lugar de ejecutarse.
+        self.assertEqual(resumed.status, "needs_input")
+
+    def test_sin_tarea_o_con_un_agente_que_no_arranca_la_ejecucion_falla_con_su_motivo(self):
+        empty = self.session(conversation_id="session_vacia")
+        zerochat.save_conversation({"id": "session_vacia", "title": "x"}, [{"id": "a", "role": "assistant", "content": "hola"}])
+        zerochat.run_acp(empty)
+        self.assertEqual((empty.status, empty.error), ("error", zerochat.ACP_NO_TASK_ERROR))
+        with unittest.mock.patch.object(zerochat, "agy_command", return_value=[str(self.dir / "no-existe")]):
+            failed = self.session(prompt="x", new_id="session_acp_2")
+            zerochat.run_acp(failed)
+        self.assertEqual(failed.status, "error")
+        self.assertIn("could not start", failed.error)
+        self.assertEqual([m["role"] for m in zerochat.get_conversation("session_acp_2")["history"]], ["user"])
+
+    def test_un_perfil_agy_cli_rechaza_lo_que_agy_no_puede_cumplir(self):
+        class Parser:
+            def error(self, message):
+                raise ValueError(message)
+
+        zerochat.save_general_profile({"name": "Agy", "settings": {"apiType": "agy-cli", "apiUrl": "agy-cli://local"}})
+        args = unittest.mock.Mock(export=None)
+        zerochat._check_acp_run(Parser(), args, {"reasoning": "low", "projectMode": True}, "Agy")
+        with self.assertRaises(ValueError) as raised:
+            zerochat._check_acp_run(Parser(), unittest.mock.Mock(export="x.md"), {"controller": True, "maxSteps": 5}, "Agy")
+        self.assertIn("controller, maxSteps, --export", str(raised.exception))
+        zerochat._check_acp_run(Parser(), args, {"controller": True}, "otro-perfil")
+
+
+class AcpLaunchTest(unittest.TestCase):
+    """Un perfil agy-cli se lanza sin Node pero con agy en el PATH."""
+
+    def setUp(self):
+        use_data_dir(self)
+        zerochat.save_general_profile({"name": "Agy", "settings": {"apiType": "agy-cli", "apiUrl": "agy-cli://local"}})
+        zerochat.save_general_profile({"name": "Normal", "settings": {"apiType": "openai"}})
+        zerochat.save_conversation({"id": "session_l1", "title": "x"}, [{"id": "u", "role": "user", "content": "Hola"}])
+        self.proc = unittest.mock.Mock(pid=os.getpid())
+
+    def start(self, profile, node, agy):
+        with unittest.mock.patch.object(zerochat, "find_node_executable", return_value=node), \
+                unittest.mock.patch("shutil.which", return_value=agy), \
+                unittest.mock.patch("subprocess.Popen", return_value=self.proc) as popen, \
+                unittest.mock.patch.object(zerochat, "watch_run_exit"):
+            result = zerochat.start_server_run({"conversation_id": "session_l1", "profile": profile})
+            zerochat.remove_run_state("session_l1")
+            return result, popen
+
+    def test_start_server_run_con_agy_cli_no_pide_node_y_si_agy(self):
+        result, popen = self.start("Agy", node=None, agy="/usr/bin/agy")
+        self.assertEqual(result["status"], "running")
+        self.assertIn("--profile=Agy", popen.call_args.args[0])
+        with self.assertRaisesRegex(ValueError, "agy no está instalado"):
+            self.start("Agy", node="/usr/bin/node", agy=None)
+        with self.assertRaisesRegex(ValueError, "Node"):
+            self.start("Normal", node=None, agy="/usr/bin/agy")
+
+    def test_launch_run_file_con_agy_cli_tampoco_pide_node(self):
+        request = {"conversation_id": "session_l2", "agent": "sub.x", "prompt": "Haz", "profile": "Agy"}
+        with unittest.mock.patch.object(zerochat, "find_node_executable", return_value=None), \
+                unittest.mock.patch("shutil.which", return_value="/usr/bin/agy"), \
+                unittest.mock.patch("subprocess.Popen", return_value=unittest.mock.Mock(pid=os.getpid(), stdin=None)), \
+                unittest.mock.patch.object(zerochat, "watch_run_exit"):
+            launched = zerochat.launch_run_file(request, Path(tempfile.gettempdir()))
+        self.assertIn("run_id", launched)
+        zerochat.remove_run_state("session_l2")
+        with unittest.mock.patch.object(zerochat, "find_node_executable", return_value=None), \
+                unittest.mock.patch("shutil.which", return_value=None):
+            with self.assertRaisesRegex(ValueError, "agy is not installed"):
+                zerochat.launch_run_file(request, Path(tempfile.gettempdir()))
 
 
 class AgyModelsTest(unittest.TestCase):

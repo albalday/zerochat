@@ -23,6 +23,7 @@ from core.logging import console_error, log_event, timestamp_message
 from core.live_events import notify_live_change
 from core.process import _kill_process_tree, _pid_alive, _process_start_token, wait_pid_exit
 from core.rpc import INTERNAL_ERROR, INVALID_PARAMS, METHOD_NOT_FOUND, RpcOutcome, dispatch_table, rpc_error, rpc_result
+from run_mode.acp import ACP_AGY_EXECUTABLE
 from security.context import SecurityContext
 from storage.db import (
     AGY_CLI_TYPE,
@@ -492,6 +493,12 @@ def _run_target(params: dict) -> tuple[str, dict, str]:
     return clean_conv_id, conv, profile_entry.get("name", profile.strip())
 
 
+def profile_uses_acp(profile_name: str | None) -> bool:
+    """Si el perfil (nombre o id) es de un agente CLI que se ejecuta por ACP en lugar de por el runner de Node."""
+    entry = (get_general_profile(profile_name) or get_general_profile_by_name(profile_name)) if profile_name else None
+    return bool(entry) and (entry.get("settings") or {}).get("apiType") == AGY_CLI_TYPE
+
+
 def check_no_active_run(conv_id: str, own_run_id: str | None = None):
     """Una conversación solo tiene una ejecución en marcha. `own_run_id` es la del proceso que pregunta: el hijo que
     lanza zerochat/run/start ya está anotado con su run_id antes de arrancar y no se cuenta como otra."""
@@ -523,10 +530,6 @@ def start_server_run(params: dict) -> dict:
     if not isinstance(params, dict):
         raise ValueError("Parámetros no válidos.")
     clean_conv_id, conv, profile_name = _run_target(params)
-    profile = get_general_profile_by_name(profile_name)
-    if profile and (profile.get("settings") or {}).get("apiType") == AGY_CLI_TYPE:
-        # Su cliente ACP ya existe (acp.py) pero aún no hay ejecución que lo use (M103-T4).
-        raise ValueError("Los perfiles agy-cli aún no se pueden ejecutar en el servidor.")
     check_no_active_run(clean_conv_id)
     check_run_capacity()
 
@@ -541,7 +544,10 @@ def start_server_run(params: dict) -> dict:
     if not isinstance(subagents, bool):
         raise ValueError("subagents debe ser true o false.")
 
-    if not find_node_executable():
+    if profile_uses_acp(profile_name):
+        if not shutil.which(ACP_AGY_EXECUTABLE):
+            raise ValueError(f"{ACP_AGY_EXECUTABLE} no está instalado o no está en el PATH.")
+    elif not find_node_executable():
         raise ValueError(f"Se necesita {NODE_REQUIRED_MESSAGE} para ejecutar tareas en segundo plano en el servidor.")
 
     project = conv.get("project")
@@ -613,7 +619,10 @@ def launch_run_file(request: dict, cwd: Path) -> dict:
     data = run_request_bytes(request)
     check_no_active_run(conv_id)
     check_run_capacity()
-    if not find_node_executable():
+    if profile_uses_acp(request.get("profile") or DEFAULT_RUN_PROFILE):
+        if not shutil.which(ACP_AGY_EXECUTABLE):
+            raise ValueError(f"{ACP_AGY_EXECUTABLE} is not installed or not in the PATH.")
+    elif not find_node_executable():
         raise ValueError(f"{NODE_REQUIRED_TOOL_ERROR} to launch agents.")
     run_id = secrets.token_urlsafe(24)
     env = {key: value for key, value in os.environ.items() if key not in ("ZEROCHAT_RUN_SECURITY", ZEROCHAT_RUN_SUBAGENTS_ENV)}
@@ -853,6 +862,34 @@ class RunSession(ControllerState):
         self.signal_finished()
         return True
 
+    def _finish(self, result: dict, status: str, **fields) -> bool:
+        """Fija el resultado de la ejecución, si no tenía ya uno, y despierta a quien la espera."""
+        with self.lock:
+            if self.result is not None:
+                return False
+            self.result = result
+            self.status = status
+            for name, value in fields.items():
+                setattr(self, name, value)
+            write_run_state(self)
+        self.signal_finished()
+        return True
+
+    def complete(self, text: str) -> bool:
+        return self._finish({"text": text}, "completed", result_text=text)
+
+    def fail(self, error: str) -> bool:
+        return self._finish({"error": error}, "error", error=error)
+
+    def pause(self, needs_input: dict) -> bool:
+        """Termina la ejecución a la espera de la persona (ask_user o tool_approval)."""
+        return self._finish({"needs_input": needs_input}, "needs_input", pending=needs_input)
+
+    def set_step(self, text: str) -> None:
+        with self.lock:
+            self.step_text = _capped(text, RUN_PROGRESS_TEXT_MAX)
+            write_run_state(self)
+
     def signal_finished(self) -> None:
         """Marca la ejecución como terminada y despierta a quien la espera con set_wake_event."""
         self.finished.set()
@@ -860,6 +897,11 @@ class RunSession(ControllerState):
             wake = self._wake
         if wake is not None:
             wake.set()
+
+    def approved_call(self) -> tuple[str, dict] | None:
+        """La llamada que la persona aprobó al reanudar y que aún no se ha consumido, si la hay."""
+        with self.lock:
+            return self._approved_call
 
     def take_approved_call(self, tool_name: str, args: dict) -> bool:
         """Si es la llamada que la persona aprobó en la tarjeta pausada (mismo nombre y argumentos), la consume:
@@ -1068,25 +1110,9 @@ def _rpc_result(params: dict, session: RunSession) -> RpcOutcome:
         return rpc_result({"ok": True})
     if not (is_text or is_error or is_needs_input):
         return rpc_error(INVALID_PARAMS, "El resultado lleva text, error, needs_input con kind y text, o limit.")
-    with session.lock:
-        if session.result is not None:
-            return rpc_error(INVALID_PARAMS, "El resultado ya se recibió.")
-        if is_text:
-            session.result = {"text": text}
-            session.status = "completed"
-            session.result_text = text
-            write_run_state(session)
-        elif is_needs_input:
-            session.result = {"needs_input": needs_input}
-            session.status = "needs_input"
-            session.pending = needs_input
-            write_run_state(session)
-        else:
-            session.result = {"error": error}
-            session.status = "error"
-            session.error = error
-            write_run_state(session)
-    session.signal_finished()
+    recorded = session.complete(text) if is_text else session.pause(needs_input) if is_needs_input else session.fail(error)
+    if not recorded:
+        return rpc_error(INVALID_PARAMS, "El resultado ya se recibió.")
     return rpc_result({"ok": True})
 
 

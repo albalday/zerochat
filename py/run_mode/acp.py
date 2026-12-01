@@ -53,6 +53,17 @@ class AcpTurn:
     tool_calls: int = 0
 
 
+# Los agentes en marcha de este proceso: una señal de parada los mata sin esperar, porque sus procesos viven en una
+# sesión propia y no caen con el nuestro.
+_ACTIVE_CLIENTS: set = set()
+
+
+def kill_active_agents() -> None:
+    for client in list(_ACTIVE_CLIENTS):
+        if client.proc is not None:
+            _kill_process_tree(client.proc)
+
+
 class AcpClient:
     """Un proceso `<agente> acp` y sus peticiones: las respuestas se asocian por id en un hilo lector, y cada petición
     del agente (permiso, ficheros...) se atiende en su propio hilo para que una espera larga no pare las notificaciones."""
@@ -78,6 +89,7 @@ class AcpClient:
                 start_new_session=hasattr(os, "setsid"))
         except OSError as exc:
             raise AcpError(f"{self.command[0]} could not start: {exc}") from exc
+        _ACTIVE_CLIENTS.add(self)
         threading.Thread(target=self._read_loop, daemon=True).start()
 
     def _send(self, message: dict) -> None:
@@ -165,6 +177,7 @@ class AcpClient:
 
     def close(self) -> None:
         proc = self.proc
+        _ACTIVE_CLIENTS.discard(self)
         if proc is None:
             return
         _kill_process_tree(proc, grace_seconds=ACP_CLOSE_GRACE_SECONDS)

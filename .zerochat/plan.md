@@ -40,7 +40,7 @@ Done when: Un chat de servidor, un `--run-file` y `launch_agent` pueden usar un 
 - [x] M103-T1 Modelo del perfil agy-cli (tipo de conexión propio, modelo, sin clave, solo servidor): almacenamiento y validación en servidor y navegador, editor de perfiles y marca de no disponible en el chat del navegador (ES/EN) (2026-12-01)
 - [x] M103-T2 Cliente ACP en Python (JSON-RPC por stdio, sesión, set_model, cancelar, pasos, consumo) y adaptador agy con su directorio de configuración propio (`--cli_dir_name`, request-review) (2026-12-01)
 - [x] M103-T3 Permisos: session/request_permission pasa por el reto de permisos de ZeroChat (reglas, needs_input, allow/deny) (2026-12-01)
-- [ ] M103-T4 Ejecuciones con perfil agy-cli: --run-file, launch_agent y chat de servidor sin runner de Node, sesión continuable (sessionId en launch), stop_agent y limpieza del proceso
+- [x] M103-T4 Ejecuciones con perfil agy-cli: --run-file, launch_agent y chat de servidor sin runner de Node, sesión continuable (sessionId en launch), stop_agent y limpieza del proceso (2026-12-01)
 - [ ] M103-T5 Sonda de MCP por HTTP en session/new.mcpServers para ofrecer las herramientas de ZeroChat a agy; informe sin implementar
 - [ ] M103-T6 Investigar los adaptadores de claude (stream-json, --permission-prompt-tool) y codex (app-server): informe de viabilidad con sonda barata
 - [ ] M103-T7 Ayuda ES/EN, py/README y docs/architecture

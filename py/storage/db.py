@@ -934,6 +934,22 @@ def get_conversation_launch(session_id: str) -> dict | None:
     return launch if isinstance(launch, dict) else None
 
 
+def get_conversation_acp(session_id: str) -> dict:
+    """Lo que una conversación de un agente CLI recuerda entre turnos: la sesión del agente (`session`) y la llamada que
+    quedó a la espera de la persona (`pending`: tool y args). Vacío si no tiene."""
+    clean_id = _validate_conversation_id(session_id)
+    with open_storage() as conn:
+        row = conn.execute("SELECT extra_json FROM conversations WHERE id = ?;", (clean_id,)).fetchone()
+    extra = json.loads(row["extra_json"]) if row and row["extra_json"] else {}
+    acp = extra.get("acp")
+    return acp if isinstance(acp, dict) else {}
+
+
+def set_conversation_acp(session_id: str, acp: dict) -> bool:
+    """Guarda la sesión y la llamada pendiente de la conversación de un agente CLI (la cabecera la conserva al guardar)."""
+    return _patch_conversation_extra(session_id, {"acp": acp})
+
+
 def rename_conversation(session_id: str, new_title: str) -> bool:
     """Renombra una conversación existente en SQLite."""
     clean_id = _validate_conversation_id(session_id)

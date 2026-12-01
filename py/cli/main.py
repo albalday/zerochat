@@ -34,10 +34,13 @@ from core.environment import (
 )
 from core.logging import console_log, current_console_control, mute_console, set_console_control, timestamp_message
 from core.version import DEFAULT_UI_URL, UI_VERSION, VERSION, check_version, is_installed_runtime
+from run_mode.acp import kill_active_agents
+from run_mode.acp_run import is_acp_run, run_acp
 from run_mode.state import (
     DEFAULT_RUN_PROFILE,
     RUN_EXIT_ARGS,
     RUN_EXIT_BUSY,
+    RUN_EXIT_NO_RESULT,
     RUN_EXIT_SETUP,
     RUN_EXPORT_FORMATS,
     RUN_FILE_MAX_BYTES,
@@ -49,6 +52,7 @@ from run_mode.state import (
     current_run_session,
     discard_unstarted_run,
     parse_run_request,
+    profile_uses_acp,
     run_error,
     run_outcome,
     set_run_session,
@@ -217,6 +221,21 @@ def _run_fallback_profile(parser: ZeroChatArgumentParser, raw_fallback: str | No
     return match["name"]
 
 
+# Lo que el bucle de agy (no el runner de ZeroChat) no puede cumplir: se rechaza en lugar de ignorarse en silencio.
+_ACP_UNSUPPORTED_OPTIONS = ("controller", "maxSteps", "disabledTools", "browserSession", "fallbackProfile")
+
+
+def _check_acp_run(parser: ZeroChatArgumentParser, args, options: dict, profile_name: str | None) -> None:
+    """Un perfil agy-cli no admite exportar ni las opciones del runner de ZeroChat que agy no puede cumplir."""
+    if not profile_uses_acp(profile_name):
+        return
+    unsupported = [key for key in _ACP_UNSUPPORTED_OPTIONS if options.get(key)]
+    if args.export is not None:
+        unsupported.append("--export")
+    if unsupported:
+        parser.error(f"un perfil agy-cli no admite: {', '.join(unsupported)}")
+
+
 def _run_export_path(parser: ZeroChatArgumentParser, args) -> Path | None:
     if args.export is None:
         return None
@@ -263,6 +282,7 @@ def run_session_from_args(parser: ZeroChatArgumentParser, args) -> RunSession | 
     _check_run_flags(parser, args)
     _require_no_active_run(conversation_id or new_conversation_id)
     profile_name, profile_data = _run_profile(parser, raw_profile, conv)
+    _check_acp_run(parser, args, options, profile_name)
     fallback_profile = _run_fallback_profile(parser, options.get("fallbackProfile"), profile_name)
     export_path = _run_export_path(parser, args)
     if conversation_id and args.run_file is None:
@@ -563,11 +583,33 @@ def main():
     session = run_session_from_args(parser, args)
     set_run_session(session)
     try:
-        _start(parser, args, session)
+        if is_acp_run(session):
+            _start_acp(parser, args, session)
+        else:
+            _start(parser, args, session)
     except SystemExit:
         # Salir antes de lanzar el runner (entorno sin guardar, sin Node, puerto ocupado...) no deja fila en runs.
         discard_unstarted_run(session)
         raise
+
+
+def _start_acp(parser: ZeroChatArgumentParser, args, session: RunSession):
+    """Una ejecución con un perfil agy-cli: sin servidor ni runner de Node, `agy` hace el turno por ACP y esta sale con
+    su resultado. Una señal de parada mata antes al agente, que vive en su propia sesión de proceso."""
+    _prepare_run_environment(parser, args, session)
+    result_out = redirect_log(args)
+    session.runner_started = True  # La fila de runs sigue aunque salga con error: es su resultado.
+
+    def stop(_signum, _frame):
+        kill_active_agents()
+        sys.exit(RUN_EXIT_NO_RESULT)
+
+    for name in ("SIGTERM", "SIGINT"):
+        if hasattr(signal, name):
+            signal.signal(getattr(signal, name), stop)
+    reset_session_authorizations()
+    run_acp(session)
+    finish_run(result_out)
 
 
 def _start(parser: ZeroChatArgumentParser, args, session: RunSession | None):
