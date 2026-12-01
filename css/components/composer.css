@@ -701,6 +701,28 @@
   overflow-wrap: anywhere;
 }
 
+.project-name {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-width: 0;
+  font-size: 1.1rem;
+  font-weight: 700;
+  color: var(--text-main);
+}
+
+.project-name svg {
+  color: var(--primary);
+  flex-shrink: 0;
+}
+
+.project-name span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .project-mode-directory {
   display: flex;
   align-items: center;

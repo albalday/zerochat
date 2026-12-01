@@ -96,7 +96,7 @@
     return project.status === 'error' || project.status === 'no_access' ? 'warning' : '';
   }
 
-  /** Refleja el proyecto y «Subagentes» en el botón (marca, icono, nombre accesible y tooltip) sin abrir el panel. */
+  /** Refleja el proyecto (siempre su nombre) y «Subagentes» en el botón (marca, icono, nombre accesible y tooltip) sin abrir el panel. */
   function syncProjectIndicator(elements, config, project) {
     const button = elements.btnReasoning;
     const indicator = getProjectIndicator(config, project);
@@ -105,7 +105,9 @@
     const subagentsOn = config.subagents === true;
     button.toggleAttribute('data-subagents', subagentsOn);
     elements.reasoningSubagentsBadge.toggleAttribute('hidden', !subagentsOn);
-    const projectText = indicator ? getProjectStatusText(config, project) : '';
+    const place = project.cwd ? t('welcome_project', { name: projectName(project.cwd) }) : '';
+    const indicatorText = indicator === 'ready' ? t('welcome_project_mode_on') : indicator ? getProjectStatusText(config, project) : '';
+    const projectText = [place, indicatorText].filter(Boolean).join(' · ');
     const subagentsText = subagentsOn ? t('agent_delegate_task_title') : '';
     elements.reasoningProjectLabel.textContent = projectText;
     elements.reasoningSubagentsLabel.textContent = subagentsText;
@@ -123,7 +125,7 @@
     elements.welcomeProject.toggleAttribute('data-project-mode-off', !enabled);
   }
 
-  /** Cuerpo de proyecto del modal: tarjetas de directorio actual y normas en sistema. */
+  /** Cuerpo de proyecto del modal, lo primero que se ve: tarjeta del proyecto (nombre, ruta y acciones) y la de normas en sistema. */
   function renderProjectPanel(elements, { config, project, canInitialize, canCompact, canChangeDirectory, canDeleteProject, busy }) {
     const connected = Boolean(project.cwd);
     const supported = connected && project.status !== 'no_project';
@@ -140,7 +142,7 @@
       : '';
     const directoryCardHtml = cwd
       ? `<div class="settings-section-card">
-        <div class="reasoning-agent-toggle-title">${Icons.get('folder', { size: 13 })}<span>${escapeHtml(t('project_directory_heading'))}</span></div>
+        <div class="project-name">${Icons.get('folder', { size: 18 })}<span>${escapeHtml(projectName(cwd))}</span></div>
         <div class="project-mode-directory"><span class="project-mode-path" title="${escapeHtml(cwd)}">${escapeHtml(shortenHomePath(cwd))}</span>${changeButton}${deleteButton}</div>
       </div>`
       : '';

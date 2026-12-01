@@ -42,6 +42,7 @@ test('Browser UI - el modo proyecto se activa desde el panel de razonamiento, pe
     assert.equal(indicator.value, 'ready');
     assert.match(indicator.title, /zerochat/);
     assert.match(indicator.label, /zerochat/);
+    assert.equal(await page.locator('.project-name').textContent(), 'zerochat', 'El panel destaca el nombre del proyecto');
     // La página del chat vacío dice en qué proyecto se está y si el modo proyecto está activado.
     const welcome = () => page.evaluate(() => ({ text: document.getElementById('welcome-project-text').textContent, title: document.getElementById('welcome-project').title }));
     const expectedWelcome = (place, mode) => page.evaluate(([place, mode]) => `${window.ChatI18n.t(place, { name: 'zerochat' })} · ${window.ChatI18n.t(mode)}`, [place, mode]);
