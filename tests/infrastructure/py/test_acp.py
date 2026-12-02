@@ -1114,3 +1114,240 @@ class CodexAdapterTest(unittest.TestCase):
         self.assertEqual([m["role"] for m in msgs], ["assistant", "tool"])
         self.assertEqual(len(msgs[0]["tool_calls"]), 1)
         self.assertEqual(msgs[0]["tool_calls"][0]["function"]["name"], "render_chart")
+
+
+# Un Claude Code de mentira (stream-json): registra en FAKE_CLAUDE_LOG sus argumentos y lo que recibe y, según
+# FAKE_CLAUDE_MODE, pide permiso para un comando, llama a render_chart, falla o espera a que lo interrumpan.
+FAKE_CLAUDE = r'''#!/usr/bin/env python3
+import json, os, sys, threading
+log = open(os.environ["FAKE_CLAUDE_LOG"], "a")
+mode = os.environ.get("FAKE_CLAUDE_MODE", "")
+args = sys.argv[1:]
+log.write(json.dumps({"argv": args}) + "\n"); log.flush()
+out_lock = threading.Lock()
+answers, interrupted = {}, threading.Event()
+def send(msg):
+    with out_lock:
+        sys.stdout.write(json.dumps(msg) + "\n"); sys.stdout.flush()
+resume = args[args.index("--resume") + 1] if "--resume" in args else None
+if resume == "missing":
+    sys.stderr.write("No conversation found with session ID: missing\n"); sys.stderr.flush()
+    send({"type": "result", "subtype": "error_during_execution", "is_error": True, "session_id": "missing", "errors": []})
+    sys.exit(1)
+session = resume or "sess-new"
+MODELS = json.loads(os.environ["FAKE_CLAUDE_MODELS"])
+USAGE = {"input_tokens": 1, "cache_read_input_tokens": 1400, "cache_creation_input_tokens": 99, "output_tokens": 4}
+def assistant(msg_id, *blocks):
+    send({"type": "assistant", "message": {"id": msg_id, "role": "assistant", "content": list(blocks), "usage": USAGE}})
+def result(subtype="success", text="hecho fin", **extra):
+    send({"type": "result", "subtype": subtype, "is_error": subtype != "success", "session_id": session, "result": text,
+          "usage": {"input_tokens": 10, "cache_read_input_tokens": 90, "cache_creation_input_tokens": 7, "output_tokens": 4,
+                    "output_tokens_details": {"thinking_tokens": 2}},
+          "modelUsage": {"claude-sonnet-5-5": {"contextWindow": 200000}}, **extra})
+def ask(tool, tool_input, use_id):
+    request_id = "perm-" + use_id
+    answers[request_id] = threading.Event()
+    send({"type": "control_request", "request_id": request_id, "request": {"subtype": "can_use_tool", "tool_name": tool, "input": tool_input, "tool_use_id": use_id}})
+    answers[request_id].wait(10)
+    return answers.get(request_id + "_val", {})
+def run_turn():
+    send({"type": "system", "subtype": "init", "session_id": session, "model": "claude-sonnet-5-5"})
+    if mode == "fail":
+        result("error_during_execution", None, errors=["bad model"]); return
+    if mode == "hang":
+        interrupted.wait(10)
+        result("error_during_execution", None, terminal_reason="aborted_tools"); return
+    if mode == "chart":
+        tool, tool_input, output = "mcp__zerochat__render_chart", {"type": "pie", "title": "T", "labels": ["a"], "datasets": [{"data": [1]}]}, json.dumps({"success": True})
+    else:
+        tool, tool_input, output = "Bash", {"command": os.environ.get("FAKE_CLAUDE_CMD", "ls")}, "ok"
+    assistant("msg-1", {"type": "tool_use", "id": "tu1", "name": tool, "input": tool_input})
+    reply = ask(tool, tool_input, "tu1")
+    if reply.get("behavior") != "allow":
+        send({"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "tu1", "content": reply.get("message", ""), "is_error": True}]}})
+        if reply.get("interrupt"):
+            result("error_during_execution", None, terminal_reason="aborted_tools"); return
+    else:
+        send({"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "tu1", "content": output}]}})
+    assistant("msg-2", {"type": "text", "text": "hecho fin"})
+    result()
+for line in sys.stdin:
+    msg = json.loads(line)
+    log.write(json.dumps(msg) + "\n"); log.flush()
+    if msg.get("type") == "control_request":
+        sub = msg["request"].get("subtype")
+        if sub == "initialize":
+            send({"type": "control_response", "response": {"subtype": "success", "request_id": msg["request_id"], "response": {"models": MODELS}}})
+        elif sub == "interrupt":
+            interrupted.set()
+            send({"type": "control_response", "response": {"subtype": "success", "request_id": msg["request_id"], "response": {}}})
+    elif msg.get("type") == "control_response":
+        response = msg["response"]
+        answers[response["request_id"] + "_val"] = response.get("response") or {}
+        answers[response["request_id"]].set()
+    elif msg.get("type") == "user":
+        threading.Thread(target=run_turn, daemon=True).start()
+'''
+
+
+CLAUDE_TEST_MODELS = [
+    {"value": "default", "resolvedModel": "claude-sonnet-5-5", "displayName": "Default", "supportsEffort": True, "supportedEffortLevels": ["low", "medium", "high"]},
+    {"value": "sonnet", "resolvedModel": "claude-sonnet-5-5", "displayName": "Sonnet 5.5", "supportsEffort": True, "supportedEffortLevels": ["low", "medium", "high"]},
+    {"value": "claude-haiku-4-5", "resolvedModel": "claude-haiku-4-5", "displayName": "Haiku 4.5"},
+]
+
+
+class ClaudeAdapterTest(unittest.TestCase):
+    def setUp(self):
+        use_data_dir(self)
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.dir = Path(folder.name)
+        fake = self.dir / "claude"
+        fake.write_text(FAKE_CLAUDE.replace("#!/usr/bin/env python3", f"#!{sys.executable}", 1), encoding="utf-8")
+        fake.chmod(0o755)
+        self.log = self.dir / "claude.jsonl"
+        (self.dir / "proj").mkdir()
+        self.ctx = use_project(self, self.dir / "proj")
+        for patcher in (unittest.mock.patch.dict(os.environ, {"FAKE_CLAUDE_LOG": str(self.log), "FAKE_CLAUDE_MODELS": json.dumps(CLAUDE_TEST_MODELS)}),
+                        unittest.mock.patch.object(zerochat, "CLAUDE_EXECUTABLE", str(fake))):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def session(self, conversation_id=None, new_id="session_claude_1", model="sonnet", **options):
+        data = {"settings": {"apiType": "claude-cli", "apiUrl": "claude-cli://local", "model": model}}
+        return zerochat.RunSession(profile="Claude", profile_data=data, conversation_id=conversation_id,
+                                   new_conversation_id=None if conversation_id else new_id, **options)
+
+    def log_items(self):
+        return [json.loads(line) for line in self.log.read_text().splitlines()]
+
+    def argvs(self):
+        return [item["argv"] for item in self.log_items() if "argv" in item]
+
+    def prompts(self):
+        return [item["message"]["content"][0]["text"] for item in self.log_items() if item.get("type") == "user"]
+
+    def test_modelos_por_initialize_y_resolucion_del_esfuerzo(self):
+        self.assertEqual(zerochat.list_claude_models(), [
+            {"id": "sonnet", "name": "Sonnet 5.5", "reasoningLevels": ["low", "medium", "high"]},
+            {"id": "claude-haiku-4-5", "name": "Haiku 4.5"},
+        ])
+        self.assertNotIn("user", [item.get("type") for item in self.log_items()], "Listar modelos no envía mensajes")
+        raw = CLAUDE_TEST_MODELS
+        self.assertEqual(zerochat.resolve_claude_effort("sonnet", "high", False, raw), (None, None))
+        self.assertEqual(zerochat.resolve_claude_effort("sonnet", "none", True, raw), ("low", None))
+        self.assertEqual(zerochat.resolve_claude_effort("claude-sonnet-5-5", "medium", True, raw), ("medium", None))
+        effort, warning = zerochat.resolve_claude_effort("sonnet", "xhigh", True, raw)
+        self.assertEqual(effort, "high")
+        self.assertIn("xhigh", warning)
+        effort, warning = zerochat.resolve_claude_effort("claude-haiku-4-5", "high", True, raw)
+        self.assertIsNone(effort)
+        self.assertIn("does not support", warning)
+        with self.assertRaises(zerochat.AcpError):
+            zerochat.resolve_claude_effort("inexistente", "low", True, raw)
+
+    def test_las_llamadas_de_claude_se_traducen_a_las_herramientas_de_zerochat(self):
+        cwd = str(self.ctx.workspace_dir)
+        cases = (
+            (("Bash", {"command": "rm -f x"}), ("run_command", {"command": "rm -f x"})),
+            (("Write", {"file_path": "/a/b.txt", "content": "x"}), ("write_file", {"path": "/a/b.txt"})),
+            (("NotebookEdit", {"notebook_path": "/a/n.ipynb"}), ("write_file", {"path": "/a/n.ipynb"})),
+            (("Read", {"file_path": "/etc/hosts"}), ("read_file", {"path": "/etc/hosts"})),
+            (("Grep", {"pattern": "x"}), ("read_file", {"path": cwd})),
+            (("WebSearch", {"query": "q"}), ("WebSearch", {})),
+        )
+        for (tool, tool_input), expected in cases:
+            self.assertEqual(zerochat.acp_tool(zerochat.claude_tool_call(tool, tool_input, cwd)), expected, tool)
+        chart = zerochat.claude_tool_call("mcp__zerochat__render_chart", {"type": "pie"}, cwd)
+        self.assertEqual(zerochat.decide_acp_permission(chart, self.ctx), zerochat.ACP_ALLOW)
+
+    def test_turno_con_comando_permitido_instrucciones_mcp_y_telemetria(self):
+        zerochat.ACCESS_CONTROLLER.import_state({"directoryRules": [f"RWX:{self.ctx.workspace_dir}/**"]}, self.ctx)
+        session = self.session(prompt="Haz ls", system_data_prompt="Manual claude", agent="ops.claude",
+                               launch={"profile": "Claude"}, reasoning="high", reasoning_explicit=True)
+        zerochat.run_acp(session)
+        self.assertEqual((session.status, session.result), ("completed", {"text": "hecho fin"}))
+        self.assertEqual(session.usage, {"model_calls": 2, "prompt_tokens": 107, "completion_tokens": 4,
+                                         "cached_tokens": 90, "reasoning_tokens": 2, "estimated": False})
+        conv = zerochat.get_conversation("session_claude_1")
+        self.assertEqual([m["role"] for m in conv["history"]], ["user", "assistant"])
+        stats = conv["history"][1]["stats"]
+        self.assertEqual((stats["contextTokens"], stats["contextLimit"], stats["cacheCreationTokens"]), (1500, 200000, 7))
+        self.assertTrue(session.step_text.startswith("▸ ls"), f"step_text en vivo inesperado: {session.step_text!r}")
+        self.assertEqual(zerochat.get_conversation_acp("session_claude_1"), {"session": "sess-new", "seen": 2})
+        argv = self.argvs()[0]
+        option = lambda name: argv[argv.index(name) + 1]
+        self.assertEqual((option("--model"), option("--effort"), option("--permission-prompt-tool"), option("--setting-sources")),
+                         ("sonnet", "high", "stdio", ""))
+        self.assertEqual(option("--append-system-prompt"), "Manual claude")
+        self.assertIn("--strict-mcp-config", argv)
+        self.assertNotIn("--resume", argv)
+        self.assertEqual(list(json.loads(option("--mcp-config"))["mcpServers"]), ["zerochat"])
+        self.assertNotIn("AskUserQuestion", option("--tools").split(","))
+        # El manual va en el prompt del sistema y no se repite en el mensaje.
+        self.assertEqual(self.prompts(), ["Haz ls"])
+
+    def test_continuar_reanuda_la_sesion_y_una_perdida_se_sustituye_por_una_nueva(self):
+        zerochat.ACCESS_CONTROLLER.import_state({"directoryRules": [f"RWX:{self.ctx.workspace_dir}/**"]}, self.ctx)
+        zerochat.run_acp(self.session(prompt="Primera"))
+        zerochat.run_acp(self.session(conversation_id="session_claude_1", prompt="Segunda"))
+        self.assertEqual(self.argvs()[-1][self.argvs()[-1].index("--resume") + 1], "sess-new")
+        self.assertEqual(self.prompts()[-1], "Segunda")
+        zerochat.set_conversation_acp("session_claude_1", {"session": "missing", "seen": 4})
+        lost = self.session(conversation_id="session_claude_1", prompt="Tercera")
+        zerochat.run_acp(lost)
+        self.assertEqual(lost.status, "completed")
+        self.assertNotIn("--resume", self.argvs()[-1])
+        self.assertIn("User: Primera", self.prompts()[-1])
+        self.assertTrue(self.prompts()[-1].endswith("Tercera"))
+
+    def test_un_permiso_que_las_reglas_no_deciden_pausa_y_al_reanudar_se_concede(self):
+        with unittest.mock.patch.dict(os.environ, {"FAKE_CLAUDE_CMD": "curl http://x"}):
+            paused = self.session(prompt="Descarga x")
+            zerochat.run_acp(paused)
+            self.assertEqual((paused.status, paused.pending), ("needs_input", {"kind": "tool_approval", "text": "run_command"}))
+            self.assertEqual(zerochat.get_conversation_acp("session_claude_1")["pending"], {"tool": "run_command", "args": {"command": "curl http://x"}})
+            replies = [item for item in self.log_items() if item.get("type") == "control_response"]
+            self.assertEqual((replies[-1]["response"]["response"]["behavior"], replies[-1]["response"]["response"]["interrupt"]), ("deny", True))
+            conv = zerochat.get_conversation("session_claude_1")
+            zerochat.save_conversation({"id": "session_claude_1", "title": conv["title"]}, conv["history"][:1])
+            security = {"tool_decision": {"toolName": "run_command", "args": {"command": "curl http://x"}, "decision": "allow_once"}}
+            resumed = self.session(conversation_id="session_claude_1", tool_security=security)
+            zerochat.run_acp(resumed)
+        self.assertEqual((resumed.status, resumed.result), ("completed", {"text": "hecho fin"}))
+        self.assertIn("The user approved this action: run_command curl http://x", self.prompts()[-1])
+
+    def test_una_denegacion_de_las_reglas_sigue_el_turno_sin_interrumpir(self):
+        zerochat.ACCESS_CONTROLLER.import_state({"tools": {"run_command": {"policy": "deny"}}}, self.ctx)
+        session = self.session(prompt="Haz ls")
+        zerochat.run_acp(session)
+        self.assertEqual(session.status, "completed")
+        reply = [item for item in self.log_items() if item.get("type") == "control_response"][-1]["response"]["response"]
+        self.assertEqual((reply["behavior"], reply["interrupt"]), ("deny", False))
+        self.assertTrue(session.warnings)
+
+    def test_grafico_fallo_y_plazo(self):
+        with unittest.mock.patch.dict(os.environ, {"FAKE_CLAUDE_MODE": "chart"}):
+            chart = self.session(prompt="Gráfico", new_id="session_k_chart")
+            zerochat.run_acp(chart)
+        self.assertEqual(chart.status, "completed")
+        self.assertEqual(zerochat.get_conversation("session_k_chart")["history"][1]["tool_calls"][0]["function"]["name"], "render_chart")
+        with unittest.mock.patch.dict(os.environ, {"FAKE_CLAUDE_MODE": "fail"}):
+            failed = self.session(prompt="Falla", new_id="session_k_fail")
+            zerochat.run_acp(failed)
+        self.assertEqual(failed.status, "error")
+        self.assertIn("bad model", failed.error)
+        with unittest.mock.patch.dict(os.environ, {"FAKE_CLAUDE_MODE": "hang"}):
+            hung = self.session(prompt="Espera", new_id="session_k_to", timeout_seconds=0.1)
+            zerochat.run_acp(hung)
+        self.assertEqual(hung.status, "limit")
+        self.assertIn("interrupt", [item["request"]["subtype"] for item in self.log_items() if item.get("type") == "control_request"])
+
+    def test_un_modelo_sin_niveles_relanza_sin_esfuerzo_y_avisa(self):
+        zerochat.ACCESS_CONTROLLER.import_state({"directoryRules": [f"RWX:{self.ctx.workspace_dir}/**"]}, self.ctx)
+        session = self.session(prompt="Haz ls", model="claude-haiku-4-5", reasoning="high", reasoning_explicit=True)
+        zerochat.run_acp(session)
+        self.assertEqual(session.status, "completed")
+        self.assertEqual([("--effort" in argv) for argv in self.argvs()], [True, False])
+        self.assertTrue(any("does not support" in warning for warning in session.warnings))

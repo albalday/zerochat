@@ -191,6 +191,7 @@ class StorageEngineTest(unittest.TestCase):
         for cli_type, cli_url, sample_model in (
             ("agy-cli", "agy-cli://local", "claude-sonnet-5-5-low"),
             ("codex-cli", "codex-cli://local", "gpt-6-luna"),
+            ("claude-cli", "claude-cli://local", "claude-sonnet-5-5"),
         ):
             agent = {"name": f"Agent-{cli_type}", "settings": {"apiType": cli_type, "apiUrl": cli_url, "model": sample_model}}
             self.assertEqual(zerochat.save_general_profile(agent)["settings"]["model"], sample_model)

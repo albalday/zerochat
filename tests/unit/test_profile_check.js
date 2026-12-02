@@ -99,13 +99,14 @@ test('ProfileCheck - recheck vuelve a consultar el perfil activo sin que cambie 
   assert.equal(limit(), 32768);
 });
 
-test('ChatProviders - agy-cli y codex-cli listan sus modelos pidiéndolos al servidor local e informan de sus fallos', async t => {
+test('ChatProviders - agy-cli, codex-cli y claude-cli listan sus modelos pidiéndolos al servidor local e informan de sus fallos', async t => {
   const Providers = require('../../js/providers.js');
   const previous = globalThis.ChatMCP;
   t.after(() => { globalThis.ChatMCP = previous; });
   for (const [type, endpoint, sample] of [
     ['agy-cli', 'agy-cli://local', { id: 'claude-sonnet-5-5-low', name: 'Claude Sonnet 5.5 (Low)' }],
     ['codex-cli', 'codex-cli://local', { id: 'gpt-6-luna', name: 'GPT-6-Luna' }],
+    ['claude-cli', 'claude-cli://local', { id: 'sonnet', name: 'Sonnet 5.5' }],
   ]) {
     const adapter = Providers.registry.get(type);
     assert.deepEqual([adapter.getCapabilities().modelListing, adapter.getConnectionConfig().endpoint], [true, endpoint]);

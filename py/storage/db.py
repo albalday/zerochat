@@ -32,10 +32,13 @@ AGY_CLI_TYPE = "agy-cli"
 AGY_CLI_URL = "agy-cli://local"
 CODEX_CLI_TYPE = "codex-cli"
 CODEX_CLI_URL = "codex-cli://local"
+CLAUDE_CLI_TYPE = "claude-cli"
+CLAUDE_CLI_URL = "claude-cli://local"
 CLI_MODEL_PATTERN = re.compile(r"[a-z0-9][a-z0-9._-]{0,63}")
 CLI_PROFILE_SPECS = {
     AGY_CLI_TYPE: {"url": AGY_CLI_URL, "executable": "agy", "model_pattern": CLI_MODEL_PATTERN},
     CODEX_CLI_TYPE: {"url": CODEX_CLI_URL, "executable": "codex", "model_pattern": CLI_MODEL_PATTERN},
+    CLAUDE_CLI_TYPE: {"url": CLAUDE_CLI_URL, "executable": "claude", "model_pattern": CLI_MODEL_PATTERN},
 }
 MIRROR_PROFILE_NAME = "Espejo"
 MAX_PROFILE_NAME_LENGTH = 128

@@ -1348,6 +1348,13 @@
     }
   }
 
+  /** El CLI claude (Claude Code) con su propio bucle: lo ejecuta el servidor local por stream-json. */
+  class ClaudeCliProviderAdapter extends CliProviderAdapter {
+    constructor() {
+      super({ id: 'claude-cli', label: 'Claude CLI', endpoint: 'claude-cli://local' });
+    }
+  }
+
   class ProviderRegistry {
     constructor() {
       this.adapters = new Map();
@@ -1363,6 +1370,7 @@
       this.register(new MirrorProviderAdapter());
       this.register(new AgyCliProviderAdapter());
       this.register(new CodexCliProviderAdapter());
+      this.register(new ClaudeCliProviderAdapter());
     }
 
     /**

@@ -83,6 +83,14 @@ Referencia recogida de las sondas reales realizadas en **M103-T6** (`codex-cli 0
 - **Progreso en vivo:** mensajes `assistant` (`content[]` con bloques `tool_use`, `thinking`, `text`), `user` (`tool_result`), `system` (`subtype: "status"` / `"thinking_tokens"`), y opcionalmente `stream_event` con `--include-partial-messages`.
 - **Consumo y contexto:** el evento final `result` entrega `usage`, `modelUsage.<modelo>` (`inputTokens`, `outputTokens`, `cacheReadInputTokens`, `cacheCreationInputTokens`, `thinkingTokens`, `contextWindow`, `costUSD`), `total_cost_usd`, `duration_ms`, `num_turns` y `session_id`.
 
+### Verificado al implementar (`claude 2.1.334`, M103-T21)
+- `initialize` se puede enviar antes del primer mensaje del usuario y responde sin gastar tokens; `system`/`init` (con `session_id`, `tools` y `mcp_servers`) llega tras el mensaje.
+- `--resume` con una sesión que no existe escribe «No conversation found with session ID: …» en stderr, emite un `result` de error y termina **sin responder a `initialize`**: el adaptador lo detecta ahí y abre una sesión nueva.
+- `Write` pide permiso también dentro de la carpeta de trabajo; `ls` y otros comandos de solo lectura no lo piden.
+- `--tools <lista>` acota las herramientas nativas y conserva las MCP (`mcp__zerochat__*`, que piden permiso con `can_use_tool` y `mcp_server`); con muchas herramientas, las MCP pueden llegar diferidas y el agente las carga con `ToolSearch`.
+- `control_request` `interrupt` corta el turno (`result` `error_during_execution`, `terminal_reason: aborted_tools`).
+- Los mensajes `assistant` llegan enteros (uno por bloque de contenido, con el mismo `message.id` y su `usage`); el `result` trae el consumo total en `usage` y `contextWindow` en `modelUsage`.
+
 ---
 
 ## 3. Orden de tareas previsto en M103

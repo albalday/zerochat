@@ -50,7 +50,7 @@ Done when: Un chat de servidor, un `--run-file` y `launch_agent` pueden usar un 
 - [x] M103-T18 Quitar el identificador de tarea del banner de ejecución en servidor (2026-12-01)
 - [x] M103-T19 Unificar visión y código de ejecución en servidor y ejecución en servidor con agentes CLI (agy, etc.) (2026-12-02)
 - [x] M103-T20 Adaptador y perfil codex-cli (app-server --stdio, permisos, herramientas, modelos, telemetría y pruebas; ver docs/M103-codex-claude.md) (2026-12-02)
-- [ ] M103-T21 Adaptador y perfil claude-cli (stream-json, --permission-prompt-tool stdio, MCP, modelos, telemetría y pruebas; ver docs/M103-codex-claude.md)
+- [x] M103-T21 Adaptador y perfil claude-cli (stream-json, --permission-prompt-tool stdio, MCP, modelos, telemetría y pruebas; ver docs/M103-codex-claude.md) (2026-12-02)
 - [x] M103-T22 No sobreescribir la fila de runs desde el servidor MCP stdio de acp_tools (2026-12-02)
 - [x] M103-T23 Arranque bajo demanda de servicios MCP en ejecuciones en servidor y agy mediante caché de definiciones de herramientas (2026-12-02)
 - [x] M103-T24 Permitir zerochat/blobs/put y zerochat/blobs/get al token del runner con conversación (2026-12-02)
@@ -65,12 +65,12 @@ Done when: Un chat de servidor, un `--run-file` y `launch_agent` pueden usar un 
 - [x] M103-T33 Corregir estado optimista y propagación de errores de guardado en modo servidor (F-01, F-02, F-08 DOM: proteger optimistic en applyLiveState, rollbackServerRun sin pisar otras conversaciones, abortar si se detiene en vuelo, propagar fallo de saveCurrentSession, delegar banner vivo a UIConversation y arreglar browser_run_mode.test.js) (2026-12-02)
 - [x] M103-T34 Aislar variables ZEROCHAT_RUN_* en subprocesos y mejorar resiliencia de find_node_executable y AcpToolServer (F-04, F-07: filtrar ZEROCHAT_RUN_* en jobs.py y launch_run_file, no cachear None en find_node_executable, purgar hilos y acotar worker.join en acp_tools.py, y pruebas) (2026-12-02)
 - [x] M103-T35 Endurecer codex.py, unificar topes RUN_USAGE_MAX en acp.py e higiene CLI (F-03, F-05, F-06, F-08 Python: rawOutput sin truncar a on_step en codex.py, lock en _CodexCollector y format_error público en AcpClient, acotar prompt_tokens y cache_write_tokens en acp.py, retirar CliAdapter.api_type y experimentalApi, renombrar CLI_MODEL_PATTERN y pruebas) (2026-12-02)
-- [ ] M103-T36 Revisar contratos de codex-cli y agy-cli para claude-cli
-- [ ] M103-T37 Implementar adaptador claude-cli: stream-json y permisos stdio
-- [ ] M103-T38 Añadir perfil claude-cli: modelos y MCP
-- [ ] M103-T39 Integrar telemetría y errores de claude-cli
-- [ ] M103-T40 Añadir pruebas claude-cli: flujos, fallos y permisos
-- [ ] M103-T41 Actualizar documentación y validar claude-cli
+- [x] M103-T36 Revisar contratos de codex-cli y agy-cli para claude-cli (2026-12-02)
+- [x] M103-T37 Implementar adaptador claude-cli: stream-json y permisos stdio (2026-12-02)
+- [x] M103-T38 Añadir perfil claude-cli: modelos y MCP (2026-12-02)
+- [x] M103-T39 Integrar telemetría y errores de claude-cli (2026-12-02)
+- [x] M103-T40 Añadir pruebas claude-cli: flujos, fallos y permisos (2026-12-02)
+- [x] M103-T41 Actualizar documentación y validar claude-cli (2026-12-02)
 - [x] M103-T42 Pedir aprobación (aceptar o cancelar) en lugar de fallar cuando las reglas no deciden W sobre el proyecto con agy (2026-12-02)
 - [x] M103-T43 Analizar en las reglas de comandos lo que lleva dentro un envoltorio bash/sh/zsh -c|-lc (Codex) (2026-12-02)
 

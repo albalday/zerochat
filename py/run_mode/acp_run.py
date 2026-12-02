@@ -18,6 +18,7 @@ from core.environment import get_no_project_dir
 from run_mode.acp import AcpError, AcpTurn, agy_command, agy_work_dir, list_agy_models, run_acp_turn
 from run_mode.acp_permissions import ACP_ALLOW, ACP_DENY, allow_acp_work_dir, decide_acp_permission
 from run_mode.acp_tools import CHART_TOOL, acp_tool_name, acp_tools_server, awaiting_approval_of
+from run_mode.claude import list_claude_models, run_claude_turn
 from run_mode.codex import codex_command, list_codex_models, run_codex_turn
 from run_mode.state import RUN_PROGRESS_TEXT_MAX, RunSession, run_conversation_meta
 from security.context import normalize_directory_path, project_context
@@ -26,6 +27,7 @@ from security.rules import POLICY_DENY, POLICY_ASK
 from server.tool_calls import awaiting_approval_payload
 from storage.db import (
     AGY_CLI_TYPE,
+    CLAUDE_CLI_TYPE,
     CODEX_CLI_TYPE,
     MAX_CONVERSATION_TITLE_LENGTH,
     get_conversation,
@@ -97,6 +99,14 @@ CLI_ADAPTERS: dict[str, CliAdapter] = {
         work_dir=None,
         list_models=lambda: list_codex_models(),
         run_turn=_run_codex_turn,
+        uses_developer_instructions=True,
+    ),
+    # Claude Code pide permiso también para editar dentro del proyecto y recibe el manual con --append-system-prompt.
+    CLAUDE_CLI_TYPE: CliAdapter(
+        requires_project_write=False,
+        work_dir=None,
+        list_models=lambda: list_claude_models(),
+        run_turn=lambda task, **options: run_claude_turn(task, **options),
         uses_developer_instructions=True,
     ),
 }
