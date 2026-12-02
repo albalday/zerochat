@@ -31,6 +31,8 @@ def prompt(msg):
     if mode == "hang":
         cancelled.wait(10)
         send({"jsonrpc": "2.0", "id": msg["id"], "result": {"stopReason": "cancelled"}}); return
+    if mode == "stuck":
+        threading.Event().wait(10); return
     if mode in ("zcwait", "zcchart"):
         # Una herramienta del servidor MCP de ZeroChat: agy la llama mcp_zerochat_<herramienta> y da su salida en rawOutput.
         name, raw, output = ("mcp_zerochat_run_command", {"command": "curl http://x", "toolSummary": "c"},
@@ -165,6 +167,10 @@ class AcpClientTest(unittest.TestCase):
         with unittest.mock.patch.dict(os.environ, {"FAKE_ACP_MODE": "hang"}):
             cancelled = zerochat.run_acp_turn(self.command, "x", cwd=str(self.dir), cancel=stop)
         self.assertEqual(cancelled.stop_reason, "cancelled")
+        with unittest.mock.patch.dict(os.environ, {"FAKE_ACP_MODE": "stuck"}), \
+                unittest.mock.patch.object(zerochat, "ACP_CANCEL_GRACE_SECONDS", 0.05):
+            stuck = zerochat.run_acp_turn(self.command, "x", cwd=str(self.dir), timeout=0.05)
+        self.assertEqual(stuck.stop_reason, "cancelled")
 
     def test_una_parada_mata_a_los_agentes_en_marcha_aunque_vivan_en_su_propia_sesion(self):
         client = zerochat.AcpClient(self.command, str(self.dir), dict(os.environ), lambda update: None, lambda method, params: None)
@@ -804,6 +810,8 @@ class AcpPermissionTest(unittest.TestCase):
         self.assertEqual(zerochat.acp_tool({"kind": "edit", "locations": [{"path": "/c"}]}), ("write_file", {"path": "/c"}))
         self.assertEqual(zerochat.acp_tool({"kind": "read", "rawInput": {"path": "/d"}}), ("read_file", {"path": "/d"}))
         self.assertEqual(zerochat.acp_tool({"kind": "other", "name": "zc_ping"}), ("zc_ping", {}))
+        self.assertEqual(zerochat.acp_tool({"kind": "other", "name": "WebFetch", "rawInput": {"url": "https://a.com"}}),
+                         ("WebFetch", {"url": "https://a.com"}))
 
     def test_la_carpeta_de_trabajo_del_agente_se_concede_en_sesion_sin_persistir(self):
         with unittest.mock.patch.object(Path, "home", return_value=Path("/home/u")):
@@ -865,6 +873,8 @@ def run_turn(msg):
     if mode == "hang":
         interrupted.wait(10)
         send({"method": "turn/completed", "params": {"threadId": tid, "turn": {"id": turn_id, "status": "interrupted"}}}); return
+    if mode == "stuck":
+        threading.Event().wait(10); return
     if mode in ("zcwait", "zcchart"):
         tool = "browser_action" if mode == "zcwait" else "render_chart"
         args = {"action": "open", "url": "https://x"} if mode == "zcwait" else {"type": "pie", "title": "T", "labels": ["a"], "datasets": [{"data": [1]}]}
@@ -971,12 +981,16 @@ class CodexAdapterTest(unittest.TestCase):
                                              "env": [{"name": "ZEROCHAT_ACP_TOOLS", "value": '{"a": 1}'}]}])
         self.assertIn('zerochat = {command = "/usr/bin/py", args = ["z.py"], env = {ZEROCHAT_ACP_TOOLS = "{\\"a\\": 1}"}}', cmd)
         raw = [{"id": "gpt-6-luna", "model": "gpt-6-luna", "isDefault": True,
-                "supportedReasoningEfforts": [{"reasoningEffort": "low"}, {"reasoningEffort": "high"}]}]
+                "supportedReasoningEfforts": [{"reasoningEffort": "low"}, {"reasoningEffort": "high"}]},
+               {"id": "gpt-no-reason", "model": "gpt-no-reason", "supportedReasoningEfforts": []}]
         self.assertEqual(zerochat.resolve_codex_model("gpt-6-luna", "medium", False, raw), ("gpt-6-luna", None, None))
         self.assertEqual(zerochat.resolve_codex_model("gpt-6-luna", "none", True, raw), ("gpt-6-luna", "low", None))
         resolved, effort, warning = zerochat.resolve_codex_model("gpt-6-luna", "xhigh", True, raw)
         self.assertEqual((resolved, effort), ("gpt-6-luna", "high"))
         self.assertIn("xhigh", warning)
+        resolved_nr, effort_nr, warning_nr = zerochat.resolve_codex_model("gpt-no-reason", "high", True, raw)
+        self.assertEqual((resolved_nr, effort_nr), ("gpt-no-reason", None))
+        self.assertIn("does not support", warning_nr)
         with self.assertRaises(zerochat.AcpError):
             zerochat.resolve_codex_model("inexistente", "low", True, raw)
 
@@ -1031,6 +1045,12 @@ class CodexAdapterTest(unittest.TestCase):
             s_to = self.session(prompt="Espera", new_id="session_c_to", timeout_seconds=0.1)
             zerochat.run_acp(s_to)
         self.assertEqual(s_to.status, "limit")
+
+        with unittest.mock.patch.dict(os.environ, {"FAKE_CODEX_MODE": "stuck"}), \
+                unittest.mock.patch.object(zerochat, "ACP_CANCEL_GRACE_SECONDS", 0.05):
+            s_stuck = self.session(prompt="Colgado", new_id="session_c_stuck", timeout_seconds=0.05)
+            zerochat.run_acp(s_stuck)
+        self.assertEqual(s_stuck.status, "limit")
 
     def test_codex_usa_codex_en_path_y_no_node(self):
         zerochat.save_general_profile({"name": "Codex", "settings": {"apiType": "codex-cli", "apiUrl": "codex-cli://local"}})
@@ -1255,12 +1275,24 @@ class ClaudeAdapterTest(unittest.TestCase):
             (("NotebookEdit", {"notebook_path": "/a/n.ipynb"}), ("write_file", {"path": "/a/n.ipynb"})),
             (("Read", {"file_path": "/etc/hosts"}), ("read_file", {"path": "/etc/hosts"})),
             (("Grep", {"pattern": "x"}), ("read_file", {"path": cwd})),
-            (("WebSearch", {"query": "q"}), ("WebSearch", {})),
+            (("WebSearch", {"query": "q"}), ("WebSearch", {"query": "q"})),
         )
         for (tool, tool_input), expected in cases:
             self.assertEqual(zerochat.acp_tool(zerochat.claude_tool_call(tool, tool_input, cwd)), expected, tool)
         chart = zerochat.claude_tool_call("mcp__zerochat__render_chart", {"type": "pie"}, cwd)
         self.assertEqual(zerochat.decide_acp_permission(chart, self.ctx), zerochat.ACP_ALLOW)
+        # Una llamada kind="other" aprobada una vez solo autoriza sus mismos argumentos.
+        fetch_a = zerochat.claude_tool_call("WebFetch", {"url": "https://a.com"}, cwd)
+        fetch_b = zerochat.claude_tool_call("WebFetch", {"url": "https://b.com"}, cwd)
+        approved_session = self.session(tool_security={"tool_decision": {
+            "toolName": "WebFetch", "args": {"url": "https://a.com"}, "decision": "allow_once",
+        }})
+        self.assertEqual(zerochat.decide_acp_permission(fetch_b, self.ctx, lambda t, a, d: (
+            zerochat.ACP_ALLOW if approved_session.take_approved_call(t, a) else zerochat.ACP_DENY
+        )), zerochat.ACP_DENY)
+        self.assertEqual(zerochat.decide_acp_permission(fetch_a, self.ctx, lambda t, a, d: (
+            zerochat.ACP_ALLOW if approved_session.take_approved_call(t, a) else zerochat.ACP_DENY
+        )), zerochat.ACP_ALLOW)
 
     def test_turno_con_comando_permitido_instrucciones_mcp_y_telemetria(self):
         zerochat.ACCESS_CONTROLLER.import_state({"directoryRules": [f"RWX:{self.ctx.workspace_dir}/**"]}, self.ctx)

@@ -19,7 +19,7 @@ from run_mode.acp import AcpError, AcpTurn, agy_command, agy_work_dir, list_agy_
 from run_mode.acp_permissions import ACP_ALLOW, ACP_DENY, allow_acp_work_dir, decide_acp_permission
 from run_mode.acp_tools import CHART_TOOL, acp_tool_name, acp_tools_server, awaiting_approval_of
 from run_mode.claude import list_claude_models, run_claude_turn
-from run_mode.codex import codex_command, list_codex_models, run_codex_turn
+from run_mode.codex import list_codex_models, run_codex_turn
 from run_mode.state import RUN_PROGRESS_TEXT_MAX, RunSession, run_conversation_meta
 from security.context import normalize_directory_path, project_context
 from security.controller import ACCESS_CONTROLLER
@@ -70,20 +70,11 @@ class CliAdapter:
 def _run_agy_turn(task: str, *, cwd: str, model: str | None, reasoning: str | None, reasoning_explicit: bool,
                   session_id: str | None, preamble, instructions: str, timeout: float | None,
                   cancel: threading.Event, on_permission, on_step, mcp_servers: list[dict]) -> AcpTurn:
+    del instructions
     return run_acp_turn(
         agy_command(), task, cwd=cwd, model=model, reasoning=reasoning, reasoning_explicit=reasoning_explicit,
         session_id=session_id, preamble=preamble, timeout=timeout, cancel=cancel,
         on_permission=on_permission, on_step=on_step, mcp_servers=mcp_servers,
-    )
-
-
-def _run_codex_turn(task: str, *, cwd: str, model: str | None, reasoning: str | None, reasoning_explicit: bool,
-                    session_id: str | None, preamble, instructions: str, timeout: float | None,
-                    cancel: threading.Event, on_permission, on_step, mcp_servers: list[dict]) -> AcpTurn:
-    return run_codex_turn(
-        codex_command(mcp_servers), task, cwd=cwd, model=model, reasoning=reasoning,
-        reasoning_explicit=reasoning_explicit, session_id=session_id, preamble=preamble,
-        instructions=instructions, timeout=timeout, cancel=cancel, on_permission=on_permission, on_step=on_step,
     )
 
 
@@ -98,7 +89,7 @@ CLI_ADAPTERS: dict[str, CliAdapter] = {
         requires_project_write=False,
         work_dir=None,
         list_models=lambda: list_codex_models(),
-        run_turn=_run_codex_turn,
+        run_turn=lambda task, **options: run_codex_turn(task, **options),
         uses_developer_instructions=True,
     ),
     # Claude Code pide permiso también para editar dentro del proyecto y recibe el manual con --append-system-prompt.

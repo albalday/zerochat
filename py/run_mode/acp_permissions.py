@@ -23,12 +23,13 @@ AskHandler = Callable[[str, dict, object], str]
 def acp_tool(tool_call: dict) -> tuple[str, dict]:
     """La herramienta de ZeroChat y sus argumentos para una llamada de ACP: el comando de run_command o la ruta de los
     ficheros, que agy da en rawInput (CommandLine, Path) y en locations."""
-    raw = tool_call.get("rawInput") if isinstance(tool_call.get("rawInput"), dict) else {}
+    raw_input = tool_call.get("rawInput")
+    raw: dict = raw_input if isinstance(raw_input, dict) else {}
     kind = tool_call.get("kind")
     name = ACP_KIND_TOOLS.get(kind) if isinstance(kind, str) else None
     if name is None:
         fallback = tool_call.get("name") or tool_call.get("title") or "agent_tool"
-        return str(fallback), {}
+        return str(fallback), dict(raw)
     if name == "run_command":
         command = raw.get("CommandLine") or raw.get("command") or tool_call.get("title") or ""
         return name, {"command": str(command)}
@@ -50,10 +51,14 @@ def allow_acp_work_dir(work_dir: str, ctx: SecurityContext) -> None:
         ACCESS_CONTROLLER.apply_session_overlay({"directoryRules": [*current, rule]}, ctx)
 
 
-def decide_cli_permission(tool: str, args: dict, ctx: SecurityContext, ask: AskHandler | None = None,
+def decide_acp_permission(tool_call: dict, ctx: SecurityContext, ask: AskHandler | None = None,
                           *, on_deny: Callable[[str, str], None] | None = None) -> str:
-    """'allow' o 'deny' para una llamada de un agente CLI ya traducida a herramienta de ZeroChat: lo que permiten las
-    reglas se concede, lo que prohíben se rechaza (y avisa con on_deny) y lo demás se pregunta con `ask`."""
+    """'allow' o 'deny' para una petición de permiso de un agente CLI traducida a herramienta de ZeroChat."""
+    # Las herramientas de ZeroChat las decide su propio servidor (acp_tools.py), que conoce sus argumentos y su servicio:
+    # aquí se dejan pasar para que la decisión se tome una sola vez.
+    if acp_tool_name(str(tool_call.get("name") or "")) is not None:
+        return ACP_ALLOW
+    tool, args = acp_tool(tool_call)
     decision = ACCESS_CONTROLLER.evaluate_authorization(tool, args, ctx)
     if decision.status == POLICY_ALLOW:
         return ACP_ALLOW
@@ -64,14 +69,3 @@ def decide_cli_permission(tool: str, args: dict, ctx: SecurityContext, ask: AskH
     if ask is None:
         return ACP_DENY
     return ACP_ALLOW if ask(tool, args, decision) == ACP_ALLOW else ACP_DENY
-
-
-def decide_acp_permission(tool_call: dict, ctx: SecurityContext, ask: AskHandler | None = None,
-                          *, on_deny: Callable[[str, str], None] | None = None) -> str:
-    """'allow' o 'deny' para una petición `session/request_permission` de ACP."""
-    # Las herramientas de ZeroChat las decide su propio servidor (acp_tools.py), que conoce sus argumentos y su servicio:
-    # aquí se dejan pasar para que la decisión se tome una sola vez.
-    if acp_tool_name(str(tool_call.get("name") or "")) is not None:
-        return ACP_ALLOW
-    tool, args = acp_tool(tool_call)
-    return decide_cli_permission(tool, args, ctx, ask, on_deny=on_deny)

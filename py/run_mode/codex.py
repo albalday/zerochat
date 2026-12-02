@@ -13,7 +13,6 @@ from collections.abc import Callable
 from core.limits import RUN_USAGE_MAX
 from core.version import SOURCE_BACKEND_VERSION
 from run_mode.acp import (
-    ACP_CANCEL_GRACE_SECONDS,
     ACP_STEP_OUTPUT_MAX,
     AcpClient,
     AcpError,
@@ -22,14 +21,17 @@ from run_mode.acp import (
     Preamble,
     StepHandler,
     acp_environment,
+    apply_preamble,
     cap_usage_count,
+    resolve_cli_effort,
+    safe_permission,
+    start_turn_cancel_watch,
 )
-from run_mode.acp_tools import ACP_TOOLS_PREFIX, ACP_TOOLS_SERVER
+from run_mode.acp_tools import format_mcp_step_name, mcp_servers_map
 
 CODEX_EXECUTABLE = "codex"
 CODEX_SANDBOX_MODE = "workspace-write"
 CODEX_APPROVAL_POLICY = "untrusted"
-CODEX_REASONING_ORDER = ("none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra")
 CODEX_MODEL_LIST_PAGES = 10
 _TOML_BARE_KEY = re.compile(r"^[A-Za-z0-9_-]+$")
 
@@ -59,19 +61,7 @@ def _toml_value(value) -> str:
 
 def _codex_mcp_override(mcp_servers: list[dict] | None) -> str:
     """Serializa la tabla `mcp_servers` para `-c mcp_servers=...` sustituyendo los servidores personales del usuario."""
-    table: dict[str, dict] = {}
-    for server in mcp_servers or []:
-        name = str(server.get("name") or "").strip()
-        command = server.get("command")
-        if not name or not isinstance(command, str) or not command:
-            continue
-        entry: dict = {"command": command, "args": [str(arg) for arg in server.get("args") or []]}
-        env_items = server.get("env") or []
-        env_map = {str(item["name"]): str(item["value"]) for item in env_items if isinstance(item, dict) and item.get("name")}
-        if env_map:
-            entry["env"] = env_map
-        table[name] = entry
-    return _toml_value(table)
+    return _toml_value(mcp_servers_map(mcp_servers))
 
 
 def codex_command(mcp_servers: list[dict] | None = None) -> list[str]:
@@ -130,7 +120,7 @@ def _fetch_raw_codex_models(client: AcpClient) -> list[dict]:
 
 def list_codex_models() -> list[dict]:
     """Consulta los modelos disponibles en Codex mediante `app-server` (`model/list`, sin gastar tokens)."""
-    client = AcpClient(codex_command(), tempfile.gettempdir(), acp_environment(), lambda _: None, lambda _m, _p: None)
+    client = AcpClient(codex_command(), tempfile.gettempdir(), acp_environment())
     client.start()
     try:
         _initialize_codex(client)
@@ -151,15 +141,11 @@ def resolve_codex_model(model: str | None, reasoning: str | None = None, reasoni
         raise AcpError(f"Model '{clean_model}' is not available in codex; check the profile configuration.")
     if not reasoning_explicit or not reasoning:
         return clean_model, None, None
-    supported = _supported_efforts(entry)
-    if not supported:
-        return clean_model, reasoning, None
-    wanted = "low" if reasoning == "none" and "none" not in supported and "low" in supported else reasoning
-    if wanted in supported:
-        return clean_model, wanted, None
-    chosen = _closest_effort(wanted, supported)
+    if not raw_models:
+        return clean_model, ("low" if reasoning == "none" else reasoning), None
     label = clean_model or (entry.get("model") if entry else None) or "default"
-    return clean_model, chosen, f"Model '{label}' does not support reasoning '{reasoning}'; using '{chosen}'."
+    effort, warning = resolve_cli_effort(reasoning, _supported_efforts(entry), label)
+    return clean_model, effort, warning
 
 
 def _find_codex_model_entry(model: str | None, raw_models: list[dict]) -> dict | None:
@@ -172,14 +158,6 @@ def _find_codex_model_entry(model: str | None, raw_models: list[dict]) -> dict |
         if entry.get("isDefault") and not entry.get("hidden"):
             return entry
     return raw_models[0] if raw_models else None
-
-
-def _closest_effort(wanted: str, supported: list[str]) -> str:
-    if wanted not in CODEX_REASONING_ORDER:
-        return supported[0]
-    idx = CODEX_REASONING_ORDER.index(wanted)
-    lower = [level for level in CODEX_REASONING_ORDER[:idx] if level in supported]
-    return lower[-1] if lower else supported[0]
 
 
 def _codex_usage_breakdown(raw: dict) -> dict[str, int]:
@@ -236,7 +214,7 @@ def _codex_step_from_item(item: dict) -> dict | None:
                 "rawInput": {"changes": changes}, "output": "\n".join(diffs)[:ACP_STEP_OUTPUT_MAX]}
     if kind == "mcpToolCall":
         server, tool = str(item.get("server") or ""), str(item.get("tool") or "")
-        name = f"{ACP_TOOLS_PREFIX}{tool}" if server == ACP_TOOLS_SERVER else (f"{server}_{tool}" if server else tool)
+        name = format_mcp_step_name(server, tool)
         args = item.get("arguments") if isinstance(item.get("arguments"), dict) else {}
         return {"id": item_id, "name": name or "mcpToolCall", "kind": "other", "title": tool or name,
                 "rawInput": args, "output": _mcp_output_text(item)[:ACP_STEP_OUTPUT_MAX]}
@@ -445,7 +423,7 @@ def _command_approval_reply(params: dict, cwd: str, on_permission: PermissionHan
         command = f"cd {shlex.quote(cmd_cwd)} && {command}"
     call = {"toolCallId": params.get("itemId"), "kind": "execute", "name": "run_command",
             "title": command, "rawInput": {"CommandLine": command}}
-    verdict = _safe_permission(call, on_permission)
+    verdict = safe_permission(call, on_permission)
     return {"decision": _permission_decision(verdict == "allow", cancel)}
 
 
@@ -472,18 +450,9 @@ def _file_change_approval_reply(params: dict, file_changes: dict[str, list[dict]
     for path in _file_change_paths(params, file_changes):
         call = {"toolCallId": item_id, "kind": "edit", "name": "write_file",
                 "title": path, "rawInput": {"Path": path}}
-        if _safe_permission(call, on_permission) != "allow":
+        if safe_permission(call, on_permission) != "allow":
             return {"decision": _permission_decision(False, cancel)}
     return {"decision": "accept"}
-
-
-def _safe_permission(call: dict, on_permission: PermissionHandler | None) -> str:
-    if on_permission is None:
-        return "deny"
-    try:
-        return on_permission(call)
-    except Exception:  # noqa: BLE001 - un fallo al decidir deniega por seguridad.
-        return "deny"
 
 
 def _open_codex_thread(client: AcpClient, cwd: str, model: str | None, session_id: str | None,
@@ -509,44 +478,17 @@ def _open_codex_thread(client: AcpClient, cwd: str, model: str | None, session_i
     return tid, False
 
 
-def _start_codex_cancel_watcher(client: AcpClient, collector: _CodexCollector, thread_id: str,
-                                turn_id_holder: list[str], turn_id_ready: threading.Event,
-                                timeout: float | None, cancel: threading.Event | None) -> threading.Event:
-    """Vigila el plazo y la señal de cancelación e interrumpe el turno de Codex sin sondeo."""
-    trigger = threading.Event()
-
-    def on_cancel() -> None:
-        if cancel is not None:
-            cancel.wait()
-            trigger.set()
-
-    def watch() -> None:
-        trigger.wait(timeout)
-        if collector.turn_done.is_set():
-            return
-        if turn_id_ready.wait(2.0) and turn_id_holder:
-            try:
-                client.request("turn/interrupt", {"threadId": thread_id, "turnId": turn_id_holder[0]})
-            except AcpError:
-                pass
-        if not collector.turn_done.wait(ACP_CANCEL_GRACE_SECONDS):
-            client.close()
-
-    if cancel is not None:
-        if cancel.is_set():
-            trigger.set()
-        else:
-            threading.Thread(target=on_cancel, daemon=True).start()
-    threading.Thread(target=watch, daemon=True).start()
-    return trigger
-
-
 def _codex_turn_wait(client: AcpClient, collector: _CodexCollector, thread_id: str, prompt: str,
                      effort: str | None, timeout: float | None, cancel: threading.Event | None) -> dict:
     """Lanza `turn/start` y espera `turn/completed` con cancelación y plazo."""
     turn_id_holder: list[str] = []
     turn_id_ready = threading.Event()
-    trigger = _start_codex_cancel_watcher(client, collector, thread_id, turn_id_holder, turn_id_ready, timeout, cancel)
+
+    def interrupt() -> None:
+        if turn_id_ready.wait(2.0) and turn_id_holder:
+            client.request("turn/interrupt", {"threadId": thread_id, "turnId": turn_id_holder[0]})
+
+    stop, interrupted = start_turn_cancel_watch(collector.turn_done, timeout, cancel, interrupt, client.close)
     turn_params: dict = {"threadId": thread_id, "input": [{"type": "text", "text": prompt}]}
     if effort:
         turn_params["effort"] = effort
@@ -558,11 +500,17 @@ def _codex_turn_wait(client: AcpClient, collector: _CodexCollector, thread_id: s
             turn_id_holder.append(turn_id)
         turn_id_ready.set()
         collector.turn_done.wait()
+    except AcpError:
+        if not interrupted.is_set() and not (cancel is not None and cancel.is_set()):
+            raise
     finally:
         collector.turn_done.set()
-        trigger.set()
+        turn_id_ready.set()
+        stop.set()
 
     if collector.turn_result is None:
+        if interrupted.is_set() or (cancel is not None and cancel.is_set()):
+            return {"status": "interrupted"}
         raise AcpError(collector.fatal_error or client.format_error("The agent ended before completing the turn."))
     return collector.turn_result
 
@@ -584,17 +532,17 @@ def _codex_request_handler(cwd: str, collector: _CodexCollector, on_permission: 
     return handle_request
 
 
-def run_codex_turn(command: list[str], prompt: str, *, cwd: str, model: str | None = None,
+def run_codex_turn(prompt: str, *, cwd: str, model: str | None = None,
                    reasoning: str | None = None, reasoning_explicit: bool = False,
                    session_id: str | None = None, preamble: Preamble | None = None,
                    instructions: str = "", timeout: float | None = None,
                    on_permission: PermissionHandler | None = None, on_step: StepHandler | None = None,
-                   cancel: threading.Event | None = None) -> AcpTurn:
+                   cancel: threading.Event | None = None, mcp_servers: list[dict] | None = None) -> AcpTurn:
     """Ejecuta un turno completo de Codex (`app-server --stdio`) y devuelve AcpTurn."""
     collector = _CodexCollector(on_step)
     client = AcpClient(
-        command, cwd, acp_environment(), lambda _: None,
-        _codex_request_handler(cwd, collector, on_permission, cancel),
+        codex_command(mcp_servers), cwd, acp_environment(),
+        on_request=_codex_request_handler(cwd, collector, on_permission, cancel),
         on_notification=collector.on_notification,
         on_close=collector.turn_done.set,
     )
@@ -610,9 +558,7 @@ def run_codex_turn(command: list[str], prompt: str, *, cwd: str, model: str | No
         if warning:
             warnings.append(warning)
         thread_id, loaded = _open_codex_thread(client, cwd, resolved_model, session_id, instructions)
-        before = preamble(loaded) if preamble is not None else ""
-        if before:
-            prompt = f"{before}\n\n---\n\n{prompt}"
+        prompt = apply_preamble(prompt, preamble, loaded)
         collector.set_active(True, loaded=loaded)
         started = time.monotonic()
         turn = _codex_turn_wait(client, collector, thread_id, prompt, effort, timeout, cancel)

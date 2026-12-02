@@ -1,12 +1,12 @@
 """Herramientas de ZeroChat para un agente CLI por MCP stdio (M103-T9).
 
-Una ejecución agy-cli pasa en `session/new` un servidor MCP que agy arranca como hijo suyo: este mismo zerochat.py con
-ZEROCHAT_ACP_TOOLS en el entorno (el proyecto y lo que la ejecución decidió). No es una opción de la línea de órdenes ni
-un servidor para otros clientes. Ofrece solo lo que agy no tiene: los servicios MCP del proyecto, el navegador de
-ZeroChat, las herramientas del controlador si la ejecución lo es y render_chart, cuya tarjeta dibuja el gráfico en la
-conversación. Cada llamada pasa por los permisos de ZeroChat: lo que las reglas no deciden no se ejecuta y devuelve
-`awaitingApproval`, que la ejecución convierte en su pausa (needs_input); la llamada aprobada al reanudar se ejecuta
-una vez.
+Una ejecución con perfil CLI pasa en su configuración MCP un servidor que el agente arranca como hijo suyo: este mismo
+zerochat.py con ZEROCHAT_ACP_TOOLS en el entorno (el proyecto y lo que la ejecución decidió). No es una opción de la
+línea de órdenes ni un servidor para otros clientes. Ofrece solo lo que el agente no tiene: los servicios MCP del
+proyecto, el navegador de ZeroChat, las herramientas del controlador si la ejecución lo es y render_chart, cuya tarjeta
+dibuja el gráfico en la conversación. Cada llamada pasa por los permisos de ZeroChat: lo que las reglas no deciden no
+se ejecuta y devuelve `awaitingApproval`, que la ejecución convierte en su pausa (needs_input); la llamada aprobada al
+reanudar se ejecuta una vez.
 """
 
 from __future__ import annotations
@@ -68,6 +68,30 @@ def acp_tools_server(project: str, *, controller: bool = False, own_id: str = ""
 def acp_tool_name(name: str) -> str | None:
     """La herramienta de ZeroChat de una llamada de agy (mcp_zerochat_<herramienta>), o None si es suya."""
     return name[len(ACP_TOOLS_PREFIX):] if name.startswith(ACP_TOOLS_PREFIX) else None
+
+
+def mcp_servers_map(mcp_servers: list[dict] | None) -> dict[str, dict]:
+    """Convierte la lista de servidores MCP (`name`, `command`, `args`, `env`) al mapa `{nombre: config}`."""
+    servers: dict[str, dict] = {}
+    for server in mcp_servers or []:
+        name = str(server.get("name") or "").strip()
+        command = server.get("command")
+        if not name or not isinstance(command, str) or not command:
+            continue
+        entry: dict = {"command": command, "args": [str(arg) for arg in server.get("args") or []]}
+        env_map = {str(item["name"]): str(item["value"]) for item in server.get("env") or []
+                   if isinstance(item, dict) and item.get("name")}
+        if env_map:
+            entry["env"] = env_map
+        servers[name] = entry
+    return servers
+
+
+def format_mcp_step_name(server: str, tool: str) -> str:
+    """Normaliza el nombre de paso de una herramienta MCP: las de ZeroChat llevan `ACP_TOOLS_PREFIX`."""
+    if server == ACP_TOOLS_SERVER:
+        return f"{ACP_TOOLS_PREFIX}{tool}"
+    return f"{server}_{tool}" if server else tool
 
 
 def awaiting_approval_of(output) -> dict | None:

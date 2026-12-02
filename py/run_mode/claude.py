@@ -22,16 +22,19 @@ from run_mode.acp import (
     Preamble,
     StepHandler,
     acp_environment,
+    apply_preamble,
     cap_usage_count,
+    resolve_cli_effort,
+    safe_permission,
+    start_turn_cancel_watch,
 )
-from run_mode.acp_tools import ACP_TOOLS_PREFIX, ACP_TOOLS_SERVER
+from run_mode.acp_tools import format_mcp_step_name, mcp_servers_map
 
 CLAUDE_EXECUTABLE = "claude"
 # Herramientas nativas que se ofrecen: las de trabajo en el proyecto; fuera quedan las que esperan a una persona
 # delante (preguntas, modo plan) o programan trabajo fuera del turno (cron, avisos), que no caben en una ejecución.
 CLAUDE_TOOLS = ("Bash", "Read", "Write", "Edit", "NotebookEdit", "Glob", "Grep", "WebSearch", "WebFetch", "Task",
                 "ToolSearch", "TodoWrite")
-CLAUDE_REASONING_ORDER = ("low", "medium", "high", "xhigh", "max")
 # Las herramientas MCP llegan como mcp__<servidor>__<herramienta>.
 CLAUDE_MCP_PREFIX = "mcp__"
 # Variables con las que Claude Code se detecta dentro de otra sesión suya: el agente de una ejecución es independiente.
@@ -53,19 +56,7 @@ def claude_environment() -> dict[str, str]:
 
 def _claude_mcp_config(mcp_servers: list[dict] | None) -> str:
     """`--mcp-config` con solo los servidores de ZeroChat (con `--strict-mcp-config`, ninguno del usuario)."""
-    servers: dict[str, dict] = {}
-    for server in mcp_servers or []:
-        name = str(server.get("name") or "").strip()
-        command = server.get("command")
-        if not name or not isinstance(command, str) or not command:
-            continue
-        entry: dict = {"command": command, "args": [str(arg) for arg in server.get("args") or []]}
-        env_map = {str(item["name"]): str(item["value"]) for item in server.get("env") or []
-                   if isinstance(item, dict) and item.get("name")}
-        if env_map:
-            entry["env"] = env_map
-        servers[name] = entry
-    return json.dumps({"mcpServers": servers}, ensure_ascii=False)
+    return json.dumps({"mcpServers": mcp_servers_map(mcp_servers)}, ensure_ascii=False)
 
 
 def claude_command(mcp_servers: list[dict] | None = None, *, model: str | None = None, effort: str | None = None,
@@ -88,14 +79,13 @@ def claude_command(mcp_servers: list[dict] | None = None, *, model: str | None =
 
 class ClaudeClient(AcpClient):
     """Un proceso `claude -p` con stream-json: mensajes NDJSON sin JSON-RPC. Las respuestas a nuestros control_request
-    se asocian por request_id; los control_request del agente (permisos) se atienden en su propio hilo; el resto de
-    mensajes (system, assistant, user, result) va a `on_message`."""
+    se asocian por request_id en `_pending`; los control_request del agente (permisos) se atienden en su propio hilo y
+    el resto de mensajes (system, assistant, user, result) va a `on_message`."""
 
     def __init__(self, command: list[str], cwd: str, *, on_message, on_control, on_close=None):
-        super().__init__(command, cwd, claude_environment(), lambda _: None, lambda _m, _p: None, on_close=on_close)
+        super().__init__(command, cwd, claude_environment(), on_close=on_close)
         self.on_message = on_message
         self.on_control = on_control
-        self._controls: dict[str, dict] = {}
 
     def send(self, message: dict) -> None:
         self._send(message)
@@ -103,42 +93,23 @@ class ClaudeClient(AcpClient):
     def control(self, request: dict, timeout: float | None = ACP_REQUEST_TIMEOUT_SECONDS) -> dict:
         """Envía un control_request y espera su control_response."""
         request_id = f"zc-{uuid.uuid4().hex[:12]}"
-        slot = {"event": threading.Event(), "message": None}
-        with self._lock:
-            self._controls[request_id] = slot
-        try:
-            self._send({"type": "control_request", "request_id": request_id, "request": request})
-            if not slot["event"].wait(timeout):
-                raise AcpError(f"{request.get('subtype')} did not answer in {timeout:g} s.")
-        finally:
-            with self._lock:
-                self._controls.pop(request_id, None)
-        response = slot["message"]
-        if not isinstance(response, dict):
-            raise AcpError(self.format_error("The agent ended before answering."))
+        subtype = str(request.get("subtype") or "control")
+        response = self._await_reply(
+            request_id,
+            {"type": "control_request", "request_id": request_id, "request": request},
+            subtype,
+            timeout=timeout,
+        )
         if response.get("subtype") == "error":
-            raise AcpError(self.format_error(f"{request.get('subtype')}: {response.get('error') or 'error'}"))
+            raise AcpError(self.format_error(f"{subtype}: {response.get('error') or 'error'}"))
         inner = response.get("response")
         return inner if isinstance(inner, dict) else {}
-
-    def _read_loop(self) -> None:
-        try:
-            super()._read_loop()
-        finally:
-            with self._lock:
-                slots = list(self._controls.values())
-            for slot in slots:
-                slot["event"].set()
 
     def _dispatch(self, message: dict) -> None:
         kind = message.get("type")
         if kind == "control_response":
             response = message.get("response") if isinstance(message.get("response"), dict) else {}
-            with self._lock:
-                slot = self._controls.get(response.get("request_id"))
-            if slot is not None:
-                slot["message"] = response
-                slot["event"].set()
+            self._resolve_pending(response.get("request_id"), response)
             return
         if kind == "control_request":
             threading.Thread(target=self._answer_control, args=(message,), daemon=True).start()
@@ -217,24 +188,16 @@ def resolve_claude_effort(model: str | None, reasoning: str | None, reasoning_ex
         raise AcpError(f"Model '{model}' is not available in claude; check the profile configuration.")
     if not reasoning_explicit or not reasoning:
         return None, None
-    wanted = "low" if reasoning == "none" else reasoning
-    supported = _claude_efforts(entry)
-    if not raw_models or wanted in supported:
-        return wanted, None
-    label = model or "default"
-    if not supported:
-        return None, f"Model '{label}' does not support reasoning levels; ignoring '{reasoning}'."
-    order = CLAUDE_REASONING_ORDER
-    lower = [level for level in order[:order.index(wanted)] if level in supported] if wanted in order else []
-    chosen = lower[-1] if lower else supported[0]
-    return chosen, f"Model '{label}' does not support reasoning '{reasoning}'; using '{chosen}'."
+    if not raw_models:
+        return ("low" if reasoning == "none" else reasoning), None
+    return resolve_cli_effort(reasoning, _claude_efforts(entry), model or "default")
 
 
 def _claude_step_name(tool: str) -> str:
     """El nombre del paso: las herramientas de ZeroChat (mcp__zerochat__x) como mcp_zerochat_x, igual que con agy."""
     if tool.startswith(CLAUDE_MCP_PREFIX):
         server, _, name = tool[len(CLAUDE_MCP_PREFIX):].partition("__")
-        return f"{ACP_TOOLS_PREFIX}{name}" if server == ACP_TOOLS_SERVER else f"{server}_{name}"
+        return format_mcp_step_name(server, name)
     return tool
 
 
@@ -276,7 +239,6 @@ class _ClaudeCollector:
         self.on_step = on_step
         self._lock = threading.Lock()
         self.session_id = ""
-        self.initialized = False
         self.texts: list[str] = []
         self.steps: dict[str, dict] = {}
         self.message_ids: list[str] = []
@@ -289,7 +251,6 @@ class _ClaudeCollector:
         with self._lock:
             kind = message.get("type")
             if kind == "system" and message.get("subtype") == "init":
-                self.initialized = True
                 self.session_id = str(message.get("session_id") or self.session_id)
             elif kind == "assistant":
                 events = self._assistant(message.get("message"))
@@ -398,10 +359,7 @@ def _claude_permission_handler(cwd: str, on_permission: PermissionHandler | None
         blocked = request.get("blocked_path")
         if isinstance(blocked, str) and blocked and call["kind"] in ("edit", "read"):
             call["rawInput"] = {"Path": blocked}
-        try:
-            verdict = on_permission(call) if on_permission is not None else "deny"
-        except Exception:  # noqa: BLE001 - un fallo al decidir deniega por seguridad.
-            verdict = "deny"
+        verdict = safe_permission(call, on_permission)
         if verdict == "allow":
             return {"behavior": "allow", "updatedInput": tool_input}
         # Una petición que pausa la ejecución corta el turno al instante; una denegada por las reglas deja seguir.
@@ -409,35 +367,6 @@ def _claude_permission_handler(cwd: str, on_permission: PermissionHandler | None
         return {"behavior": "deny", "message": CLAUDE_PAUSED_MESSAGE if paused else CLAUDE_DENIED_MESSAGE,
                 "interrupt": paused}
     return on_control
-
-
-def _watch_claude_cancel(client: ClaudeClient, collector: _ClaudeCollector, timeout: float | None,
-                  cancel: threading.Event | None) -> tuple[threading.Event, threading.Event]:
-    """Vigila el plazo y la cancelación: pide a Claude que interrumpa el turno y, si no termina, cierra el proceso.
-    Devuelve (fin de la vigilancia, si se interrumpió)."""
-    stop, interrupted = threading.Event(), threading.Event()
-
-    def on_cancel() -> None:
-        if cancel is not None:
-            cancel.wait()
-            stop.set()
-
-    def watch() -> None:
-        stop.wait(timeout)
-        if collector.done.is_set():
-            return
-        interrupted.set()
-        try:
-            client.control({"subtype": "interrupt"}, timeout=ACP_CANCEL_GRACE_SECONDS)
-        except AcpError:
-            pass
-        if not collector.done.wait(ACP_CANCEL_GRACE_SECONDS):
-            client.close()
-
-    if cancel is not None:
-        threading.Thread(target=on_cancel, daemon=True).start()
-    threading.Thread(target=watch, daemon=True).start()
-    return stop, interrupted
 
 
 class _ClaudeResumeMissing(Exception):
@@ -484,9 +413,11 @@ def _claude_attempt(prompt: str, *, cwd: str, model: str | None, reasoning: str 
     except (AcpError, _ClaudeResumeMissing):
         client.close()
         raise
-    before = preamble(bool(session_id)) if preamble is not None else ""
-    text = f"{before}\n\n---\n\n{prompt}" if before else prompt
-    stop, interrupted = _watch_claude_cancel(client, collector, timeout, cancel)
+    text = apply_preamble(prompt, preamble, bool(session_id))
+    stop, interrupted = start_turn_cancel_watch(
+        collector.done, timeout, cancel,
+        lambda: client.control({"subtype": "interrupt"}, timeout=ACP_CANCEL_GRACE_SECONDS), client.close,
+    )
     try:
         client.send({"type": "user", "message": {"role": "user", "content": [{"type": "text", "text": text}]}})
         collector.done.wait()
