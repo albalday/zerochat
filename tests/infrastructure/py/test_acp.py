@@ -547,6 +547,7 @@ class AcpRunTest(unittest.TestCase):
                 raise ValueError(message)
 
         zerochat.save_general_profile({"name": "Agy", "settings": {"apiType": "agy-cli", "apiUrl": "agy-cli://local"}})
+        zerochat.save_general_profile({"name": "Normal", "settings": {"apiType": "openai"}})
         args = unittest.mock.Mock(export=None)
         zerochat._check_cli_run(Parser(), args, {"reasoning": "low", "projectMode": True, "browserSession": "wa"}, "Agy")
         with self.assertRaises(ValueError) as raised:
@@ -554,6 +555,48 @@ class AcpRunTest(unittest.TestCase):
         self.assertIn("maxSteps, --export", str(raised.exception))
         self.assertNotIn("controller", str(raised.exception), "Con las herramientas de ZeroChat, agy puede ser controlador")
         zerochat._check_cli_run(Parser(), args, {"controller": True}, "otro-perfil")
+        with self.assertRaisesRegex(ValueError, "perfil de respaldo"):
+            zerochat._run_fallback_profile(Parser(), "Agy", "Normal")
+
+        # launch_agent comparte la misma validación antes de lanzar procesos ni crear filas en runs.
+        zerochat.save_project_environment(self.ctx.key, {})
+        zerochat.RUN_SESSION = zerochat.RunSession(controller=True)
+        self.addCleanup(setattr, zerochat, "RUN_SESSION", None)
+        with unittest.mock.patch.object(zerochat, "launch_run_file") as launch_mock:
+            bad_cli = json.loads(zerochat.launch_agent(agent="ops.a", prompt="Hola", profile="Agy", max_steps=5, ctx=self.ctx))
+            self.assertFalse(bad_cli["success"])
+            self.assertIn("maxSteps", bad_cli["error"])
+            bad_fb = json.loads(zerochat.launch_agent(agent="ops.b", prompt="Hola", profile="Normal", fallback_profile="Agy", ctx=self.ctx))
+            self.assertFalse(bad_fb["success"])
+            self.assertIn("fallbackProfile", bad_fb["error"])
+            launch_mock.assert_not_called()
+
+    def test_interrupcion_de_start_acp_registra_error_y_mata_al_agente(self):
+        session = self.session(prompt="Espera", new_id="session_sig")
+        parser = zerochat.build_parser()
+        args = parser.parse_args(["--prompt", "Espera"])
+        installed = {}
+
+        def record_signal(sig, handler):
+            installed[sig] = handler
+
+        def simulate_signal(_sess):
+            installed[zerochat.signal.SIGTERM](zerochat.signal.SIGTERM, None)
+
+        with unittest.mock.patch.object(zerochat, "RUN_SESSION", session), \
+                unittest.mock.patch.object(zerochat, "_MUTED", False), \
+                unittest.mock.patch("signal.signal", side_effect=record_signal), \
+                unittest.mock.patch.object(zerochat, "kill_active_agents") as kill_mock, \
+                unittest.mock.patch.object(zerochat, "run_acp", side_effect=simulate_signal), \
+                unittest.mock.patch("sys.stderr", io.StringIO()), \
+                self.assertRaises(SystemExit) as exited:
+            zerochat._start_acp(parser, args, session)
+        self.assertEqual(exited.exception.code, zerochat.RUN_EXIT_NO_RESULT)
+        kill_mock.assert_called_once_with()
+        if hasattr(zerochat.signal, "SIGHUP"):
+            self.assertIn(zerochat.signal.SIGHUP, installed)
+        row = zerochat.get_run_state("session_sig")
+        self.assertEqual((row["status"], row["error"]), ("error", zerochat.RUN_INTERRUPTED_ERROR))
 
 
 class AcpLaunchTest(unittest.TestCase):

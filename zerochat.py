@@ -67,7 +67,6 @@ from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from types import SimpleNamespace
 from typing import Callable, IO
 from urllib.parse import urlencode
 
@@ -1801,637 +1800,6 @@ class StdioMcpClient:
             pass
         _close_stream(proc.stdin)
 
-# --- run_mode.acp ---
-"""Cliente ACP (Agent Client Protocol) de agentes externos con su propio bucle: JSON-RPC por líneas sobre stdio (M103).
-
-ZeroChat es el cliente y el agente (`agy acp`) el servidor: el agente ejecuta su bucle y sus herramientas, avisa de cada
-paso con `session/update` y pide permiso con `session/request_permission`, que decide quien llama con `on_permission`.
-Este módulo no sabe de ejecuciones, perfiles ni permisos de ZeroChat: eso lo conecta `run_acp_turn` con sus argumentos.
-"""
-
-
-
-
-ACP_PROTOCOL_VERSION = 1
-ACP_REQUEST_TIMEOUT_SECONDS = 60.0
-ACP_CLOSE_GRACE_SECONDS = 2.0
-ACP_CANCEL_GRACE_SECONDS = 10.0
-ACP_MODELS_TIMEOUT_SECONDS = 30.0
-# Lo que se guarda de la salida de cada paso del agente.
-ACP_STEP_OUTPUT_MAX = 4000
-# Lo que se recoge de stderr cuando el agente falla o muere sin responder.
-ACP_STDERR_MAX_CHARS = 2000
-ACP_STDERR_WAIT_SECONDS = 0.2
-# El ejecutable del agente que habla este cliente.
-ACP_AGY_EXECUTABLE = "agy"
-# Carpeta de configuración propia de ZeroChat para agy (bajo ~/.gemini): fija que pida permiso para cada comando y para
-# cada escritura fuera del proyecto, en lugar de los permisos que el usuario dio a su agy interactivo.
-ACP_AGY_SETTINGS_DIR = "zerochat-acp"
-ACP_AGY_SETTINGS = {"toolPermission": "request-review", "permissions": {"allow": []}, "allowNonWorkspaceAccess": False}
-# Variables que agy lee para decidir dónde guarda su token (con SSH_* usa un fichero en vez del llavero) y las propias
-# de ZeroChat, que un agente externo no debe heredar.
-ACP_REMOVED_ENV_PREFIXES = ("SSH_", "ZEROCHAT_")
-ACP_METHOD_NOT_FOUND = -32601
-# Los modelos de agy con razonamiento llevan el nivel como sufijo (-low..-xhigh).
-ACP_REASONING_SUFFIXES = ("low", "medium", "high", "xhigh")
-ACP_REASONING_TO_SUFFIX = {"none": "low", "low": "low", "medium": "medium", "high": "high", "xhigh": "xhigh"}
-CLI_REASONING_ORDER = ("none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra")
-_AGY_MODEL_NAME_SUFFIX = re.compile(r"\s*\((?:low|medium|high|xhigh)\)\s*$", re.IGNORECASE)
-
-PermissionHandler = Callable[[dict], str]
-# preamble(loaded) -> texto que va delante del prompt: depende de si la sesión del agente se recargó o es nueva.
-Preamble = Callable[[bool], str]
-StepHandler = Callable[[dict], None]
-NotificationHandler = Callable[[str, dict], None]
-
-
-class AcpError(RuntimeError):
-    """El agente no pudo atender una petición: no arrancó, murió, respondió con error o no contestó a tiempo."""
-
-
-@dataclass
-class AcpTurn:
-    """El resultado de un turno: la respuesta, por qué terminó, el consumo en la forma de las ejecuciones, la sesión y
-    los pasos del agente que terminaron (id, name, kind, title, rawInput, status y output), en orden."""
-    text: str = ""
-    stop_reason: str = ""
-    session_id: str = ""
-    usage: dict = field(default_factory=dict)
-    steps: list[dict] = field(default_factory=list)
-    # Lo que el agente informa además del consumo: el contexto que ocupa su sesión y su tamaño (usage_update), los
-    # tokens escritos en caché y lo que duró el turno.
-    context_used: int = 0
-    context_size: int = 0
-    cache_write_tokens: int = 0
-    seconds: float = 0.0
-    warnings: list[str] = field(default_factory=list)
-
-
-# Los agentes en marcha de este proceso: una señal de parada los mata sin esperar, porque sus procesos viven en una
-# sesión propia y no caen con el nuestro.
-_ACTIVE_CLIENTS: set = set()
-
-
-def kill_active_agents() -> None:
-    for client in list(_ACTIVE_CLIENTS):
-        if client.proc is not None:
-            _kill_process_tree(client.proc)
-
-
-class AcpClient:
-    """Un proceso `<agente> acp` y sus peticiones: las respuestas se asocian por id en un hilo lector, y cada petición
-    del agente (permiso, ficheros...) se atiende en su propio hilo para que una espera larga no pare las notificaciones."""
-
-    def __init__(self, command: list[str], cwd: str, env: dict[str, str],
-                 on_update: StepHandler | None = None,
-                 on_request: Callable[[str, dict], dict | None] | None = None, *,
-                 on_notification: NotificationHandler | None = None,
-                 on_close: Callable[[], None] | None = None):
-        self.command = command
-        self.cwd = cwd
-        self.env = env
-        self.on_update = on_update
-        self.on_request = on_request
-        self.on_notification = on_notification
-        self.on_close = on_close
-        self.proc: subprocess.Popen | None = None
-        self._next_id = 0
-        self._lock = threading.Lock()
-        self._pending: dict[int | str, dict] = {}
-        self._stderr: list[str] = []
-        self._stderr_chars = 0
-        self._stderr_truncated = False
-        self._stderr_done = threading.Event()
-
-    def start(self) -> None:
-        try:
-            self.proc = subprocess.Popen(
-                self.command, cwd=self.cwd, env=self.env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE, text=True, encoding="utf-8", bufsize=1,
-                start_new_session=hasattr(os, "setsid"))
-        except OSError as exc:
-            raise AcpError(f"{self.command[0]} could not start: {exc}") from exc
-        _ACTIVE_CLIENTS.add(self)
-        threading.Thread(target=self._read_loop, daemon=True).start()
-        threading.Thread(target=self._read_stderr, daemon=True).start()
-
-    def _read_stderr(self) -> None:
-        proc = self.proc
-        try:
-            if proc is None or proc.stderr is None:
-                return
-            for line in proc.stderr:
-                self._append_stderr(line)
-        except (OSError, ValueError):
-            pass
-        finally:
-            self._stderr_done.set()
-
-    def _append_stderr(self, line: str) -> None:
-        with self._lock:
-            if self._stderr_chars < ACP_STDERR_MAX_CHARS:
-                room = ACP_STDERR_MAX_CHARS - self._stderr_chars
-                if len(line) > room:
-                    self._stderr.append(line[:room])
-                    self._stderr_chars = ACP_STDERR_MAX_CHARS
-                    self._stderr_truncated = True
-                else:
-                    self._stderr.append(line)
-                    self._stderr_chars += len(line)
-            else:
-                self._stderr_truncated = True
-
-    def _stderr_text(self, *, wait: bool) -> str:
-        if wait:
-            self._stderr_done.wait(ACP_STDERR_WAIT_SECONDS)
-        with self._lock:
-            text = "".join(self._stderr).strip()
-            if not text:
-                return ""
-            return f"{text} […]" if self._stderr_truncated else text
-
-    def format_error(self, message: str, *, wait_stderr: bool = True) -> str:
-        stderr = self._stderr_text(wait=wait_stderr)
-        return f"{message} ({stderr})" if stderr else message
-
-    def _send(self, message: dict) -> None:
-        proc = self.proc
-        if proc is None or proc.stdin is None or proc.poll() is not None:
-            raise AcpError(self.format_error("The agent is not running."))
-        with self._lock:
-            try:
-                proc.stdin.write(json.dumps(message, ensure_ascii=False) + "\n")
-                proc.stdin.flush()
-            except (OSError, ValueError) as exc:
-                raise AcpError(self.format_error(f"The agent closed its input: {exc}")) from exc
-
-    def _await_reply(self, request_id: int | str, envelope: dict, label: str,
-                     timeout: float | None = ACP_REQUEST_TIMEOUT_SECONDS) -> dict:
-        """Envía una petición identificada por `request_id` y espera su respuesta en `_pending`."""
-        slot: dict = {"event": threading.Event(), "message": None}
-        with self._lock:
-            self._pending[request_id] = slot
-        try:
-            self._send(envelope)
-            if not slot["event"].wait(timeout):
-                raise AcpError(f"{label} did not answer in {timeout:g} s.")
-        finally:
-            with self._lock:
-                self._pending.pop(request_id, None)
-        message = slot["message"]
-        if not isinstance(message, dict):
-            raise AcpError(self.format_error("The agent ended before answering."))
-        return message
-
-    def _resolve_pending(self, request_id: int | str | None, message: dict) -> None:
-        with self._lock:
-            slot = self._pending.get(request_id) if request_id is not None else None
-        if slot is not None:
-            slot["message"] = message
-            slot["event"].set()
-
-    def request(self, method: str, params: dict, timeout: float | None = ACP_REQUEST_TIMEOUT_SECONDS) -> dict:
-        """Envía una petición y espera su respuesta (sin plazo con timeout None: un turno dura lo que dure)."""
-        with self._lock:
-            self._next_id += 1
-            request_id = self._next_id
-        message = self._await_reply(
-            request_id,
-            {"jsonrpc": "2.0", "id": request_id, "method": method, "params": params},
-            method,
-            timeout=timeout,
-        )
-        if "error" in message:
-            error = message["error"] if isinstance(message["error"], dict) else {}
-            proc = self.proc
-            raise AcpError(self.format_error(f"{method}: {error.get('message') or message['error']}",
-                                             wait_stderr=proc is None or proc.poll() is not None))
-        result = message.get("result")
-        return result if isinstance(result, dict) else {}
-
-    def notify(self, method: str, params: dict) -> None:
-        self._send({"jsonrpc": "2.0", "method": method, "params": params})
-
-    def _read_loop(self) -> None:
-        proc = self.proc
-        try:
-            for line in proc.stdout:
-                try:
-                    message = json.loads(line)
-                except ValueError:
-                    continue
-                if isinstance(message, dict):
-                    self._dispatch(message)
-        except (OSError, ValueError):
-            pass
-        finally:
-            with self._lock:
-                pending = list(self._pending.values())
-            for slot in pending:
-                slot["event"].set()
-            if self.on_close is not None:
-                self.on_close()
-
-    def _dispatch(self, message: dict) -> None:
-        method = message.get("method")
-        if method is None:
-            self._resolve_pending(message.get("id"), message)
-            return
-        raw_params = message.get("params")
-        params: dict = raw_params if isinstance(raw_params, dict) else {}
-        if "id" in message:
-            threading.Thread(target=self._answer, args=(message["id"], method, params), daemon=True).start()
-        elif self.on_notification is not None:
-            self.on_notification(method, params)
-        elif method == "session/update" and self.on_update is not None:
-            update = params.get("update")
-            if isinstance(update, dict):
-                self.on_update(update)
-
-    def _answer(self, request_id, method: str, params: dict) -> None:
-        try:
-            result = self.on_request(method, params) if self.on_request is not None else None
-            reply = ({"jsonrpc": "2.0", "id": request_id, "result": result} if result is not None else
-                     {"jsonrpc": "2.0", "id": request_id,
-                      "error": {"code": ACP_METHOD_NOT_FOUND, "message": f"{method} is not supported"}})
-            self._send(reply)
-        except AcpError:
-            pass
-
-    def close(self) -> None:
-        proc = self.proc
-        _ACTIVE_CLIENTS.discard(self)
-        if proc is None:
-            return
-        _kill_process_tree(proc, grace_seconds=ACP_CLOSE_GRACE_SECONDS)
-        for pipe in (proc.stdin, proc.stdout, proc.stderr):
-            try:
-                if pipe is not None:
-                    pipe.close()
-            except (OSError, ValueError):
-                pass
-
-
-def acp_environment() -> dict[str, str]:
-    """El entorno del agente: el del servidor sin SSH_* (agy buscaría su token en un fichero y no en el llavero) ni
-    ZEROCHAT_* (token, run_id y permisos de la ejecución)."""
-    return {key: value for key, value in os.environ.items() if not key.startswith(ACP_REMOVED_ENV_PREFIXES)}
-
-
-def ensure_agy_settings() -> str:
-    """Escribe, si hace falta, los ajustes propios de ZeroChat para agy y devuelve el nombre de su carpeta bajo ~/.gemini
-    (el valor de `--cli_dir_name`)."""
-    folder = Path.home() / ".gemini" / ACP_AGY_SETTINGS_DIR
-    path = folder / "settings.json"
-    wanted = json.dumps(ACP_AGY_SETTINGS, indent=2) + "\n"
-    try:
-        current = path.read_text(encoding="utf-8")
-    except OSError:
-        current = None
-    if current != wanted:
-        folder.mkdir(parents=True, exist_ok=True)
-        path.write_text(wanted, encoding="utf-8")
-    return ACP_AGY_SETTINGS_DIR
-
-
-def agy_work_dir() -> str:
-    """La carpeta de trabajo propia de agy, donde deja sus borradores y resultados (brain/<sesión>/scratch)."""
-    return str(Path.home() / ".gemini" / "antigravity-cli" / "brain")
-
-
-def agy_command() -> list[str]:
-    """`agy acp` con la carpeta de ajustes de ZeroChat; sin --sandbox, que no aporta con un permiso por llamada."""
-    return [ACP_AGY_EXECUTABLE, "acp", "--stdio", "--cli_dir_name", ensure_agy_settings()]
-
-
-def _split_agy_model(model_id: str) -> tuple[str, str | None]:
-    """Separa (base, sufijo) cuando un identificador de agy termina en un nivel de razonamiento conocido."""
-    base, _, suffix = model_id.rpartition("-")
-    if base and suffix in ACP_REASONING_SUFFIXES:
-        return base, suffix
-    return model_id, None
-
-
-def parse_agy_models(output: str) -> list[dict]:
-    """Los modelos de `agy models`: agrupa variantes que solo difieren en el sufijo de razonamiento (-low..-xhigh)
-    en un único modelo base con sus niveles soportados, y deja intactos los modelos sin sufijo."""
-    grouped: dict[str, dict] = {}
-    for line in output.splitlines():
-        model_id, _, name = line.partition("\t")
-        clean_id = model_id.strip()
-        clean_name = name.strip()
-        if not clean_id or not clean_name or " " in clean_id:
-            continue
-        base, suffix = _split_agy_model(clean_id)
-        if suffix is None:
-            grouped[clean_id] = {"id": clean_id, "name": clean_name, "levels": set()}
-            continue
-        entry = grouped.get(base)
-        if entry is None:
-            stripped = _AGY_MODEL_NAME_SUFFIX.sub("", clean_name).strip() or clean_name
-            entry = {"id": base, "name": stripped, "levels": set()}
-            grouped[base] = entry
-        entry["levels"].add(suffix)
-    models = []
-    for entry in grouped.values():
-        item: dict = {"id": entry["id"], "name": entry["name"]}
-        if entry["levels"]:
-            item["reasoningLevels"] = [level for level in ACP_REASONING_SUFFIXES if level in entry["levels"]]
-        models.append(item)
-    return models
-
-
-def list_agy_models() -> list[dict]:
-    """Los modelos que ofrece agy a este usuario (`agy models`). AcpError si no está instalado, falla o no responde."""
-    try:
-        done = subprocess.run([ACP_AGY_EXECUTABLE, "models"], capture_output=True, text=True,
-                              timeout=ACP_MODELS_TIMEOUT_SECONDS, env=acp_environment(), stdin=subprocess.DEVNULL)
-    except (OSError, subprocess.TimeoutExpired) as exc:
-        raise AcpError(f"{ACP_AGY_EXECUTABLE} models failed: {exc}") from exc
-    models = parse_agy_models(done.stdout)
-    if done.returncode != 0 or not models:
-        detail = (done.stderr or done.stdout).strip().splitlines()[-1][:300] if (done.stderr or done.stdout).strip() else f"{ACP_AGY_EXECUTABLE} models returned no models."
-        raise AcpError(detail)
-    return models
-
-
-def cap_usage_count(raw: dict, key: str) -> int:
-    """Lee un contador entero no negativo de tokens y lo acota a RUN_USAGE_MAX."""
-    value = raw.get(key)
-    return min(value, RUN_USAGE_MAX) if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else 0
-
-
-def _usage(raw) -> dict:
-    """El consumo de `session/prompt` en la forma de las ejecuciones (los tokens de prompt incluyen los de caché)."""
-    raw = raw if isinstance(raw, dict) else {}
-    cached = cap_usage_count(raw, "cachedReadTokens")
-    # ACP no dice cuántas llamadas al modelo hizo el agente en el turno: 0 es «no se sabe» y la interfaz no lo muestra.
-    return {"model_calls": 0, "prompt_tokens": min(cap_usage_count(raw, "inputTokens") + cached, RUN_USAGE_MAX),
-            "completion_tokens": cap_usage_count(raw, "outputTokens"),
-            "cached_tokens": cached, "reasoning_tokens": cap_usage_count(raw, "thoughtTokens"), "estimated": False}
-
-
-def _step_output(update: dict) -> str:
-    """El resultado legible de un paso: la salida del comando o el texto o diff de su contenido."""
-    raw = update.get("rawOutput")
-    if isinstance(raw, dict) and isinstance(raw.get("output"), str):
-        return raw["output"][:ACP_STEP_OUTPUT_MAX]
-    if isinstance(raw, str) and raw:
-        return raw[:ACP_STEP_OUTPUT_MAX]
-    parts = []
-    for item in update.get("content") or []:
-        if not isinstance(item, dict):
-            continue
-        if item.get("type") == "diff" and isinstance(item.get("newText"), str):
-            parts.append(f"{item.get('path', '')}\n{item['newText']}")
-        inner = item.get("content")
-        if isinstance(inner, dict) and isinstance(inner.get("text"), str):
-            parts.append(inner["text"])
-    return "\n".join(parts)[:ACP_STEP_OUTPUT_MAX]
-
-
-class _TurnCollector:
-    """Reúne la respuesta y los pasos de un turno a partir de las notificaciones; ignora las de antes (la reproducción
-    del historial al cargar una sesión). `on_step` recibe las llamadas a herramienta, sus cambios y el texto en vivo."""
-
-    def __init__(self, on_step: StepHandler | None):
-        self.on_step = on_step
-        self._lock = threading.Lock()
-        self.active = False
-        self.text: list[str] = []
-        self.steps: dict[str, dict] = {}
-        self.context: tuple[int, int] = (0, 0)
-
-    def set_active(self, active: bool) -> None:
-        with self._lock:
-            self.active = active
-
-    def __call__(self, update: dict) -> None:
-        emit = False
-        with self._lock:
-            if not self.active:
-                return
-            kind = update.get("sessionUpdate")
-            if kind == "usage_update":
-                used, size = update.get("used"), update.get("size")
-                if isinstance(used, int) and isinstance(size, int) and not isinstance(used, bool) and size > 0:
-                    self.context = (min(max(used, 0), RUN_USAGE_MAX), min(size, RUN_USAGE_MAX))
-            elif kind == "agent_message_chunk":
-                content = update.get("content")
-                if isinstance(content, dict) and isinstance(content.get("text"), str):
-                    self.text.append(content["text"])
-                    emit = bool(content["text"])
-            elif kind in ("tool_call", "tool_call_update") and isinstance(update.get("toolCallId"), str):
-                step = self.steps.setdefault(update["toolCallId"], {"id": update["toolCallId"]})
-                for key in ("name", "kind", "title", "rawInput", "status"):
-                    if update.get(key) is not None:
-                        step[key] = update[key]
-                output = _step_output(update)
-                if output:
-                    step["output"] = output
-                emit = True
-        if emit and self.on_step is not None:
-            self.on_step(update)
-
-    def snapshot(self) -> tuple[str, list[dict], tuple[int, int]]:
-        with self._lock:
-            steps = [dict(step) for step in self.steps.values() if step.get("status") in ("completed", "failed")]
-            return "".join(self.text).strip(), steps, self.context
-
-
-def _available_models(result: dict) -> list[str]:
-    """Lista de modelId disponibles que devuelve `session/new` o `session/load`, si la incluye."""
-    models = result.get("models")
-    raw = models.get("availableModels") if isinstance(models, dict) else result.get("availableModels")
-    if not isinstance(raw, list):
-        return []
-    return [item["modelId"] for item in raw if isinstance(item, dict) and isinstance(item.get("modelId"), str) and item["modelId"]]
-
-
-def resolve_cli_effort(reasoning: str, supported: list[str], model_label: str) -> tuple[str | None, str | None]:
-    """Ajusta el nivel de razonamiento pedido a los soportados por el modelo: convierte `none` a `low` si hace falta,
-    elige el más cercano por debajo o el primero disponible, y avisa si el modelo no admite el nivel o ninguno."""
-    if not supported:
-        return None, f"Model '{model_label}' does not support reasoning levels; ignoring '{reasoning}'."
-    wanted = "low" if reasoning == "none" and "none" not in supported and "low" in supported else reasoning
-    if wanted in supported:
-        return wanted, None
-    idx = CLI_REASONING_ORDER.index(wanted) if wanted in CLI_REASONING_ORDER else -1
-    lower = [level for level in CLI_REASONING_ORDER[:idx] if level in supported] if idx > 0 else []
-    chosen = lower[-1] if lower else supported[0]
-    return chosen, f"Model '{model_label}' does not support reasoning '{reasoning}'; using '{chosen}'."
-
-
-def safe_permission(call: dict, on_permission: PermissionHandler | None) -> str:
-    """Evalúa `on_permission(call)` denegando si no hay manejador o si falla al decidir."""
-    if on_permission is None:
-        return "deny"
-    try:
-        return on_permission(call)
-    except Exception:  # noqa: BLE001 - un fallo al decidir deniega por seguridad.
-        return "deny"
-
-
-def apply_preamble(prompt: str, preamble: Preamble | None, loaded: bool) -> str:
-    """Antepone el preámbulo de sesión (`preamble(loaded)`) cuando no está vacío."""
-    before = preamble(loaded) if preamble is not None else ""
-    return f"{before}\n\n---\n\n{prompt}" if before else prompt
-
-
-def start_turn_cancel_watch(done: threading.Event, timeout: float | None, cancel: threading.Event | None,
-                            on_interrupt: Callable[[], None], on_force_close: Callable[[], None]
-                            ) -> tuple[threading.Event, threading.Event]:
-    """Vigila el plazo y la señal `cancel` sin sondeo: pide interrumpir y fuerza el cierre tras el margen de gracia.
-    Devuelve `(stop_watch, interrupted)`."""
-    stop = threading.Event()
-    interrupted = threading.Event()
-
-    def on_cancel() -> None:
-        if cancel is not None:
-            cancel.wait()
-            stop.set()
-
-    def watch() -> None:
-        stop.wait(timeout)
-        if done.is_set():
-            return
-        interrupted.set()
-        try:
-            on_interrupt()
-        except AcpError:
-            pass
-        if not done.wait(ACP_CANCEL_GRACE_SECONDS):
-            on_force_close()
-
-    if cancel is not None:
-        if cancel.is_set():
-            stop.set()
-        else:
-            threading.Thread(target=on_cancel, daemon=True).start()
-    threading.Thread(target=watch, daemon=True).start()
-    return stop, interrupted
-
-
-def resolve_agy_model(model: str | None, reasoning: str | None = None, reasoning_explicit: bool = False,
-                      available_models: list[str] | None = None) -> tuple[str | None, str | None]:
-    """Resuelve el modelId real para `session/set_model` y devuelve (modelo, aviso si se ajustó el nivel).
-    Con `available_models` informado por `agy`, falla con AcpError si el modelo no existe en la sesión."""
-    if not isinstance(model, str) or not model:
-        return None, None
-    base, profile_suffix = _split_agy_model(model)
-    if not available_models:
-        if reasoning_explicit and profile_suffix is not None and reasoning in ACP_REASONING_TO_SUFFIX:
-            return f"{base}-{ACP_REASONING_TO_SUFFIX[reasoning]}", None
-        return model, None
-    available_set = set(available_models)
-    variants = [s for s in ACP_REASONING_SUFFIXES if f"{base}-{s}" in available_set]
-    if not variants:
-        if model in available_set:
-            return model, None
-        if base in available_set:
-            return base, None
-        raise AcpError(f"Model '{model}' is not available in agy; check the profile configuration.")
-    if reasoning_explicit and reasoning in ACP_REASONING_TO_SUFFIX:
-        wanted = reasoning
-    elif profile_suffix is not None:
-        wanted = profile_suffix
-    else:
-        wanted = "medium"
-    chosen, warning = resolve_cli_effort(wanted, variants, base)
-    return f"{base}-{chosen}", warning
-
-
-def run_acp_turn(command: list[str], prompt: str, *, cwd: str, model: str | None = None, reasoning: str | None = None,
-                 reasoning_explicit: bool = False, session_id: str | None = None, preamble: Preamble | None = None,
-                 mcp_servers: list[dict] | None = None, timeout: float | None = None,
-                 on_permission: PermissionHandler | None = None, on_step: StepHandler | None = None,
-                 cancel: threading.Event | None = None) -> AcpTurn:
-    """Un turno completo: arranca el agente, abre (o recarga con `session_id`) su sesión, fija el modelo y envía el
-    prompt hasta su fin. `preamble(loaded)` da lo que va delante del prompt según la sesión se haya recargado o sea
-    nueva (también si la de `session_id` ya no existe): el agente no tiene manual de sistema ni el historial previo. `mcp_servers` son los servidores MCP que el agente arranca para
-    la sesión (los de session/new). `on_permission(tool_call)` devuelve 'allow' o 'deny' para cada
-    petición de permiso (sin él se deniegan todas); `on_step(update)` recibe cada llamada a herramienta, cada cambio
-    de su estado y los fragmentos de texto del agente; `cancel` o el
-    plazo (`timeout`, en segundos) cancelan el turno con `session/cancel` y devuelven stop_reason 'cancelled'. AcpError
-    si el agente falla."""
-    collector = _TurnCollector(on_step)
-
-    def handle_request(method: str, params: dict) -> dict | None:
-        if method == "session/request_permission":
-            return _permission_reply(params, on_permission)
-        return None
-
-    client = AcpClient(command, cwd, acp_environment(), collector, handle_request)
-    client.start()
-    warnings: list[str] = []
-    try:
-        client.request("initialize", {"protocolVersion": ACP_PROTOCOL_VERSION, "clientCapabilities": {},
-                                      "clientInfo": {"name": "zerochat", "version": "1"}})
-        session, loaded, available_models = _open_session(client, cwd, session_id, mcp_servers or [])
-        resolved_model, warning = resolve_agy_model(model, reasoning, reasoning_explicit, available_models)
-        if warning:
-            warnings.append(warning)
-        if resolved_model:
-            client.request("session/set_model", {"sessionId": session, "modelId": resolved_model})
-        prompt = apply_preamble(prompt, preamble, loaded)
-        collector.set_active(True)
-        started = time.monotonic()
-        result = _prompt(client, session, prompt, timeout, cancel)
-        seconds = time.monotonic() - started
-    finally:
-        client.close()
-    raw_usage = result.get("usage") if isinstance(result.get("usage"), dict) else {}
-    text, steps, context = collector.snapshot()
-    return AcpTurn(text=text, stop_reason=str(result.get("stopReason") or ""),
-                   session_id=session, usage=_usage(raw_usage), steps=steps,
-                   context_used=context[0], context_size=context[1], seconds=seconds,
-                   cache_write_tokens=cap_usage_count(raw_usage, "cachedWriteTokens"),
-                   warnings=warnings)
-
-
-def _open_session(client: AcpClient, cwd: str, session_id: str | None, mcp_servers: list[dict]) -> tuple[str, bool, list[str]]:
-    """(sesión, si se recargó una existente, modelos disponibles que informó la sesión)."""
-    if session_id:
-        try:
-            loaded_result = client.request("session/load", {"sessionId": session_id, "cwd": cwd, "mcpServers": mcp_servers})
-            return session_id, True, _available_models(loaded_result)
-        except AcpError:
-            pass  # La sesión ya no existe en el agente: se abre una nueva.
-    created = client.request("session/new", {"cwd": cwd, "mcpServers": mcp_servers})
-    opened = created.get("sessionId")
-    if not isinstance(opened, str) or not opened:
-        raise AcpError("The agent did not open a session.")
-    return opened, False, _available_models(created)
-
-
-def _prompt(client: AcpClient, session: str, prompt: str, timeout: float | None, cancel: threading.Event | None) -> dict:
-    """session/prompt con plazo y cancelación: cancela sin sondeo en cuanto se pide o vence el plazo."""
-    done = threading.Event()
-    stop, interrupted = start_turn_cancel_watch(
-        done, timeout, cancel, lambda: client.notify("session/cancel", {"sessionId": session}), client.close
-    )
-    try:
-        return client.request("session/prompt", {"sessionId": session, "prompt": [{"type": "text", "text": prompt}]}, timeout=None)
-    except AcpError:
-        if not interrupted.is_set() and not (cancel is not None and cancel.is_set()):
-            raise
-        return {"stopReason": "cancelled"}
-    finally:
-        done.set()
-        stop.set()
-
-
-def _permission_reply(params: dict, on_permission: PermissionHandler | None) -> dict:
-    """La respuesta a session/request_permission: la opción de permitir o de rechazar que ofrece el agente."""
-    options = [option for option in params.get("options") or [] if isinstance(option, dict)]
-    tool_call = params.get("toolCall") if isinstance(params.get("toolCall"), dict) else {}
-    verdict = safe_permission(tool_call, on_permission)
-    wanted = "allow_once" if verdict == "allow" else "reject_once"
-    chosen = next((option for option in options if option.get("kind") == wanted), None)
-    if chosen is None or not isinstance(chosen.get("optionId"), str):
-        return {"outcome": {"outcome": "cancelled"}}
-    return {"outcome": {"outcome": "selected", "optionId": chosen["optionId"]}}
-
 # --- run_mode.runner_loader ---
 """Cargador del runner de Node.js: descarga los módulos de la interfaz como un navegador y los ejecuta.
 
@@ -2645,6 +2013,7 @@ async function loadFiles(version) {
 
 
 
+
 # Proyecto por defecto: la carpeta de arranque, para las peticiones que no indican el suyo (la primera
 # conexión de una pestaña, las ejecuciones en servidor). El proceso nunca cambia de directorio: cada
 # petición recibe su proyecto en un SecurityContext.
@@ -2654,6 +2023,11 @@ PROJECT_DIR = Path.cwd().resolve()
 def project_context() -> "SecurityContext":
     """Contexto del proyecto por defecto del servidor."""
     return SecurityContext(PROJECT_DIR)
+
+
+def conversation_project(ctx: "SecurityContext") -> str:
+    """Proyecto guardado en las conversaciones de `ctx`: su clave, o vacío en la carpeta general."""
+    return "" if ctx.key == normalize_directory_path(str(get_no_project_dir())) else ctx.key
 
 
 def set_default_project_dir(path: Path) -> Path:
@@ -3353,15 +2727,18 @@ READONLY_PROFILE_ID = "profile:mirror"
 # patrón de modelo, sin clave y solo en ejecuciones del servidor.
 AGY_CLI_TYPE = "agy-cli"
 AGY_CLI_URL = "agy-cli://local"
+ACP_AGY_EXECUTABLE = "agy"
 CODEX_CLI_TYPE = "codex-cli"
 CODEX_CLI_URL = "codex-cli://local"
+CODEX_EXECUTABLE = "codex"
 CLAUDE_CLI_TYPE = "claude-cli"
 CLAUDE_CLI_URL = "claude-cli://local"
+CLAUDE_EXECUTABLE = "claude"
 CLI_MODEL_PATTERN = re.compile(r"[a-z0-9][a-z0-9._-]{0,63}")
 CLI_PROFILE_SPECS = {
-    AGY_CLI_TYPE: {"url": AGY_CLI_URL, "executable": "agy", "model_pattern": CLI_MODEL_PATTERN},
-    CODEX_CLI_TYPE: {"url": CODEX_CLI_URL, "executable": "codex", "model_pattern": CLI_MODEL_PATTERN},
-    CLAUDE_CLI_TYPE: {"url": CLAUDE_CLI_URL, "executable": "claude", "model_pattern": CLI_MODEL_PATTERN},
+    AGY_CLI_TYPE: {"url": AGY_CLI_URL, "executable": ACP_AGY_EXECUTABLE},
+    CODEX_CLI_TYPE: {"url": CODEX_CLI_URL, "executable": CODEX_EXECUTABLE},
+    CLAUDE_CLI_TYPE: {"url": CLAUDE_CLI_URL, "executable": CLAUDE_EXECUTABLE},
 }
 MIRROR_PROFILE_NAME = "Espejo"
 MAX_PROFILE_NAME_LENGTH = 128
@@ -3656,7 +3033,7 @@ def _validate_cli_profile_settings(settings: dict, api_key: str | None) -> None:
     if settings.get("apiUrl") != spec["url"]:
         raise ValueError(f"apiUrl de un perfil {api_type} debe ser {spec['url']}")
     model = settings.get("model")
-    if model not in (None, "") and not (isinstance(model, str) and spec["model_pattern"].fullmatch(model)):
+    if model not in (None, "") and not (isinstance(model, str) and CLI_MODEL_PATTERN.fullmatch(model)):
         raise ValueError(f"model de un perfil {api_type} debe ser un identificador de modelo válido (minúsculas, dígitos, '.', '_' o '-')")
     if api_key:
         raise ValueError(f"Un perfil {api_type} no usa clave de API")
@@ -6527,6 +5904,635 @@ def _set_secret(server_id: str, params: dict) -> RpcOutcome:
     except ValueError as exc:
         return rpc_error(INVALID_PARAMS, str(exc))
 
+# --- run_mode.acp ---
+"""Cliente ACP (Agent Client Protocol) de agentes externos con su propio bucle: JSON-RPC por líneas sobre stdio (M103).
+
+ZeroChat es el cliente y el agente (`agy acp`) el servidor: el agente ejecuta su bucle y sus herramientas, avisa de cada
+paso con `session/update` y pide permiso con `session/request_permission`, que decide quien llama con `on_permission`.
+Este módulo no sabe de ejecuciones, perfiles ni permisos de ZeroChat: eso lo conecta `run_acp_turn` con sus argumentos.
+"""
+
+
+
+
+ACP_PROTOCOL_VERSION = 1
+ACP_REQUEST_TIMEOUT_SECONDS = 60.0
+ACP_CLOSE_GRACE_SECONDS = 2.0
+ACP_CANCEL_GRACE_SECONDS = 10.0
+ACP_MODELS_TIMEOUT_SECONDS = 30.0
+# Lo que se guarda de la salida de cada paso del agente.
+ACP_STEP_OUTPUT_MAX = 4000
+# Lo que se recoge de stderr cuando el agente falla o muere sin responder.
+ACP_STDERR_MAX_CHARS = 2000
+ACP_STDERR_WAIT_SECONDS = 0.2
+# Carpeta de configuración propia de ZeroChat para agy (bajo ~/.gemini): fija que pida permiso para cada comando y para
+# cada escritura fuera del proyecto, en lugar de los permisos que el usuario dio a su agy interactivo.
+ACP_AGY_SETTINGS_DIR = "zerochat-acp"
+ACP_AGY_SETTINGS = {"toolPermission": "request-review", "permissions": {"allow": []}, "allowNonWorkspaceAccess": False}
+# Variables que agy lee para decidir dónde guarda su token (con SSH_* usa un fichero en vez del llavero) y las propias
+# de ZeroChat, que un agente externo no debe heredar.
+ACP_REMOVED_ENV_PREFIXES = ("SSH_", "ZEROCHAT_")
+ACP_METHOD_NOT_FOUND = -32601
+# Los modelos de agy con razonamiento llevan el nivel como sufijo (-low..-xhigh).
+ACP_REASONING_SUFFIXES = ("low", "medium", "high", "xhigh")
+ACP_REASONING_TO_SUFFIX = {"none": "low", "low": "low", "medium": "medium", "high": "high", "xhigh": "xhigh"}
+CLI_REASONING_ORDER = ("none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra")
+_AGY_MODEL_NAME_SUFFIX = re.compile(r"\s*\((?:low|medium|high|xhigh)\)\s*$", re.IGNORECASE)
+
+PermissionHandler = Callable[[dict], str]
+# preamble(loaded) -> texto que va delante del prompt: depende de si la sesión del agente se recargó o es nueva.
+Preamble = Callable[[bool], str]
+StepHandler = Callable[[dict], None]
+NotificationHandler = Callable[[str, dict], None]
+
+
+class AcpError(RuntimeError):
+    """El agente no pudo atender una petición: no arrancó, murió, respondió con error o no contestó a tiempo."""
+
+
+@dataclass
+class AcpTurn:
+    """El resultado de un turno: la respuesta, por qué terminó, el consumo en la forma de las ejecuciones, la sesión y
+    los pasos del agente que terminaron (id, name, kind, title, rawInput, status y output), en orden."""
+    text: str = ""
+    stop_reason: str = ""
+    session_id: str = ""
+    usage: dict = field(default_factory=dict)
+    steps: list[dict] = field(default_factory=list)
+    # Lo que el agente informa además del consumo: el contexto que ocupa su sesión y su tamaño (usage_update), los
+    # tokens escritos en caché y lo que duró el turno.
+    context_used: int = 0
+    context_size: int = 0
+    cache_write_tokens: int = 0
+    seconds: float = 0.0
+    warnings: list[str] = field(default_factory=list)
+
+
+# Los agentes en marcha de este proceso: una señal de parada los mata sin esperar, porque sus procesos viven en una
+# sesión propia y no caen con el nuestro.
+_ACTIVE_CLIENTS: set = set()
+
+
+def kill_active_agents() -> None:
+    for client in list(_ACTIVE_CLIENTS):
+        if client.proc is not None:
+            _kill_process_tree(client.proc)
+
+
+class AcpClient:
+    """Un proceso `<agente> acp` y sus peticiones: las respuestas se asocian por id en un hilo lector, y cada petición
+    del agente (permiso, ficheros...) se atiende en su propio hilo para que una espera larga no pare las notificaciones."""
+
+    def __init__(self, command: list[str], cwd: str, env: dict[str, str],
+                 on_update: StepHandler | None = None,
+                 on_request: Callable[[str, dict], dict | None] | None = None, *,
+                 on_notification: NotificationHandler | None = None,
+                 on_close: Callable[[], None] | None = None):
+        self.command = command
+        self.cwd = cwd
+        self.env = env
+        self.on_update = on_update
+        self.on_request = on_request
+        self.on_notification = on_notification
+        self.on_close = on_close
+        self.proc: subprocess.Popen | None = None
+        self._next_id = 0
+        self._lock = threading.Lock()
+        self._pending: dict[int | str, dict] = {}
+        self._stderr: list[str] = []
+        self._stderr_chars = 0
+        self._stderr_truncated = False
+        self._stderr_done = threading.Event()
+
+    def start(self) -> None:
+        try:
+            self.proc = subprocess.Popen(
+                self.command, cwd=self.cwd, env=self.env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE, text=True, encoding="utf-8", bufsize=1,
+                start_new_session=hasattr(os, "setsid"))
+        except OSError as exc:
+            raise AcpError(f"{self.command[0]} could not start: {exc}") from exc
+        _ACTIVE_CLIENTS.add(self)
+        threading.Thread(target=self._read_loop, daemon=True).start()
+        threading.Thread(target=self._read_stderr, daemon=True).start()
+
+    def _read_stderr(self) -> None:
+        proc = self.proc
+        try:
+            if proc is None or proc.stderr is None:
+                return
+            for line in proc.stderr:
+                self._append_stderr(line)
+        except (OSError, ValueError):
+            pass
+        finally:
+            self._stderr_done.set()
+
+    def _append_stderr(self, line: str) -> None:
+        with self._lock:
+            if self._stderr_chars < ACP_STDERR_MAX_CHARS:
+                room = ACP_STDERR_MAX_CHARS - self._stderr_chars
+                if len(line) > room:
+                    self._stderr.append(line[:room])
+                    self._stderr_chars = ACP_STDERR_MAX_CHARS
+                    self._stderr_truncated = True
+                else:
+                    self._stderr.append(line)
+                    self._stderr_chars += len(line)
+            else:
+                self._stderr_truncated = True
+
+    def _stderr_text(self, *, wait: bool) -> str:
+        if wait:
+            self._stderr_done.wait(ACP_STDERR_WAIT_SECONDS)
+        with self._lock:
+            text = "".join(self._stderr).strip()
+            if not text:
+                return ""
+            return f"{text} […]" if self._stderr_truncated else text
+
+    def format_error(self, message: str, *, wait_stderr: bool = True) -> str:
+        stderr = self._stderr_text(wait=wait_stderr)
+        return f"{message} ({stderr})" if stderr else message
+
+    def _send(self, message: dict) -> None:
+        proc = self.proc
+        if proc is None or proc.stdin is None or proc.poll() is not None:
+            raise AcpError(self.format_error("The agent is not running."))
+        with self._lock:
+            try:
+                proc.stdin.write(json.dumps(message, ensure_ascii=False) + "\n")
+                proc.stdin.flush()
+            except (OSError, ValueError) as exc:
+                raise AcpError(self.format_error(f"The agent closed its input: {exc}")) from exc
+
+    def _await_reply(self, request_id: int | str, envelope: dict, label: str,
+                     timeout: float | None = ACP_REQUEST_TIMEOUT_SECONDS) -> dict:
+        """Envía una petición identificada por `request_id` y espera su respuesta en `_pending`."""
+        slot: dict = {"event": threading.Event(), "message": None}
+        with self._lock:
+            self._pending[request_id] = slot
+        try:
+            self._send(envelope)
+            if not slot["event"].wait(timeout):
+                raise AcpError(f"{label} did not answer in {timeout:g} s.")
+        finally:
+            with self._lock:
+                self._pending.pop(request_id, None)
+        message = slot["message"]
+        if not isinstance(message, dict):
+            raise AcpError(self.format_error("The agent ended before answering."))
+        return message
+
+    def _resolve_pending(self, request_id: int | str | None, message: dict) -> None:
+        with self._lock:
+            slot = self._pending.get(request_id) if request_id is not None else None
+        if slot is not None:
+            slot["message"] = message
+            slot["event"].set()
+
+    def request(self, method: str, params: dict, timeout: float | None = ACP_REQUEST_TIMEOUT_SECONDS) -> dict:
+        """Envía una petición y espera su respuesta (sin plazo con timeout None: un turno dura lo que dure)."""
+        with self._lock:
+            self._next_id += 1
+            request_id = self._next_id
+        message = self._await_reply(
+            request_id,
+            {"jsonrpc": "2.0", "id": request_id, "method": method, "params": params},
+            method,
+            timeout=timeout,
+        )
+        if "error" in message:
+            error = message["error"] if isinstance(message["error"], dict) else {}
+            proc = self.proc
+            raise AcpError(self.format_error(f"{method}: {error.get('message') or message['error']}",
+                                             wait_stderr=proc is None or proc.poll() is not None))
+        result = message.get("result")
+        return result if isinstance(result, dict) else {}
+
+    def notify(self, method: str, params: dict) -> None:
+        self._send({"jsonrpc": "2.0", "method": method, "params": params})
+
+    def _read_loop(self) -> None:
+        proc = self.proc
+        try:
+            for line in proc.stdout:
+                try:
+                    message = json.loads(line)
+                except ValueError:
+                    continue
+                if isinstance(message, dict):
+                    self._dispatch(message)
+        except (OSError, ValueError):
+            pass
+        finally:
+            with self._lock:
+                pending = list(self._pending.values())
+            for slot in pending:
+                slot["event"].set()
+            if self.on_close is not None:
+                self.on_close()
+
+    def _dispatch(self, message: dict) -> None:
+        method = message.get("method")
+        if method is None:
+            self._resolve_pending(message.get("id"), message)
+            return
+        raw_params = message.get("params")
+        params: dict = raw_params if isinstance(raw_params, dict) else {}
+        if "id" in message:
+            threading.Thread(target=self._answer, args=(message["id"], method, params), daemon=True).start()
+        elif self.on_notification is not None:
+            self.on_notification(method, params)
+        elif method == "session/update" and self.on_update is not None:
+            update = params.get("update")
+            if isinstance(update, dict):
+                self.on_update(update)
+
+    def _answer(self, request_id, method: str, params: dict) -> None:
+        try:
+            result = self.on_request(method, params) if self.on_request is not None else None
+            reply = ({"jsonrpc": "2.0", "id": request_id, "result": result} if result is not None else
+                     {"jsonrpc": "2.0", "id": request_id,
+                      "error": {"code": ACP_METHOD_NOT_FOUND, "message": f"{method} is not supported"}})
+            self._send(reply)
+        except AcpError:
+            pass
+
+    def close(self) -> None:
+        proc = self.proc
+        _ACTIVE_CLIENTS.discard(self)
+        if proc is None:
+            return
+        _kill_process_tree(proc, grace_seconds=ACP_CLOSE_GRACE_SECONDS)
+        for pipe in (proc.stdin, proc.stdout, proc.stderr):
+            try:
+                if pipe is not None:
+                    pipe.close()
+            except (OSError, ValueError):
+                pass
+
+
+def acp_environment() -> dict[str, str]:
+    """El entorno del agente: el del servidor sin SSH_* (agy buscaría su token en un fichero y no en el llavero) ni
+    ZEROCHAT_* (token, run_id y permisos de la ejecución)."""
+    return {key: value for key, value in os.environ.items() if not key.startswith(ACP_REMOVED_ENV_PREFIXES)}
+
+
+def ensure_agy_settings() -> str:
+    """Escribe, si hace falta, los ajustes propios de ZeroChat para agy y devuelve el nombre de su carpeta bajo ~/.gemini
+    (el valor de `--cli_dir_name`)."""
+    folder = Path.home() / ".gemini" / ACP_AGY_SETTINGS_DIR
+    path = folder / "settings.json"
+    wanted = json.dumps(ACP_AGY_SETTINGS, indent=2) + "\n"
+    try:
+        current = path.read_text(encoding="utf-8")
+    except OSError:
+        current = None
+    if current != wanted:
+        folder.mkdir(parents=True, exist_ok=True)
+        path.write_text(wanted, encoding="utf-8")
+    return ACP_AGY_SETTINGS_DIR
+
+
+def agy_work_dir() -> str:
+    """La carpeta de trabajo propia de agy, donde deja sus borradores y resultados (brain/<sesión>/scratch)."""
+    return str(Path.home() / ".gemini" / "antigravity-cli" / "brain")
+
+
+def agy_command() -> list[str]:
+    """`agy acp` con la carpeta de ajustes de ZeroChat; sin --sandbox, que no aporta con un permiso por llamada."""
+    return [ACP_AGY_EXECUTABLE, "acp", "--stdio", "--cli_dir_name", ensure_agy_settings()]
+
+
+def _split_agy_model(model_id: str) -> tuple[str, str | None]:
+    """Separa (base, sufijo) cuando un identificador de agy termina en un nivel de razonamiento conocido."""
+    base, _, suffix = model_id.rpartition("-")
+    if base and suffix in ACP_REASONING_SUFFIXES:
+        return base, suffix
+    return model_id, None
+
+
+def parse_agy_models(output: str) -> list[dict]:
+    """Los modelos de `agy models`: agrupa variantes que solo difieren en el sufijo de razonamiento (-low..-xhigh)
+    en un único modelo base con sus niveles soportados, y deja intactos los modelos sin sufijo."""
+    grouped: dict[str, dict] = {}
+    for line in output.splitlines():
+        model_id, _, name = line.partition("\t")
+        clean_id = model_id.strip()
+        clean_name = name.strip()
+        if not clean_id or not clean_name or " " in clean_id:
+            continue
+        base, suffix = _split_agy_model(clean_id)
+        if suffix is None:
+            grouped[clean_id] = {"id": clean_id, "name": clean_name, "levels": set()}
+            continue
+        entry = grouped.get(base)
+        if entry is None:
+            stripped = _AGY_MODEL_NAME_SUFFIX.sub("", clean_name).strip() or clean_name
+            entry = {"id": base, "name": stripped, "levels": set()}
+            grouped[base] = entry
+        entry["levels"].add(suffix)
+    models = []
+    for entry in grouped.values():
+        item: dict = {"id": entry["id"], "name": entry["name"]}
+        if entry["levels"]:
+            item["reasoningLevels"] = [level for level in ACP_REASONING_SUFFIXES if level in entry["levels"]]
+        models.append(item)
+    return models
+
+
+def list_agy_models() -> list[dict]:
+    """Los modelos que ofrece agy a este usuario (`agy models`). AcpError si no está instalado, falla o no responde."""
+    try:
+        done = subprocess.run([ACP_AGY_EXECUTABLE, "models"], capture_output=True, text=True,
+                              timeout=ACP_MODELS_TIMEOUT_SECONDS, env=acp_environment(), stdin=subprocess.DEVNULL)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise AcpError(f"{ACP_AGY_EXECUTABLE} models failed: {exc}") from exc
+    models = parse_agy_models(done.stdout)
+    if done.returncode != 0 or not models:
+        detail = (done.stderr or done.stdout).strip().splitlines()[-1][:300] if (done.stderr or done.stdout).strip() else f"{ACP_AGY_EXECUTABLE} models returned no models."
+        raise AcpError(detail)
+    return models
+
+
+def cap_usage_count(raw: dict, key: str) -> int:
+    """Lee un contador entero no negativo de tokens y lo acota a RUN_USAGE_MAX."""
+    value = raw.get(key)
+    return min(value, RUN_USAGE_MAX) if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else 0
+
+
+def _usage(raw) -> dict:
+    """El consumo de `session/prompt` en la forma de las ejecuciones (los tokens de prompt incluyen los de caché)."""
+    raw = raw if isinstance(raw, dict) else {}
+    cached = cap_usage_count(raw, "cachedReadTokens")
+    # ACP no dice cuántas llamadas al modelo hizo el agente en el turno: 0 es «no se sabe» y la interfaz no lo muestra.
+    return {"model_calls": 0, "prompt_tokens": min(cap_usage_count(raw, "inputTokens") + cached, RUN_USAGE_MAX),
+            "completion_tokens": cap_usage_count(raw, "outputTokens"),
+            "cached_tokens": cached, "reasoning_tokens": cap_usage_count(raw, "thoughtTokens"), "estimated": False}
+
+
+def _step_output(update: dict) -> str:
+    """El resultado legible de un paso: la salida del comando o el texto o diff de su contenido."""
+    raw = update.get("rawOutput")
+    if isinstance(raw, dict) and isinstance(raw.get("output"), str):
+        return raw["output"][:ACP_STEP_OUTPUT_MAX]
+    if isinstance(raw, str) and raw:
+        return raw[:ACP_STEP_OUTPUT_MAX]
+    parts = []
+    for item in update.get("content") or []:
+        if not isinstance(item, dict):
+            continue
+        if item.get("type") == "diff" and isinstance(item.get("newText"), str):
+            parts.append(f"{item.get('path', '')}\n{item['newText']}")
+        inner = item.get("content")
+        if isinstance(inner, dict) and isinstance(inner.get("text"), str):
+            parts.append(inner["text"])
+    return "\n".join(parts)[:ACP_STEP_OUTPUT_MAX]
+
+
+class _TurnCollector:
+    """Reúne la respuesta y los pasos de un turno a partir de las notificaciones; ignora las de antes (la reproducción
+    del historial al cargar una sesión). `on_step` recibe las llamadas a herramienta, sus cambios y el texto en vivo."""
+
+    def __init__(self, on_step: StepHandler | None):
+        self.on_step = on_step
+        self._lock = threading.Lock()
+        self.active = False
+        self.text: list[str] = []
+        self.steps: dict[str, dict] = {}
+        self.context: tuple[int, int] = (0, 0)
+
+    def set_active(self, active: bool) -> None:
+        with self._lock:
+            self.active = active
+
+    def __call__(self, update: dict) -> None:
+        emit = False
+        with self._lock:
+            if not self.active:
+                return
+            kind = update.get("sessionUpdate")
+            if kind == "usage_update":
+                used, size = update.get("used"), update.get("size")
+                if isinstance(used, int) and isinstance(size, int) and not isinstance(used, bool) and size > 0:
+                    self.context = (min(max(used, 0), RUN_USAGE_MAX), min(size, RUN_USAGE_MAX))
+            elif kind == "agent_message_chunk":
+                content = update.get("content")
+                if isinstance(content, dict) and isinstance(content.get("text"), str):
+                    self.text.append(content["text"])
+                    emit = bool(content["text"])
+            elif kind in ("tool_call", "tool_call_update") and isinstance(update.get("toolCallId"), str):
+                step = self.steps.setdefault(update["toolCallId"], {"id": update["toolCallId"]})
+                for key in ("name", "kind", "title", "rawInput", "status"):
+                    if update.get(key) is not None:
+                        step[key] = update[key]
+                output = _step_output(update)
+                if output:
+                    step["output"] = output
+                emit = True
+        if emit and self.on_step is not None:
+            self.on_step(update)
+
+    def snapshot(self) -> tuple[str, list[dict], tuple[int, int]]:
+        with self._lock:
+            steps = [dict(step) for step in self.steps.values() if step.get("status") in ("completed", "failed")]
+            return "".join(self.text).strip(), steps, self.context
+
+
+def _available_models(result: dict) -> list[str]:
+    """Lista de modelId disponibles que devuelve `session/new` o `session/load`, si la incluye."""
+    models = result.get("models")
+    raw = models.get("availableModels") if isinstance(models, dict) else result.get("availableModels")
+    if not isinstance(raw, list):
+        return []
+    return [item["modelId"] for item in raw if isinstance(item, dict) and isinstance(item.get("modelId"), str) and item["modelId"]]
+
+
+def resolve_cli_effort(reasoning: str, supported: list[str], model_label: str) -> tuple[str | None, str | None]:
+    """Ajusta el nivel de razonamiento pedido a los soportados por el modelo: convierte `none` a `low` si hace falta,
+    elige el más cercano por debajo o el primero disponible, y avisa si el modelo no admite el nivel o ninguno."""
+    if not supported:
+        return None, f"Model '{model_label}' does not support reasoning levels; ignoring '{reasoning}'."
+    wanted = "low" if reasoning == "none" and "none" not in supported and "low" in supported else reasoning
+    if wanted in supported:
+        return wanted, None
+    idx = CLI_REASONING_ORDER.index(wanted) if wanted in CLI_REASONING_ORDER else -1
+    lower = [level for level in CLI_REASONING_ORDER[:idx] if level in supported] if idx > 0 else []
+    chosen = lower[-1] if lower else supported[0]
+    return chosen, f"Model '{model_label}' does not support reasoning '{reasoning}'; using '{chosen}'."
+
+
+def safe_permission(call: dict, on_permission: PermissionHandler | None) -> str:
+    """Evalúa `on_permission(call)` denegando si no hay manejador o si falla al decidir."""
+    if on_permission is None:
+        return "deny"
+    try:
+        return on_permission(call)
+    except Exception:  # noqa: BLE001 - un fallo al decidir deniega por seguridad.
+        return "deny"
+
+
+def apply_preamble(prompt: str, preamble: Preamble | None, loaded: bool) -> str:
+    """Antepone el preámbulo de sesión (`preamble(loaded)`) cuando no está vacío."""
+    before = preamble(loaded) if preamble is not None else ""
+    return f"{before}\n\n---\n\n{prompt}" if before else prompt
+
+
+def start_turn_cancel_watch(done: threading.Event, timeout: float | None, cancel: threading.Event | None,
+                            on_interrupt: Callable[[], None], on_force_close: Callable[[], None]
+                            ) -> tuple[threading.Event, threading.Event]:
+    """Vigila el plazo y la señal `cancel` sin sondeo: pide interrumpir y fuerza el cierre tras el margen de gracia.
+    Devuelve `(stop_watch, interrupted)`."""
+    stop = threading.Event()
+    interrupted = threading.Event()
+
+    def on_cancel() -> None:
+        if cancel is not None:
+            cancel.wait()
+            stop.set()
+
+    def watch() -> None:
+        stop.wait(timeout)
+        if done.is_set():
+            return
+        interrupted.set()
+        try:
+            on_interrupt()
+        except AcpError:
+            pass
+        if not done.wait(ACP_CANCEL_GRACE_SECONDS):
+            on_force_close()
+
+    if cancel is not None:
+        if cancel.is_set():
+            stop.set()
+        else:
+            threading.Thread(target=on_cancel, daemon=True).start()
+    threading.Thread(target=watch, daemon=True).start()
+    return stop, interrupted
+
+
+def resolve_agy_model(model: str | None, reasoning: str | None = None, reasoning_explicit: bool = False,
+                      available_models: list[str] | None = None) -> tuple[str | None, str | None]:
+    """Resuelve el modelId real para `session/set_model` y devuelve (modelo, aviso si se ajustó el nivel).
+    Con `available_models` informado por `agy`, falla con AcpError si el modelo no existe en la sesión."""
+    if not isinstance(model, str) or not model:
+        return None, None
+    base, profile_suffix = _split_agy_model(model)
+    if not available_models:
+        if reasoning_explicit and profile_suffix is not None and reasoning in ACP_REASONING_TO_SUFFIX:
+            return f"{base}-{ACP_REASONING_TO_SUFFIX[reasoning]}", None
+        return model, None
+    available_set = set(available_models)
+    variants = [s for s in ACP_REASONING_SUFFIXES if f"{base}-{s}" in available_set]
+    if not variants:
+        if model in available_set:
+            return model, None
+        if base in available_set:
+            return base, None
+        raise AcpError(f"Model '{model}' is not available in agy; check the profile configuration.")
+    if reasoning_explicit and reasoning in ACP_REASONING_TO_SUFFIX:
+        wanted = reasoning
+    elif profile_suffix is not None:
+        wanted = profile_suffix
+    else:
+        wanted = "medium"
+    chosen, warning = resolve_cli_effort(wanted, variants, base)
+    return f"{base}-{chosen}", warning
+
+
+def run_acp_turn(command: list[str], prompt: str, *, cwd: str, model: str | None = None, reasoning: str | None = None,
+                 reasoning_explicit: bool = False, session_id: str | None = None, preamble: Preamble | None = None,
+                 mcp_servers: list[dict] | None = None, timeout: float | None = None,
+                 on_permission: PermissionHandler | None = None, on_step: StepHandler | None = None,
+                 cancel: threading.Event | None = None) -> AcpTurn:
+    """Un turno completo: arranca el agente, abre (o recarga con `session_id`) su sesión, fija el modelo y envía el
+    prompt hasta su fin. `preamble(loaded)` da lo que va delante del prompt según la sesión se haya recargado o sea
+    nueva (también si la de `session_id` ya no existe): el agente no tiene manual de sistema ni el historial previo. `mcp_servers` son los servidores MCP que el agente arranca para
+    la sesión (los de session/new). `on_permission(tool_call)` devuelve 'allow' o 'deny' para cada
+    petición de permiso (sin él se deniegan todas); `on_step(update)` recibe cada llamada a herramienta, cada cambio
+    de su estado y los fragmentos de texto del agente; `cancel` o el
+    plazo (`timeout`, en segundos) cancelan el turno con `session/cancel` y devuelven stop_reason 'cancelled'. AcpError
+    si el agente falla."""
+    collector = _TurnCollector(on_step)
+
+    def handle_request(method: str, params: dict) -> dict | None:
+        if method == "session/request_permission":
+            return _permission_reply(params, on_permission)
+        return None
+
+    client = AcpClient(command, cwd, acp_environment(), collector, handle_request)
+    client.start()
+    warnings: list[str] = []
+    try:
+        client.request("initialize", {"protocolVersion": ACP_PROTOCOL_VERSION, "clientCapabilities": {},
+                                      "clientInfo": {"name": "zerochat", "version": "1"}})
+        session, loaded, available_models = _open_session(client, cwd, session_id, mcp_servers or [])
+        resolved_model, warning = resolve_agy_model(model, reasoning, reasoning_explicit, available_models)
+        if warning:
+            warnings.append(warning)
+        if resolved_model:
+            client.request("session/set_model", {"sessionId": session, "modelId": resolved_model})
+        prompt = apply_preamble(prompt, preamble, loaded)
+        collector.set_active(True)
+        started = time.monotonic()
+        result = _prompt(client, session, prompt, timeout, cancel)
+        seconds = time.monotonic() - started
+    finally:
+        client.close()
+    raw_usage = result.get("usage") if isinstance(result.get("usage"), dict) else {}
+    text, steps, context = collector.snapshot()
+    return AcpTurn(text=text, stop_reason=str(result.get("stopReason") or ""),
+                   session_id=session, usage=_usage(raw_usage), steps=steps,
+                   context_used=context[0], context_size=context[1], seconds=seconds,
+                   cache_write_tokens=cap_usage_count(raw_usage, "cachedWriteTokens"),
+                   warnings=warnings)
+
+
+def _open_session(client: AcpClient, cwd: str, session_id: str | None, mcp_servers: list[dict]) -> tuple[str, bool, list[str]]:
+    """(sesión, si se recargó una existente, modelos disponibles que informó la sesión)."""
+    if session_id:
+        try:
+            loaded_result = client.request("session/load", {"sessionId": session_id, "cwd": cwd, "mcpServers": mcp_servers})
+            return session_id, True, _available_models(loaded_result)
+        except AcpError:
+            pass  # La sesión ya no existe en el agente: se abre una nueva.
+    created = client.request("session/new", {"cwd": cwd, "mcpServers": mcp_servers})
+    opened = created.get("sessionId")
+    if not isinstance(opened, str) or not opened:
+        raise AcpError("The agent did not open a session.")
+    return opened, False, _available_models(created)
+
+
+def _prompt(client: AcpClient, session: str, prompt: str, timeout: float | None, cancel: threading.Event | None) -> dict:
+    """session/prompt con plazo y cancelación: cancela sin sondeo en cuanto se pide o vence el plazo."""
+    done = threading.Event()
+    stop, interrupted = start_turn_cancel_watch(
+        done, timeout, cancel, lambda: client.notify("session/cancel", {"sessionId": session}), client.close
+    )
+    try:
+        return client.request("session/prompt", {"sessionId": session, "prompt": [{"type": "text", "text": prompt}]}, timeout=None)
+    except AcpError:
+        if not interrupted.is_set() and not (cancel is not None and cancel.is_set()):
+            raise
+        return {"stopReason": "cancelled"}
+    finally:
+        done.set()
+        stop.set()
+
+
+def _permission_reply(params: dict, on_permission: PermissionHandler | None) -> dict:
+    """La respuesta a session/request_permission: la opción de permitir o de rechazar que ofrece el agente."""
+    options = [option for option in params.get("options") or [] if isinstance(option, dict)]
+    tool_call = params.get("toolCall") if isinstance(params.get("toolCall"), dict) else {}
+    verdict = safe_permission(tool_call, on_permission)
+    wanted = "allow_once" if verdict == "allow" else "reject_once"
+    chosen = next((option for option in options if option.get("kind") == wanted), None)
+    if chosen is None or not isinstance(chosen.get("optionId"), str):
+        return {"outcome": {"outcome": "cancelled"}}
+    return {"outcome": {"outcome": "selected", "optionId": chosen["optionId"]}}
+
 # --- run_mode.state ---
 """Estado de la ejecución desatendida: la sesión de --prompt o --conversation, su persistencia en SQLite, el arranque en segundo plano, sus códigos de salida y sus métodos zerochat/run/*."""
 
@@ -6983,6 +6989,37 @@ def strip_implicit_cli_reasoning(data: dict, profile_name: str | None, explicit_
     """Quita el reasoning por defecto de un lanzamiento/petición para un agente CLI cuando no se pidió explícitamente."""
     if not explicit_reasoning and profile_uses_cli(profile_name):
         data.pop("reasoning", None)
+
+
+# Lo que el bucle de un agente CLI (no el runner de Node) no puede cumplir: se rechaza en lugar de ignorarse en silencio.
+CLI_UNSUPPORTED_OPTIONS = ("maxSteps", "fallbackProfile")
+
+
+def validate_run_profile_options(profile_name: str | None, options: dict, *, fallback_profile: str | None = None,
+                                 export_requested: bool = False, for_model: bool = False) -> str | None:
+    """Valida que el perfil principal y el de respaldo (si se indica) admitan las opciones de la ejecución."""
+    if profile_uses_cli(profile_name):
+        unsupported = [key for key in CLI_UNSUPPORTED_OPTIONS
+                       if options.get(key) or (key == "fallbackProfile" and fallback_profile)]
+        if export_requested:
+            unsupported.append("--export")
+        if unsupported:
+            items = ", ".join(unsupported)
+            raise ValueError(f"A CLI agent profile does not support: {items}." if for_model
+                             else f"un perfil de agente CLI no admite: {items}")
+    if fallback_profile is None:
+        return None
+    match = get_general_profile_by_name(fallback_profile) or get_general_profile(fallback_profile)
+    if not match:
+        raise ValueError(f"The fallback profile '{fallback_profile}' does not exist on this server." if for_model
+                         else f"no existe el perfil de respaldo '{fallback_profile}' en el servidor")
+    if match["name"] == profile_name:
+        raise ValueError(f"The fallback profile '{fallback_profile}' is the same as the main profile." if for_model
+                         else f"el perfil de respaldo '{fallback_profile}' es el mismo que el principal")
+    if profile_uses_cli(match["name"]):
+        raise ValueError("A CLI agent profile cannot be used as fallbackProfile." if for_model
+                         else "un perfil de agente CLI no puede usarse como perfil de respaldo")
+    return match["name"]
 
 
 def require_run_executable(profile_name: str | None, *, for_model: bool) -> None:
@@ -10367,11 +10404,6 @@ def _clip(text: str, limit: int) -> tuple[str, bool]:
     return (text, False) if len(text) <= limit else (text[:limit], True)
 
 
-def _conversation_project(ctx: SecurityContext) -> str:
-    """El proyecto de las conversaciones de esta ejecución: su carpeta, o vacío en la carpeta general."""
-    return "" if ctx.key == normalize_directory_path(str(get_no_project_dir())) else ctx.key
-
-
 def _target_project(ctx: SecurityContext, project: str | None, access: str) -> SecurityContext:
     """El proyecto sobre el que actúa el controlador: el suyo o, con project, otra carpeta sobre la que sus reglas de
     directorio den `access` (R para consultar, X para lanzar, RW para borrar). ValueError con el motivo si no vale."""
@@ -10394,7 +10426,7 @@ def _target_project(ctx: SecurityContext, project: str | None, access: str) -> S
 def _agent_conversations(ctx: SecurityContext, own_id: str, state: ControllerState) -> list[dict]:
     """Conversaciones de agentes del proyecto, de la más reciente a la más antigua, sin la del propio controlador.
     Incluye las que este controlador lanzó y el agente aún no ha guardado: su fila de runs ya está en marcha."""
-    project = _conversation_project(ctx)
+    project = conversation_project(ctx)
     convs = [conv for conv in list_conversations()
              if conv["id"] != own_id and conv.get("agent") and (conv.get("project") or "") == project]
     saved = {conv["id"] for conv in convs}
@@ -10862,7 +10894,7 @@ def _target_conversation(conv_id: str | None, agent: str, target: SecurityContex
     conv = get_conversation(conv_id)
     if conv is None:
         return None
-    if (conv.get("project") or "") != _conversation_project(target) or conv.get("agent") != agent:
+    if (conv.get("project") or "") != conversation_project(target) or conv.get("agent") != agent:
         raise ValueError(f"The conversation {conv_id} belongs to another project or agent.")
     if (get_conversation_launch(conv_id) or {}).get("controller"):
         raise ValueError(f"The conversation {conv_id} is of a controller: a controller only launches agents, not controllers.")
@@ -10909,11 +10941,19 @@ def _launch(request: dict, prompt: str | None, target: SecurityContext, own_id: 
     # razonamiento y límites) salvo lo que la llamada sobreescriba de forma explícita.
     if inline_keys is not None and conv is not None:
         explicit_reasoning = _apply_stored_launch(request, conv_id, inline_keys, explicit_reasoning)
+    resolved_profiles: dict[str, str] = {}
     for key in ("profile", "fallbackProfile"):
         profile = request.get(key)
-        if isinstance(profile, str) and profile.strip() and not (get_general_profile(profile) or get_general_profile_by_name(profile)):
-            raise ValueError(f"The profile {profile} does not exist on this server: use the name of one of its connection profiles.")
-    strip_implicit_cli_reasoning(request, request.get("profile"), explicit_reasoning)
+        if isinstance(profile, str) and profile.strip():
+            match = get_general_profile(profile) or get_general_profile_by_name(profile)
+            if not match:
+                raise ValueError(f"The profile {profile} does not exist on this server: use the name of one of its connection profiles.")
+            resolved_profiles[key] = match["name"]
+    main_profile = resolved_profiles.get("profile") or DEFAULT_RUN_PROFILE
+    validate_run_profile_options(
+        main_profile, request, fallback_profile=resolved_profiles.get("fallbackProfile"), for_model=True,
+    )
+    strip_implicit_cli_reasoning(request, main_profile, explicit_reasoning)
     request["conversation_id"] = conv_id or f"session_{uuid.uuid4()}"
     try:
         check_no_active_run(request["conversation_id"])
@@ -10926,7 +10966,7 @@ def _launch(request: dict, prompt: str | None, target: SecurityContext, own_id: 
         raise ValueError(_format_run_error(exc, inline=inline_keys is not None)) from None
     launched = launch_run_file(request, Path(target.workspace_dir))
     state.remember_launch(request["conversation_id"], {
-        "agent": agent, "project": _conversation_project(target), "run_id": launched["run_id"],
+        "agent": agent, "project": conversation_project(target), "run_id": launched["run_id"],
         "updatedAt": int(time.time() * 1000)})
     return json.dumps({"success": True, "agent": agent, "conversation_id": request["conversation_id"], "new": conv is None,
                        "run_id": launched["run_id"], "project": target.key, "runs": _runs(),
@@ -13992,7 +14032,6 @@ AcpClient (M103-T21): NDJSON propio, permisos por `control_request` `can_use_too
 
 
 
-CLAUDE_EXECUTABLE = "claude"
 # Herramientas nativas que se ofrecen: las de trabajo en el proyecto; fuera quedan las que esperan a una persona
 # delante (preguntas, modo plan) o programan trabajo fuera del turno (cron, avisos), que no caben en una ejecución.
 CLAUDE_TOOLS = ("Bash", "Read", "Write", "Edit", "NotebookEdit", "Glob", "Grep", "WebSearch", "WebFetch", "Task",
@@ -14433,7 +14472,6 @@ def run_claude_turn(prompt: str, *, cwd: str, model: str | None = None, reasonin
 
 
 
-CODEX_EXECUTABLE = "codex"
 CODEX_SANDBOX_MODE = "workspace-write"
 CODEX_APPROVAL_POLICY = "untrusted"
 CODEX_MODEL_LIST_PAGES = 10
@@ -15142,7 +15180,7 @@ def _neutralize_project_tags(content: str) -> str:
 
 def _project_context_block(session: RunSession, ctx) -> str:
     """El bloque de normas y estado del proyecto cuando el modo proyecto está activo (igual que el runner de Node)."""
-    if ctx.key == normalize_directory_path(str(get_no_project_dir())) or session.project_mode is False:
+    if not conversation_project(ctx) or session.project_mode is False:
         return ""
     data = read_project_context(ctx)
     if data.get("status") != "ok":
@@ -15171,7 +15209,7 @@ def _system_instructions(session: RunSession, ctx) -> str:
     return "\n\n---\n\n".join(part for part in (system_prompt, project_block) if part)
 
 
-def _preamble(session: RunSession, history: list[dict], from_history: bool, state: dict, ctx,
+def _preamble(history: list[dict], from_history: bool, state: dict,
               *, instructions: str = "", include_instructions: bool = True):
     """Lo que va delante de la tarea: con una sesión nueva, el manual, el modo proyecto si aplica y toda la conversación
     previa; con una recargada, lo que otro modelo habló desde el último turno del agente (`seen`)."""
@@ -15193,13 +15231,12 @@ def _message(role: str, content: str, **extra) -> dict:
     return {"id": f"msg_{uuid.uuid4()}", "role": role, "content": content, **extra}
 
 
-def _pending_messages(partial: str, tool: str, args: dict, decision, server_id: str = "") -> list[dict]:
+def _pending_messages(partial: str, tool: str, args: dict, payload: dict) -> list[dict]:
     """Lo que la interfaz dibuja como una herramienta a la espera de aprobación: la llamada del asistente y su resultado."""
     call_id = f"call_{uuid.uuid4().hex[:12]}"
-    result = awaiting_approval_payload(tool, args, server_id or "mcp-proxy", server_id, decision)
     call = {"id": call_id, "type": "function", "function": {"name": tool, "arguments": json.dumps(args, ensure_ascii=False)}}
     return [_message("assistant", partial, tool_calls=[call]),
-            _message("tool", json.dumps(result, ensure_ascii=False), tool_call_id=call_id, name=tool)]
+            _message("tool", json.dumps(payload, ensure_ascii=False), tool_call_id=call_id, name=tool)]
 
 
 def _step_messages(steps: list[dict]) -> list[dict]:
@@ -15230,7 +15267,7 @@ def _save(session: RunSession, stored: dict | None, history: list[dict]) -> str:
     ctx = project_context()
     project = (stored or {}).get("project")
     if project is None:
-        project = "" if ctx.key == normalize_directory_path(str(get_no_project_dir())) else ctx.key
+        project = conversation_project(ctx)
     first_user = next((m["content"] for m in history if m.get("role") == "user" and isinstance(m.get("content"), str)), "")
     title = (stored or {}).get("title") or next((line for line in first_user.splitlines() if line.strip()), "").strip()
     meta = run_conversation_meta({
@@ -15328,8 +15365,7 @@ def _cli_handlers(session: RunSession, ctx, cancel: threading.Event, blocked: di
         if waiting and not blocked:
             blocked.update(id=update.get("toolCallId"), tool=str(waiting.get("toolName") or ""),
                            args=waiting.get("arguments") if isinstance(waiting.get("arguments"), dict) else {},
-                           server_id=str(waiting.get("serverId") or ""),
-                           decision=SimpleNamespace(rule_offer=waiting.get("ruleOffer"), details=waiting.get("details") or ""))
+                           payload=waiting)
             cancel.set()
 
     return on_permission, on_step
@@ -15359,7 +15395,8 @@ def _project_write_allowed(session: RunSession, ctx, stored: dict | None, histor
     base = len(history) - (1 if from_history else 0)
     if is_new_message:
         history.append(_message("user", task))
-    history.extend(_pending_messages("", "write_file", write_args, decision))
+    payload = awaiting_approval_payload("write_file", write_args, "mcp-proxy", "", decision)
+    history.extend(_pending_messages("", "write_file", write_args, payload))
     saved_id = _save(session, stored, history)
     agent_session = state.get("session") if isinstance(state.get("session"), str) else None
     set_conversation_acp(saved_id, {
@@ -15401,7 +15438,7 @@ def run_acp(session: RunSession) -> None:
     if adapter.work_dir is not None:
         allow_acp_work_dir(adapter.work_dir(), ctx)
     instructions = _system_instructions(session, ctx)
-    preamble = _preamble(session, history, from_history, state, ctx,
+    preamble = _preamble(history, from_history, state,
                          instructions=instructions, include_instructions=not adapter.uses_developer_instructions)
     if is_new_message:
         history.append(_message("user", task))
@@ -15454,7 +15491,10 @@ def _record_turn(session: RunSession, stored: dict | None, history: list[dict], 
     history.extend(_step_messages([step for step in turn.steps if step["id"] != blocked.get("id")]))
     pending = None
     if blocked:
-        history.extend(_pending_messages(turn.text, blocked["tool"], blocked["args"], blocked["decision"], blocked.get("server_id", "")))
+        payload = blocked.get("payload") or awaiting_approval_payload(
+            blocked["tool"], blocked["args"], "mcp-proxy", "", blocked["decision"]
+        )
+        history.extend(_pending_messages(turn.text, blocked["tool"], blocked["args"], payload))
         pending = {"tool": blocked["tool"], "args": blocked["args"]}
     elif turn.text:
         history.append(_message("assistant", turn.text))
@@ -16370,30 +16410,19 @@ def _run_profile(parser: ZeroChatArgumentParser, raw_profile: str | None, conv: 
 
 def _run_fallback_profile(parser: ZeroChatArgumentParser, raw_fallback: str | None, profile_name: str) -> str | None:
     """El nombre del perfil de respaldo de --run-file (o de su lanzamiento al continuarla): tiene que existir en el
-    servidor y ser otro que el principal."""
-    if raw_fallback is None:
-        return None
-    match = get_general_profile_by_name(raw_fallback) or get_general_profile(raw_fallback)
-    if not match:
-        parser.error(f"no existe el perfil de respaldo '{raw_fallback}' en el servidor")
-    if match["name"] == profile_name:
-        parser.error(f"el perfil de respaldo '{raw_fallback}' es el mismo que el principal")
-    return match["name"]
-
-
-# Lo que el bucle de un agente CLI (no el runner de ZeroChat) no puede cumplir: se rechaza en lugar de ignorarse en silencio.
-_CLI_UNSUPPORTED_OPTIONS = ("maxSteps", "fallbackProfile")
+    servidor, ser otro que el principal y no ser un perfil CLI."""
+    try:
+        return validate_run_profile_options(profile_name, {}, fallback_profile=raw_fallback, for_model=False)
+    except ValueError as exc:
+        parser.error(str(exc))
 
 
 def _check_cli_run(parser: ZeroChatArgumentParser, args, options: dict, profile_name: str | None) -> None:
     """Un perfil de agente CLI no admite exportar ni las opciones del runner de ZeroChat que el agente no puede cumplir."""
-    if not profile_uses_cli(profile_name):
-        return
-    unsupported = [key for key in _CLI_UNSUPPORTED_OPTIONS if options.get(key)]
-    if args.export is not None:
-        unsupported.append("--export")
-    if unsupported:
-        parser.error(f"un perfil de agente CLI no admite: {', '.join(unsupported)}")
+    try:
+        validate_run_profile_options(profile_name, options, export_requested=args.export is not None, for_model=False)
+    except ValueError as exc:
+        parser.error(str(exc))
 
 
 def _run_export_path(parser: ZeroChatArgumentParser, args) -> Path | None:
@@ -16688,7 +16717,7 @@ def finish_run(result_out):
     session = current_run_session()
     # Una conversación nueva de --run-file (ya guardada por el runner) la continúa la interfaz en el servidor con el
     # perfil que usó, como las de --conversation, que se marcan al empezar porque ya existen.
-    if session.new_conversation_id == session.state_conversation_id:
+    if session.new_conversation_id == session.state_conversation_id and not is_cli_run(session):
         mark_conversation_server_run(session.new_conversation_id, session.used_profile)
     code, text = run_outcome(session)
     # El registro sigue donde estaba (stderr o nada): result_out solo recibe la respuesta.
@@ -16765,8 +16794,8 @@ def main():
 
 
 def _start_acp(parser: ZeroChatArgumentParser, args, session: RunSession):
-    """Una ejecución con un perfil agy-cli: sin servidor ni runner de Node, `agy` hace el turno por ACP y esta sale con
-    su resultado. Una señal de parada mata antes al agente, que vive en su propia sesión de proceso."""
+    """Una ejecución con un perfil CLI: sin servidor ni runner de Node, el agente hace el turno por su protocolo stdio
+    y esta sale con su resultado. Una señal de parada mata antes al agente, que vive en su propia sesión de proceso."""
     _prepare_run_environment(parser, args, session)
     result_out = redirect_log(args)
     session.runner_started = True  # La fila de runs sigue aunque salga con error: es su resultado.
@@ -16775,11 +16804,16 @@ def _start_acp(parser: ZeroChatArgumentParser, args, session: RunSession):
         kill_active_agents()
         sys.exit(RUN_EXIT_NO_RESULT)
 
-    for name in ("SIGTERM", "SIGINT"):
+    for name in ("SIGTERM", "SIGINT", "SIGHUP"):
         if hasattr(signal, name):
             signal.signal(getattr(signal, name), stop)
     reset_session_authorizations()
-    run_acp(session)
+    try:
+        run_acp(session)
+    except SystemExit:
+        run_error(RUN_INTERRUPTED_ERROR)
+        mute_console()
+        raise
     finish_run(result_out)
 
 

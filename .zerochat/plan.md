@@ -77,6 +77,6 @@ Done when: Un chat de servidor, un `--run-file` y `launch_agent` pueden usar un 
 - [x] M103-T45 Banner de progreso en vivo: el paso ocupa su linea completa y mas texto visible (RUN_PROGRESS_TEXT_MAX 2000) (2026-12-02)
 - [x] M103-T46 Analizador de comandos: tratar como literal la sustitucion "$(cat <<'X' ... X)" con delimitador entre comillas (2026-12-02)
 - [x] M103-T47 Unificar y endurecer los tres adaptadores CLI (acp, codex, claude, acp_permissions y acp_tools) (2026-12-02)
-- [ ] M103-T48 Unificar ciclo de vida y validaciones entre agentes CLI y modo run en servidor (acp_run, state, cli/main, agents, db)
+- [x] M103-T48 Unificar ciclo de vida y validaciones entre agentes CLI y modo run en servidor (acp_run, state, cli/main, agents, db) (2026-12-02)
 - [ ] M103-T49 Simplificar proveedores CLI en frontend (providers.js, ui-profiles, profile-check, switch-model) e higiene final
 

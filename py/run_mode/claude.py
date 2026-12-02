@@ -29,8 +29,8 @@ from run_mode.acp import (
     start_turn_cancel_watch,
 )
 from run_mode.acp_tools import format_mcp_step_name, mcp_servers_map
+from storage.db import CLAUDE_EXECUTABLE
 
-CLAUDE_EXECUTABLE = "claude"
 # Herramientas nativas que se ofrecen: las de trabajo en el proyecto; fuera quedan las que esperan a una persona
 # delante (preguntas, modo plan) o programan trabajo fuera del turno (cron, avisos), que no caben en una ejecución.
 CLAUDE_TOOLS = ("Bash", "Read", "Write", "Edit", "NotebookEdit", "Glob", "Grep", "WebSearch", "WebFetch", "Task",

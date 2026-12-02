@@ -19,6 +19,7 @@ from pathlib import Path
 
 from core.limits import RUN_USAGE_MAX
 from core.process import _kill_process_tree
+from storage.db import ACP_AGY_EXECUTABLE
 
 ACP_PROTOCOL_VERSION = 1
 ACP_REQUEST_TIMEOUT_SECONDS = 60.0
@@ -30,8 +31,6 @@ ACP_STEP_OUTPUT_MAX = 4000
 # Lo que se recoge de stderr cuando el agente falla o muere sin responder.
 ACP_STDERR_MAX_CHARS = 2000
 ACP_STDERR_WAIT_SECONDS = 0.2
-# El ejecutable del agente que habla este cliente.
-ACP_AGY_EXECUTABLE = "agy"
 # Carpeta de configuración propia de ZeroChat para agy (bajo ~/.gemini): fija que pida permiso para cada comando y para
 # cada escritura fuera del proyecto, en lugar de los permisos que el usuario dio a su agy interactivo.
 ACP_AGY_SETTINGS_DIR = "zerochat-acp"

@@ -102,3 +102,14 @@ test('Backend Higiene - paridad JS-Python de los niveles de razonamiento y del t
   assert.ok(cap, 'PROJECT_CONTEXT_MAX_BYTES debe existir en tools/filesystem.py');
   assert.equal(Number(cap[1]), ProjectContext.MAX_FILE_BYTES);
 });
+
+test('Backend Higiene - paridad entre CLI_PROFILE_SPECS y CLI_ADAPTERS', () => {
+  const dbSource = fs.readFileSync(path.join(PY_DIR, 'storage', 'db.py'), 'utf8');
+  const acpRunSource = fs.readFileSync(path.join(PY_DIR, 'run_mode', 'acp_run.py'), 'utf8');
+  const specsBlock = dbSource.match(/CLI_PROFILE_SPECS\s*=\s*\{([\s\S]*?)\n\}/);
+  const adaptersBlock = acpRunSource.match(/CLI_ADAPTERS\b[^=]*=\s*\{([\s\S]*?)\n\}/);
+  assert.ok(specsBlock, 'CLI_PROFILE_SPECS debe existir en storage/db.py');
+  assert.ok(adaptersBlock, 'CLI_ADAPTERS debe existir en run_mode/acp_run.py');
+  const extractKeys = block => [...block.matchAll(/^\s*([A-Z0-9_]+)\s*:/gm)].map(m => m[1]).sort();
+  assert.deepEqual(extractKeys(adaptersBlock[1]), extractKeys(specsBlock[1]));
+});

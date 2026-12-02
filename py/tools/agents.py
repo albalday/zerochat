@@ -19,11 +19,11 @@ import time
 import uuid
 from pathlib import Path
 
-from core.environment import get_no_project_dir
 from core.limits import TOOL_WAIT_MAX_SECONDS
 from core.live_events import live_change_seq, wait_live_change
 from core.process import _kill_process_tree
 from run_mode.state import (
+    DEFAULT_RUN_PROFILE,
     MAX_CONCURRENT_RUNS,
     RUN_FILE_LIMIT_KEYS,
     RUN_FILE_MAX_BYTES,
@@ -42,9 +42,10 @@ from run_mode.state import (
     run_process_alive,
     running_run_count,
     strip_implicit_cli_reasoning,
+    validate_run_profile_options,
     watch_run_exit,
 )
-from security.context import SecurityContext, normalize_directory_path
+from security.context import SecurityContext, conversation_project
 from security.controller import ACCESS_CONTROLLER
 from storage.db import (
     AGENT_PRUNE_PROTECTED,
@@ -101,11 +102,6 @@ def _clip(text: str, limit: int) -> tuple[str, bool]:
     return (text, False) if len(text) <= limit else (text[:limit], True)
 
 
-def _conversation_project(ctx: SecurityContext) -> str:
-    """El proyecto de las conversaciones de esta ejecución: su carpeta, o vacío en la carpeta general."""
-    return "" if ctx.key == normalize_directory_path(str(get_no_project_dir())) else ctx.key
-
-
 def _target_project(ctx: SecurityContext, project: str | None, access: str) -> SecurityContext:
     """El proyecto sobre el que actúa el controlador: el suyo o, con project, otra carpeta sobre la que sus reglas de
     directorio den `access` (R para consultar, X para lanzar, RW para borrar). ValueError con el motivo si no vale."""
@@ -128,7 +124,7 @@ def _target_project(ctx: SecurityContext, project: str | None, access: str) -> S
 def _agent_conversations(ctx: SecurityContext, own_id: str, state: ControllerState) -> list[dict]:
     """Conversaciones de agentes del proyecto, de la más reciente a la más antigua, sin la del propio controlador.
     Incluye las que este controlador lanzó y el agente aún no ha guardado: su fila de runs ya está en marcha."""
-    project = _conversation_project(ctx)
+    project = conversation_project(ctx)
     convs = [conv for conv in list_conversations()
              if conv["id"] != own_id and conv.get("agent") and (conv.get("project") or "") == project]
     saved = {conv["id"] for conv in convs}
@@ -596,7 +592,7 @@ def _target_conversation(conv_id: str | None, agent: str, target: SecurityContex
     conv = get_conversation(conv_id)
     if conv is None:
         return None
-    if (conv.get("project") or "") != _conversation_project(target) or conv.get("agent") != agent:
+    if (conv.get("project") or "") != conversation_project(target) or conv.get("agent") != agent:
         raise ValueError(f"The conversation {conv_id} belongs to another project or agent.")
     if (get_conversation_launch(conv_id) or {}).get("controller"):
         raise ValueError(f"The conversation {conv_id} is of a controller: a controller only launches agents, not controllers.")
@@ -643,11 +639,19 @@ def _launch(request: dict, prompt: str | None, target: SecurityContext, own_id: 
     # razonamiento y límites) salvo lo que la llamada sobreescriba de forma explícita.
     if inline_keys is not None and conv is not None:
         explicit_reasoning = _apply_stored_launch(request, conv_id, inline_keys, explicit_reasoning)
+    resolved_profiles: dict[str, str] = {}
     for key in ("profile", "fallbackProfile"):
         profile = request.get(key)
-        if isinstance(profile, str) and profile.strip() and not (get_general_profile(profile) or get_general_profile_by_name(profile)):
-            raise ValueError(f"The profile {profile} does not exist on this server: use the name of one of its connection profiles.")
-    strip_implicit_cli_reasoning(request, request.get("profile"), explicit_reasoning)
+        if isinstance(profile, str) and profile.strip():
+            match = get_general_profile(profile) or get_general_profile_by_name(profile)
+            if not match:
+                raise ValueError(f"The profile {profile} does not exist on this server: use the name of one of its connection profiles.")
+            resolved_profiles[key] = match["name"]
+    main_profile = resolved_profiles.get("profile") or DEFAULT_RUN_PROFILE
+    validate_run_profile_options(
+        main_profile, request, fallback_profile=resolved_profiles.get("fallbackProfile"), for_model=True,
+    )
+    strip_implicit_cli_reasoning(request, main_profile, explicit_reasoning)
     request["conversation_id"] = conv_id or f"session_{uuid.uuid4()}"
     try:
         check_no_active_run(request["conversation_id"])
@@ -660,7 +664,7 @@ def _launch(request: dict, prompt: str | None, target: SecurityContext, own_id: 
         raise ValueError(_format_run_error(exc, inline=inline_keys is not None)) from None
     launched = launch_run_file(request, Path(target.workspace_dir))
     state.remember_launch(request["conversation_id"], {
-        "agent": agent, "project": _conversation_project(target), "run_id": launched["run_id"],
+        "agent": agent, "project": conversation_project(target), "run_id": launched["run_id"],
         "updatedAt": int(time.time() * 1000)})
     return json.dumps({"success": True, "agent": agent, "conversation_id": request["conversation_id"], "new": conv is None,
                        "run_id": launched["run_id"], "project": target.key, "runs": _runs(),

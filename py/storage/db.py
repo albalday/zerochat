@@ -30,15 +30,18 @@ READONLY_PROFILE_ID = "profile:mirror"
 # patrón de modelo, sin clave y solo en ejecuciones del servidor.
 AGY_CLI_TYPE = "agy-cli"
 AGY_CLI_URL = "agy-cli://local"
+ACP_AGY_EXECUTABLE = "agy"
 CODEX_CLI_TYPE = "codex-cli"
 CODEX_CLI_URL = "codex-cli://local"
+CODEX_EXECUTABLE = "codex"
 CLAUDE_CLI_TYPE = "claude-cli"
 CLAUDE_CLI_URL = "claude-cli://local"
+CLAUDE_EXECUTABLE = "claude"
 CLI_MODEL_PATTERN = re.compile(r"[a-z0-9][a-z0-9._-]{0,63}")
 CLI_PROFILE_SPECS = {
-    AGY_CLI_TYPE: {"url": AGY_CLI_URL, "executable": "agy", "model_pattern": CLI_MODEL_PATTERN},
-    CODEX_CLI_TYPE: {"url": CODEX_CLI_URL, "executable": "codex", "model_pattern": CLI_MODEL_PATTERN},
-    CLAUDE_CLI_TYPE: {"url": CLAUDE_CLI_URL, "executable": "claude", "model_pattern": CLI_MODEL_PATTERN},
+    AGY_CLI_TYPE: {"url": AGY_CLI_URL, "executable": ACP_AGY_EXECUTABLE},
+    CODEX_CLI_TYPE: {"url": CODEX_CLI_URL, "executable": CODEX_EXECUTABLE},
+    CLAUDE_CLI_TYPE: {"url": CLAUDE_CLI_URL, "executable": CLAUDE_EXECUTABLE},
 }
 MIRROR_PROFILE_NAME = "Espejo"
 MAX_PROFILE_NAME_LENGTH = 128
@@ -333,7 +336,7 @@ def _validate_cli_profile_settings(settings: dict, api_key: str | None) -> None:
     if settings.get("apiUrl") != spec["url"]:
         raise ValueError(f"apiUrl de un perfil {api_type} debe ser {spec['url']}")
     model = settings.get("model")
-    if model not in (None, "") and not (isinstance(model, str) and spec["model_pattern"].fullmatch(model)):
+    if model not in (None, "") and not (isinstance(model, str) and CLI_MODEL_PATTERN.fullmatch(model)):
         raise ValueError(f"model de un perfil {api_type} debe ser un identificador de modelo válido (minúsculas, dígitos, '.', '_' o '-')")
     if api_key:
         raise ValueError(f"Un perfil {api_type} no usa clave de API")

@@ -12,16 +12,14 @@ import time
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass
-from types import SimpleNamespace
 
-from core.environment import get_no_project_dir
 from run_mode.acp import AcpError, AcpTurn, agy_command, agy_work_dir, list_agy_models, run_acp_turn
 from run_mode.acp_permissions import ACP_ALLOW, ACP_DENY, allow_acp_work_dir, decide_acp_permission
 from run_mode.acp_tools import CHART_TOOL, acp_tool_name, acp_tools_server, awaiting_approval_of
 from run_mode.claude import list_claude_models, run_claude_turn
 from run_mode.codex import list_codex_models, run_codex_turn
 from run_mode.state import RUN_PROGRESS_TEXT_MAX, RunSession, run_conversation_meta
-from security.context import normalize_directory_path, project_context
+from security.context import conversation_project, project_context
 from security.controller import ACCESS_CONTROLLER
 from security.rules import POLICY_DENY, POLICY_ASK
 from server.tool_calls import awaiting_approval_payload
@@ -182,7 +180,7 @@ def _neutralize_project_tags(content: str) -> str:
 
 def _project_context_block(session: RunSession, ctx) -> str:
     """El bloque de normas y estado del proyecto cuando el modo proyecto está activo (igual que el runner de Node)."""
-    if ctx.key == normalize_directory_path(str(get_no_project_dir())) or session.project_mode is False:
+    if not conversation_project(ctx) or session.project_mode is False:
         return ""
     data = read_project_context(ctx)
     if data.get("status") != "ok":
@@ -211,7 +209,7 @@ def _system_instructions(session: RunSession, ctx) -> str:
     return "\n\n---\n\n".join(part for part in (system_prompt, project_block) if part)
 
 
-def _preamble(session: RunSession, history: list[dict], from_history: bool, state: dict, ctx,
+def _preamble(history: list[dict], from_history: bool, state: dict,
               *, instructions: str = "", include_instructions: bool = True):
     """Lo que va delante de la tarea: con una sesión nueva, el manual, el modo proyecto si aplica y toda la conversación
     previa; con una recargada, lo que otro modelo habló desde el último turno del agente (`seen`)."""
@@ -233,13 +231,12 @@ def _message(role: str, content: str, **extra) -> dict:
     return {"id": f"msg_{uuid.uuid4()}", "role": role, "content": content, **extra}
 
 
-def _pending_messages(partial: str, tool: str, args: dict, decision, server_id: str = "") -> list[dict]:
+def _pending_messages(partial: str, tool: str, args: dict, payload: dict) -> list[dict]:
     """Lo que la interfaz dibuja como una herramienta a la espera de aprobación: la llamada del asistente y su resultado."""
     call_id = f"call_{uuid.uuid4().hex[:12]}"
-    result = awaiting_approval_payload(tool, args, server_id or "mcp-proxy", server_id, decision)
     call = {"id": call_id, "type": "function", "function": {"name": tool, "arguments": json.dumps(args, ensure_ascii=False)}}
     return [_message("assistant", partial, tool_calls=[call]),
-            _message("tool", json.dumps(result, ensure_ascii=False), tool_call_id=call_id, name=tool)]
+            _message("tool", json.dumps(payload, ensure_ascii=False), tool_call_id=call_id, name=tool)]
 
 
 def _step_messages(steps: list[dict]) -> list[dict]:
@@ -270,7 +267,7 @@ def _save(session: RunSession, stored: dict | None, history: list[dict]) -> str:
     ctx = project_context()
     project = (stored or {}).get("project")
     if project is None:
-        project = "" if ctx.key == normalize_directory_path(str(get_no_project_dir())) else ctx.key
+        project = conversation_project(ctx)
     first_user = next((m["content"] for m in history if m.get("role") == "user" and isinstance(m.get("content"), str)), "")
     title = (stored or {}).get("title") or next((line for line in first_user.splitlines() if line.strip()), "").strip()
     meta = run_conversation_meta({
@@ -368,8 +365,7 @@ def _cli_handlers(session: RunSession, ctx, cancel: threading.Event, blocked: di
         if waiting and not blocked:
             blocked.update(id=update.get("toolCallId"), tool=str(waiting.get("toolName") or ""),
                            args=waiting.get("arguments") if isinstance(waiting.get("arguments"), dict) else {},
-                           server_id=str(waiting.get("serverId") or ""),
-                           decision=SimpleNamespace(rule_offer=waiting.get("ruleOffer"), details=waiting.get("details") or ""))
+                           payload=waiting)
             cancel.set()
 
     return on_permission, on_step
@@ -399,7 +395,8 @@ def _project_write_allowed(session: RunSession, ctx, stored: dict | None, histor
     base = len(history) - (1 if from_history else 0)
     if is_new_message:
         history.append(_message("user", task))
-    history.extend(_pending_messages("", "write_file", write_args, decision))
+    payload = awaiting_approval_payload("write_file", write_args, "mcp-proxy", "", decision)
+    history.extend(_pending_messages("", "write_file", write_args, payload))
     saved_id = _save(session, stored, history)
     agent_session = state.get("session") if isinstance(state.get("session"), str) else None
     set_conversation_acp(saved_id, {
@@ -441,7 +438,7 @@ def run_acp(session: RunSession) -> None:
     if adapter.work_dir is not None:
         allow_acp_work_dir(adapter.work_dir(), ctx)
     instructions = _system_instructions(session, ctx)
-    preamble = _preamble(session, history, from_history, state, ctx,
+    preamble = _preamble(history, from_history, state,
                          instructions=instructions, include_instructions=not adapter.uses_developer_instructions)
     if is_new_message:
         history.append(_message("user", task))
@@ -494,7 +491,10 @@ def _record_turn(session: RunSession, stored: dict | None, history: list[dict], 
     history.extend(_step_messages([step for step in turn.steps if step["id"] != blocked.get("id")]))
     pending = None
     if blocked:
-        history.extend(_pending_messages(turn.text, blocked["tool"], blocked["args"], blocked["decision"], blocked.get("server_id", "")))
+        payload = blocked.get("payload") or awaiting_approval_payload(
+            blocked["tool"], blocked["args"], "mcp-proxy", "", blocked["decision"]
+        )
+        history.extend(_pending_messages(turn.text, blocked["tool"], blocked["args"], payload))
         pending = {"tool": blocked["tool"], "args": blocked["args"]}
     elif turn.text:
         history.append(_message("assistant", turn.text))

@@ -45,6 +45,7 @@ from run_mode.state import (
     RUN_EXIT_SETUP,
     RUN_EXPORT_FORMATS,
     RUN_FILE_MAX_BYTES,
+    RUN_INTERRUPTED_ERROR,
     RUN_LAUNCH_KEYS,
     RUN_REASONING_LEVELS,
     ZEROCHAT_RUN_REASONING_ENV,
@@ -55,11 +56,11 @@ from run_mode.state import (
     current_run_session,
     discard_unstarted_run,
     parse_run_request_explicit,
-    profile_uses_cli,
     run_error,
     run_outcome,
     set_run_session,
     strip_implicit_cli_reasoning,
+    validate_run_profile_options,
 )
 from mcp.manager import GLOBAL_MCP_MANAGER
 from run_mode.supervisor import launch_node_runner, run_supervisor
@@ -215,30 +216,19 @@ def _run_profile(parser: ZeroChatArgumentParser, raw_profile: str | None, conv: 
 
 def _run_fallback_profile(parser: ZeroChatArgumentParser, raw_fallback: str | None, profile_name: str) -> str | None:
     """El nombre del perfil de respaldo de --run-file (o de su lanzamiento al continuarla): tiene que existir en el
-    servidor y ser otro que el principal."""
-    if raw_fallback is None:
-        return None
-    match = get_general_profile_by_name(raw_fallback) or get_general_profile(raw_fallback)
-    if not match:
-        parser.error(f"no existe el perfil de respaldo '{raw_fallback}' en el servidor")
-    if match["name"] == profile_name:
-        parser.error(f"el perfil de respaldo '{raw_fallback}' es el mismo que el principal")
-    return match["name"]
-
-
-# Lo que el bucle de un agente CLI (no el runner de ZeroChat) no puede cumplir: se rechaza en lugar de ignorarse en silencio.
-_CLI_UNSUPPORTED_OPTIONS = ("maxSteps", "fallbackProfile")
+    servidor, ser otro que el principal y no ser un perfil CLI."""
+    try:
+        return validate_run_profile_options(profile_name, {}, fallback_profile=raw_fallback, for_model=False)
+    except ValueError as exc:
+        parser.error(str(exc))
 
 
 def _check_cli_run(parser: ZeroChatArgumentParser, args, options: dict, profile_name: str | None) -> None:
     """Un perfil de agente CLI no admite exportar ni las opciones del runner de ZeroChat que el agente no puede cumplir."""
-    if not profile_uses_cli(profile_name):
-        return
-    unsupported = [key for key in _CLI_UNSUPPORTED_OPTIONS if options.get(key)]
-    if args.export is not None:
-        unsupported.append("--export")
-    if unsupported:
-        parser.error(f"un perfil de agente CLI no admite: {', '.join(unsupported)}")
+    try:
+        validate_run_profile_options(profile_name, options, export_requested=args.export is not None, for_model=False)
+    except ValueError as exc:
+        parser.error(str(exc))
 
 
 def _run_export_path(parser: ZeroChatArgumentParser, args) -> Path | None:
@@ -533,7 +523,7 @@ def finish_run(result_out):
     session = current_run_session()
     # Una conversación nueva de --run-file (ya guardada por el runner) la continúa la interfaz en el servidor con el
     # perfil que usó, como las de --conversation, que se marcan al empezar porque ya existen.
-    if session.new_conversation_id == session.state_conversation_id:
+    if session.new_conversation_id == session.state_conversation_id and not is_cli_run(session):
         mark_conversation_server_run(session.new_conversation_id, session.used_profile)
     code, text = run_outcome(session)
     # El registro sigue donde estaba (stderr o nada): result_out solo recibe la respuesta.
@@ -610,8 +600,8 @@ def main():
 
 
 def _start_acp(parser: ZeroChatArgumentParser, args, session: RunSession):
-    """Una ejecución con un perfil agy-cli: sin servidor ni runner de Node, `agy` hace el turno por ACP y esta sale con
-    su resultado. Una señal de parada mata antes al agente, que vive en su propia sesión de proceso."""
+    """Una ejecución con un perfil CLI: sin servidor ni runner de Node, el agente hace el turno por su protocolo stdio
+    y esta sale con su resultado. Una señal de parada mata antes al agente, que vive en su propia sesión de proceso."""
     _prepare_run_environment(parser, args, session)
     result_out = redirect_log(args)
     session.runner_started = True  # La fila de runs sigue aunque salga con error: es su resultado.
@@ -620,11 +610,16 @@ def _start_acp(parser: ZeroChatArgumentParser, args, session: RunSession):
         kill_active_agents()
         sys.exit(RUN_EXIT_NO_RESULT)
 
-    for name in ("SIGTERM", "SIGINT"):
+    for name in ("SIGTERM", "SIGINT", "SIGHUP"):
         if hasattr(signal, name):
             signal.signal(getattr(signal, name), stop)
     reset_session_authorizations()
-    run_acp(session)
+    try:
+        run_acp(session)
+    except SystemExit:
+        run_error(RUN_INTERRUPTED_ERROR)
+        mute_console()
+        raise
     finish_run(result_out)
 
 

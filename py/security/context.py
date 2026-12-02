@@ -7,6 +7,8 @@ import re
 import urllib.parse
 from pathlib import Path
 
+from core.environment import get_no_project_dir
+
 
 # Proyecto por defecto: la carpeta de arranque, para las peticiones que no indican el suyo (la primera
 # conexión de una pestaña, las ejecuciones en servidor). El proceso nunca cambia de directorio: cada
@@ -17,6 +19,11 @@ PROJECT_DIR = Path.cwd().resolve()
 def project_context() -> "SecurityContext":
     """Contexto del proyecto por defecto del servidor."""
     return SecurityContext(PROJECT_DIR)
+
+
+def conversation_project(ctx: "SecurityContext") -> str:
+    """Proyecto guardado en las conversaciones de `ctx`: su clave, o vacío en la carpeta general."""
+    return "" if ctx.key == normalize_directory_path(str(get_no_project_dir())) else ctx.key
 
 
 def set_default_project_dir(path: Path) -> Path:

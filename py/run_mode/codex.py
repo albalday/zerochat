@@ -28,8 +28,8 @@ from run_mode.acp import (
     start_turn_cancel_watch,
 )
 from run_mode.acp_tools import format_mcp_step_name, mcp_servers_map
+from storage.db import CODEX_EXECUTABLE
 
-CODEX_EXECUTABLE = "codex"
 CODEX_SANDBOX_MODE = "workspace-write"
 CODEX_APPROVAL_POLICY = "untrusted"
 CODEX_MODEL_LIST_PAGES = 10

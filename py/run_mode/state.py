@@ -496,6 +496,37 @@ def strip_implicit_cli_reasoning(data: dict, profile_name: str | None, explicit_
         data.pop("reasoning", None)
 
 
+# Lo que el bucle de un agente CLI (no el runner de Node) no puede cumplir: se rechaza en lugar de ignorarse en silencio.
+CLI_UNSUPPORTED_OPTIONS = ("maxSteps", "fallbackProfile")
+
+
+def validate_run_profile_options(profile_name: str | None, options: dict, *, fallback_profile: str | None = None,
+                                 export_requested: bool = False, for_model: bool = False) -> str | None:
+    """Valida que el perfil principal y el de respaldo (si se indica) admitan las opciones de la ejecución."""
+    if profile_uses_cli(profile_name):
+        unsupported = [key for key in CLI_UNSUPPORTED_OPTIONS
+                       if options.get(key) or (key == "fallbackProfile" and fallback_profile)]
+        if export_requested:
+            unsupported.append("--export")
+        if unsupported:
+            items = ", ".join(unsupported)
+            raise ValueError(f"A CLI agent profile does not support: {items}." if for_model
+                             else f"un perfil de agente CLI no admite: {items}")
+    if fallback_profile is None:
+        return None
+    match = get_general_profile_by_name(fallback_profile) or get_general_profile(fallback_profile)
+    if not match:
+        raise ValueError(f"The fallback profile '{fallback_profile}' does not exist on this server." if for_model
+                         else f"no existe el perfil de respaldo '{fallback_profile}' en el servidor")
+    if match["name"] == profile_name:
+        raise ValueError(f"The fallback profile '{fallback_profile}' is the same as the main profile." if for_model
+                         else f"el perfil de respaldo '{fallback_profile}' es el mismo que el principal")
+    if profile_uses_cli(match["name"]):
+        raise ValueError("A CLI agent profile cannot be used as fallbackProfile." if for_model
+                         else "un perfil de agente CLI no puede usarse como perfil de respaldo")
+    return match["name"]
+
+
 def require_run_executable(profile_name: str | None, *, for_model: bool) -> None:
     """ValueError si falta lo que ejecuta la vuelta del perfil: el ejecutable del agente CLI o Node para los demás. Con
     for_model el motivo va en inglés, para el modelo que llamó a launch_agent; si no, en castellano, para la interfaz."""
