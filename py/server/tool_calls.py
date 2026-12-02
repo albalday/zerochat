@@ -134,13 +134,8 @@ def _denied(tool_name: str, reason: str, detail: str = "") -> tuple[dict, None, 
     }, None, err_msg
 
 
-def _awaiting_approval(tool_name: str, args: dict, server_name: str, server_id: str, decision) -> tuple[dict, None, str]:
-    """
-    Lo que en la interfaz sería un reto, en una ejecución desatendida (local o de un servicio MCP externo) es una pausa:
-    no se ejecuta, el runner cierra el turno y la ejecución termina en needs_input (tool_approval). La persona la
-    aprueba o deniega en la interfaz y la reanudación ejecuta esa llamada (take_approved_call).
-    """
-    log_event(f"[run] {tool_name}: a la espera de que la persona la apruebe ({decision.details or decision.reason})")
+def awaiting_approval_payload(tool_name: str, args: dict, server_name: str, server_id: str, decision) -> dict:
+    """Payload común de una herramienta a la espera de aprobación (ejecución en servidor y agentes CLI)."""
     return {
         "awaitingApproval": True,
         "toolName": tool_name,
@@ -151,7 +146,29 @@ def _awaiting_approval(tool_name: str, args: dict, server_name: str, server_id: 
         "details": decision.details,
         "content": [{"type": "text", "text": "This tool needs the user's approval: the run pauses until they answer."}],
         "isError": False
-    }, None, ""
+    }
+
+
+def _awaiting_approval(tool_name: str, args: dict, server_name: str, server_id: str, decision) -> tuple[dict, None, str]:
+    """
+    Lo que en la interfaz sería un reto, en una ejecución desatendida (local o de un servicio MCP externo) es una pausa:
+    no se ejecuta, el runner cierra el turno y la ejecución termina en needs_input (tool_approval). La persona la
+    aprueba o deniega en la interfaz y la reanudación ejecuta esa llamada (take_approved_call).
+    """
+    log_event(f"[run] {tool_name}: a la espera de que la persona la apruebe ({decision.details or decision.reason})")
+    return awaiting_approval_payload(tool_name, args, server_name, server_id, decision), None, ""
+
+
+def apply_run_security(tool_security: dict | None, ctx: SecurityContext) -> None:
+    """Aplica la capa de seguridad de sesión y la decisión de la tarjeta pausada (regla permanente o de sesión)."""
+    if not isinstance(tool_security, dict):
+        return
+    ACCESS_CONTROLLER.apply_session_overlay(tool_security, ctx)
+    tool_decision = tool_security.get("tool_decision")
+    if isinstance(tool_decision, dict):
+        tool_name = tool_decision.get("toolName") or ""
+        server_id = GLOBAL_MCP_MANAGER.server_of(tool_name) or ""
+        ACCESS_CONTROLLER.apply_tool_decision(tool_decision, ctx, server_id=server_id)
 
 
 def authorize_or_challenge(origin: str, tool_name: str, args: dict, ctx: SecurityContext,
@@ -203,16 +220,6 @@ def call_tool(params: dict, ctx: SecurityContext) -> tuple[dict | None, dict | N
         origin = "external"
     else:
         return None, {"code": -32601, "message": f"Herramienta local '{tool_name}' no encontrada."}, ""
-    session = current_run_session()
-    if session is not None and session.disabled_tools:
-        disabled = set(session.disabled_tools)
-        server_id = GLOBAL_MCP_MANAGER.server_of(tool_name) if origin == "external" else None
-        if (tool_name in disabled or (server_id and server_id in disabled)
-                or (origin == "local" and tool_name in PLAYWRIGHT_LOCAL_TOOLS and PLAYWRIGHT_SERVER_ID in disabled)):
-            return {
-                "content": [{"type": "text", "text": _tool_error(f"Herramienta '{tool_name}' desactivada en esta ejecución.")}],
-                "isError": True,
-            }, None, ""
     raw_args = params.get("arguments")
     args = dict(raw_args) if isinstance(raw_args, dict) else {}
     meta = params.get("_meta") if isinstance(params.get("_meta"), dict) else {}

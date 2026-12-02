@@ -23,12 +23,9 @@ from core.logging import console_error, log_event, timestamp_message
 from core.live_events import notify_live_change
 from core.process import _kill_process_tree, _pid_alive, _process_start_token, wait_pid_exit
 from core.rpc import INTERNAL_ERROR, INVALID_PARAMS, METHOD_NOT_FOUND, RpcOutcome, dispatch_table, rpc_error, rpc_result
-from run_mode.acp import ACP_AGY_EXECUTABLE
 from security.context import SecurityContext
 from storage.db import (
-    AGY_CLI_TYPE,
-    MAX_PROJECT_ENABLED_TOOLS,
-    MAX_PROJECT_TOOL_ID_LENGTH,
+    CLI_PROFILE_SPECS,
     _validate_conversation_id,
     get_conversation_launch,
     validate_agent_id,
@@ -82,7 +79,7 @@ RUN_FILE_LIMIT_KEYS = {"maxSteps": 1000, "timeout": 24 * 60 * 60}
 # El run-file es Markdown: una cabecera fija entre dos líneas '---' con estas claves (`clave: valor`) y un cuerpo con las
 # secciones <!-- system --> (systemDataPrompt, el manual del agente) y <!-- prompt --> (la tarea). El texto del cuerpo
 # que no va tras ningún marcador es el system.
-RUN_FILE_HEADER_KEYS = ("agent", "conversation_id", "profile", "fallbackProfile", "controller", "projectMode", "reasoning", "disabledTools", "browserSession") + tuple(RUN_FILE_LIMIT_KEYS)
+RUN_FILE_HEADER_KEYS = ("agent", "conversation_id", "profile", "fallbackProfile", "controller", "projectMode", "reasoning", "browserSession") + tuple(RUN_FILE_LIMIT_KEYS)
 RUN_FILE_SECTIONS = {"system": "systemDataPrompt", "prompt": "prompt"}
 _RUN_FILE_BOOLEAN_KEYS = ("controller", "projectMode")
 _RUN_FILE_SECTION = re.compile(r"<!--[ \t]*(system|prompt)[ \t]*-->[ \t]*")
@@ -90,12 +87,7 @@ _MARKDOWN_FENCE = re.compile(r"[ ]{0,3}(`{3,}|~{3,})(.*)")
 _MARKDOWN_FENCE_CLOSE = re.compile(r"[ ]{0,3}(`{3,}|~{3,})[ \t]*")
 # Lo que una conversación de agente guarda de su lanzamiento (además del perfil) y repite al continuarla: con
 # fallbackProfile, cada continuación vuelve a probar primero el principal.
-RUN_LAUNCH_KEYS = ("fallbackProfile", "systemDataPrompt", "projectMode", "controller", "reasoning", "disabledTools", "browserSession") + tuple(RUN_FILE_LIMIT_KEYS)
-# disabledTools: lo que se le quita a este agente del entorno guardado de su proyecto, separado por comas en la cabecera.
-# Cada nombre es una herramienta, un servicio MCP (todas sus herramientas, sin arrancarlo) o el navegador (browser_action
-# o playwright). Solo resta: lo que no está en el entorno no se añade.
-MAX_DISABLED_TOOLS = MAX_PROJECT_ENABLED_TOOLS
-_DISABLED_TOOL_NAME = re.compile(rf"[^\s,]{{1,{MAX_PROJECT_TOOL_ID_LENGTH}}}")
+RUN_LAUNCH_KEYS = ("fallbackProfile", "systemDataPrompt", "projectMode", "controller", "reasoning", "browserSession") + tuple(RUN_FILE_LIMIT_KEYS)
 # Niveles de razonamiento de --run-file (los del selector de la interfaz) y el que usa si no indica ninguno.
 RUN_REASONING_LEVELS = ("none", "low", "medium", "high", "xhigh")
 DEFAULT_RUN_REASONING = "medium"
@@ -254,22 +246,9 @@ def _agent_options(data: dict) -> dict:
     options["reasoning"] = reasoning
     if data.get("controller") is True:
         options["controller"] = True
-    if "disabledTools" in data:
-        options["disabledTools"] = _disabled_tools(data["disabledTools"])
     if "browserSession" in data:
         options["browserSession"] = validate_browser_session_name(data["browserSession"])
     return options
-
-
-def _disabled_tools(raw) -> list[str]:
-    """Los nombres de disabledTools, sin repetir; ValueError si alguno está vacío o no es un nombre."""
-    names = [name.strip() for name in raw.split(",")] if isinstance(raw, str) else None
-    if not names or not all(_DISABLED_TOOL_NAME.fullmatch(name) for name in names):
-        raise ValueError(f"disabledTools debe ser una lista de nombres separados por comas, de hasta {MAX_PROJECT_TOOL_ID_LENGTH} caracteres sin espacios")
-    names = list(dict.fromkeys(names))
-    if len(names) > MAX_DISABLED_TOOLS:
-        raise ValueError(f"disabledTools no puede tener más de {MAX_DISABLED_TOOLS} nombres")
-    return names
 
 
 def parse_run_request_explicit(raw: bytes) -> tuple[dict, bool]:
@@ -497,19 +476,33 @@ def _run_target(params: dict) -> tuple[str, dict, str]:
     return clean_conv_id, conv, profile_entry.get("name", profile.strip())
 
 
-def profile_uses_acp(profile_name: str | None) -> bool:
-    """Si el perfil (nombre o id) es de un agente CLI que se ejecuta por ACP en lugar de por el runner de Node."""
+def cli_profile_spec(profile_name: str | None) -> dict | None:
+    """Especificación del agente CLI si el perfil (nombre o id) usa uno, o None si usa el runner de Node."""
     entry = (get_general_profile(profile_name) or get_general_profile_by_name(profile_name)) if profile_name else None
-    return bool(entry) and (entry.get("settings") or {}).get("apiType") == AGY_CLI_TYPE
+    api_type = (entry.get("settings") or {}).get("apiType") if entry else None
+    return CLI_PROFILE_SPECS.get(api_type) if isinstance(api_type, str) else None
+
+
+def profile_uses_cli(profile_name: str | None) -> bool:
+    """Si el perfil (nombre o id) es de un agente CLI en lugar del runner de Node."""
+    return cli_profile_spec(profile_name) is not None
+
+
+def strip_implicit_cli_reasoning(data: dict, profile_name: str | None, explicit_reasoning: bool) -> None:
+    """Quita el reasoning por defecto de un lanzamiento/petición para un agente CLI cuando no se pidió explícitamente."""
+    if not explicit_reasoning and profile_uses_cli(profile_name):
+        data.pop("reasoning", None)
 
 
 def require_run_executable(profile_name: str | None, *, for_model: bool) -> None:
-    """ValueError si falta lo que ejecuta la vuelta del perfil: agy para uno agy-cli y Node para los demás. Con
+    """ValueError si falta lo que ejecuta la vuelta del perfil: el ejecutable del agente CLI o Node para los demás. Con
     for_model el motivo va en inglés, para el modelo que llamó a launch_agent; si no, en castellano, para la interfaz."""
-    if profile_uses_acp(profile_name):
-        if not shutil.which(ACP_AGY_EXECUTABLE):
-            raise ValueError(f"{ACP_AGY_EXECUTABLE} is not installed or not in the PATH." if for_model
-                             else f"{ACP_AGY_EXECUTABLE} no está instalado o no está en el PATH.")
+    spec = cli_profile_spec(profile_name)
+    if spec is not None:
+        executable = spec["executable"]
+        if not shutil.which(executable):
+            raise ValueError(f"{executable} is not installed or not in the PATH." if for_model
+                             else f"{executable} no está instalado o no está en el PATH.")
     elif not find_node_executable():
         raise ValueError(f"{NODE_REQUIRED_TOOL_ERROR} to launch agents." if for_model
                          else f"Se necesita {NODE_REQUIRED_MESSAGE} para ejecutar tareas en segundo plano en el servidor.")
@@ -757,7 +750,7 @@ class RunSession(ControllerState):
                  tool_security: dict | None = None, profile_data: dict | None = None,
                  new_conversation_id: str | None = None, system_data_prompt: str | None = None,
                  max_steps: int | None = None, timeout_seconds: int | None = None, project_mode: bool | None = None,
-                 agent: str | None = None, launch: dict | None = None, controller: bool = False, disabled_tools: tuple[str, ...] = (),
+                 agent: str | None = None, launch: dict | None = None, controller: bool = False,
                  track_run: bool = False, reasoning: str | None = None, subagents: bool = False, browser_session: str | None = None,
                  fallback_profile: str | None = None, reasoning_explicit: bool | None = None,
                  persist_state: bool = True):
@@ -786,8 +779,6 @@ class RunSession(ControllerState):
         # Controladora: la de controller: true de --run-file o la de un chat lanzado en segundo plano con «Subagentes»
         # (nunca la de un agente). Publica y autoriza las herramientas del controlador solo en esta ejecución.
         self.controller = bool(controller or (subagents and not agent and not track_run))
-        # disabledTools de --run-file: lo que run_project_environment le quita del entorno del proyecto.
-        self.disabled_tools = tuple(disabled_tools)
         # browserSession de --run-file: sesión nombrada de Playwright (--user-data-dir por proyecto y motor).
         self.browser_session = browser_session
         # projectMode de --run-file: si el runner inyecta las normas y el estado del proyecto; None (--prompt y
@@ -944,26 +935,18 @@ def current_run_session() -> RunSession | None:
 
 def run_project_environment(env: dict) -> dict:
     """El entorno del proyecto que recibe la interfaz, sin escribir nada en SQLite: en una ejecución, con su
-    systemDataPrompt propio en lugar del guardado y sin lo que quita su disabledTools (sus servicios MCP fuera de
-    mcpServers, para que no se arranquen; el navegador, en none; las herramientas, desactivadas en enabledTools)."""
+    systemDataPrompt propio en lugar del guardado."""
     session = RUN_SESSION
-    if session is None:
+    if session is None or session.system_data_prompt is None:
         return env
-    if session.system_data_prompt is not None:
-        env = {**env, "systemDataPrompt": session.system_data_prompt}
-    disabled = set(session.disabled_tools)
-    if disabled:
-        env = {**env, "mcpServers": [server for server in env.get("mcpServers") or [] if server not in disabled],
-               "browser": "none" if env.get("browser") in disabled else env.get("browser"),
-               "enabledTools": {**(env.get("enabledTools") or {}), **dict.fromkeys(sorted(disabled), False)}}
-    return env
+    return {**env, "systemDataPrompt": session.system_data_prompt}
 
 
-def run_conversation_meta(session_meta):
+def run_conversation_meta(session_meta, session: RunSession | None = None):
     """La cabecera de una conversación que se guarda en una ejecución: añade `agent` a la nueva y, si tiene `launch`
     (--run-file con agente, nueva o continuada), incluye `launch`, `serverRun` y `profileId` (el perfil usado) desde el
     primer guardado."""
-    session = RUN_SESSION
+    session = RUN_SESSION if session is None else session
     if session is None or not isinstance(session_meta, dict):
         return session_meta
     target_id = session.conversation_id or session.new_conversation_id
@@ -1026,7 +1009,7 @@ def _rpc_prompt(params: dict, session: RunSession) -> RpcOutcome:
                        # El listado no lleva API keys; la del que active la pide con zerochat/run/profile.
                        "profiles": list_general_profiles(),
                        "export": export_format, "max_steps": session.max_steps, "project_mode": session.project_mode,
-                       "reasoning": session.reasoning, "subagents": session.controller, "disabled_tools": list(session.disabled_tools)})
+                       "reasoning": session.reasoning, "subagents": session.controller})
 
 
 def _rpc_profile(params: dict, session: RunSession) -> RpcOutcome:
@@ -1063,7 +1046,7 @@ def _rpc_progress(params: dict, session: RunSession) -> RpcOutcome:
     text = params.get("text", "")
     if not isinstance(kind, str) or not RUN_PROGRESS_KIND_PATTERN.fullmatch(kind) or not isinstance(text, str):
         return rpc_error(INVALID_PARAMS, "Progreso no válido.")
-    # Un aviso del runner (p. ej. un nombre de disabledTools que no es nada de la ejecución) va a los avisos, no al paso.
+    # Un aviso del runner va a los avisos de la ejecución, no al paso.
     if kind == "warning":
         session.add_warning(text, label="Aviso")
         return rpc_result({"ok": True})

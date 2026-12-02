@@ -26,11 +26,14 @@ from storage.obfuscation import OBFUSCATION_PREFIX, obfuscate_secret, reveal_sec
 _STORAGE_LOCK = threading.RLock()
 _INITIALIZED_DB: Path | None = None
 READONLY_PROFILE_ID = "profile:mirror"
-# Perfil de un agente externo con su propio bucle (M103): cada CLI tiene su tipo de conexión (agy-cli), sin clave y solo
-# en ejecuciones del servidor; model es el identificador de modelo del agente.
+# Perfiles de agentes CLI con su propio bucle (M103): cada CLI tiene su tipo de conexión, dirección fija, ejecutable y
+# patrón de modelo, sin clave y solo en ejecuciones del servidor.
 AGY_CLI_TYPE = "agy-cli"
 AGY_CLI_URL = "agy-cli://local"
 AGY_CLI_MODEL_PATTERN = re.compile(r"[a-z0-9][a-z0-9._-]{0,63}")
+CLI_PROFILE_SPECS = {
+    AGY_CLI_TYPE: {"url": AGY_CLI_URL, "executable": "agy", "model_pattern": AGY_CLI_MODEL_PATTERN},
+}
 MIRROR_PROFILE_NAME = "Espejo"
 MAX_PROFILE_NAME_LENGTH = 128
 MAX_PROFILE_DESCRIPTION_LENGTH = 2048
@@ -315,17 +318,19 @@ def _parse_optional_timestamp(value, field_name: str) -> int | None:
     return int(value)
 
 
-def _validate_agy_cli_settings(settings: dict, api_key: str | None) -> None:
-    """Un perfil agy-cli tiene su dirección fija, solo admite un modelo de agy y nunca lleva clave."""
-    if settings.get("apiType") != AGY_CLI_TYPE:
+def _validate_cli_profile_settings(settings: dict, api_key: str | None) -> None:
+    """Un perfil de agente CLI tiene su dirección fija, solo admite un modelo válido para su CLI y nunca lleva clave."""
+    api_type = settings.get("apiType")
+    spec = CLI_PROFILE_SPECS.get(api_type) if isinstance(api_type, str) else None
+    if spec is None:
         return
-    if settings.get("apiUrl") != AGY_CLI_URL:
-        raise ValueError(f"apiUrl de un perfil agy-cli debe ser {AGY_CLI_URL}")
+    if settings.get("apiUrl") != spec["url"]:
+        raise ValueError(f"apiUrl de un perfil {api_type} debe ser {spec['url']}")
     model = settings.get("model")
-    if model not in (None, "") and not (isinstance(model, str) and AGY_CLI_MODEL_PATTERN.fullmatch(model)):
-        raise ValueError("model de un perfil agy-cli debe ser un identificador de modelo de agy (minúsculas, dígitos, '.', '_' o '-')")
+    if model not in (None, "") and not (isinstance(model, str) and spec["model_pattern"].fullmatch(model)):
+        raise ValueError(f"model de un perfil {api_type} debe ser un identificador de modelo válido (minúsculas, dígitos, '.', '_' o '-')")
     if api_key:
-        raise ValueError("Un perfil agy-cli no usa clave de API")
+        raise ValueError(f"Un perfil {api_type} no usa clave de API")
 
 
 def validate_profile_payload(record: dict) -> tuple[str, str, str, dict, str | None]:
@@ -356,7 +361,7 @@ def validate_profile_payload(record: dict) -> tuple[str, str, str, dict, str | N
     if raw_key is None:
         raw_key = record.get("apiKey")
     api_key = str(raw_key or "").strip() if has_api_key else None
-    _validate_agy_cli_settings(settings, api_key)
+    _validate_cli_profile_settings(settings, api_key)
     return profile_id, name, description, settings, api_key
 
 

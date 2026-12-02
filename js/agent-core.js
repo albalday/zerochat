@@ -223,7 +223,7 @@
     isToolEnabledNow(tool, appConfig) {
       if (!tool.isAvailable(appConfig)) return false;
       const browser = browserOfTool(tool);
-      // Las herramientas de un navegador (p. ej. browser_fill_secret o una de Playwright) pueden apagarse por separado con disabledTools.
+      // Las herramientas de un navegador (p. ej. browser_fill_secret o una de Playwright) pueden apagarse por separado en el proyecto.
       if (browser) return browser === activeBrowserTool(appConfig) && (tool.name === browser || isToolEnabled(appConfig.enabledTools, tool.name, true));
       if (!tool.settings.showInSettings) return isToolEnabled(appConfig.enabledTools, tool.name, true);
       return isToolEnabled(appConfig.enabledTools, tool.name, tool.settings.defaultEnabled);
@@ -607,7 +607,7 @@
         callbacks.onToolStart?.(call);
 
         // Solo se ejecuta lo que se ofreció al modelo en este paso: una herramienta registrada pero desactivada
-        // (Ajustes, disabledTools, subagents false o sustituida por una MCP) pedida por su nombre se rechaza.
+        // (Ajustes, subagents false o sustituida por una MCP) pedida por su nombre se rechaza.
         const name = call.function?.name || '';
         const execResult = this.registry.getTool(name) && !offeredTools.has(name)
           ? { success: false, toolName: name, error: `Tool '${name}' is not available in this conversation: it is disabled or not active. It was not executed.`, result: null, executionTimeMs: 0 }

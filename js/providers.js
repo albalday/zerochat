@@ -1301,28 +1301,43 @@
     }
   }
 
-  /** El CLI agy (Antigravity) con su propio bucle: lo ejecuta el servidor local, que también da su lista de modelos. */
-  class AgyCliProviderAdapter extends BaseProviderAdapter {
-    constructor() {
-      super({ id: 'agy-cli', label: 'Agy CLI', connection: { endpoint: 'agy-cli://local', endpointReadOnly: true, credentials: false }, capabilities: { modelListing: true, embeddings: false, temperature: false, contextWindow: false, behavior: false, reasoning: false, serverOnly: true, modelOptional: true } });
+  /** Base común para agentes CLI con su propio bucle (agy, codex, claude): corren en el servidor local. */
+  class CliProviderAdapter extends BaseProviderAdapter {
+    constructor({ id, label, endpoint }) {
+      super({
+        id,
+        label,
+        connection: { endpoint, endpointReadOnly: true, credentials: false },
+        capabilities: {
+          modelListing: true, embeddings: false, temperature: false, contextWindow: false,
+          behavior: false, reasoning: false, serverOnly: true, modelOptional: true
+        }
+      });
     }
 
-    normalizeEndpoint() { return 'agy-cli://local'; }
+    normalizeEndpoint() { return this.connection.endpoint; }
 
     async inspect() {
-      return { success: false, error: 'agy runs on the local server and has no endpoint to inspect.' };
+      return { success: false, error: `${this.label} runs on the local server and has no endpoint to inspect.` };
     }
 
-    /** Los modelos de `agy models`, que ejecuta el servidor local. */
+    /** Catálogo de modelos del CLI, consultado a través del servidor local. */
     async listModels() {
       try {
-        const result = await Utils.resolveDep('ChatMCP', './mcp.js').manager.requestExternalControl('zerochat/agy/models');
+        const result = await Utils.resolveDep('ChatMCP', './mcp.js').manager.requestExternalControl('zerochat/cli/models', { type: this.id });
         const models = Array.isArray(result?.models) ? result.models : [];
-        if (!models.length) return { success: false, error: 'agy did not return any model.' };
-        return { success: true, models, count: models.length, endpoint: 'agy-cli://local' };
+        if (!models.length) return { success: false, error: `${this.label} did not return any model.` };
+        return { success: true, models, count: models.length, endpoint: this.connection.endpoint };
       } catch (error) {
         return { success: false, error: error?.message || String(error) };
       }
+    }
+  }
+
+  /** El CLI agy (Antigravity) con su propio bucle: lo ejecuta el servidor local, que también da su lista de modelos. */
+  class AgyCliProviderAdapter extends CliProviderAdapter {
+    constructor() {
+      super({ id: 'agy-cli', label: 'Agy CLI', endpoint: 'agy-cli://local' });
     }
   }
 

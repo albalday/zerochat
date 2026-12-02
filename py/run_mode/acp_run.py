@@ -10,15 +10,18 @@ import re
 import threading
 import time
 import uuid
+from collections.abc import Callable
+from dataclasses import dataclass
 from types import SimpleNamespace
 
 from core.environment import get_no_project_dir
-from run_mode.acp import AcpError, AcpTurn, agy_command, agy_work_dir, run_acp_turn
-from run_mode.acp_permissions import ACP_ALLOW, ACP_DENY, acp_rule_offer, decide_acp_permission
+from run_mode.acp import AcpError, AcpTurn, agy_command, agy_work_dir, list_agy_models, run_acp_turn
+from run_mode.acp_permissions import ACP_ALLOW, ACP_DENY, allow_acp_work_dir, decide_acp_permission
 from run_mode.acp_tools import acp_tool_name, acp_tools_server, awaiting_approval_of
-from run_mode.state import RunSession
+from run_mode.state import RunSession, run_conversation_meta
 from security.context import normalize_directory_path, project_context
 from security.controller import ACCESS_CONTROLLER
+from server.tool_calls import awaiting_approval_payload
 from storage.db import (
     AGY_CLI_TYPE,
     MAX_CONVERSATION_TITLE_LENGTH,
@@ -59,10 +62,60 @@ def acp_profile_model(session: RunSession) -> str | None:
     return model
 
 
-def is_acp_run(session: RunSession | None) -> bool:
-    """Si la ejecución usa un perfil agy-cli, que hace agy por ACP, y no el runner de Node."""
+@dataclass(frozen=True)
+class CliAdapter:
+    """Lo específico de cada agente CLI; el resto del ciclo de ejecución (historial, preámbulo, pausa, guardado,
+    telemetría y herramientas MCP de ZeroChat) es común."""
+    api_type: str
+    step_prefix: str
+    requires_project_write: bool
+    work_dir: Callable[[], str] | None
+    resolve_model: Callable[[RunSession], str | None]
+    list_models: Callable[[], list[dict]]
+    run_turn: Callable[..., AcpTurn]
+
+
+def _run_agy_turn(task: str, *, cwd: str, model: str | None, session_id: str | None, preamble, timeout: float | None,
+                  cancel: threading.Event, on_permission, on_step, mcp_servers: list[dict]) -> AcpTurn:
+    return run_acp_turn(
+        agy_command(), task, cwd=cwd, model=model, session_id=session_id, preamble=preamble,
+        timeout=timeout, cancel=cancel, on_permission=on_permission, on_step=on_step, mcp_servers=mcp_servers,
+    )
+
+
+CLI_ADAPTERS: dict[str, CliAdapter] = {
+    AGY_CLI_TYPE: CliAdapter(
+        api_type=AGY_CLI_TYPE,
+        step_prefix=ACP_STEP_TOOL_PREFIX,
+        requires_project_write=True,
+        work_dir=lambda: agy_work_dir(),
+        resolve_model=lambda session: acp_profile_model(session),
+        list_models=lambda: list_agy_models(),
+        run_turn=_run_agy_turn,
+    ),
+}
+
+
+def cli_adapter_for_type(api_type: str | None) -> CliAdapter | None:
+    return CLI_ADAPTERS.get(api_type) if isinstance(api_type, str) else None
+
+
+def cli_adapter_for_session(session: RunSession | None) -> CliAdapter | None:
     settings = ((session.profile_data or {}).get("settings") or {}) if session is not None else {}
-    return settings.get("apiType") == AGY_CLI_TYPE
+    return cli_adapter_for_type(settings.get("apiType"))
+
+
+def is_cli_run(session: RunSession | None) -> bool:
+    """Si la ejecución usa un perfil de agente CLI en lugar del runner de Node."""
+    return cli_adapter_for_session(session) is not None
+
+
+def list_cli_models(api_type: str | None) -> list[dict]:
+    """Catálogo de modelos de un tipo de perfil CLI (`zerochat/cli/models`)."""
+    adapter = cli_adapter_for_type(api_type)
+    if adapter is None:
+        raise ValueError(f"Tipo de agente CLI desconocido: {api_type or '(vacío)'}")
+    return adapter.list_models()
 
 
 def _describe(tool: str, args: dict) -> str:
@@ -173,16 +226,13 @@ def _message(role: str, content: str, **extra) -> dict:
 def _pending_messages(partial: str, tool: str, args: dict, decision, server_id: str = "") -> list[dict]:
     """Lo que la interfaz dibuja como una herramienta a la espera de aprobación: la llamada del asistente y su resultado."""
     call_id = f"call_{uuid.uuid4().hex[:12]}"
-    result = {"awaitingApproval": True, "toolName": tool, "serverName": server_id or "mcp-proxy", "serverId": server_id, "arguments": args,
-              "ruleOffer": acp_rule_offer(tool, args, decision.rule_offer, agy_work_dir()), "details": decision.details,
-              "content": [{"type": "text", "text": "This tool needs the user's approval: the run pauses until they answer."}],
-              "isError": False}
+    result = awaiting_approval_payload(tool, args, server_id or "mcp-proxy", server_id, decision)
     call = {"id": call_id, "type": "function", "function": {"name": tool, "arguments": json.dumps(args, ensure_ascii=False)}}
     return [_message("assistant", partial, tool_calls=[call]),
             _message("tool", json.dumps(result, ensure_ascii=False), tool_call_id=call_id, name=tool)]
 
 
-def _step_messages(steps: list[dict]) -> list[dict]:
+def _step_messages(steps: list[dict], step_prefix: str = ACP_STEP_TOOL_PREFIX) -> list[dict]:
     """Los pasos que hizo el agente, como llamadas del asistente y sus resultados: tarjetas en la conversación."""
     if not steps:
         return []
@@ -192,9 +242,9 @@ def _step_messages(steps: list[dict]) -> list[dict]:
         raw_name = str(step.get("name") or step.get("kind") or "tool")
         args = step.get("rawInput") if isinstance(step.get("rawInput"), dict) else {"title": step.get("title") or ""}
         # Una herramienta de ZeroChat se guarda con su nombre y sus argumentos: la interfaz la dibuja con su vista
-        # (render_chart, el gráfico). Las del agente, bajo agy_ como tarjetas genéricas.
+        # (render_chart, el gráfico). Las del agente, bajo su prefijo como tarjetas genéricas.
         own = acp_tool_name(raw_name)
-        name = own if own else ACP_STEP_TOOL_PREFIX + raw_name
+        name = own if own else step_prefix + raw_name
         if own:
             args = {key: value for key, value in args.items() if key != "toolSummary"}
         calls.append({"id": call_id, "type": "function", "function": {"name": name, "arguments": json.dumps(args, ensure_ascii=False)}})
@@ -212,38 +262,16 @@ def _save(session: RunSession, stored: dict | None, history: list[dict]) -> str:
         project = "" if ctx.key == normalize_directory_path(str(get_no_project_dir())) else ctx.key
     first_user = next((m["content"] for m in history if m.get("role") == "user" and isinstance(m.get("content"), str)), "")
     title = (stored or {}).get("title") or next((line for line in first_user.splitlines() if line.strip()), "").strip()
-    meta = {"id": conversation_id, "title": title[:MAX_CONVERSATION_TITLE_LENGTH], "project": project,
-            "agent": session.agent, "serverRun": True, "profileId": session.used_profile}
-    if session.launch is not None:
-        meta["launch"] = session.launch
+    meta = run_conversation_meta({
+        "id": conversation_id, "title": title[:MAX_CONVERSATION_TITLE_LENGTH], "project": project,
+        "serverRun": True, "profileId": session.used_profile,
+    }, session)
     save_conversation(meta, history)
     return conversation_id
 
 
-def run_acp(session: RunSession) -> None:
-    """Hace el turno de la ejecución con agy y deja en la sesión su resultado: la respuesta, el motivo del fallo, el
-    plazo agotado como límite o la pausa por un permiso."""
-    ctx = project_context()
-    conversation_id = session.conversation_id or session.new_conversation_id or ""
-    stored = get_conversation(conversation_id) if session.conversation_id else None
-    history = list((stored or {}).get("history") or [])
-    state = get_conversation_acp(conversation_id) if stored else {}
-    agent_session = state.get("session") if isinstance(state.get("session"), str) else None
-    task, is_new_message, from_history = _task(session, history, state.get("pending") if isinstance(state.get("pending"), dict) else None)
-    if not task:
-        session.fail(ACP_NO_TASK_ERROR)
-        return
-    # agy no pide permiso para editar dentro del proyecto: solo se le deja si las reglas del proyecto ya lo permiten.
-    if not ACCESS_CONTROLLER.allows_path("W", str(ctx.workspace_dir / ".zerochat-agy-write"), ctx):
-        session.fail(ACP_NO_WRITE_ERROR)
-        return
-    preamble = _preamble(session, history, from_history, state, ctx)
-    if is_new_message:
-        history.append(_message("user", task))
-
-    cancel = threading.Event()
-    blocked: dict = {}
-
+def _cli_handlers(session: RunSession, ctx, cancel: threading.Event, blocked: dict):
+    """Callbacks de permisos y progreso en vivo de un turno CLI."""
     def on_permission(call: dict) -> str:
         def ask(tool: str, args: dict, decision) -> str:
             # La llamada que la persona aprobó al reanudar pasa; otra que las reglas no decidan pausa la ejecución.
@@ -253,7 +281,9 @@ def run_acp(session: RunSession) -> None:
                 blocked.update(id=call.get("toolCallId"), tool=tool, args=args, decision=decision)
                 cancel.set()
             return ACP_DENY
-        return decide_acp_permission(call, ctx, ask)
+        return decide_acp_permission(
+            call, ctx, ask, on_deny=lambda tool, reason: session.add_warning(f"{tool}: {reason}"),
+        )
 
     def on_step(update: dict) -> None:
         if update.get("sessionUpdate") == "tool_call":
@@ -269,15 +299,48 @@ def run_acp(session: RunSession) -> None:
                            decision=SimpleNamespace(rule_offer=waiting.get("ruleOffer"), details=waiting.get("details") or ""))
             cancel.set()
 
+    return on_permission, on_step
+
+
+def run_acp(session: RunSession) -> None:
+    """Hace el turno de la ejecución con el adaptador CLI del perfil y deja en la sesión su resultado: la respuesta, el
+    motivo del fallo, el plazo agotado como límite o la pausa por un permiso."""
+    adapter = cli_adapter_for_session(session)
+    if adapter is None:
+        session.fail("Unsupported CLI profile.")
+        return
+    ctx = project_context()
+    conversation_id = session.conversation_id or session.new_conversation_id or ""
+    stored = get_conversation(conversation_id) if session.conversation_id else None
+    history = list((stored or {}).get("history") or [])
+    state = get_conversation_acp(conversation_id) if stored else {}
+    agent_session = state.get("session") if isinstance(state.get("session"), str) else None
+    task, is_new_message, from_history = _task(session, history, state.get("pending") if isinstance(state.get("pending"), dict) else None)
+    if not task:
+        session.fail(ACP_NO_TASK_ERROR)
+        return
+    # Algunos agentes (agy) no piden permiso para editar dentro del proyecto: solo se les deja si las reglas lo permiten.
+    if adapter.requires_project_write and not ACCESS_CONTROLLER.allows_path("W", str(ctx.workspace_dir / ".zerochat-agy-write"), ctx):
+        session.fail(ACP_NO_WRITE_ERROR)
+        return
+    if adapter.work_dir is not None:
+        allow_acp_work_dir(adapter.work_dir(), ctx)
+    preamble = _preamble(session, history, from_history, state, ctx)
+    if is_new_message:
+        history.append(_message("user", task))
+
+    cancel = threading.Event()
+    blocked: dict = {}
+    on_permission, on_step = _cli_handlers(session, ctx, cancel, blocked)
     remaining = None if session.timeout_seconds is None else max(1.0, session.started_monotonic + session.timeout_seconds - time.monotonic())
     try:
-        turn = run_acp_turn(
-            agy_command(), task, cwd=str(ctx.workspace_dir), model=acp_profile_model(session), session_id=agent_session,
+        turn = adapter.run_turn(
+            task, cwd=str(ctx.workspace_dir), model=adapter.resolve_model(session), session_id=agent_session,
             preamble=preamble, timeout=remaining, cancel=cancel, on_permission=on_permission,
             on_step=on_step, mcp_servers=[acp_tools_server(str(ctx.workspace_dir), controller=session.controller,
                                                            own_id=conversation_id,
                                                            tool_security=session.tool_security,
-                                                           approved_call=session.approved_call())])
+                                                           browser_session=session.browser_session)])
     except AcpError as exc:
         _save(session, stored, history)
         session.fail(str(exc)[:500])
@@ -285,7 +348,7 @@ def run_acp(session: RunSession) -> None:
     finally:
         cancel.set()
 
-    _record_turn(session, stored, history, turn, blocked)
+    _record_turn(session, stored, history, turn, blocked, step_prefix=adapter.step_prefix)
 
 
 def _turn_stats(turn: AcpTurn) -> dict:
@@ -302,13 +365,14 @@ def _turn_stats(turn: AcpTurn) -> dict:
     return stats
 
 
-def _record_turn(session: RunSession, stored: dict | None, history: list[dict], turn: AcpTurn, blocked: dict) -> None:
+def _record_turn(session: RunSession, stored: dict | None, history: list[dict], turn: AcpTurn, blocked: dict,
+                 *, step_prefix: str = ACP_STEP_TOOL_PREFIX) -> None:
     """Guarda el turno en la conversación (los pasos, la respuesta o la llamada a la espera de la persona) y deja su
     resultado en la sesión."""
     with session.lock:
         session.usage = turn.usage
     turn_start = len(history)
-    history.extend(_step_messages([step for step in turn.steps if step["id"] != blocked.get("id")]))
+    history.extend(_step_messages([step for step in turn.steps if step["id"] != blocked.get("id")], step_prefix=step_prefix))
     pending = None
     if blocked:
         history.extend(_pending_messages(turn.text, blocked["tool"], blocked["args"], blocked["decision"], blocked.get("server_id", "")))

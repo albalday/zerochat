@@ -48,10 +48,15 @@ Done when: Un chat de servidor, un `--run-file` y `launch_agent` pueden usar un 
 - [ ] M103-T16 Progreso en vivo en texto plano en ejecuciones CLI (búfer acotado en step_text durante el turno y decidir según claude/codex si dejar de guardar tarjetas de pasos al final)
 - [ ] M103-T17 Revisar tratamiento de razonamiento con agentes-cli
 - [x] M103-T18 Quitar el identificador de tarea del banner de ejecución en servidor (2026-12-01)
-- [ ] M103-T19 Unificar visión y código de ejecución en servidor y ejecución en servidor con agentes CLI (agy, etc.)
+- [x] M103-T19 Unificar visión y código de ejecución en servidor y ejecución en servidor con agentes CLI (agy, etc.) (2026-12-02)
 - [ ] M103-T20 Adaptador y perfil codex-cli (app-server --stdio, permisos, herramientas, modelos, telemetría y pruebas; ver docs/M103-codex-claude.md)
 - [ ] M103-T21 Adaptador y perfil claude-cli (stream-json, --permission-prompt-tool stdio, MCP, modelos, telemetría y pruebas; ver docs/M103-codex-claude.md)
 - [x] M103-T22 No sobreescribir la fila de runs desde el servidor MCP stdio de acp_tools (2026-12-02)
 - [x] M103-T23 Arranque bajo demanda de servicios MCP en ejecuciones en servidor y agy mediante caché de definiciones de herramientas (2026-12-02)
 - [x] M103-T24 Permitir zerochat/blobs/put y zerochat/blobs/get al token del runner con conversación (2026-12-02)
+- [x] M103-T25 Unificar allowAll del proyecto entre ejecuciones atendidas, desatendidas y agy-cli (2026-12-02)
+- [x] M103-T26 Conceder en sesión la carpeta de trabajo de agy (RW) y retirar acp_rule_offer (2026-12-02)
+- [x] M103-T27 Permitir saltos de línea dentro de comillas en split_command (2026-12-02)
+- [x] M103-T28 No ofrecer patrones literales con rutas externas en command_rule_offer (2026-12-02)
+- [x] M103-T29 Retirar disabledTools de run-files, launch_agent y runner (la separación de herramientas y servicios se hace por proyecto) (2026-12-02)
 

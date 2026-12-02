@@ -177,11 +177,11 @@ test('AgentCore - las definiciones y la guía del prompt siguen los interruptore
   assert.deepEqual(browserTools('browser_action'), ['browser_action']);
   assert.deepEqual(browserTools('playwright'), ['browser_fill_secret', 'browser_session', 'playwright_browser_click']);
   assert.deepEqual(browserTools('playwright', { browser_fill_secret: false }), ['browser_session', 'playwright_browser_click'],
-    'disabledTools puede quitar herramientas concretas de Playwright sin apagar el navegador');
+    'enabledTools puede quitar herramientas concretas de Playwright sin apagar el navegador');
   assert.deepEqual(browserTools('none'), []);
   assert.deepEqual(browserTools('otro'), ['browser_action'], 'Un valor desconocido toma el predeterminado');
 
-  // disabledTools también desactiva herramientas sin interruptor en Ajustes (p. ej. RAG o del controlador).
+  // enabledTools también desactiva herramientas sin interruptor en Ajustes (p. ej. RAG o del controlador).
   const ragOff = registry.getActiveDefinitions(config({ list_documents: false })).map(d => d.function.name);
   assert.ok(!ragOff.includes('list_documents'));
 });

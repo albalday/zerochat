@@ -46,10 +46,11 @@ _REDIRECTION_END = r"(?=[\s;&|)]|$)"
 SAFE_REDIRECTION_PATTERN = re.compile(rf"(?:&>\s*/dev/null|\d?>>?\s*/dev/null|\d?>&\d){_REDIRECTION_END}")
 # En PowerShell /dev/null es un fichero más: lo que se descarta va a $null.
 POWERSHELL_SAFE_REDIRECTION_PATTERN = re.compile(rf"(?:[\d*]?>>?\s*\$null|\d?>&\d){_REDIRECTION_END}")
-# Lo que impide validar un comando por partes: sustitución de comandos o de procesos y saltos de línea, y en
-# PowerShell además los bloques de script ({ }), que ejecutan lo que llevan dentro.
-SHELL_SPLIT_UNSUPPORTED = re.compile(r"[`\n\r]|\$\(|[<>]\(")
-POWERSHELL_SPLIT_UNSUPPORTED = re.compile(r"[`\n\r{}]|\$\(|[<>]\(")
+# Lo que impide validar un comando por partes: sustitución de comandos o de procesos, y en PowerShell además
+# los bloques de script ({ }), que ejecutan lo que llevan dentro. Los saltos de línea fuera de comillas se
+# rechazan en split_command; dentro de comillas son parte de un argumento literal (p. ej. python3 -c '...\n...').
+SHELL_SPLIT_UNSUPPORTED = re.compile(r"`|\$\(|[<>]\(")
+POWERSHELL_SPLIT_UNSUPPORTED = re.compile(r"[`{}]|\$\(|[<>]\(")
 # PowerShell también acepta como comillas las tipográficas: se leen como las ASCII.
 _POWERSHELL_QUOTES = str.maketrans({"\u2018": "'", "\u2019": "'", "\u201a": "'", "\u201b": "'",
                                     "\u201c": '"', "\u201d": '"', "\u201e": '"'})
@@ -142,7 +143,7 @@ def split_command(cmd: str) -> list[tuple[str, str]] | None:
                 i += 2
                 continue
             quote = "" if ch == quote else quote
-        elif ch == "\\" and not powershell:
+        elif ch == "\\" and not powershell and two not in ("\\\n", "\\\r"):
             current += two
             i += 2
             continue
@@ -154,7 +155,7 @@ def split_command(cmd: str) -> list[tuple[str, str]] | None:
             current, operator = "", sep
             i += len(sep)
             continue
-        elif ch in "&<>()":
+        elif ch in "&<>()\n\r":
             return None
         current += ch
         i += 1
@@ -425,9 +426,11 @@ def suggest_command_prefix(command: str) -> str:
 def command_rule_offer(commands: list[str]) -> dict | None:
     """
     Un patrón que cubra todos los subcomandos sin autorizar: el programa con su subcomando y '*', o el
-    comando exacto si es uno solo y el '*' no lo cubriría. Sin oferta si no hay uno común.
+    comando exacto si es uno solo y no referencia rutas externas (un literal con ruta absoluta o '~' sería
+    de un solo uso y ensuciaría los patrones guardados). Sin oferta si no hay uno común.
     """
-    candidates = [*dict.fromkeys(f"{suggest_command_prefix(c)} *" for c in commands), *commands[:len(commands) == 1]]
+    exact = commands if len(commands) == 1 and not WORKSPACE_TRUST_OUTSIDE_REFERENCE.search(commands[0]) else []
+    candidates = [*dict.fromkeys(f"{suggest_command_prefix(c)} *" for c in commands), *exact]
     pattern = next((p for p in candidates
                     if _is_valid_pattern(p) and all(matches_command_pattern(c, p) for c in commands)), None)
     return {"type": "command", "command": pattern} if pattern else None

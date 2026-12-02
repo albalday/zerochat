@@ -17,17 +17,14 @@ import sys
 import threading
 from pathlib import Path
 
-from browser.config import PLAYWRIGHT_SERVER_ID
+from browser.config import PLAYWRIGHT_SERVER_ID, set_active_browser_session
 from core.environment import get_data_dir
 from mcp.manager import GLOBAL_MCP_MANAGER, project_mcp_servers
 from run_mode.acp import ACP_METHOD_NOT_FOUND
 from run_mode.state import RunSession, current_run_session, set_run_session
 from security.context import project_context, set_default_project_dir
-from security.controller import ACCESS_CONTROLLER
-from security.rules import POLICY_ALLOW, POLICY_DENY
-from server.tool_calls import execute_tool
+from server.tool_calls import apply_run_security, call_tool
 from storage.db import get_project_environment
-from tools.agents import CONTROLLER_TOOLS
 from tools.browser_secret import PLAYWRIGHT_LOCAL_TOOLS
 from tools.registry import CONTROLLER_TOOL_DEFINITIONS, LOCAL_TOOLS_DEFINITIONS
 
@@ -57,10 +54,10 @@ CHART_TOOL_DEFINITION = {
 
 
 def acp_tools_server(project: str, *, controller: bool = False, own_id: str = "",
-                     tool_security: dict | None = None, approved_call: tuple[str, dict] | None = None) -> dict:
+                     tool_security: dict | None = None, browser_session: str | None = None) -> dict:
     """La entrada de `mcpServers` de session/new: este zerochat.py como servidor MCP stdio del proyecto."""
     config = {"project": project, "controller": controller, "ownId": own_id, "toolSecurity": tool_security,
-              "approvedCall": list(approved_call) if approved_call else None}
+              "browserSession": browser_session}
     env = [{"name": ACP_TOOLS_ENV, "value": json.dumps(config, ensure_ascii=False)},
            # El entorno de agy no lleva las variables de ZeroChat: el hijo necesita la misma carpeta de datos.
            {"name": "ZEROCHAT_DATA_DIR", "value": str(get_data_dir())}]
@@ -89,10 +86,10 @@ class AcpToolServer:
         self.controller = config.get("controller") is True
         self.own_id = str(config.get("ownId") or "")
         self.out = out
-        approved = config.get("approvedCall")
-        self.approved = (approved[0], approved[1]) if isinstance(approved, list) and len(approved) == 2 else None
-        self.lock = threading.Lock()
         self.write_lock = threading.Lock()
+        browser_session = config.get("browserSession")
+        if isinstance(browser_session, str) and browser_session:
+            set_active_browser_session(self.ctx.key, browser_session)
         self.environment = get_project_environment(self.ctx.key)
         for server_id in GLOBAL_MCP_MANAGER.enable_lazy_servers(project_mcp_servers(self.environment)):
             try:
@@ -100,24 +97,16 @@ class AcpToolServer:
             except Exception as exc:  # noqa: BLE001 - un servicio que no arranca no deja sin las demás herramientas.
                 sys.stderr.write(f"[acp-tools] {server_id}: {exc}\n")
         security = config.get("toolSecurity")
-        if isinstance(security, dict):
-            ACCESS_CONTROLLER.apply_session_overlay(security, self.ctx)
-            self._apply_tool_decision(security.get("tool_decision"))
-        # Como en cualquier ejecución desatendida, nada se autoriza solo: deciden las reglas guardadas y la persona.
-        ACCESS_CONTROLLER.apply_session_overlay({"allowAll": False}, self.ctx)
+        apply_run_security(security, self.ctx)
+        # Mismo criterio que en la interfaz y el resto de ejecuciones desatendidas: rigen las reglas del proyecto
+        # (incluido su allowAll) y lo que no deciden pausa la ejecución hasta que la persona responda.
         self.session = RunSession(
             conversation_id=self.own_id or None,
             controller=self.controller,
             tool_security=security if isinstance(security, dict) else None,
+            browser_session=browser_session if isinstance(browser_session, str) and browser_session else None,
             persist_state=False,
         )
-
-    def _apply_tool_decision(self, tool_decision) -> None:
-        if not isinstance(tool_decision, dict):
-            return
-        tool_name = tool_decision.get("toolName") or ""
-        server_id = GLOBAL_MCP_MANAGER.server_of(tool_name) or ""
-        ACCESS_CONTROLLER.apply_tool_decision(tool_decision, self.ctx, server_id=server_id)
 
     def _external_tools(self, enabled: dict, browser: str | None) -> list[dict]:
         tools = []
@@ -151,33 +140,18 @@ class AcpToolServer:
             return _text_result(f"Tool '{name}' is not offered to this agent.", error=True)
         if name == CHART_TOOL:
             return _chart_result(args)
-        server_id = GLOBAL_MCP_MANAGER.server_of(name) or ""
-        origin = "external" if server_id else "local"
-        if name not in CONTROLLER_TOOLS:
-            blocked = self._gate(name, args, server_id)
-            if blocked is not None:
-                return blocked
-        result, error, _ = execute_tool(origin, name, args, self.ctx, self.own_id)
+        result, error, _ = call_tool(
+            {"name": name, "arguments": args, "_meta": {"zerochatConversationId": self.own_id}},
+            self.ctx,
+        )
         if error:
             return _text_result(str(error.get("message") or error), error=True)
-        return result or _text_result("")
-
-    def _gate(self, name: str, args: dict, server_id: str) -> dict | None:
-        """El resultado que sustituye a la llamada si los permisos no la dejan pasar, o None si se ejecuta."""
-        decision = ACCESS_CONTROLLER.evaluate_authorization(name, args, self.ctx, server_name=server_id or "mcp-proxy",
-                                                            server_id=server_id)
-        if decision.status == POLICY_ALLOW:
-            return None
-        if decision.status == POLICY_DENY:
-            return _text_result(f"Permission denied by the project's rules: {decision.reason}", error=True)
-        with self.lock:
-            if self.approved == (name, args):
-                self.approved = None
-                return None
-        pending = {"awaitingApproval": True, "toolName": name, "serverId": server_id, "arguments": args,
-                   "ruleOffer": decision.rule_offer, "details": decision.details,
-                   "note": "This tool needs the user's approval: the run pauses until they answer. Do not retry it."}
-        return _text_result(json.dumps(pending, ensure_ascii=False))
+        if isinstance(result, dict) and result.get("awaitingApproval") is True:
+            pending = {**result, "note": "This tool needs the user's approval: the run pauses until they answer. Do not retry it."}
+            return _text_result(json.dumps(pending, ensure_ascii=False))
+        if isinstance(result, dict):
+            return {"content": result.get("content", []), "isError": bool(result.get("isError"))}
+        return _text_result("")
 
     def handle(self, message: dict) -> dict | None:
         method, request_id = message.get("method"), message.get("id")

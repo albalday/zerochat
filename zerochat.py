@@ -2648,10 +2648,11 @@ _REDIRECTION_END = r"(?=[\s;&|)]|$)"
 SAFE_REDIRECTION_PATTERN = re.compile(rf"(?:&>\s*/dev/null|\d?>>?\s*/dev/null|\d?>&\d){_REDIRECTION_END}")
 # En PowerShell /dev/null es un fichero más: lo que se descarta va a $null.
 POWERSHELL_SAFE_REDIRECTION_PATTERN = re.compile(rf"(?:[\d*]?>>?\s*\$null|\d?>&\d){_REDIRECTION_END}")
-# Lo que impide validar un comando por partes: sustitución de comandos o de procesos y saltos de línea, y en
-# PowerShell además los bloques de script ({ }), que ejecutan lo que llevan dentro.
-SHELL_SPLIT_UNSUPPORTED = re.compile(r"[`\n\r]|\$\(|[<>]\(")
-POWERSHELL_SPLIT_UNSUPPORTED = re.compile(r"[`\n\r{}]|\$\(|[<>]\(")
+# Lo que impide validar un comando por partes: sustitución de comandos o de procesos, y en PowerShell además
+# los bloques de script ({ }), que ejecutan lo que llevan dentro. Los saltos de línea fuera de comillas se
+# rechazan en split_command; dentro de comillas son parte de un argumento literal (p. ej. python3 -c '...\n...').
+SHELL_SPLIT_UNSUPPORTED = re.compile(r"`|\$\(|[<>]\(")
+POWERSHELL_SPLIT_UNSUPPORTED = re.compile(r"[`{}]|\$\(|[<>]\(")
 # PowerShell también acepta como comillas las tipográficas: se leen como las ASCII.
 _POWERSHELL_QUOTES = str.maketrans({"\u2018": "'", "\u2019": "'", "\u201a": "'", "\u201b": "'",
                                     "\u201c": '"', "\u201d": '"', "\u201e": '"'})
@@ -2744,7 +2745,7 @@ def split_command(cmd: str) -> list[tuple[str, str]] | None:
                 i += 2
                 continue
             quote = "" if ch == quote else quote
-        elif ch == "\\" and not powershell:
+        elif ch == "\\" and not powershell and two not in ("\\\n", "\\\r"):
             current += two
             i += 2
             continue
@@ -2756,7 +2757,7 @@ def split_command(cmd: str) -> list[tuple[str, str]] | None:
             current, operator = "", sep
             i += len(sep)
             continue
-        elif ch in "&<>()":
+        elif ch in "&<>()\n\r":
             return None
         current += ch
         i += 1
@@ -3027,9 +3028,11 @@ def suggest_command_prefix(command: str) -> str:
 def command_rule_offer(commands: list[str]) -> dict | None:
     """
     Un patrón que cubra todos los subcomandos sin autorizar: el programa con su subcomando y '*', o el
-    comando exacto si es uno solo y el '*' no lo cubriría. Sin oferta si no hay uno común.
+    comando exacto si es uno solo y no referencia rutas externas (un literal con ruta absoluta o '~' sería
+    de un solo uso y ensuciaría los patrones guardados). Sin oferta si no hay uno común.
     """
-    candidates = [*dict.fromkeys(f"{suggest_command_prefix(c)} *" for c in commands), *commands[:len(commands) == 1]]
+    exact = commands if len(commands) == 1 and not WORKSPACE_TRUST_OUTSIDE_REFERENCE.search(commands[0]) else []
+    candidates = [*dict.fromkeys(f"{suggest_command_prefix(c)} *" for c in commands), *exact]
     pattern = next((p for p in candidates
                     if _is_valid_pattern(p) and all(matches_command_pattern(c, p) for c in commands)), None)
     return {"type": "command", "command": pattern} if pattern else None
@@ -3119,11 +3122,14 @@ def reveal_secret(stored: str) -> str:
 _STORAGE_LOCK = threading.RLock()
 _INITIALIZED_DB: Path | None = None
 READONLY_PROFILE_ID = "profile:mirror"
-# Perfil de un agente externo con su propio bucle (M103): cada CLI tiene su tipo de conexión (agy-cli), sin clave y solo
-# en ejecuciones del servidor; model es el identificador de modelo del agente.
+# Perfiles de agentes CLI con su propio bucle (M103): cada CLI tiene su tipo de conexión, dirección fija, ejecutable y
+# patrón de modelo, sin clave y solo en ejecuciones del servidor.
 AGY_CLI_TYPE = "agy-cli"
 AGY_CLI_URL = "agy-cli://local"
 AGY_CLI_MODEL_PATTERN = re.compile(r"[a-z0-9][a-z0-9._-]{0,63}")
+CLI_PROFILE_SPECS = {
+    AGY_CLI_TYPE: {"url": AGY_CLI_URL, "executable": "agy", "model_pattern": AGY_CLI_MODEL_PATTERN},
+}
 MIRROR_PROFILE_NAME = "Espejo"
 MAX_PROFILE_NAME_LENGTH = 128
 MAX_PROFILE_DESCRIPTION_LENGTH = 2048
@@ -3408,17 +3414,19 @@ def _parse_optional_timestamp(value, field_name: str) -> int | None:
     return int(value)
 
 
-def _validate_agy_cli_settings(settings: dict, api_key: str | None) -> None:
-    """Un perfil agy-cli tiene su dirección fija, solo admite un modelo de agy y nunca lleva clave."""
-    if settings.get("apiType") != AGY_CLI_TYPE:
+def _validate_cli_profile_settings(settings: dict, api_key: str | None) -> None:
+    """Un perfil de agente CLI tiene su dirección fija, solo admite un modelo válido para su CLI y nunca lleva clave."""
+    api_type = settings.get("apiType")
+    spec = CLI_PROFILE_SPECS.get(api_type) if isinstance(api_type, str) else None
+    if spec is None:
         return
-    if settings.get("apiUrl") != AGY_CLI_URL:
-        raise ValueError(f"apiUrl de un perfil agy-cli debe ser {AGY_CLI_URL}")
+    if settings.get("apiUrl") != spec["url"]:
+        raise ValueError(f"apiUrl de un perfil {api_type} debe ser {spec['url']}")
     model = settings.get("model")
-    if model not in (None, "") and not (isinstance(model, str) and AGY_CLI_MODEL_PATTERN.fullmatch(model)):
-        raise ValueError("model de un perfil agy-cli debe ser un identificador de modelo de agy (minúsculas, dígitos, '.', '_' o '-')")
+    if model not in (None, "") and not (isinstance(model, str) and spec["model_pattern"].fullmatch(model)):
+        raise ValueError(f"model de un perfil {api_type} debe ser un identificador de modelo válido (minúsculas, dígitos, '.', '_' o '-')")
     if api_key:
-        raise ValueError("Un perfil agy-cli no usa clave de API")
+        raise ValueError(f"Un perfil {api_type} no usa clave de API")
 
 
 def validate_profile_payload(record: dict) -> tuple[str, str, str, dict, str | None]:
@@ -3449,7 +3457,7 @@ def validate_profile_payload(record: dict) -> tuple[str, str, str, dict, str | N
     if raw_key is None:
         raw_key = record.get("apiKey")
     api_key = str(raw_key or "").strip() if has_api_key else None
-    _validate_agy_cli_settings(settings, api_key)
+    _validate_cli_profile_settings(settings, api_key)
     return profile_id, name, description, settings, api_key
 
 
@@ -6327,7 +6335,7 @@ RUN_FILE_LIMIT_KEYS = {"maxSteps": 1000, "timeout": 24 * 60 * 60}
 # El run-file es Markdown: una cabecera fija entre dos líneas '---' con estas claves (`clave: valor`) y un cuerpo con las
 # secciones <!-- system --> (systemDataPrompt, el manual del agente) y <!-- prompt --> (la tarea). El texto del cuerpo
 # que no va tras ningún marcador es el system.
-RUN_FILE_HEADER_KEYS = ("agent", "conversation_id", "profile", "fallbackProfile", "controller", "projectMode", "reasoning", "disabledTools", "browserSession") + tuple(RUN_FILE_LIMIT_KEYS)
+RUN_FILE_HEADER_KEYS = ("agent", "conversation_id", "profile", "fallbackProfile", "controller", "projectMode", "reasoning", "browserSession") + tuple(RUN_FILE_LIMIT_KEYS)
 RUN_FILE_SECTIONS = {"system": "systemDataPrompt", "prompt": "prompt"}
 _RUN_FILE_BOOLEAN_KEYS = ("controller", "projectMode")
 _RUN_FILE_SECTION = re.compile(r"<!--[ \t]*(system|prompt)[ \t]*-->[ \t]*")
@@ -6335,12 +6343,7 @@ _MARKDOWN_FENCE = re.compile(r"[ ]{0,3}(`{3,}|~{3,})(.*)")
 _MARKDOWN_FENCE_CLOSE = re.compile(r"[ ]{0,3}(`{3,}|~{3,})[ \t]*")
 # Lo que una conversación de agente guarda de su lanzamiento (además del perfil) y repite al continuarla: con
 # fallbackProfile, cada continuación vuelve a probar primero el principal.
-RUN_LAUNCH_KEYS = ("fallbackProfile", "systemDataPrompt", "projectMode", "controller", "reasoning", "disabledTools", "browserSession") + tuple(RUN_FILE_LIMIT_KEYS)
-# disabledTools: lo que se le quita a este agente del entorno guardado de su proyecto, separado por comas en la cabecera.
-# Cada nombre es una herramienta, un servicio MCP (todas sus herramientas, sin arrancarlo) o el navegador (browser_action
-# o playwright). Solo resta: lo que no está en el entorno no se añade.
-MAX_DISABLED_TOOLS = MAX_PROJECT_ENABLED_TOOLS
-_DISABLED_TOOL_NAME = re.compile(rf"[^\s,]{{1,{MAX_PROJECT_TOOL_ID_LENGTH}}}")
+RUN_LAUNCH_KEYS = ("fallbackProfile", "systemDataPrompt", "projectMode", "controller", "reasoning", "browserSession") + tuple(RUN_FILE_LIMIT_KEYS)
 # Niveles de razonamiento de --run-file (los del selector de la interfaz) y el que usa si no indica ninguno.
 RUN_REASONING_LEVELS = ("none", "low", "medium", "high", "xhigh")
 DEFAULT_RUN_REASONING = "medium"
@@ -6499,22 +6502,9 @@ def _agent_options(data: dict) -> dict:
     options["reasoning"] = reasoning
     if data.get("controller") is True:
         options["controller"] = True
-    if "disabledTools" in data:
-        options["disabledTools"] = _disabled_tools(data["disabledTools"])
     if "browserSession" in data:
         options["browserSession"] = validate_browser_session_name(data["browserSession"])
     return options
-
-
-def _disabled_tools(raw) -> list[str]:
-    """Los nombres de disabledTools, sin repetir; ValueError si alguno está vacío o no es un nombre."""
-    names = [name.strip() for name in raw.split(",")] if isinstance(raw, str) else None
-    if not names or not all(_DISABLED_TOOL_NAME.fullmatch(name) for name in names):
-        raise ValueError(f"disabledTools debe ser una lista de nombres separados por comas, de hasta {MAX_PROJECT_TOOL_ID_LENGTH} caracteres sin espacios")
-    names = list(dict.fromkeys(names))
-    if len(names) > MAX_DISABLED_TOOLS:
-        raise ValueError(f"disabledTools no puede tener más de {MAX_DISABLED_TOOLS} nombres")
-    return names
 
 
 def parse_run_request_explicit(raw: bytes) -> tuple[dict, bool]:
@@ -6742,19 +6732,33 @@ def _run_target(params: dict) -> tuple[str, dict, str]:
     return clean_conv_id, conv, profile_entry.get("name", profile.strip())
 
 
-def profile_uses_acp(profile_name: str | None) -> bool:
-    """Si el perfil (nombre o id) es de un agente CLI que se ejecuta por ACP en lugar de por el runner de Node."""
+def cli_profile_spec(profile_name: str | None) -> dict | None:
+    """Especificación del agente CLI si el perfil (nombre o id) usa uno, o None si usa el runner de Node."""
     entry = (get_general_profile(profile_name) or get_general_profile_by_name(profile_name)) if profile_name else None
-    return bool(entry) and (entry.get("settings") or {}).get("apiType") == AGY_CLI_TYPE
+    api_type = (entry.get("settings") or {}).get("apiType") if entry else None
+    return CLI_PROFILE_SPECS.get(api_type) if isinstance(api_type, str) else None
+
+
+def profile_uses_cli(profile_name: str | None) -> bool:
+    """Si el perfil (nombre o id) es de un agente CLI en lugar del runner de Node."""
+    return cli_profile_spec(profile_name) is not None
+
+
+def strip_implicit_cli_reasoning(data: dict, profile_name: str | None, explicit_reasoning: bool) -> None:
+    """Quita el reasoning por defecto de un lanzamiento/petición para un agente CLI cuando no se pidió explícitamente."""
+    if not explicit_reasoning and profile_uses_cli(profile_name):
+        data.pop("reasoning", None)
 
 
 def require_run_executable(profile_name: str | None, *, for_model: bool) -> None:
-    """ValueError si falta lo que ejecuta la vuelta del perfil: agy para uno agy-cli y Node para los demás. Con
+    """ValueError si falta lo que ejecuta la vuelta del perfil: el ejecutable del agente CLI o Node para los demás. Con
     for_model el motivo va en inglés, para el modelo que llamó a launch_agent; si no, en castellano, para la interfaz."""
-    if profile_uses_acp(profile_name):
-        if not shutil.which(ACP_AGY_EXECUTABLE):
-            raise ValueError(f"{ACP_AGY_EXECUTABLE} is not installed or not in the PATH." if for_model
-                             else f"{ACP_AGY_EXECUTABLE} no está instalado o no está en el PATH.")
+    spec = cli_profile_spec(profile_name)
+    if spec is not None:
+        executable = spec["executable"]
+        if not shutil.which(executable):
+            raise ValueError(f"{executable} is not installed or not in the PATH." if for_model
+                             else f"{executable} no está instalado o no está en el PATH.")
     elif not find_node_executable():
         raise ValueError(f"{NODE_REQUIRED_TOOL_ERROR} to launch agents." if for_model
                          else f"Se necesita {NODE_REQUIRED_MESSAGE} para ejecutar tareas en segundo plano en el servidor.")
@@ -7002,7 +7006,7 @@ class RunSession(ControllerState):
                  tool_security: dict | None = None, profile_data: dict | None = None,
                  new_conversation_id: str | None = None, system_data_prompt: str | None = None,
                  max_steps: int | None = None, timeout_seconds: int | None = None, project_mode: bool | None = None,
-                 agent: str | None = None, launch: dict | None = None, controller: bool = False, disabled_tools: tuple[str, ...] = (),
+                 agent: str | None = None, launch: dict | None = None, controller: bool = False,
                  track_run: bool = False, reasoning: str | None = None, subagents: bool = False, browser_session: str | None = None,
                  fallback_profile: str | None = None, reasoning_explicit: bool | None = None,
                  persist_state: bool = True):
@@ -7031,8 +7035,6 @@ class RunSession(ControllerState):
         # Controladora: la de controller: true de --run-file o la de un chat lanzado en segundo plano con «Subagentes»
         # (nunca la de un agente). Publica y autoriza las herramientas del controlador solo en esta ejecución.
         self.controller = bool(controller or (subagents and not agent and not track_run))
-        # disabledTools de --run-file: lo que run_project_environment le quita del entorno del proyecto.
-        self.disabled_tools = tuple(disabled_tools)
         # browserSession de --run-file: sesión nombrada de Playwright (--user-data-dir por proyecto y motor).
         self.browser_session = browser_session
         # projectMode de --run-file: si el runner inyecta las normas y el estado del proyecto; None (--prompt y
@@ -7189,26 +7191,18 @@ def current_run_session() -> RunSession | None:
 
 def run_project_environment(env: dict) -> dict:
     """El entorno del proyecto que recibe la interfaz, sin escribir nada en SQLite: en una ejecución, con su
-    systemDataPrompt propio en lugar del guardado y sin lo que quita su disabledTools (sus servicios MCP fuera de
-    mcpServers, para que no se arranquen; el navegador, en none; las herramientas, desactivadas en enabledTools)."""
+    systemDataPrompt propio en lugar del guardado."""
     session = RUN_SESSION
-    if session is None:
+    if session is None or session.system_data_prompt is None:
         return env
-    if session.system_data_prompt is not None:
-        env = {**env, "systemDataPrompt": session.system_data_prompt}
-    disabled = set(session.disabled_tools)
-    if disabled:
-        env = {**env, "mcpServers": [server for server in env.get("mcpServers") or [] if server not in disabled],
-               "browser": "none" if env.get("browser") in disabled else env.get("browser"),
-               "enabledTools": {**(env.get("enabledTools") or {}), **dict.fromkeys(sorted(disabled), False)}}
-    return env
+    return {**env, "systemDataPrompt": session.system_data_prompt}
 
 
-def run_conversation_meta(session_meta):
+def run_conversation_meta(session_meta, session: RunSession | None = None):
     """La cabecera de una conversación que se guarda en una ejecución: añade `agent` a la nueva y, si tiene `launch`
     (--run-file con agente, nueva o continuada), incluye `launch`, `serverRun` y `profileId` (el perfil usado) desde el
     primer guardado."""
-    session = RUN_SESSION
+    session = RUN_SESSION if session is None else session
     if session is None or not isinstance(session_meta, dict):
         return session_meta
     target_id = session.conversation_id or session.new_conversation_id
@@ -7271,7 +7265,7 @@ def _rpc_prompt(params: dict, session: RunSession) -> RpcOutcome:
                        # El listado no lleva API keys; la del que active la pide con zerochat/run/profile.
                        "profiles": list_general_profiles(),
                        "export": export_format, "max_steps": session.max_steps, "project_mode": session.project_mode,
-                       "reasoning": session.reasoning, "subagents": session.controller, "disabled_tools": list(session.disabled_tools)})
+                       "reasoning": session.reasoning, "subagents": session.controller})
 
 
 def _rpc_profile(params: dict, session: RunSession) -> RpcOutcome:
@@ -7308,7 +7302,7 @@ def _rpc_progress(params: dict, session: RunSession) -> RpcOutcome:
     text = params.get("text", "")
     if not isinstance(kind, str) or not RUN_PROGRESS_KIND_PATTERN.fullmatch(kind) or not isinstance(text, str):
         return rpc_error(INVALID_PARAMS, "Progreso no válido.")
-    # Un aviso del runner (p. ej. un nombre de disabledTools que no es nada de la ejecución) va a los avisos, no al paso.
+    # Un aviso del runner va a los avisos de la ejecución, no al paso.
     if kind == "warning":
         session.add_warning(text, label="Aviso")
         return rpc_result({"ok": True})
@@ -10490,7 +10484,7 @@ def _detail(conv: dict, run: dict, controller: ControllerState, offset: int, inc
 INLINE_LAUNCH_FIELDS = {"agent": "agent", "system_prompt": "systemDataPrompt", "profile": "profile",
                         "fallback_profile": "fallbackProfile", "reasoning": "reasoning",
                         "max_steps": "maxSteps", "timeout": "timeout", "conversation_id": "conversation_id",
-                        "disabled_tools": "disabledTools", "browser_session": "browserSession"}
+                        "browser_session": "browserSession"}
 _RUN_TO_INLINE_FIELDS = {run_key: inline_key for inline_key, run_key in INLINE_LAUNCH_FIELDS.items()}
 
 _RUN_ERROR_PHRASES = (
@@ -10512,9 +10506,7 @@ _RUN_FIELD_ERROR_TEMPLATES = (
     ("no puede superar", f"{{field}} must not exceed {MAX_PROJECT_PROMPT_LENGTH} characters."),
     ("debe ser true o false", "{field} must be true or false."),
     ("debe ser un texto no vacío", "{field} must be a non-empty string."),
-    ("debe ser una lista de nombres", f"{{field}} must be a comma-separated list of names, up to {MAX_PROJECT_TOOL_ID_LENGTH} characters without spaces."),
     ("debe tener 1-64 caracteres", "{field} must be 1-64 characters of letters, digits, '-' or '_'."),
-    ("no puede tener más de", "{field} has too many tool names."),
     ("no puede tener saltos de línea", "{field} must not contain line breaks."),
     ("marcador de una sección", "{field} must not contain a line with a section marker."),
     ("bloque de código sin cerrar", "{field} must not leave an unclosed code block."),
@@ -10543,7 +10535,7 @@ def _inline_request(fields: dict, prompt: str | None) -> dict:
     if prompt is None and not fields.get("conversation_id"):
         raise ValueError("Without run_file, give the agent inline: a prompt (or conversation_id to continue one).")
     if not all(isinstance(value, str) for key, value in fields.items() if key not in ("max_steps", "timeout")):
-        raise ValueError("agent, system_prompt, profile, fallback_profile, reasoning, conversation_id, disabled_tools and "
+        raise ValueError("agent, system_prompt, profile, fallback_profile, reasoning, conversation_id and "
                          "browser_session must be texts.")
     if prompt is not None and (not isinstance(prompt, str) or not prompt.strip()):
         raise ValueError("prompt must be a non-empty text.")
@@ -10566,17 +10558,16 @@ def _default_agent(conversation_id: str | None) -> str:
 def launch_agent(run_file: str | None = None, prompt: str | None = None, project: str | None = None,
                  agent: str | None = None, system_prompt: str | None = None, profile: str | None = None,
                  fallback_profile: str | None = None, reasoning: str | None = None, max_steps: int | None = None,
-                 timeout: int | None = None, conversation_id: str | None = None, disabled_tools: str | None = None,
+                 timeout: int | None = None, conversation_id: str | None = None,
                  browser_session: str | None = None, ctx: SecurityContext | None = None) -> str:
     """Lanza un agente separado de este controlador y devuelve su conversation_id y run_id: el de su run-file
     `run_file` (ruta dentro del proyecto) o, sin él, el que se da en línea (agent, system_prompt y prompt, con profile,
-    fallback_profile, reasoning, max_steps, timeout, conversation_id, disabled_tools y browser_session opcionales).
+    fallback_profile, reasoning, max_steps, timeout, conversation_id y browser_session opcionales).
     Con prompt sustituye el del fichero; con project, el agente se lanza en esa carpeta, con su entorno guardado y sus
     permisos."""
     fields = {key: value for key, value in (("agent", agent), ("system_prompt", system_prompt), ("profile", profile),
               ("fallback_profile", fallback_profile), ("reasoning", reasoning), ("max_steps", max_steps),
-              ("timeout", timeout), ("conversation_id", conversation_id),
-              ("disabled_tools", disabled_tools), ("browser_session", browser_session))
+              ("timeout", timeout), ("conversation_id", conversation_id), ("browser_session", browser_session))
               if value is not None}
     # Lanzar en otra carpeta es ejecutar en ella: el agente corre con su entorno y sus permisos, y prompt sustituye
     # las instrucciones del run-file.
@@ -10649,7 +10640,7 @@ def _apply_prompt(request: dict, prompt: str | None) -> str:
 def _apply_stored_launch(request: dict, conv_id: str, inline_keys: set[str], explicit_reasoning: bool) -> bool:
     stored = get_conversation_launch(conv_id) or {}
     for key in ("profile", *RUN_LAUNCH_KEYS):
-        if key not in inline_keys and key in stored and (key != "disabledTools" or stored[key]):
+        if key not in inline_keys and key in stored:
             request[key] = stored[key]
     return explicit_reasoning or ("reasoning" not in inline_keys and "reasoning" in stored)
 
@@ -10666,7 +10657,7 @@ def _launch(request: dict, prompt: str | None, target: SecurityContext, own_id: 
     # Lo mismo que comprobaría --run-file al arrancar, pero antes de lanzar: el controlador lo sabe al momento.
     if "prompt" not in request and not any(m.get("role") in ("user", "tool") for m in conv.get("history") or []):
         raise ValueError(f"The conversation {conv_id} has no turn to continue: give prompt.")
-    # Continuar en línea una conversación existente conserva el lanzamiento guardado (manual, disabledTools, perfil,
+    # Continuar en línea una conversación existente conserva el lanzamiento guardado (manual, perfil,
     # razonamiento y límites) salvo lo que la llamada sobreescriba de forma explícita.
     if inline_keys is not None and conv is not None:
         explicit_reasoning = _apply_stored_launch(request, conv_id, inline_keys, explicit_reasoning)
@@ -10674,8 +10665,7 @@ def _launch(request: dict, prompt: str | None, target: SecurityContext, own_id: 
         profile = request.get(key)
         if isinstance(profile, str) and profile.strip() and not (get_general_profile(profile) or get_general_profile_by_name(profile)):
             raise ValueError(f"The profile {profile} does not exist on this server: use the name of one of its connection profiles.")
-    if profile_uses_acp(request.get("profile")) and not explicit_reasoning:
-        request.pop("reasoning", None)
+    strip_implicit_cli_reasoning(request, request.get("profile"), explicit_reasoning)
     request["conversation_id"] = conv_id or f"session_{uuid.uuid4()}"
     try:
         check_no_active_run(request["conversation_id"])
@@ -13073,7 +13063,7 @@ LAUNCH_AGENT_DEFINITION = {
         "Start an agent as a separate run that keeps going on its own after your turn ends, and return its conversation_id and "
         "run_id: either from its run-file (run_file, for example agents/report.md, which must set an agent) or given "
         "inline without a file (agent, system_prompt with its manual, prompt, and optionally profile, fallback_profile, reasoning, "
-        "max_steps, timeout, conversation_id, disabled_tools and browser_session). It runs with the saved environment and permissions of its project and "
+        "max_steps, timeout, conversation_id and browser_session). It runs with the saved environment and permissions of its project and "
         "is never a controller; the answer also gives runs (running and max at a time on the machine). In the task, ask the agent to "
         "end with its result or the exact path of the output file you assign it (its own, never one another agent writes). "
         "With run_file, prompt replaces the run-file's task; give project to launch an agent of "
@@ -13093,7 +13083,6 @@ LAUNCH_AGENT_DEFINITION = {
             "max_steps": {"type": "integer", "description": f"Inline: at most this many model calls (1 to {RUN_FILE_LIMIT_KEYS['maxSteps']})"},
             "timeout": {"type": "integer", "description": f"Inline: seconds from the start before it stops (1 to {RUN_FILE_LIMIT_KEYS['timeout']})"},
             "conversation_id": {"type": "string", "maxLength": MAX_CONVERSATION_ID_LENGTH, "description": "Inline: continue this conversation of the agent, or create it with this id (default: a new one)"},
-            "disabled_tools": {"type": "string", "maxLength": MAX_LAUNCH_PROMPT_LENGTH, "description": "Inline: comma-separated tools, MCP services or browser (browser_action, playwright) of the project that this agent does not get"},
             "browser_session": {"type": "string", "maxLength": 64, "description": "Inline: named persistent Playwright browser session for this project (letters, digits, '-' or '_')"}
         }
     }
@@ -13282,13 +13271,8 @@ def _denied(tool_name: str, reason: str, detail: str = "") -> tuple[dict, None, 
     }, None, err_msg
 
 
-def _awaiting_approval(tool_name: str, args: dict, server_name: str, server_id: str, decision) -> tuple[dict, None, str]:
-    """
-    Lo que en la interfaz sería un reto, en una ejecución desatendida (local o de un servicio MCP externo) es una pausa:
-    no se ejecuta, el runner cierra el turno y la ejecución termina en needs_input (tool_approval). La persona la
-    aprueba o deniega en la interfaz y la reanudación ejecuta esa llamada (take_approved_call).
-    """
-    log_event(f"[run] {tool_name}: a la espera de que la persona la apruebe ({decision.details or decision.reason})")
+def awaiting_approval_payload(tool_name: str, args: dict, server_name: str, server_id: str, decision) -> dict:
+    """Payload común de una herramienta a la espera de aprobación (ejecución en servidor y agentes CLI)."""
     return {
         "awaitingApproval": True,
         "toolName": tool_name,
@@ -13299,7 +13283,29 @@ def _awaiting_approval(tool_name: str, args: dict, server_name: str, server_id: 
         "details": decision.details,
         "content": [{"type": "text", "text": "This tool needs the user's approval: the run pauses until they answer."}],
         "isError": False
-    }, None, ""
+    }
+
+
+def _awaiting_approval(tool_name: str, args: dict, server_name: str, server_id: str, decision) -> tuple[dict, None, str]:
+    """
+    Lo que en la interfaz sería un reto, en una ejecución desatendida (local o de un servicio MCP externo) es una pausa:
+    no se ejecuta, el runner cierra el turno y la ejecución termina en needs_input (tool_approval). La persona la
+    aprueba o deniega en la interfaz y la reanudación ejecuta esa llamada (take_approved_call).
+    """
+    log_event(f"[run] {tool_name}: a la espera de que la persona la apruebe ({decision.details or decision.reason})")
+    return awaiting_approval_payload(tool_name, args, server_name, server_id, decision), None, ""
+
+
+def apply_run_security(tool_security: dict | None, ctx: SecurityContext) -> None:
+    """Aplica la capa de seguridad de sesión y la decisión de la tarjeta pausada (regla permanente o de sesión)."""
+    if not isinstance(tool_security, dict):
+        return
+    ACCESS_CONTROLLER.apply_session_overlay(tool_security, ctx)
+    tool_decision = tool_security.get("tool_decision")
+    if isinstance(tool_decision, dict):
+        tool_name = tool_decision.get("toolName") or ""
+        server_id = GLOBAL_MCP_MANAGER.server_of(tool_name) or ""
+        ACCESS_CONTROLLER.apply_tool_decision(tool_decision, ctx, server_id=server_id)
 
 
 def authorize_or_challenge(origin: str, tool_name: str, args: dict, ctx: SecurityContext,
@@ -13351,16 +13357,6 @@ def call_tool(params: dict, ctx: SecurityContext) -> tuple[dict | None, dict | N
         origin = "external"
     else:
         return None, {"code": -32601, "message": f"Herramienta local '{tool_name}' no encontrada."}, ""
-    session = current_run_session()
-    if session is not None and session.disabled_tools:
-        disabled = set(session.disabled_tools)
-        server_id = GLOBAL_MCP_MANAGER.server_of(tool_name) if origin == "external" else None
-        if (tool_name in disabled or (server_id and server_id in disabled)
-                or (origin == "local" and tool_name in PLAYWRIGHT_LOCAL_TOOLS and PLAYWRIGHT_SERVER_ID in disabled)):
-            return {
-                "content": [{"type": "text", "text": _tool_error(f"Herramienta '{tool_name}' desactivada en esta ejecución.")}],
-                "isError": True,
-            }, None, ""
     raw_args = params.get("arguments")
     args = dict(raw_args) if isinstance(raw_args, dict) else {}
     meta = params.get("_meta") if isinstance(params.get("_meta"), dict) else {}
@@ -13457,10 +13453,10 @@ CHART_TOOL_DEFINITION = {
 
 
 def acp_tools_server(project: str, *, controller: bool = False, own_id: str = "",
-                     tool_security: dict | None = None, approved_call: tuple[str, dict] | None = None) -> dict:
+                     tool_security: dict | None = None, browser_session: str | None = None) -> dict:
     """La entrada de `mcpServers` de session/new: este zerochat.py como servidor MCP stdio del proyecto."""
     config = {"project": project, "controller": controller, "ownId": own_id, "toolSecurity": tool_security,
-              "approvedCall": list(approved_call) if approved_call else None}
+              "browserSession": browser_session}
     env = [{"name": ACP_TOOLS_ENV, "value": json.dumps(config, ensure_ascii=False)},
            # El entorno de agy no lleva las variables de ZeroChat: el hijo necesita la misma carpeta de datos.
            {"name": "ZEROCHAT_DATA_DIR", "value": str(get_data_dir())}]
@@ -13489,10 +13485,10 @@ class AcpToolServer:
         self.controller = config.get("controller") is True
         self.own_id = str(config.get("ownId") or "")
         self.out = out
-        approved = config.get("approvedCall")
-        self.approved = (approved[0], approved[1]) if isinstance(approved, list) and len(approved) == 2 else None
-        self.lock = threading.Lock()
         self.write_lock = threading.Lock()
+        browser_session = config.get("browserSession")
+        if isinstance(browser_session, str) and browser_session:
+            set_active_browser_session(self.ctx.key, browser_session)
         self.environment = get_project_environment(self.ctx.key)
         for server_id in GLOBAL_MCP_MANAGER.enable_lazy_servers(project_mcp_servers(self.environment)):
             try:
@@ -13500,24 +13496,16 @@ class AcpToolServer:
             except Exception as exc:  # noqa: BLE001 - un servicio que no arranca no deja sin las demás herramientas.
                 sys.stderr.write(f"[acp-tools] {server_id}: {exc}\n")
         security = config.get("toolSecurity")
-        if isinstance(security, dict):
-            ACCESS_CONTROLLER.apply_session_overlay(security, self.ctx)
-            self._apply_tool_decision(security.get("tool_decision"))
-        # Como en cualquier ejecución desatendida, nada se autoriza solo: deciden las reglas guardadas y la persona.
-        ACCESS_CONTROLLER.apply_session_overlay({"allowAll": False}, self.ctx)
+        apply_run_security(security, self.ctx)
+        # Mismo criterio que en la interfaz y el resto de ejecuciones desatendidas: rigen las reglas del proyecto
+        # (incluido su allowAll) y lo que no deciden pausa la ejecución hasta que la persona responda.
         self.session = RunSession(
             conversation_id=self.own_id or None,
             controller=self.controller,
             tool_security=security if isinstance(security, dict) else None,
+            browser_session=browser_session if isinstance(browser_session, str) and browser_session else None,
             persist_state=False,
         )
-
-    def _apply_tool_decision(self, tool_decision) -> None:
-        if not isinstance(tool_decision, dict):
-            return
-        tool_name = tool_decision.get("toolName") or ""
-        server_id = GLOBAL_MCP_MANAGER.server_of(tool_name) or ""
-        ACCESS_CONTROLLER.apply_tool_decision(tool_decision, self.ctx, server_id=server_id)
 
     def _external_tools(self, enabled: dict, browser: str | None) -> list[dict]:
         tools = []
@@ -13551,33 +13539,18 @@ class AcpToolServer:
             return _text_result(f"Tool '{name}' is not offered to this agent.", error=True)
         if name == CHART_TOOL:
             return _chart_result(args)
-        server_id = GLOBAL_MCP_MANAGER.server_of(name) or ""
-        origin = "external" if server_id else "local"
-        if name not in CONTROLLER_TOOLS:
-            blocked = self._gate(name, args, server_id)
-            if blocked is not None:
-                return blocked
-        result, error, _ = execute_tool(origin, name, args, self.ctx, self.own_id)
+        result, error, _ = call_tool(
+            {"name": name, "arguments": args, "_meta": {"zerochatConversationId": self.own_id}},
+            self.ctx,
+        )
         if error:
             return _text_result(str(error.get("message") or error), error=True)
-        return result or _text_result("")
-
-    def _gate(self, name: str, args: dict, server_id: str) -> dict | None:
-        """El resultado que sustituye a la llamada si los permisos no la dejan pasar, o None si se ejecuta."""
-        decision = ACCESS_CONTROLLER.evaluate_authorization(name, args, self.ctx, server_name=server_id or "mcp-proxy",
-                                                            server_id=server_id)
-        if decision.status == POLICY_ALLOW:
-            return None
-        if decision.status == POLICY_DENY:
-            return _text_result(f"Permission denied by the project's rules: {decision.reason}", error=True)
-        with self.lock:
-            if self.approved == (name, args):
-                self.approved = None
-                return None
-        pending = {"awaitingApproval": True, "toolName": name, "serverId": server_id, "arguments": args,
-                   "ruleOffer": decision.rule_offer, "details": decision.details,
-                   "note": "This tool needs the user's approval: the run pauses until they answer. Do not retry it."}
-        return _text_result(json.dumps(pending, ensure_ascii=False))
+        if isinstance(result, dict) and result.get("awaitingApproval") is True:
+            pending = {**result, "note": "This tool needs the user's approval: the run pauses until they answer. Do not retry it."}
+            return _text_result(json.dumps(pending, ensure_ascii=False))
+        if isinstance(result, dict):
+            return {"content": result.get("content", []), "isError": bool(result.get("isError"))}
+        return _text_result("")
 
     def handle(self, message: dict) -> dict | None:
         method, request_id = message.get("method"), message.get("id")
@@ -13705,32 +13678,43 @@ def acp_tool(tool_call: dict) -> tuple[str, dict]:
     return name, {"path": str(path)}
 
 
-def acp_rule_offer(tool: str, args: dict, offer: dict | None, work_dir: str) -> dict | None:
-    """La regla que se ofrece al pausar una petición de un agente externo. Un agente guarda sus borradores y resultados en
-    una carpeta de trabajo propia (`work_dir`, la que declara su adaptador) que cambia de subcarpeta en cada sesión: la
-    regla sugerida de la carpeta exacta no valdría la siguiente vez, así que lo que cae dentro de ella ofrece toda la
-    carpeta con lectura y escritura. Lo demás conserva la regla que sugieren las reglas del proyecto."""
-    path = str(args.get("path") or "").replace("\\", "/")
-    folder = work_dir.replace("\\", "/").rstrip("/")
-    if tool in ("write_file", "read_file") and path.startswith(folder + "/"):
-        return {"type": "directory", "access": "RW", "directoryRule": f"RW:{folder}/**"}
-    return offer
+def allow_acp_work_dir(work_dir: str, ctx: SecurityContext) -> None:
+    """Concede en la capa de sesión lectura y escritura sobre la carpeta de trabajo propia del agente (`work_dir`,
+    donde deja sus salidas truncadas y scripts de `scratch/`), sin guardarla en las reglas permanentes del proyecto."""
+    folder = normalize_directory_path(work_dir).rstrip("/")
+    if not folder:
+        return
+    rule = f"RW:{folder}/**"
+    current = ACCESS_CONTROLLER.export_state(ctx)["directoryRules"]
+    if rule not in current:
+        ACCESS_CONTROLLER.apply_session_overlay({"directoryRules": [*current, rule]}, ctx)
 
 
-def decide_acp_permission(tool_call: dict, ctx: SecurityContext, ask: AskHandler | None = None) -> str:
-    """'allow' o 'deny' para una petición de permiso de un agente externo, con las reglas del proyecto `ctx`: lo que
-    permiten se concede, lo que prohíben se rechaza y lo demás se pregunta con `ask` (sin él, se rechaza)."""
+def decide_cli_permission(tool: str, args: dict, ctx: SecurityContext, ask: AskHandler | None = None,
+                          *, on_deny: Callable[[str, str], None] | None = None) -> str:
+    """'allow' o 'deny' para una llamada de un agente CLI ya traducida a herramienta de ZeroChat: lo que permiten las
+    reglas se concede, lo que prohíben se rechaza (y avisa con on_deny) y lo demás se pregunta con `ask`."""
+    decision = ACCESS_CONTROLLER.evaluate_authorization(tool, args, ctx)
+    if decision.status == POLICY_ALLOW:
+        return ACP_ALLOW
+    if decision.status == POLICY_DENY:
+        if on_deny is not None:
+            on_deny(tool, decision.details or decision.reason)
+        return ACP_DENY
+    if ask is None:
+        return ACP_DENY
+    return ACP_ALLOW if ask(tool, args, decision) == ACP_ALLOW else ACP_DENY
+
+
+def decide_acp_permission(tool_call: dict, ctx: SecurityContext, ask: AskHandler | None = None,
+                          *, on_deny: Callable[[str, str], None] | None = None) -> str:
+    """'allow' o 'deny' para una petición `session/request_permission` de ACP."""
     # Las herramientas de ZeroChat las decide su propio servidor (acp_tools.py), que conoce sus argumentos y su servicio:
     # aquí se dejan pasar para que la decisión se tome una sola vez.
     if acp_tool_name(str(tool_call.get("name") or "")) is not None:
         return ACP_ALLOW
     tool, args = acp_tool(tool_call)
-    decision = ACCESS_CONTROLLER.evaluate_authorization(tool, args, ctx)
-    if decision.status == POLICY_ALLOW:
-        return ACP_ALLOW
-    if decision.status == POLICY_DENY or ask is None:
-        return ACP_DENY
-    return ACP_ALLOW if ask(tool, args, decision) == ACP_ALLOW else ACP_DENY
+    return decide_cli_permission(tool, args, ctx, ask, on_deny=on_deny)
 
 # --- run_mode.acp_run ---
 """Ejecución desatendida con un perfil agy-cli (M103): el turno lo hace `agy` por ACP en lugar del runner de Node, sin
@@ -13770,10 +13754,60 @@ def acp_profile_model(session: RunSession) -> str | None:
     return model
 
 
-def is_acp_run(session: RunSession | None) -> bool:
-    """Si la ejecución usa un perfil agy-cli, que hace agy por ACP, y no el runner de Node."""
+@dataclass(frozen=True)
+class CliAdapter:
+    """Lo específico de cada agente CLI; el resto del ciclo de ejecución (historial, preámbulo, pausa, guardado,
+    telemetría y herramientas MCP de ZeroChat) es común."""
+    api_type: str
+    step_prefix: str
+    requires_project_write: bool
+    work_dir: Callable[[], str] | None
+    resolve_model: Callable[[RunSession], str | None]
+    list_models: Callable[[], list[dict]]
+    run_turn: Callable[..., AcpTurn]
+
+
+def _run_agy_turn(task: str, *, cwd: str, model: str | None, session_id: str | None, preamble, timeout: float | None,
+                  cancel: threading.Event, on_permission, on_step, mcp_servers: list[dict]) -> AcpTurn:
+    return run_acp_turn(
+        agy_command(), task, cwd=cwd, model=model, session_id=session_id, preamble=preamble,
+        timeout=timeout, cancel=cancel, on_permission=on_permission, on_step=on_step, mcp_servers=mcp_servers,
+    )
+
+
+CLI_ADAPTERS: dict[str, CliAdapter] = {
+    AGY_CLI_TYPE: CliAdapter(
+        api_type=AGY_CLI_TYPE,
+        step_prefix=ACP_STEP_TOOL_PREFIX,
+        requires_project_write=True,
+        work_dir=lambda: agy_work_dir(),
+        resolve_model=lambda session: acp_profile_model(session),
+        list_models=lambda: list_agy_models(),
+        run_turn=_run_agy_turn,
+    ),
+}
+
+
+def cli_adapter_for_type(api_type: str | None) -> CliAdapter | None:
+    return CLI_ADAPTERS.get(api_type) if isinstance(api_type, str) else None
+
+
+def cli_adapter_for_session(session: RunSession | None) -> CliAdapter | None:
     settings = ((session.profile_data or {}).get("settings") or {}) if session is not None else {}
-    return settings.get("apiType") == AGY_CLI_TYPE
+    return cli_adapter_for_type(settings.get("apiType"))
+
+
+def is_cli_run(session: RunSession | None) -> bool:
+    """Si la ejecución usa un perfil de agente CLI en lugar del runner de Node."""
+    return cli_adapter_for_session(session) is not None
+
+
+def list_cli_models(api_type: str | None) -> list[dict]:
+    """Catálogo de modelos de un tipo de perfil CLI (`zerochat/cli/models`)."""
+    adapter = cli_adapter_for_type(api_type)
+    if adapter is None:
+        raise ValueError(f"Tipo de agente CLI desconocido: {api_type or '(vacío)'}")
+    return adapter.list_models()
 
 
 def _describe(tool: str, args: dict) -> str:
@@ -13884,16 +13918,13 @@ def _message(role: str, content: str, **extra) -> dict:
 def _pending_messages(partial: str, tool: str, args: dict, decision, server_id: str = "") -> list[dict]:
     """Lo que la interfaz dibuja como una herramienta a la espera de aprobación: la llamada del asistente y su resultado."""
     call_id = f"call_{uuid.uuid4().hex[:12]}"
-    result = {"awaitingApproval": True, "toolName": tool, "serverName": server_id or "mcp-proxy", "serverId": server_id, "arguments": args,
-              "ruleOffer": acp_rule_offer(tool, args, decision.rule_offer, agy_work_dir()), "details": decision.details,
-              "content": [{"type": "text", "text": "This tool needs the user's approval: the run pauses until they answer."}],
-              "isError": False}
+    result = awaiting_approval_payload(tool, args, server_id or "mcp-proxy", server_id, decision)
     call = {"id": call_id, "type": "function", "function": {"name": tool, "arguments": json.dumps(args, ensure_ascii=False)}}
     return [_message("assistant", partial, tool_calls=[call]),
             _message("tool", json.dumps(result, ensure_ascii=False), tool_call_id=call_id, name=tool)]
 
 
-def _step_messages(steps: list[dict]) -> list[dict]:
+def _step_messages(steps: list[dict], step_prefix: str = ACP_STEP_TOOL_PREFIX) -> list[dict]:
     """Los pasos que hizo el agente, como llamadas del asistente y sus resultados: tarjetas en la conversación."""
     if not steps:
         return []
@@ -13903,9 +13934,9 @@ def _step_messages(steps: list[dict]) -> list[dict]:
         raw_name = str(step.get("name") or step.get("kind") or "tool")
         args = step.get("rawInput") if isinstance(step.get("rawInput"), dict) else {"title": step.get("title") or ""}
         # Una herramienta de ZeroChat se guarda con su nombre y sus argumentos: la interfaz la dibuja con su vista
-        # (render_chart, el gráfico). Las del agente, bajo agy_ como tarjetas genéricas.
+        # (render_chart, el gráfico). Las del agente, bajo su prefijo como tarjetas genéricas.
         own = acp_tool_name(raw_name)
-        name = own if own else ACP_STEP_TOOL_PREFIX + raw_name
+        name = own if own else step_prefix + raw_name
         if own:
             args = {key: value for key, value in args.items() if key != "toolSummary"}
         calls.append({"id": call_id, "type": "function", "function": {"name": name, "arguments": json.dumps(args, ensure_ascii=False)}})
@@ -13923,38 +13954,16 @@ def _save(session: RunSession, stored: dict | None, history: list[dict]) -> str:
         project = "" if ctx.key == normalize_directory_path(str(get_no_project_dir())) else ctx.key
     first_user = next((m["content"] for m in history if m.get("role") == "user" and isinstance(m.get("content"), str)), "")
     title = (stored or {}).get("title") or next((line for line in first_user.splitlines() if line.strip()), "").strip()
-    meta = {"id": conversation_id, "title": title[:MAX_CONVERSATION_TITLE_LENGTH], "project": project,
-            "agent": session.agent, "serverRun": True, "profileId": session.used_profile}
-    if session.launch is not None:
-        meta["launch"] = session.launch
+    meta = run_conversation_meta({
+        "id": conversation_id, "title": title[:MAX_CONVERSATION_TITLE_LENGTH], "project": project,
+        "serverRun": True, "profileId": session.used_profile,
+    }, session)
     save_conversation(meta, history)
     return conversation_id
 
 
-def run_acp(session: RunSession) -> None:
-    """Hace el turno de la ejecución con agy y deja en la sesión su resultado: la respuesta, el motivo del fallo, el
-    plazo agotado como límite o la pausa por un permiso."""
-    ctx = project_context()
-    conversation_id = session.conversation_id or session.new_conversation_id or ""
-    stored = get_conversation(conversation_id) if session.conversation_id else None
-    history = list((stored or {}).get("history") or [])
-    state = get_conversation_acp(conversation_id) if stored else {}
-    agent_session = state.get("session") if isinstance(state.get("session"), str) else None
-    task, is_new_message, from_history = _task(session, history, state.get("pending") if isinstance(state.get("pending"), dict) else None)
-    if not task:
-        session.fail(ACP_NO_TASK_ERROR)
-        return
-    # agy no pide permiso para editar dentro del proyecto: solo se le deja si las reglas del proyecto ya lo permiten.
-    if not ACCESS_CONTROLLER.allows_path("W", str(ctx.workspace_dir / ".zerochat-agy-write"), ctx):
-        session.fail(ACP_NO_WRITE_ERROR)
-        return
-    preamble = _preamble(session, history, from_history, state, ctx)
-    if is_new_message:
-        history.append(_message("user", task))
-
-    cancel = threading.Event()
-    blocked: dict = {}
-
+def _cli_handlers(session: RunSession, ctx, cancel: threading.Event, blocked: dict):
+    """Callbacks de permisos y progreso en vivo de un turno CLI."""
     def on_permission(call: dict) -> str:
         def ask(tool: str, args: dict, decision) -> str:
             # La llamada que la persona aprobó al reanudar pasa; otra que las reglas no decidan pausa la ejecución.
@@ -13964,7 +13973,9 @@ def run_acp(session: RunSession) -> None:
                 blocked.update(id=call.get("toolCallId"), tool=tool, args=args, decision=decision)
                 cancel.set()
             return ACP_DENY
-        return decide_acp_permission(call, ctx, ask)
+        return decide_acp_permission(
+            call, ctx, ask, on_deny=lambda tool, reason: session.add_warning(f"{tool}: {reason}"),
+        )
 
     def on_step(update: dict) -> None:
         if update.get("sessionUpdate") == "tool_call":
@@ -13980,15 +13991,48 @@ def run_acp(session: RunSession) -> None:
                            decision=SimpleNamespace(rule_offer=waiting.get("ruleOffer"), details=waiting.get("details") or ""))
             cancel.set()
 
+    return on_permission, on_step
+
+
+def run_acp(session: RunSession) -> None:
+    """Hace el turno de la ejecución con el adaptador CLI del perfil y deja en la sesión su resultado: la respuesta, el
+    motivo del fallo, el plazo agotado como límite o la pausa por un permiso."""
+    adapter = cli_adapter_for_session(session)
+    if adapter is None:
+        session.fail("Unsupported CLI profile.")
+        return
+    ctx = project_context()
+    conversation_id = session.conversation_id or session.new_conversation_id or ""
+    stored = get_conversation(conversation_id) if session.conversation_id else None
+    history = list((stored or {}).get("history") or [])
+    state = get_conversation_acp(conversation_id) if stored else {}
+    agent_session = state.get("session") if isinstance(state.get("session"), str) else None
+    task, is_new_message, from_history = _task(session, history, state.get("pending") if isinstance(state.get("pending"), dict) else None)
+    if not task:
+        session.fail(ACP_NO_TASK_ERROR)
+        return
+    # Algunos agentes (agy) no piden permiso para editar dentro del proyecto: solo se les deja si las reglas lo permiten.
+    if adapter.requires_project_write and not ACCESS_CONTROLLER.allows_path("W", str(ctx.workspace_dir / ".zerochat-agy-write"), ctx):
+        session.fail(ACP_NO_WRITE_ERROR)
+        return
+    if adapter.work_dir is not None:
+        allow_acp_work_dir(adapter.work_dir(), ctx)
+    preamble = _preamble(session, history, from_history, state, ctx)
+    if is_new_message:
+        history.append(_message("user", task))
+
+    cancel = threading.Event()
+    blocked: dict = {}
+    on_permission, on_step = _cli_handlers(session, ctx, cancel, blocked)
     remaining = None if session.timeout_seconds is None else max(1.0, session.started_monotonic + session.timeout_seconds - time.monotonic())
     try:
-        turn = run_acp_turn(
-            agy_command(), task, cwd=str(ctx.workspace_dir), model=acp_profile_model(session), session_id=agent_session,
+        turn = adapter.run_turn(
+            task, cwd=str(ctx.workspace_dir), model=adapter.resolve_model(session), session_id=agent_session,
             preamble=preamble, timeout=remaining, cancel=cancel, on_permission=on_permission,
             on_step=on_step, mcp_servers=[acp_tools_server(str(ctx.workspace_dir), controller=session.controller,
                                                            own_id=conversation_id,
                                                            tool_security=session.tool_security,
-                                                           approved_call=session.approved_call())])
+                                                           browser_session=session.browser_session)])
     except AcpError as exc:
         _save(session, stored, history)
         session.fail(str(exc)[:500])
@@ -13996,7 +14040,7 @@ def run_acp(session: RunSession) -> None:
     finally:
         cancel.set()
 
-    _record_turn(session, stored, history, turn, blocked)
+    _record_turn(session, stored, history, turn, blocked, step_prefix=adapter.step_prefix)
 
 
 def _turn_stats(turn: AcpTurn) -> dict:
@@ -14013,13 +14057,14 @@ def _turn_stats(turn: AcpTurn) -> dict:
     return stats
 
 
-def _record_turn(session: RunSession, stored: dict | None, history: list[dict], turn: AcpTurn, blocked: dict) -> None:
+def _record_turn(session: RunSession, stored: dict | None, history: list[dict], turn: AcpTurn, blocked: dict,
+                 *, step_prefix: str = ACP_STEP_TOOL_PREFIX) -> None:
     """Guarda el turno en la conversación (los pasos, la respuesta o la llamada a la espera de la persona) y deja su
     resultado en la sesión."""
     with session.lock:
         session.usage = turn.usage
     turn_start = len(history)
-    history.extend(_step_messages([step for step in turn.steps if step["id"] != blocked.get("id")]))
+    history.extend(_step_messages([step for step in turn.steps if step["id"] != blocked.get("id")], step_prefix=step_prefix))
     pending = None
     if blocked:
         history.extend(_pending_messages(turn.text, blocked["tool"], blocked["args"], blocked["decision"], blocked.get("server_id", "")))
@@ -14063,10 +14108,12 @@ def _local_tools() -> list[dict]:
             *({**definition, "metadata": {"controller": True}} for definition in extra)]
 
 
-def _agy_models(_params: dict, _ctx: SecurityContext) -> RpcOutcome:
-    """zerochat/agy/models: los modelos de `agy models` para el editor de perfiles agy-cli."""
+def _cli_models(params: dict, _ctx: SecurityContext) -> RpcOutcome:
+    """zerochat/cli/models: catálogo de modelos de un perfil de agente CLI para el editor de perfiles."""
     try:
-        return rpc_result({"models": list_agy_models()})
+        return rpc_result({"models": list_cli_models(params.get("type"))})
+    except ValueError as exc:
+        return rpc_error(INVALID_PARAMS, str(exc))
     except AcpError as exc:
         return rpc_error(INTERNAL_ERROR, str(exc), str(exc))
 
@@ -14265,7 +14312,7 @@ LOCAL_METHODS = {
     "zerochat/diff/open": _open_diff,
     "zerochat/diff/configure": _configure_diff,
     "zerochat/web/fetch": _web_fetch,
-    "zerochat/agy/models": _agy_models,
+    "zerochat/cli/models": _cli_models,
     "zerochat/sandbox/execute": _sandbox_execute,
 }
 
@@ -14843,7 +14890,7 @@ def build_parser() -> ZeroChatArgumentParser:
     parser.add_argument("--list-profiles", action="store_true", help="Listar los perfiles de conexión generales almacenados en el servidor local")
     parser.add_argument("--prompt", default=None, help="Ejecutar este prompt sin interfaz gráfica con Node.js, imprimir solo la respuesta final y terminar (salida 0 terminado, 1 error de generación, 2 runner cerrado sin resultado, 3 fallo de arranque, 4 argumentos no válidos, 5 pausada a la espera del usuario, con su pregunta en la salida, 6 límite de --run-file alcanzado)")
     parser.add_argument("--conversation", default=None, help="Con --prompt o para continuar, id de la conversación almacenada en SQLite")
-    parser.add_argument("--run-file", default=None, metavar="FICHERO", help="Ejecutar el agente del fichero Markdown (- para leerlo de stdin) en lugar de --prompt, --conversation y --profile: una cabecera entre dos líneas --- con agent (<nombre> o <subconjunto>.<nombre>: marca la conversación nueva como de ese agente), conversation_id (la continúa o, si no existe, la crea con ese id), profile, controller (true: consulta, lanza, detiene y limpia los agentes del proyecto con check_agents, launch_agent, stop_agent y prune_agents), projectMode (true inyecta AGENTS.md y .zerochat/state.md; por defecto no), reasoning (none, low, medium, high o xhigh; medium por defecto), maxSteps y timeout (segundos), disabledTools (herramientas, servicios MCP o navegador —browser_action, playwright— del entorno guardado que el agente no recibe, separados por comas), y las secciones <!-- system --> (su manual; también el texto sin marcador) y <!-- prompt --> (la tarea); exige un entorno de proyecto guardado, del que salen siempre herramientas y permisos")
+    parser.add_argument("--run-file", default=None, metavar="FICHERO", help="Ejecutar el agente del fichero Markdown (- para leerlo de stdin) en lugar de --prompt, --conversation y --profile: una cabecera entre dos líneas --- con agent (<nombre> o <subconjunto>.<nombre>: marca la conversación nueva como de ese agente), conversation_id (la continúa o, si no existe, la crea con ese id), profile, controller (true: consulta, lanza, detiene y limpia los agentes del proyecto con check_agents, launch_agent, stop_agent y prune_agents), projectMode (true inyecta AGENTS.md y .zerochat/state.md; por defecto no), reasoning (none, low, medium, high o xhigh; medium por defecto), maxSteps, timeout (segundos) y browserSession, y las secciones <!-- system --> (su manual; también el texto sin marcador) y <!-- prompt --> (la tarea); exige un entorno de proyecto guardado, del que salen siempre herramientas y permisos")
     parser.add_argument("--profile", default=None, help=f"Con --prompt o --conversation, perfil (nombre o id) que se usa solo en esta ejecución, sin cambiar el activo (por defecto: {DEFAULT_RUN_PROFILE} del servidor)")
     parser.add_argument("--log", choices=("on", "off"), default=None, help="Mostrar la cabecera y el registro del servidor (default: on; off en modo ejecución)")
     parser.add_argument("--export", default=None, metavar="FICHERO", help=f"Con --prompt, --conversation o --run-file, guardar la conversación en FICHERO; el formato sale de la extensión ({', '.join(RUN_EXPORT_FORMATS)})")
@@ -14947,19 +14994,19 @@ def _run_fallback_profile(parser: ZeroChatArgumentParser, raw_fallback: str | No
     return match["name"]
 
 
-# Lo que el bucle de agy (no el runner de ZeroChat) no puede cumplir: se rechaza en lugar de ignorarse en silencio.
-_ACP_UNSUPPORTED_OPTIONS = ("maxSteps", "disabledTools", "browserSession", "fallbackProfile")
+# Lo que el bucle de un agente CLI (no el runner de ZeroChat) no puede cumplir: se rechaza en lugar de ignorarse en silencio.
+_CLI_UNSUPPORTED_OPTIONS = ("maxSteps", "fallbackProfile")
 
 
-def _check_acp_run(parser: ZeroChatArgumentParser, args, options: dict, profile_name: str | None) -> None:
-    """Un perfil agy-cli no admite exportar ni las opciones del runner de ZeroChat que agy no puede cumplir."""
-    if not profile_uses_acp(profile_name):
+def _check_cli_run(parser: ZeroChatArgumentParser, args, options: dict, profile_name: str | None) -> None:
+    """Un perfil de agente CLI no admite exportar ni las opciones del runner de ZeroChat que el agente no puede cumplir."""
+    if not profile_uses_cli(profile_name):
         return
-    unsupported = [key for key in _ACP_UNSUPPORTED_OPTIONS if options.get(key)]
+    unsupported = [key for key in _CLI_UNSUPPORTED_OPTIONS if options.get(key)]
     if args.export is not None:
         unsupported.append("--export")
     if unsupported:
-        parser.error(f"un perfil agy-cli no admite: {', '.join(unsupported)}")
+        parser.error(f"un perfil de agente CLI no admite: {', '.join(unsupported)}")
 
 
 def _run_export_path(parser: ZeroChatArgumentParser, args) -> Path | None:
@@ -14977,8 +15024,7 @@ def _build_run_launch(request: dict, profile_name: str, fallback_profile: str | 
     if not request.get("agent"):
         return None
     launch = {"profile": profile_name, **{key: request[key] for key in RUN_LAUNCH_KEYS if key in request}}
-    if profile_uses_acp(profile_name) and not explicit_reasoning:
-        launch.pop("reasoning", None)
+    strip_implicit_cli_reasoning(launch, profile_name, explicit_reasoning)
     if fallback_profile:
         launch["fallbackProfile"] = fallback_profile
     return launch
@@ -15021,7 +15067,7 @@ def run_session_from_args(parser: ZeroChatArgumentParser, args) -> RunSession | 
     _check_run_flags(parser, args)
     _require_no_active_run(conversation_id or new_conversation_id)
     profile_name, profile_data = _run_profile(parser, raw_profile, conv)
-    _check_acp_run(parser, args, options, profile_name)
+    _check_cli_run(parser, args, options, profile_name)
     fallback_profile = _run_fallback_profile(parser, options.get("fallbackProfile"), profile_name)
     export_path = _run_export_path(parser, args)
     if conversation_id and args.run_file is None:
@@ -15034,7 +15080,7 @@ def run_session_from_args(parser: ZeroChatArgumentParser, args) -> RunSession | 
                       new_conversation_id=new_conversation_id, system_data_prompt=options.get("systemDataPrompt"),
                       max_steps=options.get("maxSteps"), timeout_seconds=options.get("timeout"),
                       project_mode=options.get("projectMode"), agent=options.get("agent"), launch=launch,
-                      controller=bool(options.get("controller")), disabled_tools=tuple(options.get("disabledTools") or ()), track_run=args.run_file is not None,
+                      controller=bool(options.get("controller")), track_run=args.run_file is not None,
                       reasoning=options.get("reasoning"), subagents=subagents, browser_session=options.get("browserSession"),
                       fallback_profile=fallback_profile, reasoning_explicit=explicit_reasoning)
 
@@ -15112,17 +15158,10 @@ def reset_session_authorizations():
     ACCESS_CONTROLLER.clear_session()
     session = current_run_session()
     if session is not None:
-        ctx = project_context()
-        if session.tool_security:
-            ACCESS_CONTROLLER.apply_session_overlay(session.tool_security, ctx)
-            tool_decision = session.tool_security.get("tool_decision")
-            if isinstance(tool_decision, dict):
-                tool_name = tool_decision.get("toolName") or ""
-                server_id = GLOBAL_MCP_MANAGER.server_of(tool_name) or ""
-                ACCESS_CONTROLLER.apply_tool_decision(tool_decision, ctx, server_id=server_id)
-        # Ninguna herramienta se autoriza sola por ser una ejecución desatendida: siguen las reglas guardadas, y lo que
-        # pediría permiso pausa la ejecución (needs_input). Las del controlador no pasan por permisos (call_tool).
-        ACCESS_CONTROLLER.apply_session_overlay({"allowAll": False}, ctx)
+        apply_run_security(session.tool_security, project_context())
+        # Ninguna herramienta se autoriza sola por ser una ejecución desatendida: rigen las mismas reglas del proyecto
+        # que en la interfaz (incluido su allowAll), y lo que pediría permiso pausa la ejecución (needs_input). Las del
+        # controlador no pasan por permisos (call_tool).
 
 
 def open_server(args) -> ThreadingHTTPServer:
@@ -15323,7 +15362,7 @@ def main():
     session = run_session_from_args(parser, args)
     set_run_session(session)
     try:
-        if is_acp_run(session):
+        if is_cli_run(session):
             _start_acp(parser, args, session)
         else:
             _start(parser, args, session)

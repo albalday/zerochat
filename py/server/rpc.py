@@ -16,7 +16,8 @@ from core.rpc import INTERNAL_ERROR, INVALID_PARAMS, RpcOutcome, parse_nonneg_in
 from core.version import VERSION
 from mcp.manager import GLOBAL_MCP_MANAGER, project_mcp_servers
 from mcp.rpc import SERVER_CONTROL_METHODS, dispatch_server_control
-from run_mode.acp import AcpError, list_agy_models
+from run_mode.acp import AcpError
+from run_mode.acp_run import list_cli_models
 from run_mode.state import current_run_session, dispatch_run, forget_conversations, run_project_environment
 from security.context import SecurityContext
 from security.controller import ACCESS_CONTROLLER
@@ -57,10 +58,12 @@ def _local_tools() -> list[dict]:
             *({**definition, "metadata": {"controller": True}} for definition in extra)]
 
 
-def _agy_models(_params: dict, _ctx: SecurityContext) -> RpcOutcome:
-    """zerochat/agy/models: los modelos de `agy models` para el editor de perfiles agy-cli."""
+def _cli_models(params: dict, _ctx: SecurityContext) -> RpcOutcome:
+    """zerochat/cli/models: catálogo de modelos de un perfil de agente CLI para el editor de perfiles."""
     try:
-        return rpc_result({"models": list_agy_models()})
+        return rpc_result({"models": list_cli_models(params.get("type"))})
+    except ValueError as exc:
+        return rpc_error(INVALID_PARAMS, str(exc))
     except AcpError as exc:
         return rpc_error(INTERNAL_ERROR, str(exc), str(exc))
 
@@ -259,7 +262,7 @@ LOCAL_METHODS = {
     "zerochat/diff/open": _open_diff,
     "zerochat/diff/configure": _configure_diff,
     "zerochat/web/fetch": _web_fetch,
-    "zerochat/agy/models": _agy_models,
+    "zerochat/cli/models": _cli_models,
     "zerochat/sandbox/execute": _sandbox_execute,
 }
 

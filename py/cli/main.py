@@ -35,7 +35,7 @@ from core.environment import (
 from core.logging import console_log, current_console_control, mute_console, set_console_control, timestamp_message
 from core.version import DEFAULT_UI_URL, UI_VERSION, VERSION, check_version, is_installed_runtime
 from run_mode.acp import kill_active_agents
-from run_mode.acp_run import is_acp_run, run_acp
+from run_mode.acp_run import is_cli_run, run_acp
 from run_mode.acp_tools import ACP_TOOLS_ENV, serve_acp_tools
 from run_mode.state import (
     DEFAULT_RUN_PROFILE,
@@ -53,16 +53,18 @@ from run_mode.state import (
     current_run_session,
     discard_unstarted_run,
     parse_run_request_explicit,
-    profile_uses_acp,
+    profile_uses_cli,
     run_error,
     run_outcome,
     set_run_session,
+    strip_implicit_cli_reasoning,
 )
 from mcp.manager import GLOBAL_MCP_MANAGER
 from run_mode.supervisor import launch_node_runner, run_supervisor
 from security.context import SecurityContext, project_context, set_default_project_dir
 from security.controller import ACCESS_CONTROLLER
 from server.handler import ZeroChatHTTPServer, ZeroChatServerHandler
+from server.tool_calls import apply_run_security
 from server.state import (
     DEFAULT_HEARTBEAT_GRACE,
     DEFAULT_HEARTBEAT_TIMEOUT,
@@ -118,7 +120,7 @@ def build_parser() -> ZeroChatArgumentParser:
     parser.add_argument("--list-profiles", action="store_true", help="Listar los perfiles de conexión generales almacenados en el servidor local")
     parser.add_argument("--prompt", default=None, help="Ejecutar este prompt sin interfaz gráfica con Node.js, imprimir solo la respuesta final y terminar (salida 0 terminado, 1 error de generación, 2 runner cerrado sin resultado, 3 fallo de arranque, 4 argumentos no válidos, 5 pausada a la espera del usuario, con su pregunta en la salida, 6 límite de --run-file alcanzado)")
     parser.add_argument("--conversation", default=None, help="Con --prompt o para continuar, id de la conversación almacenada en SQLite")
-    parser.add_argument("--run-file", default=None, metavar="FICHERO", help="Ejecutar el agente del fichero Markdown (- para leerlo de stdin) en lugar de --prompt, --conversation y --profile: una cabecera entre dos líneas --- con agent (<nombre> o <subconjunto>.<nombre>: marca la conversación nueva como de ese agente), conversation_id (la continúa o, si no existe, la crea con ese id), profile, controller (true: consulta, lanza, detiene y limpia los agentes del proyecto con check_agents, launch_agent, stop_agent y prune_agents), projectMode (true inyecta AGENTS.md y .zerochat/state.md; por defecto no), reasoning (none, low, medium, high o xhigh; medium por defecto), maxSteps y timeout (segundos), disabledTools (herramientas, servicios MCP o navegador —browser_action, playwright— del entorno guardado que el agente no recibe, separados por comas), y las secciones <!-- system --> (su manual; también el texto sin marcador) y <!-- prompt --> (la tarea); exige un entorno de proyecto guardado, del que salen siempre herramientas y permisos")
+    parser.add_argument("--run-file", default=None, metavar="FICHERO", help="Ejecutar el agente del fichero Markdown (- para leerlo de stdin) en lugar de --prompt, --conversation y --profile: una cabecera entre dos líneas --- con agent (<nombre> o <subconjunto>.<nombre>: marca la conversación nueva como de ese agente), conversation_id (la continúa o, si no existe, la crea con ese id), profile, controller (true: consulta, lanza, detiene y limpia los agentes del proyecto con check_agents, launch_agent, stop_agent y prune_agents), projectMode (true inyecta AGENTS.md y .zerochat/state.md; por defecto no), reasoning (none, low, medium, high o xhigh; medium por defecto), maxSteps, timeout (segundos) y browserSession, y las secciones <!-- system --> (su manual; también el texto sin marcador) y <!-- prompt --> (la tarea); exige un entorno de proyecto guardado, del que salen siempre herramientas y permisos")
     parser.add_argument("--profile", default=None, help=f"Con --prompt o --conversation, perfil (nombre o id) que se usa solo en esta ejecución, sin cambiar el activo (por defecto: {DEFAULT_RUN_PROFILE} del servidor)")
     parser.add_argument("--log", choices=("on", "off"), default=None, help="Mostrar la cabecera y el registro del servidor (default: on; off en modo ejecución)")
     parser.add_argument("--export", default=None, metavar="FICHERO", help=f"Con --prompt, --conversation o --run-file, guardar la conversación en FICHERO; el formato sale de la extensión ({', '.join(RUN_EXPORT_FORMATS)})")
@@ -222,19 +224,19 @@ def _run_fallback_profile(parser: ZeroChatArgumentParser, raw_fallback: str | No
     return match["name"]
 
 
-# Lo que el bucle de agy (no el runner de ZeroChat) no puede cumplir: se rechaza en lugar de ignorarse en silencio.
-_ACP_UNSUPPORTED_OPTIONS = ("maxSteps", "disabledTools", "browserSession", "fallbackProfile")
+# Lo que el bucle de un agente CLI (no el runner de ZeroChat) no puede cumplir: se rechaza en lugar de ignorarse en silencio.
+_CLI_UNSUPPORTED_OPTIONS = ("maxSteps", "fallbackProfile")
 
 
-def _check_acp_run(parser: ZeroChatArgumentParser, args, options: dict, profile_name: str | None) -> None:
-    """Un perfil agy-cli no admite exportar ni las opciones del runner de ZeroChat que agy no puede cumplir."""
-    if not profile_uses_acp(profile_name):
+def _check_cli_run(parser: ZeroChatArgumentParser, args, options: dict, profile_name: str | None) -> None:
+    """Un perfil de agente CLI no admite exportar ni las opciones del runner de ZeroChat que el agente no puede cumplir."""
+    if not profile_uses_cli(profile_name):
         return
-    unsupported = [key for key in _ACP_UNSUPPORTED_OPTIONS if options.get(key)]
+    unsupported = [key for key in _CLI_UNSUPPORTED_OPTIONS if options.get(key)]
     if args.export is not None:
         unsupported.append("--export")
     if unsupported:
-        parser.error(f"un perfil agy-cli no admite: {', '.join(unsupported)}")
+        parser.error(f"un perfil de agente CLI no admite: {', '.join(unsupported)}")
 
 
 def _run_export_path(parser: ZeroChatArgumentParser, args) -> Path | None:
@@ -252,8 +254,7 @@ def _build_run_launch(request: dict, profile_name: str, fallback_profile: str | 
     if not request.get("agent"):
         return None
     launch = {"profile": profile_name, **{key: request[key] for key in RUN_LAUNCH_KEYS if key in request}}
-    if profile_uses_acp(profile_name) and not explicit_reasoning:
-        launch.pop("reasoning", None)
+    strip_implicit_cli_reasoning(launch, profile_name, explicit_reasoning)
     if fallback_profile:
         launch["fallbackProfile"] = fallback_profile
     return launch
@@ -296,7 +297,7 @@ def run_session_from_args(parser: ZeroChatArgumentParser, args) -> RunSession | 
     _check_run_flags(parser, args)
     _require_no_active_run(conversation_id or new_conversation_id)
     profile_name, profile_data = _run_profile(parser, raw_profile, conv)
-    _check_acp_run(parser, args, options, profile_name)
+    _check_cli_run(parser, args, options, profile_name)
     fallback_profile = _run_fallback_profile(parser, options.get("fallbackProfile"), profile_name)
     export_path = _run_export_path(parser, args)
     if conversation_id and args.run_file is None:
@@ -309,7 +310,7 @@ def run_session_from_args(parser: ZeroChatArgumentParser, args) -> RunSession | 
                       new_conversation_id=new_conversation_id, system_data_prompt=options.get("systemDataPrompt"),
                       max_steps=options.get("maxSteps"), timeout_seconds=options.get("timeout"),
                       project_mode=options.get("projectMode"), agent=options.get("agent"), launch=launch,
-                      controller=bool(options.get("controller")), disabled_tools=tuple(options.get("disabledTools") or ()), track_run=args.run_file is not None,
+                      controller=bool(options.get("controller")), track_run=args.run_file is not None,
                       reasoning=options.get("reasoning"), subagents=subagents, browser_session=options.get("browserSession"),
                       fallback_profile=fallback_profile, reasoning_explicit=explicit_reasoning)
 
@@ -387,17 +388,10 @@ def reset_session_authorizations():
     ACCESS_CONTROLLER.clear_session()
     session = current_run_session()
     if session is not None:
-        ctx = project_context()
-        if session.tool_security:
-            ACCESS_CONTROLLER.apply_session_overlay(session.tool_security, ctx)
-            tool_decision = session.tool_security.get("tool_decision")
-            if isinstance(tool_decision, dict):
-                tool_name = tool_decision.get("toolName") or ""
-                server_id = GLOBAL_MCP_MANAGER.server_of(tool_name) or ""
-                ACCESS_CONTROLLER.apply_tool_decision(tool_decision, ctx, server_id=server_id)
-        # Ninguna herramienta se autoriza sola por ser una ejecución desatendida: siguen las reglas guardadas, y lo que
-        # pediría permiso pausa la ejecución (needs_input). Las del controlador no pasan por permisos (call_tool).
-        ACCESS_CONTROLLER.apply_session_overlay({"allowAll": False}, ctx)
+        apply_run_security(session.tool_security, project_context())
+        # Ninguna herramienta se autoriza sola por ser una ejecución desatendida: rigen las mismas reglas del proyecto
+        # que en la interfaz (incluido su allowAll), y lo que pediría permiso pausa la ejecución (needs_input). Las del
+        # controlador no pasan por permisos (call_tool).
 
 
 def open_server(args) -> ThreadingHTTPServer:
@@ -598,7 +592,7 @@ def main():
     session = run_session_from_args(parser, args)
     set_run_session(session)
     try:
-        if is_acp_run(session):
+        if is_cli_run(session):
             _start_acp(parser, args, session)
         else:
             _start(parser, args, session)

@@ -338,19 +338,26 @@ class PolicyEvaluationTest(ControllerTestCase):
     def test_compound_commands_are_validated_by_subcommand(self):
         set_patterns(self.controller, "git *", "npm run *")
         allowed = ("git status && git log", "npm run test:unit && npm run test:integration", "git log 2>&1 | git status",
-                   'git commit -m "a && b; c | d"')
+                   'git commit -m "a && b; c | d"', "python3 -c 'import math\nprint(math.factorial(5))'")
         for command in allowed:
             self.assertTrue(self.evaluate("run_command", {"command": command}).allowed, command)
-        for command, offer in (("git status && cat /etc/passwd", "cat /etc/passwd"), ("git log | sh", "sh *"), ("sudo make; git status", "sudo make *")):
+        for command, offer in (("git log | sh", "sh *"), ("sudo make; git status", "sudo make *")):
             dec = self.evaluate("run_command", {"command": command})
             self.assertEqual((dec.reason, dec.rule_offer["command"]), ("command_outside_allowed_patterns", offer), command)
+        # Un literal con ruta externa o '~' no se ofrece como patrón de comando (sería de un solo uso y ensuciaría global)
+        for command in ("git status && cat /etc/passwd", "ls -la ~/zerochat/logs"):
+            dec = self.evaluate("run_command", {"command": command})
+            self.assertEqual((dec.reason, dec.rule_offer), ("command_outside_allowed_patterns", None), command)
+        # Un salto de línea dentro de comillas no se salta la comprobación de rutas externas
+        outside_multiline = self.evaluate("run_command", {"command": "python3 -c 'import pathlib\nprint(pathlib.Path(\"/etc/passwd\").read_text())'"})
+        self.assertEqual(outside_multiline.reason, "command_outside_allowed_patterns")
         # Lo que no se puede validar por partes pide permiso sin oferta de patrón
         # Una redirección segura solo lo es entera: ni un fichero que empieza por /dev/null ni el descriptor 10.
         with unittest.mock.patch.object(zerochat, "COMMAND_SHELL", "posix"):
             self.assertEqual(zerochat.split_command("git log >/dev/null 2>&1| git status"), [("", "git log"), ("|", "git status")])
             self.assertTrue(self.evaluate("run_command", {"command": "git log --grep='$(x) `y` <(z)' && git status"}).allowed)
         unsplittable = ("git log >/dev/null.txt", "git log 2>/dev/null-x", "git log 2>&10", "git log > out.txt", "git log $(rm x)", "git log `rm x`", "git status & rm x", "(git status)",
-                        "if git status; then rm x; fi", "git status &&", "git log\nrm x", 'git log "a',
+                        "if git status; then rm x; fi", "git status &&", "git log\nrm x", "git log \\\nrm x", 'git log "a',
                         "eval 'echo x > out'", "source evil.sh", ". evil.sh", "exec sh",
                         'git log "$(rm x)"', "git log it\\'s $(rm x)")
         for command in unsplittable:
@@ -867,8 +874,8 @@ class CommandPatternTest(HandlerTestCase):
         gate = self.command_challenge("sudo echo hola mundo")
         cid = gate["challengeId"]
         self.assertEqual(gate["ruleOffer"]["command"], "sudo echo *")
-        # Si el * no cubriría los argumentos (fuera del proyecto), se ofrece el comando exacto
-        self.assertEqual(self.command_challenge("cat /etc/hosts")["ruleOffer"]["command"], "cat /etc/hosts")
+        # Si el comando lleva una ruta externa y el * no la cubre, no se ofrece el literal de un solo uso
+        self.assertIsNone(self.command_challenge("cat /etc/hosts")["ruleOffer"])
         # En un comando compuesto el patrón tiene que cubrir alguno de sus subcomandos
         chained = self.command_challenge("sudo npm test:unit && sudo npm test:integration")
         self.assertEqual(chained["ruleOffer"]["command"], "sudo npm *")
@@ -994,7 +1001,7 @@ class SessionLifecycleTest(HandlerTestCase):
         set_tool(self.controller, "db_tool", zerochat.POLICY_DENY)
         self.addCleanup(setattr, zerochat, "RUN_SESSION", None)
         zerochat.RUN_SESSION = zerochat.RunSession(prompt="test", tool_security={
-            "allowAll": True, "tools": {"custom_tool": {"policy": "allow"}},
+            "allowAll": False, "tools": {"custom_tool": {"policy": "allow"}},
             "directoryRules": [f"RWX:{zerochat.normalize_directory_path(str(zerochat.PROJECT_DIR))}/**", "RW:/test/**"]
         })
         zerochat.reset_session_authorizations()
@@ -1039,6 +1046,19 @@ class SessionLifecycleTest(HandlerTestCase):
         zerochat.reset_session_authorizations()
         self.assertFalse(allow_all_of(self.controller))
         self.assertIsNone(tool_entry(self.controller, "custom_tool"))
+
+    def test_unattended_run_respects_project_allow_all_except_explicit_deny(self):
+        set_allow_all(self.controller, True)
+        set_tool(self.controller, "db_tool", zerochat.POLICY_DENY)
+        self.addCleanup(setattr, zerochat, "RUN_SESSION", None)
+        zerochat.RUN_SESSION = zerochat.RunSession(prompt="test")
+        zerochat.reset_session_authorizations()
+
+        self.assertTrue(allow_all_of(self.controller))
+        self.assertTrue(self.evaluate("browser_action", {}).allowed)
+        self.assertTrue(self.evaluate("write_file", {"path": "/etc/passwd"}).allowed)
+        self.assertTrue(self.evaluate("run_command", {"command": "rm -rf /tmp/x"}).allowed)
+        self.assertEqual(self.evaluate("db_tool", {}).status, zerochat.POLICY_DENY)
 
     def test_maintenance_directory_with_root_rw_allows_unrestricted_run_while_other_stays_contained(self):
         maint_dir = self.base_dir / "mantenimiento"

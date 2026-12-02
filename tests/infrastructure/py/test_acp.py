@@ -240,10 +240,10 @@ class AcpRunTest(unittest.TestCase):
     def test_el_perfil_agy_cli_se_reconoce_por_su_tipo(self):
         zerochat.save_general_profile({"name": "Agy", "settings": {"apiType": "agy-cli", "apiUrl": "agy-cli://local"}})
         zerochat.save_general_profile({"name": "Otro", "settings": {"apiType": "openai"}})
-        self.assertEqual((zerochat.profile_uses_acp("Agy"), zerochat.profile_uses_acp("Otro"), zerochat.profile_uses_acp("nada"),
-                          zerochat.profile_uses_acp(None)), (True, False, False, False))
-        self.assertTrue(zerochat.is_acp_run(self.session()))
-        self.assertFalse(zerochat.is_acp_run(zerochat.RunSession(profile="Otro", profile_data={"settings": {"apiType": "openai"}})))
+        self.assertEqual((zerochat.profile_uses_cli("Agy"), zerochat.profile_uses_cli("Otro"), zerochat.profile_uses_cli("nada"),
+                          zerochat.profile_uses_cli(None)), (True, False, False, False))
+        self.assertTrue(zerochat.is_cli_run(self.session()))
+        self.assertFalse(zerochat.is_cli_run(zerochat.RunSession(profile="Otro", profile_data={"settings": {"apiType": "openai"}})))
 
     def test_un_turno_permitido_guarda_la_conversacion_el_consumo_y_la_sesion(self):
         with unittest.mock.patch.dict(os.environ, {"FAKE_ACP_CMD": "ls"}):
@@ -509,12 +509,12 @@ class AcpRunTest(unittest.TestCase):
 
         zerochat.save_general_profile({"name": "Agy", "settings": {"apiType": "agy-cli", "apiUrl": "agy-cli://local"}})
         args = unittest.mock.Mock(export=None)
-        zerochat._check_acp_run(Parser(), args, {"reasoning": "low", "projectMode": True}, "Agy")
+        zerochat._check_cli_run(Parser(), args, {"reasoning": "low", "projectMode": True, "browserSession": "wa"}, "Agy")
         with self.assertRaises(ValueError) as raised:
-            zerochat._check_acp_run(Parser(), unittest.mock.Mock(export="x.md"), {"controller": True, "maxSteps": 5}, "Agy")
+            zerochat._check_cli_run(Parser(), unittest.mock.Mock(export="x.md"), {"controller": True, "maxSteps": 5}, "Agy")
         self.assertIn("maxSteps, --export", str(raised.exception))
         self.assertNotIn("controller", str(raised.exception), "Con las herramientas de ZeroChat, agy puede ser controlador")
-        zerochat._check_acp_run(Parser(), args, {"controller": True}, "otro-perfil")
+        zerochat._check_cli_run(Parser(), args, {"controller": True}, "otro-perfil")
 
 
 class AcpLaunchTest(unittest.TestCase):
@@ -617,18 +617,50 @@ class AcpToolServerTest(unittest.TestCase):
         self.assertIn("not offered", server.call("run_command", {"command": "ls"})["content"][0]["text"])
 
     def test_lo_que_las_reglas_no_deciden_vuelve_a_la_espera_y_la_llamada_aprobada_pasa_una_vez(self):
-        args = {"command": "curl http://x"}
-        waiting = zerochat.awaiting_approval_of(self.server()._gate("run_command", args, "")["content"][0]["text"])
-        self.assertEqual((waiting["toolName"], waiting["arguments"]), ("run_command", args))
-        approved = self.server(approvedCall=["run_command", args])
-        self.assertIsNone(approved._gate("run_command", args, ""))
-        self.assertIsNotNone(approved._gate("run_command", args, ""), "Solo una vez")
+        args = {"action": "open", "url": "https://example.com"}
+
+        def invoke(server, name, arguments):
+            out = io.StringIO()
+            server.out = out
+            req = {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": name, "arguments": arguments}}
+            server.serve(io.StringIO(json.dumps(req) + "\n"))
+            return json.loads(out.getvalue())["result"]
+
+        waiting = zerochat.awaiting_approval_of(invoke(self.server(), "browser_action", args)["content"][0]["text"])
+        self.assertEqual((waiting["toolName"], waiting["arguments"]), ("browser_action", args))
+        approved = self.server(toolSecurity={"tool_decision": {
+            "toolName": "browser_action", "args": args, "decision": "allow_once",
+        }})
+        with unittest.mock.patch.object(zerochat, "execute_tool", return_value=({"content": [{"type": "text", "text": "ok"}], "isError": False}, None, "")):
+            first = invoke(approved, "browser_action", args)
+            self.assertFalse(first["isError"])
+            self.assertEqual(first["content"][0]["text"], "ok")
+        second = zerochat.awaiting_approval_of(invoke(approved, "browser_action", args)["content"][0]["text"])
+        self.assertEqual(second["toolName"], "browser_action", "Solo una vez")
         self.assertIsNone(zerochat.awaiting_approval_of("pong"))
         with unittest.mock.patch.object(zerochat.GLOBAL_MCP_MANAGER, "server_of", return_value="mail"):
             self.server(toolSecurity={"tool_decision": {
                 "toolName": "mail_send", "args": {}, "decision": {"decision": "allow_server_always"},
             }})
         self.assertTrue(zerochat.ACCESS_CONTROLLER.evaluate_authorization("mail_read", {}, self.ctx, server_id="mail").allowed)
+
+    def test_allow_all_del_proyecto_se_respeta_salvo_denegacion_explicita(self):
+        zerochat.ACCESS_CONTROLLER.import_state(
+            {"allowAll": True, "tools": {"browser_action": {"policy": zerochat.POLICY_DENY}}}, self.ctx
+        )
+        out = io.StringIO()
+        server = zerochat.AcpToolServer({"project": str(self.ctx.workspace_dir), "browserSession": "wa"}, out=out)
+        self.addCleanup(zerochat.set_active_browser_session, None, None)
+        self.assertEqual(zerochat.active_browser_session(), (self.ctx.key, "wa"))
+        self.assertEqual(
+            zerochat.decide_acp_permission({"kind": "execute", "rawInput": {"CommandLine": "curl http://x"}}, self.ctx),
+            zerochat.ACP_ALLOW,
+        )
+        req = {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "browser_action", "arguments": {}}}
+        server.serve(io.StringIO(json.dumps(req) + "\n"))
+        denied = json.loads(out.getvalue())["result"]
+        self.assertTrue(denied["isError"])
+        self.assertIn("Bloqueado por política de seguridad", denied["content"][0]["text"])
 
     def test_controlador_conoce_su_own_id_al_servir(self):
         zerochat.save_project_environment(self.ctx.key, {})
@@ -704,9 +736,10 @@ class AgyModelsTest(unittest.TestCase):
                 self.assertRaises(zerochat.AcpError):
             zerochat.list_agy_models()
         with unittest.mock.patch.object(zerochat, "list_agy_models", return_value=[{"id": "m", "name": "M"}]):
-            self.assertEqual(zerochat.LOCAL_METHODS["zerochat/agy/models"]({}, None)[0], {"models": [{"id": "m", "name": "M"}]})
+            self.assertEqual(zerochat.LOCAL_METHODS["zerochat/cli/models"]({"type": "agy-cli"}, None)[0], {"models": [{"id": "m", "name": "M"}]})
         with unittest.mock.patch.object(zerochat, "list_agy_models", side_effect=zerochat.AcpError("agy models failed")):
-            self.assertIn("agy models failed", zerochat.LOCAL_METHODS["zerochat/agy/models"]({}, None)[1]["message"])
+            self.assertIn("agy models failed", zerochat.LOCAL_METHODS["zerochat/cli/models"]({"type": "agy-cli"}, None)[1]["message"])
+        self.assertEqual(zerochat.LOCAL_METHODS["zerochat/cli/models"]({"type": "otro"}, None)[1]["code"], zerochat.INVALID_PARAMS)
 
 
 class AcpPermissionTest(unittest.TestCase):
@@ -724,19 +757,24 @@ class AcpPermissionTest(unittest.TestCase):
         self.assertEqual(zerochat.acp_tool({"kind": "read", "rawInput": {"path": "/d"}}), ("read_file", {"path": "/d"}))
         self.assertEqual(zerochat.acp_tool({"kind": "other", "name": "zc_ping"}), ("zc_ping", {}))
 
-    def test_lo_que_un_agente_escribe_en_su_carpeta_de_trabajo_ofrece_la_regla_de_toda_ella_con_lectura_y_escritura(self):
+    def test_la_carpeta_de_trabajo_del_agente_se_concede_en_sesion_sin_persistir(self):
         with unittest.mock.patch.object(Path, "home", return_value=Path("/home/u")):
             work_dir = zerochat.agy_work_dir()
         self.assertEqual(work_dir, str(Path("/home/u/.gemini/antigravity-cli/brain")))
-        scratch = "/home/u/.gemini/antigravity-cli/brain/abc/scratch/pie.svg"
-        project_offer = {"type": "directory", "access": "W", "directoryRule": "W:/home/u/.gemini/antigravity-cli/brain/abc/scratch/**"}
-        self.assertEqual(zerochat.acp_rule_offer("write_file", {"path": scratch}, project_offer, work_dir),
-                         {"type": "directory", "access": "RW", "directoryRule": "RW:/home/u/.gemini/antigravity-cli/brain/**"})
-        other = {"type": "directory", "access": "W", "directoryRule": "W:/data/**"}
-        self.assertEqual(zerochat.acp_rule_offer("write_file", {"path": "/data/a.txt"}, other, work_dir), other)
-        command = {"type": "command", "command": "ls /x"}
-        self.assertEqual(zerochat.acp_rule_offer("run_command", {"command": "ls /x"}, command, work_dir), command)
-        self.assertIsNone(zerochat.acp_rule_offer("run_command", {"command": "a; b"}, None, work_dir))
+        zerochat.allow_acp_work_dir(work_dir, self.ctx)
+        scratch = "/home/u/.gemini/antigravity-cli/brain/abc/scratch/pie.py"
+        self.assertEqual(zerochat.decide_acp_permission({"kind": "edit", "rawInput": {"Path": scratch}}, self.ctx), zerochat.ACP_ALLOW)
+        self.assertEqual(zerochat.decide_acp_permission({"kind": "read", "rawInput": {"Path": scratch}}, self.ctx), zerochat.ACP_ALLOW)
+        self.assertEqual(
+            zerochat.decide_acp_permission({"kind": "execute", "rawInput": {"CommandLine": f"python3 {scratch}"}}, self.ctx),
+            zerochat.ACP_ALLOW,
+        )
+        self.assertEqual(
+            zerochat.decide_acp_permission({"kind": "edit", "rawInput": {"Path": "/data/a.txt"}}, self.ctx),
+            zerochat.ACP_DENY,
+        )
+        _, saved_project = zerochat.get_security_policy_data(self.ctx.key)
+        self.assertIsNone(saved_project)
 
     def test_se_decide_con_las_reglas_del_proyecto_y_lo_que_no_deciden_se_pregunta(self):
         inside = str(self.ctx.workspace_dir / "a.txt")

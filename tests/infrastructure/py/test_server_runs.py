@@ -367,7 +367,7 @@ class ServerRunsInfrastructureTest(unittest.TestCase):
                          {"agent": "diario", "systemDataPrompt": "Eres el agente.", "prompt": "Usa <!-- prompt --> en el texto.",
                           "projectMode": False, "reasoning": "medium"})
         full = {"agent": "informes.diario", "conversation_id": "fija", "profile": "local", "controller": True, "projectMode": True,
-                "reasoning": "high", "disabledTools": ["imap", "run_command"], "maxSteps": 5, "timeout": 60,
+                "reasoning": "high", "maxSteps": 5, "timeout": 60,
                 "systemDataPrompt": "Manual con ejemplo:\n```markdown\n<!-- system -->\nEjemplo\n<!-- prompt -->\nHazlo\n```",
                 "prompt": "Tarea con ~~~ y ```\n~~~\n<!-- prompt -->\n~~~"}
         self.assertEqual(zerochat.parse_run_request(zerochat.format_run_request(full).encode()), full)
@@ -398,17 +398,6 @@ class ServerRunsInfrastructureTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "reasoning debe ser"):
                 parse({"prompt": "Hola", "reasoning": invalid})
         self.assertIsNone(session_from(["--prompt", "Hola"]).reasoning, "Sin --run-file queda el del perfil")
-
-        # disabledTools: nombres separados por comas, sin repetir y con tope de nombres y de longitud en el borde exacto.
-        self.assertEqual(parse({"prompt": "Hola", "disabledTools": " imap ,run_command, imap,mcp_imap_send"})["disabledTools"],
-                         ["imap", "run_command", "mcp_imap_send"])
-        many = [f"t{index}" for index in range(zerochat.MAX_DISABLED_TOOLS)]
-        self.assertEqual(parse({"prompt": "Hola", "disabledTools": ", ".join(many)})["disabledTools"], many)
-        long_name = "x" * zerochat.MAX_PROJECT_TOOL_ID_LENGTH
-        self.assertEqual(parse({"prompt": "Hola", "disabledTools": long_name})["disabledTools"], [long_name])
-        for invalid in ("", "imap,,run_command", "imap, ", "dos palabras", long_name + "x", ", ".join([*many, "otra"])):
-            with self.assertRaisesRegex(ValueError, "disabledTools"):
-                parse({"prompt": "Hola", "disabledTools": invalid})
 
         # projectMode y controller: por defecto no; solo admiten true o false.
         self.assertTrue(parse({"prompt": "Hola", "projectMode": True})["projectMode"])
@@ -473,11 +462,9 @@ class ServerRunsInfrastructureTest(unittest.TestCase):
         zerochat.save_general_profile({"name": "informes", "settings": {}})
         session = session_from(["--run-file", write_request({
             "conversation_id": "session_agente_1", "prompt": "Otra vez", "agent": "informes.diario", "profile": "informes",
-            "systemDataPrompt": "Manual del agente", "projectMode": True, "maxSteps": 30, "reasoning": "high", "disabledTools": "imap"})])
-        launch = {"profile": "informes", "systemDataPrompt": "Manual del agente", "projectMode": True, "maxSteps": 30, "reasoning": "high",
-                  "disabledTools": ["imap"]}
+            "systemDataPrompt": "Manual del agente", "projectMode": True, "maxSteps": 30, "reasoning": "high"})])
+        launch = {"profile": "informes", "systemDataPrompt": "Manual del agente", "projectMode": True, "maxSteps": 30, "reasoning": "high"}
         self.assertEqual(session.launch, launch)
-        self.assertEqual(session.disabled_tools, ("imap",))
         self.assertEqual(session.reasoning, "high")
         zerochat.RUN_SESSION = session
         saved_step, err, _ = zerochat.dispatch_conversations("zerochat/conversations/save", {
@@ -1026,10 +1013,9 @@ class ServerRunsInfrastructureTest(unittest.TestCase):
                                             "conversation_id": result["conversation_id"]},
                                            ctx.workspace_dir))
             # En línea, sin fichero: la misma petición que daría su run-file, con sus mismas comprobaciones.
-            result = launch(agent="informes.linea", system_prompt="Eres el agente en línea.", prompt=" Resume ", max_steps=5, reasoning="low",
-                            disabled_tools="imap, run_command")
+            result = launch(agent="informes.linea", system_prompt="Eres el agente en línea.", prompt=" Resume ", max_steps=5, reasoning="low")
             self.assertEqual(launched[-1], ({"agent": "informes.linea", "systemDataPrompt": "Eres el agente en línea.", "prompt": "Resume",
-                                             "maxSteps": 5, "projectMode": False, "reasoning": "low", "disabledTools": ["imap", "run_command"],
+                                             "maxSteps": 5, "projectMode": False, "reasoning": "low",
                                              "conversation_id": result["conversation_id"]},
                                             ctx.workspace_dir))
             for invalid, reason in (({}, "a prompt"), ({"agent": "informes.linea"}, "a prompt"),
@@ -1046,13 +1032,13 @@ class ServerRunsInfrastructureTest(unittest.TestCase):
             # En línea, sin prompt, continúa una conversación existente conservando su launch guardado.
             zerochat.save_conversation({
                 "id": "linea_fija", "title": "linea", "project": ctx.key, "agent": "informes.linea",
-                "launch": {"systemDataPrompt": "Manual guardado", "disabledTools": ["run_command"], "reasoning": "high", "timeout": 120},
+                "launch": {"systemDataPrompt": "Manual guardado", "reasoning": "high", "timeout": 120},
             }, [{"id": "u", "role": "user", "content": "Empieza"}])
             resumed = launch(agent="informes.linea", conversation_id="linea_fija", max_steps=10)
             self.assertEqual((resumed["conversation_id"], resumed["new"]), ("linea_fija", False))
             self.assertEqual(launched[-1][0], {
                 "agent": "informes.linea", "conversation_id": "linea_fija", "maxSteps": 10, "projectMode": False,
-                "systemDataPrompt": "Manual guardado", "disabledTools": ["run_command"], "reasoning": "high", "timeout": 120,
+                "systemDataPrompt": "Manual guardado", "reasoning": "high", "timeout": 120,
             })
 
             # Un conversation_id fijo en marcha no se lanza otra vez.
@@ -1473,35 +1459,21 @@ class ServerRunsInfrastructureTest(unittest.TestCase):
         self.assertEqual(all_entries[0]["text"], "aviso-1")
         self.assertEqual(all_entries[-1]["text"], f"aviso-{zerochat.MAX_SERVER_LOG_ENTRIES}")
 
-    def test_disabled_tools_solo_quita_del_entorno_del_proyecto_y_un_aviso_del_runner_va_a_los_avisos(self):
+    def test_run_project_environment_y_aviso_del_runner(self):
         use_data_dir(self)
         env = {"systemDataPrompt": "Del proyecto", "mcpServers": ["imap", "calendario"], "browser": "playwright",
                "enabledTools": {"run_command": True, "search_web": False}, "activeRagBranchIds": []}
         zerochat.RUN_SESSION = None
         self.assertIs(zerochat.run_project_environment(env), env, "Fuera de una ejecución, el guardado tal cual")
-        zerochat.RUN_SESSION = zerochat.RunSession("Hola", disabled_tools=("imap", "playwright", "run_command", "gmail"))
-        self.assertEqual(zerochat.run_project_environment(env), {
-            "systemDataPrompt": "Del proyecto", "mcpServers": ["calendario"], "browser": "none", "activeRagBranchIds": [],
-            "enabledTools": {"run_command": False, "search_web": False, "imap": False, "playwright": False, "gmail": False}})
-        self.assertEqual(env["mcpServers"], ["imap", "calendario"], "No cambia el guardado")
-        # Solo resta: lo que el proyecto no tiene no aparece, y el navegador de otro tipo se queda.
-        zerochat.RUN_SESSION = zerochat.RunSession("Hola", disabled_tools=("browser_action",), system_data_prompt="Manual")
-        self.assertEqual(zerochat.run_project_environment(env)["browser"], "playwright")
+        zerochat.RUN_SESSION = zerochat.RunSession("Hola", system_data_prompt="Manual")
         self.assertEqual(zerochat.run_project_environment(env)["systemDataPrompt"], "Manual")
+        self.assertEqual(env["systemDataPrompt"], "Del proyecto", "No cambia el guardado")
 
         with mock.patch("sys.stderr", io.StringIO()) as stderr:
-            self.assertEqual(zerochat._rpc_progress({"kind": "warning", "text": "disabledTools: imp"}, zerochat.RUN_SESSION), ({"ok": True}, None, ""))
-        self.assertEqual(zerochat.RUN_SESSION.warnings, ["disabledTools: imp"])
-        self.assertIn("[run] Aviso: disabledTools: imp", stderr.getvalue())
+            self.assertEqual(zerochat._rpc_progress({"kind": "warning", "text": "aviso de prueba"}, zerochat.RUN_SESSION), ({"ok": True}, None, ""))
+        self.assertEqual(zerochat.RUN_SESSION.warnings, ["aviso de prueba"])
+        self.assertIn("[run] Aviso: aviso de prueba", stderr.getvalue())
         self.assertEqual(zerochat.RUN_SESSION.step_text, "", "Un aviso no es el paso en curso")
-
-        # call_tool también rechaza herramientas en disabled_tools (incluidas las del controlador y playwright).
-        zerochat.RUN_SESSION = zerochat.RunSession("Hola", controller=True, disabled_tools=("prune_agents", "playwright"))
-        ctx = zerochat.SecurityContext(workspace_dir=self.data_dir)
-        for name, args in (("prune_agents", {"keep": 1}), ("browser_fill_secret", {"secret": "X", "ref": "e1"})):
-            res, err, _ = zerochat.call_tool({"name": name, "arguments": args}, ctx)
-            self.assertIsNone(err)
-            self.assertTrue(res["isError"], name)
         zerochat.RUN_SESSION = None
 
     def test_como_mucho_max_concurrent_runs_ejecuciones_vivas_a_la_vez(self):

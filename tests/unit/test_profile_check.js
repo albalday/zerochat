@@ -106,9 +106,9 @@ test('ChatProviders - agy-cli lista sus modelos pidiéndolos al servidor local y
   const previous = globalThis.ChatMCP;
   t.after(() => { globalThis.ChatMCP = previous; });
   const calls = [];
-  globalThis.ChatMCP = { manager: { requestExternalControl: async method => { calls.push(method); return { models: [{ id: 'claude-sonnet-5-5-low', name: 'Claude Sonnet 5.5 (Low)' }] }; } } };
+  globalThis.ChatMCP = { manager: { requestExternalControl: async (method, params) => { calls.push([method, params]); return { models: [{ id: 'claude-sonnet-5-5-low', name: 'Claude Sonnet 5.5 (Low)' }] }; } } };
   assert.deepEqual(await adapter.listModels(), { success: true, models: [{ id: 'claude-sonnet-5-5-low', name: 'Claude Sonnet 5.5 (Low)' }], count: 1, endpoint: 'agy-cli://local' });
-  assert.deepEqual(calls, ['zerochat/agy/models']);
+  assert.deepEqual(calls, [['zerochat/cli/models', { type: 'agy-cli' }]]);
   globalThis.ChatMCP = { manager: { requestExternalControl: async () => { throw new Error('agy models failed'); } } };
   assert.deepEqual(await adapter.listModels(), { success: false, error: 'agy models failed' });
 });

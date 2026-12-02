@@ -38,10 +38,10 @@ from run_mode.state import (
     launch_run_file,
     parse_run_request,
     parse_run_request_explicit,
-    profile_uses_acp,
     run_request_bytes,
     run_process_alive,
     running_run_count,
+    strip_implicit_cli_reasoning,
     watch_run_exit,
 )
 from security.context import SecurityContext, normalize_directory_path
@@ -51,7 +51,6 @@ from storage.db import (
     MAX_AGENT_ID_LENGTH,
     MAX_CONVERSATION_ID_LENGTH,
     MAX_PROJECT_PROMPT_LENGTH,
-    MAX_PROJECT_TOOL_ID_LENGTH,
     delete_conversation,
     delete_run_state,
     get_conversation,
@@ -467,7 +466,7 @@ def _detail(conv: dict, run: dict, controller: ControllerState, offset: int, inc
 INLINE_LAUNCH_FIELDS = {"agent": "agent", "system_prompt": "systemDataPrompt", "profile": "profile",
                         "fallback_profile": "fallbackProfile", "reasoning": "reasoning",
                         "max_steps": "maxSteps", "timeout": "timeout", "conversation_id": "conversation_id",
-                        "disabled_tools": "disabledTools", "browser_session": "browserSession"}
+                        "browser_session": "browserSession"}
 _RUN_TO_INLINE_FIELDS = {run_key: inline_key for inline_key, run_key in INLINE_LAUNCH_FIELDS.items()}
 
 _RUN_ERROR_PHRASES = (
@@ -489,9 +488,7 @@ _RUN_FIELD_ERROR_TEMPLATES = (
     ("no puede superar", f"{{field}} must not exceed {MAX_PROJECT_PROMPT_LENGTH} characters."),
     ("debe ser true o false", "{field} must be true or false."),
     ("debe ser un texto no vacío", "{field} must be a non-empty string."),
-    ("debe ser una lista de nombres", f"{{field}} must be a comma-separated list of names, up to {MAX_PROJECT_TOOL_ID_LENGTH} characters without spaces."),
     ("debe tener 1-64 caracteres", "{field} must be 1-64 characters of letters, digits, '-' or '_'."),
-    ("no puede tener más de", "{field} has too many tool names."),
     ("no puede tener saltos de línea", "{field} must not contain line breaks."),
     ("marcador de una sección", "{field} must not contain a line with a section marker."),
     ("bloque de código sin cerrar", "{field} must not leave an unclosed code block."),
@@ -520,7 +517,7 @@ def _inline_request(fields: dict, prompt: str | None) -> dict:
     if prompt is None and not fields.get("conversation_id"):
         raise ValueError("Without run_file, give the agent inline: a prompt (or conversation_id to continue one).")
     if not all(isinstance(value, str) for key, value in fields.items() if key not in ("max_steps", "timeout")):
-        raise ValueError("agent, system_prompt, profile, fallback_profile, reasoning, conversation_id, disabled_tools and "
+        raise ValueError("agent, system_prompt, profile, fallback_profile, reasoning, conversation_id and "
                          "browser_session must be texts.")
     if prompt is not None and (not isinstance(prompt, str) or not prompt.strip()):
         raise ValueError("prompt must be a non-empty text.")
@@ -543,17 +540,16 @@ def _default_agent(conversation_id: str | None) -> str:
 def launch_agent(run_file: str | None = None, prompt: str | None = None, project: str | None = None,
                  agent: str | None = None, system_prompt: str | None = None, profile: str | None = None,
                  fallback_profile: str | None = None, reasoning: str | None = None, max_steps: int | None = None,
-                 timeout: int | None = None, conversation_id: str | None = None, disabled_tools: str | None = None,
+                 timeout: int | None = None, conversation_id: str | None = None,
                  browser_session: str | None = None, ctx: SecurityContext | None = None) -> str:
     """Lanza un agente separado de este controlador y devuelve su conversation_id y run_id: el de su run-file
     `run_file` (ruta dentro del proyecto) o, sin él, el que se da en línea (agent, system_prompt y prompt, con profile,
-    fallback_profile, reasoning, max_steps, timeout, conversation_id, disabled_tools y browser_session opcionales).
+    fallback_profile, reasoning, max_steps, timeout, conversation_id y browser_session opcionales).
     Con prompt sustituye el del fichero; con project, el agente se lanza en esa carpeta, con su entorno guardado y sus
     permisos."""
     fields = {key: value for key, value in (("agent", agent), ("system_prompt", system_prompt), ("profile", profile),
               ("fallback_profile", fallback_profile), ("reasoning", reasoning), ("max_steps", max_steps),
-              ("timeout", timeout), ("conversation_id", conversation_id),
-              ("disabled_tools", disabled_tools), ("browser_session", browser_session))
+              ("timeout", timeout), ("conversation_id", conversation_id), ("browser_session", browser_session))
               if value is not None}
     # Lanzar en otra carpeta es ejecutar en ella: el agente corre con su entorno y sus permisos, y prompt sustituye
     # las instrucciones del run-file.
@@ -626,7 +622,7 @@ def _apply_prompt(request: dict, prompt: str | None) -> str:
 def _apply_stored_launch(request: dict, conv_id: str, inline_keys: set[str], explicit_reasoning: bool) -> bool:
     stored = get_conversation_launch(conv_id) or {}
     for key in ("profile", *RUN_LAUNCH_KEYS):
-        if key not in inline_keys and key in stored and (key != "disabledTools" or stored[key]):
+        if key not in inline_keys and key in stored:
             request[key] = stored[key]
     return explicit_reasoning or ("reasoning" not in inline_keys and "reasoning" in stored)
 
@@ -643,7 +639,7 @@ def _launch(request: dict, prompt: str | None, target: SecurityContext, own_id: 
     # Lo mismo que comprobaría --run-file al arrancar, pero antes de lanzar: el controlador lo sabe al momento.
     if "prompt" not in request and not any(m.get("role") in ("user", "tool") for m in conv.get("history") or []):
         raise ValueError(f"The conversation {conv_id} has no turn to continue: give prompt.")
-    # Continuar en línea una conversación existente conserva el lanzamiento guardado (manual, disabledTools, perfil,
+    # Continuar en línea una conversación existente conserva el lanzamiento guardado (manual, perfil,
     # razonamiento y límites) salvo lo que la llamada sobreescriba de forma explícita.
     if inline_keys is not None and conv is not None:
         explicit_reasoning = _apply_stored_launch(request, conv_id, inline_keys, explicit_reasoning)
@@ -651,8 +647,7 @@ def _launch(request: dict, prompt: str | None, target: SecurityContext, own_id: 
         profile = request.get(key)
         if isinstance(profile, str) and profile.strip() and not (get_general_profile(profile) or get_general_profile_by_name(profile)):
             raise ValueError(f"The profile {profile} does not exist on this server: use the name of one of its connection profiles.")
-    if profile_uses_acp(request.get("profile")) and not explicit_reasoning:
-        request.pop("reasoning", None)
+    strip_implicit_cli_reasoning(request, request.get("profile"), explicit_reasoning)
     request["conversation_id"] = conv_id or f"session_{uuid.uuid4()}"
     try:
         check_no_active_run(request["conversation_id"])
