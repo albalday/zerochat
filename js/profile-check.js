@@ -29,7 +29,7 @@
   let unsubscribeConnection = null;
 
   // Un perfil que solo funciona en el servidor local (un agente CLI) se comprueba a través de él.
-  const isServerOnly = config => getProviders().registry.resolve(config.apiUrl, config.apiType).getCapabilities().serverOnly === true;
+  const isServerOnly = config => getProviders().registry.isServerOnly(config);
 
   /** Lo que decide la comprobación: cambia al activar otro perfil, al guardarlo de nuevo o al cambiar su conexión. */
   const checkKey = config => JSON.stringify([

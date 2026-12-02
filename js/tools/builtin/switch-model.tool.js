@@ -57,8 +57,7 @@
     const profile = findProfile(profiles, name);
     if (!profile) return { error: `There is no profile named "${name}". Ask the user for the exact profile name.` };
     // Un agente externo (agy…) hace su propio turno entero: no puede seguir a mitad del de este modelo.
-    const settings = profile.settings || {};
-    if (resolveDep('ChatProviders', './providers.js').registry.resolve(settings.apiUrl, settings.apiType).getCapabilities().serverOnly) {
+    if (resolveDep('ChatProviders', './providers.js').registry.isServerOnly(profile.settings)) {
       return { error: `The "${profile.name}" profile is an external agent that runs whole turns on its own: it cannot take over in the middle of this one. Tell the user to switch to it for their next message.` };
     }
     const texts = userMessages.map(messageText);

@@ -1,7 +1,7 @@
 /**
- * Interfaz de los perfiles: menú del perfil activo, editor de perfiles (marcado, capítulos y campos
- * del proveedor) con detección de cambios sin guardar, borrado, exportación cifrada,
- * importación desde un paquete exportado y contraseña de cifrado de las API keys.
+ * Interfaz de los perfiles: menú del perfil activo, modo servidor, editor de perfiles (marcado,
+ * capítulos y campos del proveedor) con detección de cambios sin guardar, borrado y confirmación
+ * de sincronización.
  */
 (function (root, factory) {
   if (typeof exports === 'object' && typeof module !== 'undefined') {
@@ -276,8 +276,7 @@
   }
 
   /** Un perfil de agente CLI solo se ejecuta en el servidor: sin el modo servidor no se ofrece en la lista. */
-  const isServerOnlyProfile = profile => Boolean(profile?.settings)
-    && getProviders().registry.resolve(profile.settings.apiUrl, profile.settings.apiType).getCapabilities().serverOnly === true;
+  const isServerOnlyProfile = profile => getProviders().registry.isServerOnly(profile?.settings);
 
   /** Menú del perfil activo: cada perfil con inspeccionar, editar y, salvo Espejo, borrar. */
   function renderProfileMenu() {

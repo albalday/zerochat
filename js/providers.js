@@ -1303,7 +1303,7 @@
 
   /** Base común para agentes CLI con su propio bucle (agy, codex, claude): corren en el servidor local. */
   class CliProviderAdapter extends BaseProviderAdapter {
-    constructor({ id, label, endpoint }) {
+    constructor({ id, label, endpoint = `${id}://local` }) {
       super({
         id,
         label,
@@ -1334,27 +1334,6 @@
     }
   }
 
-  /** El CLI agy (Antigravity) con su propio bucle: lo ejecuta el servidor local, que también da su lista de modelos. */
-  class AgyCliProviderAdapter extends CliProviderAdapter {
-    constructor() {
-      super({ id: 'agy-cli', label: 'Agy CLI', endpoint: 'agy-cli://local' });
-    }
-  }
-
-  /** El CLI codex (OpenAI Codex) con su propio bucle: lo ejecuta el servidor local por app-server --stdio. */
-  class CodexCliProviderAdapter extends CliProviderAdapter {
-    constructor() {
-      super({ id: 'codex-cli', label: 'Codex CLI', endpoint: 'codex-cli://local' });
-    }
-  }
-
-  /** El CLI claude (Claude Code) con su propio bucle: lo ejecuta el servidor local por stream-json. */
-  class ClaudeCliProviderAdapter extends CliProviderAdapter {
-    constructor() {
-      super({ id: 'claude-cli', label: 'Claude CLI', endpoint: 'claude-cli://local' });
-    }
-  }
-
   class ProviderRegistry {
     constructor() {
       this.adapters = new Map();
@@ -1368,9 +1347,9 @@
       this.register(new OpenRouterProviderAdapter());
       this.register(new BaseProviderAdapter({ id: 'custom', label: 'Personalizado' }));
       this.register(new MirrorProviderAdapter());
-      this.register(new AgyCliProviderAdapter());
-      this.register(new CodexCliProviderAdapter());
-      this.register(new ClaudeCliProviderAdapter());
+      for (const [id, label] of [['agy-cli', 'Agy CLI'], ['codex-cli', 'Codex CLI'], ['claude-cli', 'Claude CLI']]) {
+        this.register(new CliProviderAdapter({ id, label }));
+      }
     }
 
     /**
@@ -1419,6 +1398,11 @@
     getCapabilities(rawUrlOrType, model, explicitType) {
       const adapter = this.resolve(rawUrlOrType, explicitType);
       return adapter.getCapabilities(model);
+    }
+
+    /** Indica si una configuración o ajustes corresponden a un perfil que solo se ejecuta en el servidor. */
+    isServerOnly(config) {
+      return Boolean(config) && this.resolve(config.apiUrl, config.apiType).getCapabilities().serverOnly === true;
     }
 
     getConnectionEndpoints() {
