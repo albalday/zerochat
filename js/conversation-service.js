@@ -137,7 +137,7 @@
 
   const historySignature = history => JSON.stringify(history);
   const isSessionServerRunning = sessionId => getState().get('mcp').serverRuns.some(
-    run => run.conversationId === sessionId && run.status === 'running'
+    run => run.conversationId === sessionId && run.status === 'running' && !run.optimistic
   );
 
   async function saveCurrentSession(options, overrides = {}) {
@@ -171,15 +171,17 @@
 
     const session = buildSessionMetadata({ sessionId, existing, history, options, overrides });
 
+    const serverRunStart = Boolean(overrides.serverRun);
     State.saveSessionMetadata(session);
     try {
-      await Storage.saveConversation(session, history);
+      await Storage.saveConversation(session, history, { deferLocal: serverRunStart });
       cleanSession = { id: sessionId, signature };
     } catch (error) {
       console.warn('[ConversationService] Could not save conversation:', error);
       await getDialogs().alert(t('chat_storage_save_error'), { type: 'error' });
     }
-    options.renderSidebarChats();
+    if (serverRunStart) setTimeout(() => options.renderSidebarChats(), 0);
+    else options.renderSidebarChats();
   }
 
   /** Conversación de un agente de --run-file: se supervisa, no se conversa en ella. */

@@ -687,3 +687,38 @@ test('GenerationController - envío en modo servidor fija estado optimista antes
   assert.equal(renderedErrors.length, 1);
   assert.equal(renderedErrors[0].detail, 'fallo de arranque');
 });
+
+test('ConversationService - saveCurrentSession con serverRun no bloquea en el repintado ni en la copia optimista', async t => {
+  await clearConversations(Storage);
+  const previousMcp = State.get('mcp');
+  const previousSessions = State.get('sessions');
+  t.after(() => {
+    State.set('mcp', previousMcp);
+    State.set('sessions', previousSessions);
+  });
+
+  State.replaceConversation({
+    sessionId: 'srv_decouple_1',
+    sessions: [{ id: 'srv_decouple_1', title: 'Server Decouple' }],
+    messages: [
+      { id: 'm1', role: 'system', content: 'sys' },
+      { id: 'u1', role: 'user', content: 'hola' }
+    ]
+  });
+  State.set('mcp', {
+    ...previousMcp,
+    serverRuns: [{ conversationId: 'srv_decouple_1', runId: '', status: 'running', optimistic: true }]
+  });
+
+  let sidebarRendered = 0;
+  await ConversationService.saveCurrentSession(
+    appOptions({ renderSidebarChats() { sidebarRendered++; } }),
+    { serverRun: true, profileId: 'local' }
+  );
+  // Con la marca optimista sí guarda la conversación en SQLite/IndexedDB y difiere el repintado de la barra.
+  assert.equal(sidebarRendered, 0);
+  const stored = await Storage.getConversation('srv_decouple_1');
+  assert.equal(stored.history.length, 2);
+  await new Promise(resolve => setTimeout(resolve, 10));
+  assert.equal(sidebarRendered, 1);
+});

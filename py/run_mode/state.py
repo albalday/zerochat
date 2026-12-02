@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import functools
 import hmac
 import json
 import os
@@ -1207,6 +1208,7 @@ NODE_REQUIRED_MESSAGE = f"{NODE_REQUIRED_VERSION} o superior"
 NODE_REQUIRED_TOOL_ERROR = f"{NODE_REQUIRED_VERSION} or later is required on the server"
 
 
+@functools.lru_cache(maxsize=1)
 def find_node_executable() -> str | None:
     """Localiza un ejecutable de Node.js en PATH y comprueba su versión mínima."""
     executable = shutil.which("node")

@@ -806,12 +806,21 @@
    * Guarda una conversación y sustituye todos sus mensajes; conectado, también en el servidor, con la misma
    * fecha. Sin conexión queda sin sincronizar y se sube al conectar.
    */
-  async function saveConversation(sessionMeta, messages = []) {
+  async function saveConversation(sessionMeta, messages = [], { deferLocal = false } = {}) {
     if (!sessionMeta?.id) return false;
     const meta = { ...sessionMeta, updatedAt: sessionMeta.updatedAt || Date.now() };
     const preparedMessages = await prepareMessagesForStorage(messages);
-    await writeLocalConversation(meta, preparedMessages);
-    if (isBackendConnected()) await uploadConversation(meta, preparedMessages);
+    const localWrite = writeLocalConversation(meta, preparedMessages);
+    if (isBackendConnected()) {
+      if (deferLocal) {
+        localWrite.catch(error => console.warn('[Storage] Background local save failed:', error));
+        await uploadConversation(meta, preparedMessages);
+      } else {
+        await Promise.all([localWrite, uploadConversation(meta, preparedMessages)]);
+      }
+    } else {
+      await localWrite;
+    }
     return true;
   }
 

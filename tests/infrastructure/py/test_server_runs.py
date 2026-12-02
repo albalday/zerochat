@@ -1304,7 +1304,10 @@ class ServerRunsInfrastructureTest(unittest.TestCase):
         self.assertIn("ya se recibió", err["message"])
 
     def test_el_runner_exige_node_22_13_o_superior(self):
+        self.addCleanup(zerochat.find_node_executable.cache_clear)
+
         def found(version):
+            zerochat.find_node_executable.cache_clear()
             result = zerochat.subprocess.CompletedProcess(["node", "--version"], 0, stdout=f"{version}\n", stderr="")
             with mock.patch.object(zerochat.shutil, "which", return_value="/usr/bin/node"), \
                  mock.patch.object(zerochat.subprocess, "run", return_value=result):
@@ -1314,6 +1317,14 @@ class ServerRunsInfrastructureTest(unittest.TestCase):
         self.assertIsNone(found("v22.12.9"))
         self.assertEqual(found("v22.13.0"), "/usr/bin/node")
         self.assertEqual(found("v24.0.0"), "/usr/bin/node")
+
+        zerochat.find_node_executable.cache_clear()
+        result = zerochat.subprocess.CompletedProcess(["node", "--version"], 0, stdout="v22.13.0\n", stderr="")
+        with mock.patch.object(zerochat.shutil, "which", return_value="/usr/bin/node"), \
+             mock.patch.object(zerochat.subprocess, "run", return_value=result) as run_mock:
+            self.assertEqual(zerochat.find_node_executable(), "/usr/bin/node")
+            self.assertEqual(zerochat.find_node_executable(), "/usr/bin/node")
+        run_mock.assert_called_once()
 
     def test_launch_node_runner_usa_modelo_de_permisos(self):
         url = "http://127.0.0.1:9999/zerochat.html#run=r1"
