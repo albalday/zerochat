@@ -313,7 +313,7 @@ class _CodexCollector:
         if not self._same_turn(params):
             return None, False
         if method == "item/agentMessage/delta":
-            self._handle_delta(params)
+            return self._handle_delta(params), False
         elif method == "item/started":
             return self._handle_item_started(params.get("item")), False
         elif method == "item/completed":
@@ -330,13 +330,16 @@ class _CodexCollector:
             return None, True
         return None, False
 
-    def _handle_delta(self, params: dict) -> None:
+    def _handle_delta(self, params: dict) -> dict | None:
         item_id, delta = params.get("itemId"), params.get("delta")
         if isinstance(item_id, str) and isinstance(delta, str):
             if item_id not in self.message_deltas:
                 self.message_order.append(item_id)
                 self.message_deltas[item_id] = []
             self.message_deltas[item_id].append(delta)
+            if delta and self.on_step is not None:
+                return {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": delta}}
+        return None
 
     def _handle_item_started(self, item) -> dict | None:
         if not isinstance(item, dict):

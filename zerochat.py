@@ -2174,7 +2174,7 @@ def _step_output(update: dict) -> str:
 
 class _TurnCollector:
     """Reúne la respuesta y los pasos de un turno a partir de las notificaciones; ignora las de antes (la reproducción
-    del historial al cargar una sesión). `on_step` recibe cada llamada a herramienta y cada cambio de su estado."""
+    del historial al cargar una sesión). `on_step` recibe las llamadas a herramienta, sus cambios y el texto en vivo."""
 
     def __init__(self, on_step: StepHandler | None):
         self.on_step = on_step
@@ -2195,6 +2195,8 @@ class _TurnCollector:
             content = update.get("content")
             if isinstance(content, dict) and isinstance(content.get("text"), str):
                 self.text.append(content["text"])
+                if self.on_step is not None and content["text"]:
+                    self.on_step(update)
         elif kind in ("tool_call", "tool_call_update") and isinstance(update.get("toolCallId"), str):
             step = self.steps.setdefault(update["toolCallId"], {"id": update["toolCallId"]})
             for key in ("name", "kind", "title", "rawInput", "status"):
@@ -2262,8 +2264,8 @@ def run_acp_turn(command: list[str], prompt: str, *, cwd: str, model: str | None
     prompt hasta su fin. `preamble(loaded)` da lo que va delante del prompt según la sesión se haya recargado o sea
     nueva (también si la de `session_id` ya no existe): el agente no tiene manual de sistema ni el historial previo. `mcp_servers` son los servidores MCP que el agente arranca para
     la sesión (los de session/new). `on_permission(tool_call)` devuelve 'allow' o 'deny' para cada
-    petición de permiso (sin él se deniegan todas); `on_step(update)` recibe cada llamada a herramienta y cada cambio
-    de su estado; `cancel` o el
+    petición de permiso (sin él se deniegan todas); `on_step(update)` recibe cada llamada a herramienta, cada cambio
+    de su estado y los fragmentos de texto del agente; `cancel` o el
     plazo (`timeout`, en segundos) cancelan el turno con `session/cancel` y devuelven stop_reason 'cancelled'. AcpError
     si el agente falla."""
     collector = _TurnCollector(on_step)
@@ -2809,13 +2811,34 @@ def matches_directory_pattern(path: str, pattern: str) -> bool:
     return bool(re.fullmatch(escaped, path))
 
 
+# Shells cuyo `-c`/`-lc '<comando>'` se analiza como el comando que llevan dentro.
+WRAPPER_SHELLS = ("bash", "sh", "zsh")
+
+
+def unwrap_shell_command(command: str) -> str:
+    """El comando de dentro de `<shell> -c|-lc '<comando>'` (como envuelven los suyos agentes como Codex), sin el
+    envoltorio: las reglas analizan, cubren con patrones y ofrecen regla para ese comando, no para una sola cadena
+    entrecomillada. Cualquier otra forma vuelve tal cual."""
+    if COMMAND_SHELL == "powershell" or not isinstance(command, str):
+        return command
+    try:
+        argv = shlex.split(command)
+    except ValueError:
+        return command
+    if (len(argv) == 3 and argv[0].rsplit("/", 1)[-1] in WRAPPER_SHELLS and argv[1] in ("-c", "-lc")
+            and argv[2].strip()):
+        return argv[2]
+    return command
+
+
 def split_command(cmd: str) -> list[tuple[str, str]] | None:
     """
     Parte un comando por sus operadores de shell fuera de comillas (&&, ||, ; y |) en
     [(operador anterior, subcomando)], para validar cada subcomando por separado. None si usa algo
     que no se puede validar por partes: sustitución de comandos, saltos de línea, '&' en segundo
     plano, subshells, redirecciones a ficheros (salvo las de SAFE_REDIRECTION_PATTERN), palabras
-    reservadas de la shell, comillas sin cerrar, un subcomando vacío o un cd que no sea 'cd <dir>'.
+    reservadas de la shell, comillas sin cerrar, un subcomando vacío o un cd que no sea 'cd <dir>'. Un subcomando
+    envuelto en `bash -lc '…'` se sustituye por las partes de lo que lleva dentro (unwrap_shell_command).
     """
     powershell = COMMAND_SHELL == "powershell"
     if not isinstance(cmd, str):
@@ -2855,7 +2878,23 @@ def split_command(cmd: str) -> list[tuple[str, str]] | None:
     segments.append((operator, current.strip()))
     if quote or not all(_is_plain_segment(segment) for _, segment in segments):
         return None
-    return segments
+    return _expand_shell_wrappers(segments)
+
+
+def _expand_shell_wrappers(segments: list[tuple[str, str]]) -> list[tuple[str, str]] | None:
+    """Los subcomandos con cada `<shell> -c|-lc '<comando>'` sustituido por las partes de lo que lleva dentro (el
+    primero hereda el operador del envoltorio); None si lo de dentro no se puede validar por partes."""
+    expanded = []
+    for operator, segment in segments:
+        inner = unwrap_shell_command(segment)
+        if inner == segment:
+            expanded.append((operator, segment))
+            continue
+        parts = split_command(inner)
+        if parts is None:
+            return None
+        expanded.extend([(operator, parts[0][1]), *parts[1:]])
+    return expanded
 
 
 def _mask_single_quoted(text: str) -> str:
@@ -14120,7 +14159,7 @@ class _CodexCollector:
         if not self._same_turn(params):
             return None, False
         if method == "item/agentMessage/delta":
-            self._handle_delta(params)
+            return self._handle_delta(params), False
         elif method == "item/started":
             return self._handle_item_started(params.get("item")), False
         elif method == "item/completed":
@@ -14137,13 +14176,16 @@ class _CodexCollector:
             return None, True
         return None, False
 
-    def _handle_delta(self, params: dict) -> None:
+    def _handle_delta(self, params: dict) -> dict | None:
         item_id, delta = params.get("itemId"), params.get("delta")
         if isinstance(item_id, str) and isinstance(delta, str):
             if item_id not in self.message_deltas:
                 self.message_order.append(item_id)
                 self.message_deltas[item_id] = []
             self.message_deltas[item_id].append(delta)
+            if delta and self.on_step is not None:
+                return {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": delta}}
+        return None
 
     def _handle_item_started(self, item) -> dict | None:
         if not isinstance(item, dict):
@@ -14444,21 +14486,19 @@ def run_codex_turn(command: list[str], prompt: str, *, cwd: str, model: str | No
     )
 
 # --- run_mode.acp_run ---
-"""Ejecución desatendida con un perfil agy-cli (M103): el turno lo hace `agy` por ACP en lugar del runner de Node, sin
-servidor HTTP. Guarda la conversación como la guarda el runner, deja pasos, consumo y resultado en la fila de runs y,
-cuando agy pide un permiso que las reglas no deciden, pausa la ejecución (needs_input) con la tarjeta de aprobación de
-la interfaz, que reanuda con la llamada aprobada o denegada."""
+"""Ejecución desatendida con un perfil CLI (M103): el turno lo hace el agente por su protocolo stdio en lugar del runner
+de Node, sin servidor HTTP. Guarda la conversación con la respuesta final (y gráficos render_chart si los hubo), deja
+progreso en vivo en step_text, consumo y resultado en la fila de runs y, cuando pide un permiso que las reglas no
+deciden, pausa la ejecución (needs_input) con la tarjeta de aprobación de la interfaz."""
 
 
 
 
 ACP_NO_TASK_ERROR = "The conversation has no task to run."
-ACP_NO_WRITE_ERROR = ("agy edits the project's files without asking, and this project's directory rules do not allow writing "
-                      "in it: give W on the project folder or use another profile.")
-# Las herramientas del agente se guardan con su nombre propio bajo este prefijo: la interfaz las dibuja como tarjetas
-# genéricas y no con las vistas de las herramientas de ZeroChat del mismo nombre, cuyos argumentos son otros.
-ACP_STEP_TOOL_PREFIX = "agy_"
-CODEX_STEP_TOOL_PREFIX = "codex_"
+ACP_NO_WRITE_ERROR = ("agy edits the project's files without asking, and this project's directory rules forbid writing "
+                      "in it: allow W on the project folder or use another profile.")
+ACP_WRITE_DENIED_ERROR = "The run was cancelled: the user did not allow agy to edit the project's files without asking."
+CLI_PROGRESS_FLUSH_SECONDS = 0.5
 # Lo que se le pasa al agente de la conversación que no vio (la previa a su sesión, o la de otro modelo desde su último
 # turno): solo mensajes del usuario y respuestas finales, los más recientes, con estos topes.
 ACP_HISTORY_MAX_CHARS = 20000
@@ -14476,7 +14516,6 @@ def cli_profile_model(session: RunSession) -> str | None:
 class CliAdapter:
     """Lo específico de cada agente CLI; el resto del ciclo de ejecución (historial, preámbulo, pausa, guardado,
     telemetría y herramientas MCP de ZeroChat) es común."""
-    step_prefix: str
     requires_project_write: bool
     work_dir: Callable[[], str] | None
     list_models: Callable[[], list[dict]]
@@ -14506,14 +14545,12 @@ def _run_codex_turn(task: str, *, cwd: str, model: str | None, reasoning: str | 
 
 CLI_ADAPTERS: dict[str, CliAdapter] = {
     AGY_CLI_TYPE: CliAdapter(
-        step_prefix=ACP_STEP_TOOL_PREFIX,
         requires_project_write=True,
         work_dir=lambda: agy_work_dir(),
         list_models=lambda: list_agy_models(),
         run_turn=_run_agy_turn,
     ),
     CODEX_CLI_TYPE: CliAdapter(
-        step_prefix=CODEX_STEP_TOOL_PREFIX,
         requires_project_write=False,
         work_dir=None,
         list_models=lambda: list_codex_models(),
@@ -14662,24 +14699,25 @@ def _pending_messages(partial: str, tool: str, args: dict, decision, server_id: 
             _message("tool", json.dumps(result, ensure_ascii=False), tool_call_id=call_id, name=tool)]
 
 
-def _step_messages(steps: list[dict], step_prefix: str = ACP_STEP_TOOL_PREFIX) -> list[dict]:
-    """Los pasos que hizo el agente, como llamadas del asistente y sus resultados: tarjetas en la conversación."""
-    if not steps:
+def _step_messages(steps: list[dict]) -> list[dict]:
+    """Solo conserva los pasos de herramientas de ZeroChat con vista propia en la conversación (render_chart)."""
+    charts = []
+    for step in steps:
+        raw_name = str(step.get("name") or step.get("kind") or "")
+        if step.get("status") != "completed" or acp_tool_name(raw_name) != CHART_TOOL:
+            continue
+        args = step.get("rawInput") if isinstance(step.get("rawInput"), dict) else {}
+        args = {key: value for key, value in args.items() if key != "toolSummary"}
+        charts.append((args, step.get("output", "")))
+    if not charts:
         return []
     calls, results = [], []
-    for step in steps:
+    for args, output in charts:
         call_id = f"call_{uuid.uuid4().hex[:12]}"
-        raw_name = str(step.get("name") or step.get("kind") or "tool")
-        args = step.get("rawInput") if isinstance(step.get("rawInput"), dict) else {"title": step.get("title") or ""}
-        # Una herramienta de ZeroChat se guarda con su nombre y sus argumentos: la interfaz la dibuja con su vista
-        # (render_chart, el gráfico). Las del agente, bajo su prefijo como tarjetas genéricas.
-        own = acp_tool_name(raw_name)
-        name = own if own else step_prefix + raw_name
-        if own:
-            args = {key: value for key, value in args.items() if key != "toolSummary"}
-        calls.append({"id": call_id, "type": "function", "function": {"name": name, "arguments": json.dumps(args, ensure_ascii=False)}})
-        result = {"success": step.get("status") == "completed", "output": step.get("output", "")}
-        results.append(_message("tool", json.dumps(result, ensure_ascii=False), tool_call_id=call_id, name=name))
+        calls.append({"id": call_id, "type": "function",
+                      "function": {"name": CHART_TOOL, "arguments": json.dumps(args, ensure_ascii=False)}})
+        result = {"success": True, "output": output}
+        results.append(_message("tool", json.dumps(result, ensure_ascii=False), tool_call_id=call_id, name=CHART_TOOL))
     return [_message("assistant", "", tool_calls=calls), *results]
 
 
@@ -14700,8 +14738,64 @@ def _save(session: RunSession, stored: dict | None, history: list[dict]) -> str:
     return conversation_id
 
 
+class _CliProgressBuffer:
+    """Búfer rodante en texto plano del progreso de un turno CLI, acotado al final en RUN_PROGRESS_TEXT_MAX."""
+
+    def __init__(self, publish: Callable[[str], None], *, limit: int = RUN_PROGRESS_TEXT_MAX,
+                 flush_interval: float = CLI_PROGRESS_FLUSH_SECONDS):
+        self._publish = publish
+        self._limit = limit
+        self._flush_interval = flush_interval
+        self._lock = threading.Lock()
+        self._text = ""
+        self._after_tool = False
+        self._last_flush = 0.0
+        self._last_published = ""
+
+    def _append(self, chunk: str) -> None:
+        if not self._text:
+            chunk = chunk.lstrip()
+        if not chunk:
+            return
+        self._text += chunk
+        if len(self._text) > self._limit:
+            self._text = "…" + self._text[-(self._limit - 1):]
+
+    def add_tool(self, title: str) -> None:
+        clean = title.strip()
+        if not clean:
+            return
+        with self._lock:
+            prefix = "\n" if self._text and not self._text.endswith("\n") else ""
+            self._append(f"{prefix}▸ {clean}")
+            self._after_tool = True
+            self._flush_locked(self._text.rstrip(), force=True)
+
+    def add_text(self, chunk: str) -> None:
+        if not chunk:
+            return
+        with self._lock:
+            if self._after_tool and not chunk.startswith("\n"):
+                self._append("\n")
+            self._after_tool = False
+            self._append(chunk)
+            self._flush_locked(self._text.rstrip(), force=False)
+
+    def _flush_locked(self, snapshot: str, *, force: bool) -> None:
+        if not snapshot or snapshot == self._last_published:
+            return
+        now = time.monotonic()
+        if not force and self._last_flush > 0 and (now - self._last_flush) < self._flush_interval:
+            return
+        self._last_published = snapshot
+        self._last_flush = now
+        self._publish(snapshot)
+
+
 def _cli_handlers(session: RunSession, ctx, cancel: threading.Event, blocked: dict):
     """Callbacks de permisos y progreso en vivo de un turno CLI."""
+    progress = _CliProgressBuffer(session.set_step)
+
     def on_permission(call: dict) -> str:
         def ask(tool: str, args: dict, decision) -> str:
             # La llamada que la persona aprobó al reanudar pasa; otra que las reglas no decidan pausa la ejecución.
@@ -14716,8 +14810,14 @@ def _cli_handlers(session: RunSession, ctx, cancel: threading.Event, blocked: di
         )
 
     def on_step(update: dict) -> None:
-        if update.get("sessionUpdate") == "tool_call":
-            session.set_step(str(update.get("title") or ""))
+        kind = update.get("sessionUpdate")
+        if kind == "tool_call":
+            progress.add_tool(str(update.get("title") or ""))
+            return
+        if kind == "agent_message_chunk":
+            content = update.get("content")
+            if isinstance(content, dict) and isinstance(content.get("text"), str):
+                progress.add_text(content["text"])
             return
         # Una herramienta de ZeroChat que las reglas no deciden vuelve a la espera de la persona: se pausa como las del
         # agente, con su nombre, sus argumentos y la regla que se ofrece.
@@ -14730,6 +14830,40 @@ def _cli_handlers(session: RunSession, ctx, cancel: threading.Event, blocked: di
             cancel.set()
 
     return on_permission, on_step
+
+
+def _resumes_project_write(session: RunSession, pending: dict | None) -> bool:
+    """Si la ejecución reanuda la pausa por la escritura en el proyecto (sin un mensaje nuevo del usuario)."""
+    return bool(pending and pending.get("projectWrite") and isinstance(pending.get("task"), str)
+                and isinstance(pending.get("base"), int) and not (isinstance(session.prompt, str) and session.prompt.strip()))
+
+
+def _project_write_allowed(session: RunSession, ctx, stored: dict | None, history: list[dict], state: dict, task: str,
+                           *, is_new_message: bool, from_history: bool, resume_write: bool) -> bool:
+    """Algunos agentes (agy) no piden permiso para editar dentro del proyecto, así que las reglas no pueden decidir cada
+    edición: si prohíben W sobre su carpeta la ejecución falla; si no lo deciden, se pregunta una vez antes de lanzar el
+    agente (pausa con la tarjeta de aprobación; denegada al reanudar, se cancela). True si puede seguir."""
+    write_args = {"path": str(ctx.workspace_dir / ".zerochat-agy-write")}
+    decision = ACCESS_CONTROLLER.evaluate_authorization("write_file", write_args, ctx)
+    if decision.status == POLICY_DENY:
+        session.fail(ACP_NO_WRITE_ERROR)
+        return False
+    if decision.status != POLICY_ASK or session.take_approved_call("write_file", write_args):
+        return True
+    if resume_write:
+        session.fail(ACP_WRITE_DENIED_ERROR)
+        return False
+    base = len(history) - (1 if from_history else 0)
+    if is_new_message:
+        history.append(_message("user", task))
+    history.extend(_pending_messages("", "write_file", write_args, decision))
+    saved_id = _save(session, stored, history)
+    agent_session = state.get("session") if isinstance(state.get("session"), str) else None
+    set_conversation_acp(saved_id, {
+        "session": agent_session, **({"seen": state["seen"]} if isinstance(state.get("seen"), int) else {}),
+        "pending": {"tool": "write_file", "args": write_args, "projectWrite": True, "task": task, "base": base}})
+    session.pause({"kind": "tool_approval", "text": "write_file"})
+    return False
 
 
 def run_acp(session: RunSession) -> None:
@@ -14745,13 +14879,21 @@ def run_acp(session: RunSession) -> None:
     history = list((stored or {}).get("history") or [])
     state = get_conversation_acp(conversation_id) if stored else {}
     agent_session = state.get("session") if isinstance(state.get("session"), str) else None
-    task, is_new_message, from_history = _task(session, history, state.get("pending") if isinstance(state.get("pending"), dict) else None)
+    pending_state = state.get("pending") if isinstance(state.get("pending"), dict) else None
+    resume_write = _resumes_project_write(session, pending_state)
+    if resume_write and pending_state is not None:
+        # Reanudación de la pausa por la escritura en el proyecto: la tarea es la que quedó guardada y la conversación
+        # vuelve a lo anterior a ella (la tarjeta de aprobación se retira).
+        del history[pending_state["base"]:]
+        task, is_new_message, from_history = pending_state["task"], True, False
+    else:
+        task, is_new_message, from_history = _task(session, history, pending_state)
     if not task:
         session.fail(ACP_NO_TASK_ERROR)
         return
-    # Algunos agentes (agy) no piden permiso para editar dentro del proyecto: solo se les deja si las reglas lo permiten.
-    if adapter.requires_project_write and not ACCESS_CONTROLLER.allows_path("W", str(ctx.workspace_dir / ".zerochat-agy-write"), ctx):
-        session.fail(ACP_NO_WRITE_ERROR)
+    if adapter.requires_project_write and not _project_write_allowed(
+            session, ctx, stored, history, state, task, is_new_message=is_new_message, from_history=from_history,
+            resume_write=resume_write):
         return
     if adapter.work_dir is not None:
         allow_acp_work_dir(adapter.work_dir(), ctx)
@@ -14783,7 +14925,7 @@ def run_acp(session: RunSession) -> None:
 
     for warning in turn.warnings:
         session.add_warning(warning)
-    _record_turn(session, stored, history, turn, blocked, step_prefix=adapter.step_prefix)
+    _record_turn(session, stored, history, turn, blocked)
 
 
 def _turn_stats(turn: AcpTurn) -> dict:
@@ -14800,14 +14942,13 @@ def _turn_stats(turn: AcpTurn) -> dict:
     return stats
 
 
-def _record_turn(session: RunSession, stored: dict | None, history: list[dict], turn: AcpTurn, blocked: dict,
-                 *, step_prefix: str = ACP_STEP_TOOL_PREFIX) -> None:
-    """Guarda el turno en la conversación (los pasos, la respuesta o la llamada a la espera de la persona) y deja su
-    resultado en la sesión."""
+def _record_turn(session: RunSession, stored: dict | None, history: list[dict], turn: AcpTurn, blocked: dict) -> None:
+    """Guarda el turno en la conversación (gráficos render_chart, la respuesta o la llamada a la espera de la persona)
+    y deja su resultado en la sesión."""
     with session.lock:
         session.usage = turn.usage
     turn_start = len(history)
-    history.extend(_step_messages([step for step in turn.steps if step["id"] != blocked.get("id")], step_prefix=step_prefix))
+    history.extend(_step_messages([step for step in turn.steps if step["id"] != blocked.get("id")]))
     pending = None
     if blocked:
         history.extend(_pending_messages(turn.text, blocked["tool"], blocked["args"], blocked["decision"], blocked.get("server_id", "")))

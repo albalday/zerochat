@@ -116,13 +116,34 @@ def matches_directory_pattern(path: str, pattern: str) -> bool:
     return bool(re.fullmatch(escaped, path))
 
 
+# Shells cuyo `-c`/`-lc '<comando>'` se analiza como el comando que llevan dentro.
+WRAPPER_SHELLS = ("bash", "sh", "zsh")
+
+
+def unwrap_shell_command(command: str) -> str:
+    """El comando de dentro de `<shell> -c|-lc '<comando>'` (como envuelven los suyos agentes como Codex), sin el
+    envoltorio: las reglas analizan, cubren con patrones y ofrecen regla para ese comando, no para una sola cadena
+    entrecomillada. Cualquier otra forma vuelve tal cual."""
+    if COMMAND_SHELL == "powershell" or not isinstance(command, str):
+        return command
+    try:
+        argv = shlex.split(command)
+    except ValueError:
+        return command
+    if (len(argv) == 3 and argv[0].rsplit("/", 1)[-1] in WRAPPER_SHELLS and argv[1] in ("-c", "-lc")
+            and argv[2].strip()):
+        return argv[2]
+    return command
+
+
 def split_command(cmd: str) -> list[tuple[str, str]] | None:
     """
     Parte un comando por sus operadores de shell fuera de comillas (&&, ||, ; y |) en
     [(operador anterior, subcomando)], para validar cada subcomando por separado. None si usa algo
     que no se puede validar por partes: sustitución de comandos, saltos de línea, '&' en segundo
     plano, subshells, redirecciones a ficheros (salvo las de SAFE_REDIRECTION_PATTERN), palabras
-    reservadas de la shell, comillas sin cerrar, un subcomando vacío o un cd que no sea 'cd <dir>'.
+    reservadas de la shell, comillas sin cerrar, un subcomando vacío o un cd que no sea 'cd <dir>'. Un subcomando
+    envuelto en `bash -lc '…'` se sustituye por las partes de lo que lleva dentro (unwrap_shell_command).
     """
     powershell = COMMAND_SHELL == "powershell"
     if not isinstance(cmd, str):
@@ -162,7 +183,23 @@ def split_command(cmd: str) -> list[tuple[str, str]] | None:
     segments.append((operator, current.strip()))
     if quote or not all(_is_plain_segment(segment) for _, segment in segments):
         return None
-    return segments
+    return _expand_shell_wrappers(segments)
+
+
+def _expand_shell_wrappers(segments: list[tuple[str, str]]) -> list[tuple[str, str]] | None:
+    """Los subcomandos con cada `<shell> -c|-lc '<comando>'` sustituido por las partes de lo que lleva dentro (el
+    primero hereda el operador del envoltorio); None si lo de dentro no se puede validar por partes."""
+    expanded = []
+    for operator, segment in segments:
+        inner = unwrap_shell_command(segment)
+        if inner == segment:
+            expanded.append((operator, segment))
+            continue
+        parts = split_command(inner)
+        if parts is None:
+            return None
+        expanded.extend([(operator, parts[0][1]), *parts[1:]])
+    return expanded
 
 
 def _mask_single_quoted(text: str) -> str:

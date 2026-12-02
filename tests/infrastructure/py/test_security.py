@@ -351,6 +351,15 @@ class PolicyEvaluationTest(ControllerTestCase):
         # Un salto de línea dentro de comillas no se salta la comprobación de rutas externas
         outside_multiline = self.evaluate("run_command", {"command": "python3 -c 'import pathlib\nprint(pathlib.Path(\"/etc/passwd\").read_text())'"})
         self.assertEqual(outside_multiline.reason, "command_outside_allowed_patterns")
+        # Un comando envuelto en `bash -lc '…'` (como los manda Codex) se valida y se ofrece por lo que lleva dentro,
+        # también tras un cd; lo de dentro que no se puede validar sigue sin oferta.
+        with unittest.mock.patch.object(zerochat, "COMMAND_SHELL", "posix"):
+            self.assertTrue(self.evaluate("run_command", {"command": "/bin/bash -lc 'git status && npm run lint'"}).allowed)
+            self.assertEqual(zerochat.split_command("cd /tmp && /bin/bash -lc 'du -sh . | sort'"),
+                             [("", "cd /tmp"), ("&&", "du -sh ."), ("|", "sort")])
+            self.assertEqual(self.evaluate("run_command", {"command": "bash -lc 'sudo make'"}).rule_offer["command"], "sudo make *")
+            self.assertEqual(self.evaluate("run_command", {"command": "bash -c 'git log $(rm x)'"}).reason, "command_chaining_requires_approval")
+            self.assertEqual(zerochat.split_command("bash -c ls extra"), [("", "bash -c ls extra")])
         # Lo que no se puede validar por partes pide permiso sin oferta de patrón
         # Una redirección segura solo lo es entera: ni un fichero que empieza por /dev/null ni el descriptor 10.
         with unittest.mock.patch.object(zerochat, "COMMAND_SHELL", "posix"):

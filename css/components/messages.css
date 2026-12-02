@@ -633,6 +633,7 @@
   align-items: center;
   flex-wrap: wrap;
   gap: 0.45rem;
+  max-width: 100%;
   padding: 0.35rem 0.75rem;
   margin-bottom: var(--space-block);
   background-color: var(--primary-soft);
@@ -669,11 +670,15 @@
   font-family: var(--font-mono);
   font-size: 0.75rem;
   font-weight: 500;
+  line-height: 1.4;
+  max-width: 100%;
   padding: 0.1rem 0.45rem;
   border-radius: var(--radius-sm);
   background-color: var(--bg-surface);
   border: 1px solid var(--border-color);
   color: var(--text-secondary);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 /* Conversación de agente en supervisión: sin acciones que reescriban sus turnos */

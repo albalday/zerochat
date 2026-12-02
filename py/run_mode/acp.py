@@ -382,7 +382,7 @@ def _step_output(update: dict) -> str:
 
 class _TurnCollector:
     """Reúne la respuesta y los pasos de un turno a partir de las notificaciones; ignora las de antes (la reproducción
-    del historial al cargar una sesión). `on_step` recibe cada llamada a herramienta y cada cambio de su estado."""
+    del historial al cargar una sesión). `on_step` recibe las llamadas a herramienta, sus cambios y el texto en vivo."""
 
     def __init__(self, on_step: StepHandler | None):
         self.on_step = on_step
@@ -403,6 +403,8 @@ class _TurnCollector:
             content = update.get("content")
             if isinstance(content, dict) and isinstance(content.get("text"), str):
                 self.text.append(content["text"])
+                if self.on_step is not None and content["text"]:
+                    self.on_step(update)
         elif kind in ("tool_call", "tool_call_update") and isinstance(update.get("toolCallId"), str):
             step = self.steps.setdefault(update["toolCallId"], {"id": update["toolCallId"]})
             for key in ("name", "kind", "title", "rawInput", "status"):
@@ -470,8 +472,8 @@ def run_acp_turn(command: list[str], prompt: str, *, cwd: str, model: str | None
     prompt hasta su fin. `preamble(loaded)` da lo que va delante del prompt según la sesión se haya recargado o sea
     nueva (también si la de `session_id` ya no existe): el agente no tiene manual de sistema ni el historial previo. `mcp_servers` son los servidores MCP que el agente arranca para
     la sesión (los de session/new). `on_permission(tool_call)` devuelve 'allow' o 'deny' para cada
-    petición de permiso (sin él se deniegan todas); `on_step(update)` recibe cada llamada a herramienta y cada cambio
-    de su estado; `cancel` o el
+    petición de permiso (sin él se deniegan todas); `on_step(update)` recibe cada llamada a herramienta, cada cambio
+    de su estado y los fragmentos de texto del agente; `cancel` o el
     plazo (`timeout`, en segundos) cancelan el turno con `session/cancel` y devuelven stop_reason 'cancelled'. AcpError
     si el agente falla."""
     collector = _TurnCollector(on_step)

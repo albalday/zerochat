@@ -120,7 +120,9 @@ class AcpClientTest(unittest.TestCase):
         self.assertEqual((turn.context_used, turn.context_size, turn.cache_write_tokens), (1500, 200000, 7))
         self.assertGreater(turn.seconds, 0)
         self.assertEqual(asked, ["ls"])
-        self.assertEqual([step["sessionUpdate"] for step in steps], ["tool_call", "tool_call_update"], "on_step recibe la llamada y sus cambios")
+        self.assertEqual([step["sessionUpdate"] for step in steps],
+                         ["tool_call", "tool_call_update", "agent_message_chunk", "agent_message_chunk"],
+                         "on_step recibe llamadas, cambios y fragmentos de texto")
         methods = [item["method"] for item in self.received() if item["method"]]
         self.assertEqual(methods, ["initialize", "session/new", "session/set_model", "session/prompt"])
         self.assertEqual(self.received()[2]["params"]["modelId"], "claude-sonnet-5-5-low")
@@ -254,21 +256,16 @@ class AcpRunTest(unittest.TestCase):
         self.assertEqual((session.status, session.result), ("completed", {"text": "hecho fin"}))
         self.assertEqual(session.usage["prompt_tokens"], 100)
         conv = zerochat.get_conversation("session_acp_1")
-        self.assertEqual([m["role"] for m in conv["history"]], ["user", "assistant", "tool", "assistant"])
-        self.assertEqual((conv["history"][0]["content"], conv["history"][3]["content"]), ("Haz ls", "hecho fin"))
-        stats = conv["history"][3]["stats"]
+        self.assertEqual([m["role"] for m in conv["history"]], ["user", "assistant"])
+        self.assertEqual((conv["history"][0]["content"], conv["history"][1]["content"]), ("Haz ls", "hecho fin"))
+        stats = conv["history"][1]["stats"]
         self.assertEqual({key: stats[key] for key in ("agentTurn", "promptTokens", "completionTokens", "cachedTokens",
                                                       "cacheCreationTokens", "reasoningTokens", "contextTokens", "contextLimit")},
                          {"agentTurn": True, "promptTokens": 100, "completionTokens": 4, "cachedTokens": 90,
                           "cacheCreationTokens": 7, "reasoningTokens": 2, "contextTokens": 1500, "contextLimit": 200000})
-        self.assertNotIn("stats", conv["history"][1], "Solo el último mensaje del asistente del turno")
-        # El paso de agy queda como tarjeta con su nombre bajo agy_ (no la vista de run_command de ZeroChat) y su salida.
-        call = conv["history"][1]["tool_calls"][0]
-        self.assertEqual((call["function"]["name"], json.loads(call["function"]["arguments"])), ("agy_run_command", {"CommandLine": "ls"}))
-        self.assertEqual(json.loads(conv["history"][2]["content"]), {"success": True, "output": "a.txt"})
-        self.assertEqual(conv["history"][2]["tool_call_id"], call["id"])
+        self.assertTrue(session.step_text.startswith("▸ ls"), f"step_text en vivo inesperado: {session.step_text!r}")
         self.assertEqual((conv["agent"], conv["profileId"]), ("informes.linea", "Agy"))
-        self.assertEqual(zerochat.get_conversation_acp("session_acp_1"), {"session": "sess-new", "seen": 4})
+        self.assertEqual(zerochat.get_conversation_acp("session_acp_1"), {"session": "sess-new", "seen": 2})
         prompts = [item["params"]["prompt"][0]["text"] for item in self.log_items() if item["method"] == "session/prompt"]
         self.assertEqual(prompts, ["Manual\n\n---\n\nHaz ls"])
         self.assertEqual([item["params"]["modelId"] for item in self.log_items() if item["method"] == "session/set_model"], ["claude-sonnet-5-5-low"])
@@ -300,8 +297,8 @@ class AcpRunTest(unittest.TestCase):
         resumed = self.session(conversation_id="session_acp_1", tool_security=security)
         zerochat.run_acp(resumed)
         self.assertEqual((resumed.status, resumed.result), ("completed", {"text": "hecho fin"}))
-        self.assertEqual([m["role"] for m in zerochat.get_conversation("session_acp_1")["history"]], ["user", "assistant", "tool", "assistant"])
-        self.assertEqual(zerochat.get_conversation_acp("session_acp_1"), {"session": "sess-new", "seen": 4})
+        self.assertEqual([m["role"] for m in zerochat.get_conversation("session_acp_1")["history"]], ["user", "assistant"])
+        self.assertEqual(zerochat.get_conversation_acp("session_acp_1"), {"session": "sess-new", "seen": 2})
         loads = [item for item in self.log_items() if item["method"] == "session/load"]
         self.assertEqual(loads[0]["params"]["sessionId"], "sess-new")
         prompt = [item for item in self.log_items() if item["method"] == "session/prompt"][-1]["params"]["prompt"][0]["text"]
@@ -348,11 +345,38 @@ class AcpRunTest(unittest.TestCase):
         self.assertIn("could not start", failed.error)
         self.assertEqual([m["role"] for m in zerochat.get_conversation("session_acp_2")["history"]], ["user"])
 
-    def test_sin_permiso_de_escritura_en_el_proyecto_no_se_lanza_agy_que_edita_sin_preguntar(self):
-        zerochat.ACCESS_CONTROLLER.import_state({"directoryRules": [f"R:{self.ctx.workspace_dir}/**"]}, self.ctx)
+    def test_si_las_reglas_prohiben_escribir_en_el_proyecto_no_se_lanza_agy_que_edita_sin_preguntar(self):
+        zerochat.ACCESS_CONTROLLER.import_state({"tools": {"write_file": {"policy": "deny"}}}, self.ctx)
         session = self.session(prompt="Haz algo")
         zerochat.run_acp(session)
         self.assertEqual((session.status, session.error), ("error", zerochat.ACP_NO_WRITE_ERROR))
+        self.assertFalse(self.log.exists())
+
+    def test_sin_regla_de_escritura_se_pregunta_una_vez_y_al_aprobar_agy_hace_la_tarea(self):
+        zerochat.ACCESS_CONTROLLER.import_state({"directoryRules": [f"R:{self.ctx.workspace_dir}/**"]}, self.ctx)
+        paused = self.session(prompt="Haz algo")
+        zerochat.run_acp(paused)
+        self.assertEqual(paused.status, "needs_input")
+        self.assertFalse(self.log.exists(), "No se arranca el agente antes de la respuesta")
+        pending = zerochat.get_conversation_acp("session_acp_1")["pending"]
+        self.assertEqual((pending["tool"], pending["task"], pending["projectWrite"]), ("write_file", "Haz algo", True))
+        self.stripped_history()
+        security = {"tool_decision": {"toolName": "write_file", "args": pending["args"], "decision": "allow_once"}}
+        resumed = self.session(conversation_id="session_acp_1", tool_security=security)
+        zerochat.run_acp(resumed)
+        # El agente arranca con la tarea guardada (el de mentira pide luego permiso para su comando).
+        self.assertEqual(zerochat.get_conversation_acp("session_acp_1")["pending"], {"tool": "run_command", "args": {"command": "curl http://x"}})
+        self.assertEqual([m["role"] for m in zerochat.get_conversation("session_acp_1")["history"]], ["user", "assistant", "tool"])
+        self.assertIn("Haz algo", self.prompts()[-1])
+        self.assertNotIn("approved this action", self.prompts()[-1])
+
+    def test_sin_regla_de_escritura_y_denegado_al_reanudar_la_ejecucion_se_cancela(self):
+        zerochat.ACCESS_CONTROLLER.import_state({"directoryRules": [f"R:{self.ctx.workspace_dir}/**"]}, self.ctx)
+        zerochat.run_acp(self.session(prompt="Haz algo"))
+        self.stripped_history()
+        resumed = self.session(conversation_id="session_acp_1")
+        zerochat.run_acp(resumed)
+        self.assertEqual((resumed.status, resumed.error), ("error", zerochat.ACP_WRITE_DENIED_ERROR))
         self.assertFalse(self.log.exists())
 
     def test_el_reasoning_de_la_ejecucion_cambia_el_nivel_del_modelo_de_agy(self):
@@ -460,7 +484,7 @@ class AcpRunTest(unittest.TestCase):
         self.assertIn("User: Analiza el fichero\n\nAssistant: Tiene tres funciones", prompt)
         self.assertTrue(prompt.endswith("---\n\nAhora impleméntalo"), "La tarea va al final y no se repite en el resumen")
         self.assertEqual(prompt.count("Ahora impleméntalo"), 1)
-        self.assertEqual(zerochat.get_conversation_acp("session_mix")["seen"], 6)
+        self.assertEqual(zerochat.get_conversation_acp("session_mix")["seen"], 4)
 
     def test_al_volver_a_agy_tras_otro_modelo_solo_recibe_lo_nuevo_y_nada_si_no_hubo(self):
         with unittest.mock.patch.dict(os.environ, {"FAKE_ACP_CMD": "ls"}):
@@ -921,7 +945,7 @@ class CodexAdapterTest(unittest.TestCase):
         self.log = self.dir / "codex.jsonl"
         (self.dir / "proj").mkdir()
         self.ctx = use_project(self, self.dir / "proj")
-        patcher = unittest.mock.patch.dict(os.environ, {"FAKE_CODEX_LOG": str(self.log), "FAKE_CODEX_CMD": "ls"})
+        patcher = unittest.mock.patch.dict(os.environ, {"FAKE_CODEX_LOG": str(self.log), "FAKE_CODEX_CMD": "/bin/bash -lc 'ls -la'"})
         patcher.start()
         self.addCleanup(patcher.stop)
         cmd_patch = unittest.mock.patch.object(zerochat, "codex_command", return_value=[sys.executable, str(self.dir / "codex.py")])
@@ -964,12 +988,12 @@ class CodexAdapterTest(unittest.TestCase):
         self.assertEqual(session.usage, {"model_calls": 1, "prompt_tokens": 200, "completion_tokens": 20,
                                          "cached_tokens": 50, "reasoning_tokens": 4, "estimated": False})
         conv = zerochat.get_conversation("session_codex_1")
-        self.assertEqual([m["role"] for m in conv["history"]], ["user", "assistant", "tool", "assistant"])
-        call = conv["history"][1]["tool_calls"][0]
-        self.assertEqual((call["function"]["name"], json.loads(call["function"]["arguments"])["command"]), ("codex_commandExecution", "ls"))
-        self.assertEqual(conv["history"][3]["stats"]["contextTokens"], 120)
-        self.assertEqual(conv["history"][3]["stats"]["contextLimit"], 258400)
-        self.assertEqual(zerochat.get_conversation_acp("session_codex_1"), {"session": "th-new", "seen": 4})
+        self.assertEqual([m["role"] for m in conv["history"]], ["user", "assistant"])
+        self.assertEqual(conv["history"][1]["stats"]["contextTokens"], 120)
+        self.assertEqual(conv["history"][1]["stats"]["contextLimit"], 258400)
+        # El progreso muestra el comando tal como lo manda Codex, con su envoltorio.
+        self.assertTrue(session.step_text.startswith("▸ /bin/bash -lc 'ls -la'"), f"step_text en vivo inesperado: {session.step_text!r}")
+        self.assertEqual(zerochat.get_conversation_acp("session_codex_1"), {"session": "th-new", "seen": 2})
         started = [i["params"] for i in self.log_items() if i["method"] == "thread/start"][0]
         self.assertEqual((started["approvalPolicy"], started["sandbox"], started["developerInstructions"]),
                          ("untrusted", "workspace-write", "Manual codex"))
@@ -1041,6 +1065,52 @@ class CodexAdapterTest(unittest.TestCase):
             "result": {"content": [{"type": "text", "text": long_payload}]},
         }
         collector.on_notification("item/completed", {"turnId": "turn_2", "item": item})
-        self.assertEqual(len(events), 1)
+        collector.on_notification("item/agentMessage/delta", {"turnId": "turn_2", "itemId": "am1", "delta": "hola"})
+        self.assertEqual(len(events), 2)
         self.assertEqual(events[0]["rawOutput"], long_payload)
+        self.assertEqual(events[1], {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "hola"}})
         self.assertEqual(len(collector.finished_steps()[0]["output"]), zerochat.ACP_STEP_OUTPUT_MAX)
+
+    def test_progreso_en_vivo_cli_acota_bufer_y_espacia_escrituras(self):
+        published = []
+        clock = [10.0]
+        with unittest.mock.patch.object(zerochat.time, "monotonic", side_effect=lambda: clock[0]):
+            buf = zerochat._CliProgressBuffer(published.append, limit=zerochat.RUN_PROGRESS_TEXT_MAX, flush_interval=0.5)
+            # El primer texto sale al instante; los siguientes dentro del intervalo se agrupan.
+            buf.add_text("hola ")
+            buf.add_text("mundo")
+            self.assertEqual(published, ["hola"])
+            clock[0] = 10.6
+            buf.add_text("!")
+            self.assertEqual(published, ["hola", "hola mundo!"])
+            # Una herramienta sale al instante y separa el texto posterior con salto de línea.
+            buf.add_tool("ls")
+            buf.add_text("listo")
+            clock[0] = 11.2
+            buf.add_text(".")
+            self.assertEqual(published[-2:], ["hola mundo!\n▸ ls", "hola mundo!\n▸ ls\nlisto."])
+
+        # Borde exacto del búfer rodante: N entra entero, N+1 recorta por delante con "…" dejando N chars.
+        n = zerochat.RUN_PROGRESS_TEXT_MAX
+        exact = []
+        buf_exact = zerochat._CliProgressBuffer(exact.append, limit=n, flush_interval=0.0)
+        buf_exact.add_text("a" * n)
+        self.assertEqual(exact[-1], "a" * n)
+        self.assertNotIn("…", exact[-1])
+        buf_exact.add_text("b")
+        self.assertEqual(len(exact[-1]), n)
+        self.assertTrue(exact[-1].startswith("…"))
+        self.assertEqual(exact[-1], "…" + ("a" * (n - 2)) + "b")
+
+        # Solo se guardan tarjetas render_chart completadas; las fallidas o de otras herramientas no quedan en el historial.
+        steps = [
+            {"id": "1", "name": "run_command", "status": "completed", "rawInput": {"CommandLine": "ls"}},
+            {"id": "2", "name": "mcp_zerochat_render_chart", "status": "failed", "rawInput": {"type": "pie"}},
+            {"id": "3", "name": "mcp_zerochat_render_chart", "status": "completed",
+             "rawInput": {"type": "pie", "title": "T", "labels": ["a"], "datasets": [{"data": [1]}], "toolSummary": "g"},
+             "output": "{}"},
+        ]
+        msgs = zerochat._step_messages(steps)
+        self.assertEqual([m["role"] for m in msgs], ["assistant", "tool"])
+        self.assertEqual(len(msgs[0]["tool_calls"]), 1)
+        self.assertEqual(msgs[0]["tool_calls"][0]["function"]["name"], "render_chart")
