@@ -56,7 +56,7 @@
 
   /** Conversaciones que estaban en curso en `previousRuns` y ya no lo están en `runs`. */
   function finishedRunIds(previousRuns, runs) {
-    const running = list => new Set(list.filter(run => run.status === 'running').map(run => run.conversationId));
+    const running = list => new Set(list.filter(run => run.status === 'running' && !run.optimistic).map(run => run.conversationId));
     const current = running(runs);
     return [...running(previousRuns)].filter(id => !current.has(id));
   }

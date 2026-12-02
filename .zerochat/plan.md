@@ -60,6 +60,6 @@ Done when: Un chat de servidor, un `--run-file` y `launch_agent` pueden usar un 
 - [x] M103-T28 No ofrecer patrones literales con rutas externas en command_rule_offer (2026-12-02)
 - [x] M103-T29 Retirar disabledTools de run-files, launch_agent y runner (la separación de herramientas y servicios se hace por proyecto) (2026-12-02)
 - [x] M103-T30 Ampliar el panel selector de perfiles (#active-profile-popover) y aumentar el tamaño y separación de sus botones de acción (css/components/modals.css, css/components/composer.css, js/ui-profiles.js) (2026-12-02)
-- [ ] M103-T31 Estado optimista inmediato al enviar en modo servidor (bloqueo e indicador antes de guardar/arrancar, con reversión si falla) y paralelización de blobs y lecturas previas en generation-controller.js
+- [x] M103-T31 Estado optimista inmediato al enviar en modo servidor (bloqueo e indicador antes de guardar/arrancar, con reversión si falla) y paralelización de blobs y lecturas previas en generation-controller.js (2026-12-02)
 - [ ] M103-T32 Desacoplar IndexedDB/repintado del arranque de zerochat/run/start y cachear find_node_executable() en py/run_mode/state.py
 

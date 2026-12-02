@@ -10,6 +10,8 @@ test('ServerRun.finishedRunIds devuelve las conversaciones que dejan de estar en
   assert.deepEqual(ServerRun.finishedRunIds(previous, current), ['b']);
   assert.deepEqual(ServerRun.finishedRunIds([run('a', 'running')], []), ['a']);
   assert.deepEqual(ServerRun.finishedRunIds([], current), []);
+  // Una entrada optimista revertida antes de arrancar no cuenta como ejecución terminada.
+  assert.deepEqual(ServerRun.finishedRunIds([{ conversationId: 'a', status: 'running', optimistic: true }], []), []);
 });
 
 test('ServerRun.attentionCounts cuenta por historial las conversaciones que esperan al usuario o fallaron', () => {

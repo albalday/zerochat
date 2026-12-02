@@ -120,13 +120,44 @@
     }
 
     const config = getConfig().getActive();
+    let rollbackServerRun = null;
+    if (options.runOnServer) {
+      const currentMcp = State.get('mcp') || {};
+      const prevRuns = currentMcp.serverRuns || [];
+      const prevFocus = currentMcp.focusRun || null;
+      const nextMcp = {
+        serverRuns: [
+          ...prevRuns.filter(item => item.conversationId !== generationSessionId),
+          { conversationId: generationSessionId, runId: '', status: 'running', optimistic: true }
+        ]
+      };
+      if (getSessionId() === generationSessionId) {
+        nextMcp.focusRun = {
+          conversation_id: generationSessionId,
+          run_id: '',
+          status: 'running',
+          step_text: ''
+        };
+      }
+      State.set('mcp', nextMcp);
+      rollbackServerRun = () => {
+        const latestMcp = State.get('mcp') || {};
+        const restore = { serverRuns: prevRuns };
+        if (latestMcp.focusRun?.conversation_id === generationSessionId) {
+          restore.focusRun = prevFocus;
+        }
+        State.set('mcp', restore);
+      };
+    }
+
     let userMsgId = null;
-    if (!resume) {
-      const { fullPrompt, displayText, imageAttachments } = Attachments.buildAttachmentsPayload(rawText, currentFiles);
-      if (imageAttachments.length > 0) {
-        const Storage = getStorage();
-        for (const img of imageAttachments) {
-          if (!img.blobId && img.dataUrl) {
+    try {
+      if (!resume) {
+        const { fullPrompt, displayText, imageAttachments } = Attachments.buildAttachmentsPayload(rawText, currentFiles);
+        if (imageAttachments.length > 0) {
+          const Storage = getStorage();
+          await Promise.all(imageAttachments.map(async img => {
+            if (img.blobId || !img.dataUrl) return;
             try {
               const record = await Storage.saveBlob({
                 dataUrl: img.dataUrl,
@@ -137,34 +168,37 @@
             } catch (err) {
               console.warn('[GenerationController] Could not pre-save image blob:', err);
             }
-          }
+          }));
         }
+        userMsgId = options.appendUserMessage(displayText, rawText, imageAttachments);
+        if (options.runOnServer) {
+          const liveWrapper = elements.messagesList?.querySelector('.server-run-live-wrapper');
+          if (liveWrapper) elements.messagesList.appendChild(liveWrapper);
+        }
+        State.appendMessage({ id: userMsgId, role: 'user', content: fullPrompt, ...(imageAttachments.length > 0 ? { images: imageAttachments } : {}) });
       }
-      userMsgId = options.appendUserMessage(displayText, rawText, imageAttachments);
-      State.appendMessage({ id: userMsgId, role: 'user', content: fullPrompt, ...(imageAttachments.length > 0 ? { images: imageAttachments } : {}) });
-    }
 
-    const isCurrentSession = () => getSessionId() === generationSessionId;
+      elements.userInput.value = '';
+      getUIComposer().clearAttachedFiles(elements);
+      getUIComposer().autoResizeTextarea(elements);
+      resolveDep('ChatUIReasoning', './ui-reasoning.js').closeReasoningMenu(elements);
 
-    elements.userInput.value = '';
-    getUIComposer().clearAttachedFiles(elements);
-    getUIComposer().autoResizeTextarea(elements);
-    resolveDep('ChatUIReasoning', './ui-reasoning.js').closeReasoningMenu(elements);
-
-    if (options.runOnServer) {
-      const savedSession = State.get('sessions')?.list?.find(s => s.id === generationSessionId);
-      const readonlyId = resolveDep('ChatProfileRepository', './profile-repository.js').READONLY_PROFILE_ID;
-      const activeProfile = config.activeProfile?.id === readonlyId ? null : config.activeProfile;
-      // serverProfile: el perfil propio de la conversación (la de un agente), por encima del de la pestaña.
-      const targetProfile = options.serverProfile || activeProfile?.name || activeProfile?.id || savedSession?.profileId || 'local';
-      await options.saveCurrentSession({ serverRun: true, profileId: targetProfile });
-      try {
+      if (options.runOnServer) {
+        const savedSession = State.get('sessions')?.list?.find(s => s.id === generationSessionId);
+        const readonlyId = resolveDep('ChatProfileRepository', './profile-repository.js').READONLY_PROFILE_ID;
+        const activeProfile = config.activeProfile?.id === readonlyId ? null : config.activeProfile;
+        // serverProfile: el perfil propio de la conversación (la de un agente), por encima del de la pestaña.
+        const targetProfile = options.serverProfile || activeProfile?.name || activeProfile?.id || savedSession?.profileId || 'local';
+        await options.saveCurrentSession({ serverRun: true, profileId: targetProfile });
         const result = await options.startServerRun({
           conversationId: generationSessionId,
           profile: targetProfile
         });
         return { serverRun: true, conversationId: generationSessionId, runId: result?.run_id || '' };
-      } catch (err) {
+      }
+    } catch (err) {
+      if (rollbackServerRun) {
+        rollbackServerRun();
         const errorMessage = err?.message || String(err);
         Debug.addLog('error', `[ServerRun] ${errorMessage}`);
         UIConversation.renderErrorCard(options.createAssistantMessagePlaceholder(), {
@@ -173,7 +207,10 @@
         });
         return { error: errorMessage };
       }
+      throw err;
     }
+
+    const isCurrentSession = () => getSessionId() === generationSessionId;
 
     if ((State.get('mcp')?.serverRuns || []).some(run => run?.conversationId === generationSessionId)) {
       resolveDep('ChatMCP', './mcp.js').manager.cancelServerRun(generationSessionId).catch(error => console.warn('[GenerationController] Could not cancel the server run:', error));
@@ -210,32 +247,32 @@
       return { error: 'No model is configured.' };
     }
 
-    const currentRagSystemContext = await loadRagSystemContext(elements, config);
-
-    // Los comandos en segundo plano que han terminado sin que el modelo lo viera se le comunican
-    // con este mensaje; la nota queda guardada en él para que el historial no cambie en otros turnos.
-    const commandNotes = await resolveDep('ChatMCP', './mcp.js').manager.buildCommandNotes(State.get('messages'));
-    if (commandNotes) {
-      const targetId = userMsgId || State.get('messages').findLast(message => message.role === 'user')?.id;
-      if (targetId) {
-        State.replaceMessages(State.get('messages').map(message => (message.id === targetId ? { ...message, commandNotes } : message)));
-      }
-    }
-
-    // Instantánea del proyecto para todo el turno, como el resto de la configuración capturada: con el modo proyecto,
-    // releída antes del turno (como en el runner), por si las normas o el estado cambiaron fuera de la pestaña.
     const ProjectContext = resolveDep('ChatProjectContext', './project-context.js');
-    if (config.projectMode === true) {
-      await ProjectContext.refresh().catch(error => console.warn('[GenerationController] Could not refresh project context:', error));
-    }
-    const { projectContext, projectDirectory } = ProjectContext.turnContext(config);
     // Cada paso cerrado queda grabado, como en el runner: si la pestaña se cierra a mitad del turno, se conserva lo hecho.
     let stepSave = Promise.resolve();
 
     let cancelled = false;
     pendingTurnNotices = [];
     try {
-      const activeProfile = await resolveDep('ChatProfileRepository', './profile-repository.js').load(config.activeProfile?.id);
+      const [currentRagSystemContext, commandNotes, , activeProfile] = await Promise.all([
+        loadRagSystemContext(elements, config),
+        resolveDep('ChatMCP', './mcp.js').manager.buildCommandNotes(State.get('messages')),
+        config.projectMode === true
+          ? ProjectContext.refresh().catch(error => console.warn('[GenerationController] Could not refresh project context:', error))
+          : Promise.resolve(),
+        resolveDep('ChatProfileRepository', './profile-repository.js').load(config.activeProfile?.id)
+      ]);
+      // Los comandos en segundo plano que han terminado sin que el modelo lo viera se le comunican
+      // con este mensaje; la nota queda guardada en él para que el historial no cambie en otros turnos.
+      if (commandNotes) {
+        const targetId = userMsgId || State.get('messages').findLast(message => message.role === 'user')?.id;
+        if (targetId) {
+          State.replaceMessages(State.get('messages').map(message => (message.id === targetId ? { ...message, commandNotes } : message)));
+        }
+      }
+      // Instantánea del proyecto para todo el turno, como el resto de la configuración capturada: con el modo proyecto,
+      // releída antes del turno (como en el runner), por si las normas o el estado cambiaron fuera de la pestaña.
+      const { projectContext, projectDirectory } = ProjectContext.turnContext(config);
       const loopResult = await getEngine().executeAgentTurnLoop({
         apiKey: activeProfile?.settings?.apiKey || '',
         chatHistory: State.get('messages'),

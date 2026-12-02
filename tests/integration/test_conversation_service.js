@@ -616,3 +616,74 @@ test('ConversationService - durante un turno permite borrar chats inactivos, blo
     assert.deepEqual(opened, ['busy_other', '']);
   }
 });
+
+test('GenerationController - envío en modo servidor fija estado optimista antes de guardar/arrancar y lo revierte si falla', async t => {
+  await clearConversations(Storage);
+  const previousMcp = State.get('mcp');
+  const previousSessions = State.get('sessions');
+  const previousUIConv = globalThis.ChatUIConversation;
+  const previousUIComposer = globalThis.ChatUIComposer;
+  const previousUIReasoning = globalThis.ChatUIReasoning;
+  const previousDebug = globalThis.ChatDebug;
+  const renderedErrors = [];
+  globalThis.ChatUIConversation = {
+    renderErrorCard: (placeholder, info) => renderedErrors.push(info)
+  };
+  globalThis.ChatUIComposer = {
+    clearAttachedFiles() {},
+    autoResizeTextarea() {}
+  };
+  globalThis.ChatUIReasoning = {
+    closeReasoningMenu() {}
+  };
+  globalThis.ChatDebug = {
+    addLog() {}
+  };
+  t.after(() => {
+    State.set('mcp', previousMcp);
+    State.set('sessions', previousSessions);
+    globalThis.ChatUIConversation = previousUIConv;
+    globalThis.ChatUIComposer = previousUIComposer;
+    globalThis.ChatUIReasoning = previousUIReasoning;
+    globalThis.ChatDebug = previousDebug;
+  });
+
+  State.replaceConversation({
+    sessionId: 'srv_opt_1',
+    sessions: [{ id: 'srv_opt_1', title: 'Server Opt' }],
+    messages: [{ id: 'm1', role: 'system', content: 'sys' }]
+  });
+  State.set('mcp', { serverRuns: [], focusRun: null });
+
+  let runsDuringSave = null;
+  let focusDuringSave = null;
+  const elements = {
+    userInput: { value: 'hola servidor' },
+    generationStatus: {}
+  };
+  const result = await GenerationController.handleSendMessage({
+    elements,
+    runOnServer: true,
+    appendUserMessage: () => 'u1',
+    createAssistantMessagePlaceholder: () => ({}),
+    saveCurrentSession: async () => {
+      runsDuringSave = State.get('mcp').serverRuns;
+      focusDuringSave = State.get('mcp').focusRun;
+    },
+    startServerRun: async () => {
+      throw new Error('fallo de arranque');
+    }
+  });
+
+  assert.equal(result.error, 'fallo de arranque');
+  assert.equal(runsDuringSave.length, 1);
+  assert.equal(runsDuringSave[0].conversationId, 'srv_opt_1');
+  assert.equal(runsDuringSave[0].status, 'running');
+  assert.equal(runsDuringSave[0].optimistic, true);
+  assert.equal(focusDuringSave.conversation_id, 'srv_opt_1');
+  assert.equal(focusDuringSave.status, 'running');
+  assert.deepEqual(State.get('mcp').serverRuns, []);
+  assert.equal(State.get('mcp').focusRun, null);
+  assert.equal(renderedErrors.length, 1);
+  assert.equal(renderedErrors[0].detail, 'fallo de arranque');
+});
