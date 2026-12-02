@@ -759,7 +759,8 @@ class RunSession(ControllerState):
                  max_steps: int | None = None, timeout_seconds: int | None = None, project_mode: bool | None = None,
                  agent: str | None = None, launch: dict | None = None, controller: bool = False, disabled_tools: tuple[str, ...] = (),
                  track_run: bool = False, reasoning: str | None = None, subagents: bool = False, browser_session: str | None = None,
-                 fallback_profile: str | None = None, reasoning_explicit: bool | None = None):
+                 fallback_profile: str | None = None, reasoning_explicit: bool | None = None,
+                 persist_state: bool = True):
         super().__init__()
         env_run_id = os.environ.get("ZEROCHAT_RUN_ID", "").strip()
         self.run_id = run_id.strip() if (run_id and isinstance(run_id, str) and run_id.strip()) else (env_run_id or secrets.token_urlsafe(24))
@@ -770,7 +771,11 @@ class RunSession(ControllerState):
         self.new_conversation_id = None if conversation_id else (new_conversation_id or f"session_{uuid.uuid4()}")
         # Conversación cuyo estado se guarda en la tabla runs: la que indicó quien lanzó la ejecución (--conversation o
         # --run-file), o cualquier ejecución con agent / --run-file aunque cree id nuevo; un --prompt suelto no deja fila.
-        self.state_conversation_id = conversation_id or new_conversation_id or (self.new_conversation_id if (agent or track_run) else None)
+        # Un proceso auxiliar (acp_tools) pasa persist_state=False para no pisar la fila de la ejecución padre.
+        self.state_conversation_id = (
+            (conversation_id or new_conversation_id or (self.new_conversation_id if (agent or track_run) else None))
+            if persist_state else None
+        )
         self.prompt = prompt
         # systemDataPrompt de --run-file: sustituye al del proyecto solo en esta ejecución (run_project_environment).
         self.system_data_prompt = system_data_prompt

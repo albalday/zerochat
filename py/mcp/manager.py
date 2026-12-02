@@ -107,6 +107,15 @@ def service_secret_key(server_id: str, name: str) -> str:
     return f"mcp:{server_id}:{name}"
 
 
+def project_mcp_servers(environment: dict | None) -> list[str]:
+    """Servicios MCP requeridos por el entorno de un proyecto, incluido Playwright si es el navegador activo."""
+    env = environment if isinstance(environment, dict) else {}
+    servers = [sid for sid in (env.get("mcpServers") or []) if isinstance(sid, str) and sid]
+    if env.get("browser") == PLAYWRIGHT_SERVER_ID and PLAYWRIGHT_SERVER_ID not in servers:
+        servers.append(PLAYWRIGHT_SERVER_ID)
+    return servers
+
+
 def service_status(record: McpServiceRecord, alive: bool, exit_code: int | None) -> tuple[str, str | None]:
     """Estado público y error de un servicio a partir de su registro y de si su proceso sigue vivo:
     el proceso de un servicio en marcha puede morir sin que nadie lo detenga."""
@@ -167,6 +176,8 @@ class McpServiceManager:
         # Huella de los service.json con la que se leyó _services en list_servers (ver _service_files_signature).
         self._services_signature: tuple | None = None
         self._preferences: dict | None = None
+        # Servicios MCP con definiciones cacheadas que arrancan bajo demanda en call() (solo run-mode y agy).
+        self._lazy_servers: set[str] = set()
 
     def _notify_state_changed(self):
         with self._state_changed:
@@ -277,6 +288,7 @@ class McpServiceManager:
                 # Solo si cada secreto está guardado: su valor nunca sale del backend.
                 "secrets": [{**secret, "configured": service_secret_key(server_id, secret["name"]) in saved_secrets}
                             for secret in service_secrets(server)],
+                **({"lazy": True} if server_id in self._lazy_servers else {}),
             })
 
         return result
@@ -519,6 +531,7 @@ class McpServiceManager:
             if record.restarting_tools is None:
                 self._notify_state_changed()
             client.start(int(launch.get("handshakeTimeoutSeconds", 15)))
+            self._save_cached_tools(server_id, list(client.tools))
             record.phase = "running"
             self._notify_state_changed()
             self._trace(server_id, "started successfully")
@@ -658,13 +671,84 @@ class McpServiceManager:
             self._notify_state_changed()
             return self.list_servers()
 
+    def _tool_cache_signature(self, server_id: str) -> str:
+        server = self.services.get(server_id) or {}
+        payload = {
+            "version": server.get("version"),
+            "options": self.preferences.get(server_id, {}).get("options", {}),
+        }
+        return json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+
+    def cached_tools(self, server_id: str) -> list[dict] | None:
+        """Definiciones de herramientas cacheadas en SQLite para `server_id` si coinciden con su versión y opciones."""
+        if server_id not in self.services:
+            return None
+        try:
+            stored = get_setting(f"mcp_tools_cache:{server_id}")
+        except (OSError, ValueError):
+            return None
+        if not isinstance(stored, dict) or stored.get("signature") != self._tool_cache_signature(server_id):
+            return None
+        tools = stored.get("tools")
+        return tools if isinstance(tools, list) else None
+
+    def _save_cached_tools(self, server_id: str, tools: list[dict]) -> None:
+        try:
+            set_setting(f"mcp_tools_cache:{server_id}", {
+                "signature": self._tool_cache_signature(server_id),
+                "tools": list(tools),
+            })
+        except (OSError, ValueError) as err:
+            log_event(f"[zerochat] Advertencia al guardar caché de herramientas MCP ({server_id}): {err}", level="warning")
+
+    def enable_lazy_servers(self, server_ids) -> list[str]:
+        """Marca servicios con definiciones cacheadas para arranque bajo demanda en call().
+        Devuelve los servicios sin caché que necesitan arrancar al inicio."""
+        lazy: set[str] = set()
+        uncached: list[str] = []
+        for server_id in server_ids:
+            if server_id in lazy or server_id in uncached:
+                continue
+            record = self.records.get(server_id)
+            if (record and record.client and record.client.running()) or self.cached_tools(server_id) is not None:
+                lazy.add(server_id)
+            else:
+                uncached.append(server_id)
+        self._lazy_servers = lazy
+        return uncached
+
     def _running_clients(self) -> list[tuple[str, StdioMcpClient]]:
         return [(server_id, record.client) for server_id, record in list(self.records.items())
                 if record.client and record.client.running()]
 
+    def _format_service_tools(self, server_id: str, raw_tools: list[dict], seen: set[str]) -> list[dict]:
+        formatted = []
+        server = self.services.get(server_id, {})
+        for t in raw_tools:
+            original = t.get("name") if isinstance(t, dict) else None
+            try:
+                pname = public_tool_name(server_id, original)
+            except Exception as exc:
+                self._trace(server_id, f"tool discarded ({original!r}): {exc}")
+                continue
+            if pname in seen:
+                self._trace(server_id, f"tool discarded ({original!r}): duplicate public name {pname}")
+                continue
+            seen.add(pname)
+            tcopy = dict(t)
+            tcopy["name"] = pname
+            tcopy["metadata"] = {
+                "mcpServerId": server_id,
+                "originalName": original,
+                **service_tool_settings(server, original),
+            }
+            formatted.append(tcopy)
+        return formatted
+
     def tools(self) -> list[dict]:
         aggregated = []
         seen: set[str] = set()
+        included: set[str] = set()
         for server_id, record in list(self.records.items()):
             client = record.client
             if client and client.running():
@@ -673,25 +757,12 @@ class McpServiceManager:
                 raw_tools = list(record.restarting_tools)
             else:
                 continue
-            for t in raw_tools:
-                original = t.get("name") if isinstance(t, dict) else None
-                try:
-                    pname = public_tool_name(server_id, original)
-                except Exception as exc:
-                    self._trace(server_id, f"tool discarded ({original!r}): {exc}")
-                    continue
-                if pname in seen:
-                    self._trace(server_id, f"tool discarded ({original!r}): duplicate public name {pname}")
-                    continue
-                seen.add(pname)
-                tcopy = dict(t)
-                tcopy["name"] = pname
-                tcopy["metadata"] = {
-                    "mcpServerId": server_id,
-                    "originalName": original,
-                    **service_tool_settings(self.services.get(server_id, {}), original),
-                }
-                aggregated.append(tcopy)
+            included.add(server_id)
+            aggregated.extend(self._format_service_tools(server_id, raw_tools, seen))
+        for server_id in sorted(self._lazy_servers - included):
+            cached = self.cached_tools(server_id)
+            if cached is not None:
+                aggregated.extend(self._format_service_tools(server_id, cached, seen))
         return aggregated
 
     def _resolve_tool(self, public_name: str) -> tuple[str, StdioMcpClient, str] | None:
@@ -720,6 +791,15 @@ class McpServiceManager:
 
     def call(self, public_name: str, arguments: dict) -> dict:
         resolved = self._resolve_tool(public_name)
+        if not resolved:
+            server_id = self.server_of(public_name)
+            if server_id and server_id in self._lazy_servers:
+                self.start(server_id)
+                resolved = self._resolve_tool(public_name)
+                if not resolved:
+                    record = self.records.get(server_id)
+                    if record and record.error:
+                        raise RuntimeError(f"No se pudo arrancar el servicio MCP '{server_id}': {record.error}")
         if not resolved:
             raise ValueError(f"Herramienta externa '{public_name}' no disponible o servidor detenido.")
         # La llamada puede durar decenas de segundos: no debe bloquear al resto de servidores.
@@ -796,6 +876,7 @@ class McpServiceManager:
             if record.client and record.phase in ("installing", "starting"):
                 record.client.stop()
         with self._lock:
+            self._lazy_servers.clear()
             for server_id, record in self.records.items():
                 if record.client:
                     self._close_playwright_browser(server_id, record.client)

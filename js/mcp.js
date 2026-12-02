@@ -460,6 +460,7 @@
       // interfaz muestra de una acción en curso, y cuáles estaban en marcha.
       this.liveServers = null;
       this.liveRunning = null;
+      this.liveExternalTools = null;
       this.projectSnapshot = null;
       this.profileSyncHandler = null;
       this.profileSyncPromise = null;
@@ -602,11 +603,15 @@
         next.externalServers = payload.servers;
         running = payload.servers.filter(server => McpStatus.isRunning(server?.status)).map(server => `${server.id}:${server.toolCount}`).join();
       }
-      if (Object.keys(next).length === 0) return false;
-      State.set('mcp', next);
-      if (running !== this.liveRunning) {
+      const externalToolsSig = Array.isArray(payload.externalTools)
+        ? payload.externalTools.map(tool => tool?.name || '').join(',')
+        : this.liveExternalTools;
+      if (Object.keys(next).length === 0 && externalToolsSig === this.liveExternalTools) return false;
+      if (Object.keys(next).length > 0) State.set('mcp', next);
+      if (running !== this.liveRunning || externalToolsSig !== this.liveExternalTools) {
         this.liveRunning = running;
-        await this.refreshExternalTools(running !== '', payload.externalTools);
+        this.liveExternalTools = externalToolsSig;
+        await this.refreshExternalTools(running !== '' || Boolean(externalToolsSig), payload.externalTools);
       }
       return true;
     }
@@ -810,6 +815,7 @@
       // initialize trae los servicios externos y el resto del estado vivo.
       this.liveServers = null;
       this.liveRunning = null;
+      this.liveExternalTools = null;
       await this.applyLiveState(probe.liveState);
       this.scheduleLiveWatch();
       if (reconcile) await this.reconcileProjectServers();

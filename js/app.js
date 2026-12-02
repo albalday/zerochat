@@ -1046,6 +1046,10 @@
     TabAlert.mount();
     State.subscribe(state => getAttentionCounts(state.sessions, state.mcp), syncAttention);
     syncAttention(getAttentionCounts());
+    State.subscribe(state => {
+      const active = state.sessions.list.find(item => item.id === state.sessions.activeId);
+      return active?.title || active?.agent || '';
+    }, title => TabAlert.setChatTitle(title));
     ProfileCheck.start();
     updateNewTabLink();
     // Registro del Service Worker para aceleración de arranque y soporte offline en móvil.

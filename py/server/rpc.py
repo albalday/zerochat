@@ -14,7 +14,7 @@ from browser.rpc import dispatch_browser
 from core.environment import DETECTED_OS, get_no_project_dir
 from core.rpc import INTERNAL_ERROR, INVALID_PARAMS, RpcOutcome, parse_nonneg_int, rpc_error, rpc_not_supported, rpc_result
 from core.version import VERSION
-from mcp.manager import GLOBAL_MCP_MANAGER
+from mcp.manager import GLOBAL_MCP_MANAGER, project_mcp_servers
 from mcp.rpc import SERVER_CONTROL_METHODS, dispatch_server_control
 from run_mode.acp import AcpError, list_agy_models
 from run_mode.state import current_run_session, dispatch_run, forget_conversations, run_project_environment
@@ -79,6 +79,9 @@ def rpc_login(params: dict) -> RpcOutcome:
 
 
 def _initialize(_params: dict, ctx: SecurityContext) -> RpcOutcome:
+    env = run_project_environment(get_project_environment(ctx.key))
+    if current_run_session() is not None:
+        GLOBAL_MCP_MANAGER.enable_lazy_servers(project_mcp_servers(env))
     return rpc_result({
         "protocolVersion": "2024-11-05",
         "serverInfo": {
@@ -94,7 +97,7 @@ def _initialize(_params: dict, ctx: SecurityContext) -> RpcOutcome:
         "tools": _local_tools(),
         "policies": ACCESS_CONTROLLER.export_state(ctx),
         "projectContext": read_project_context(ctx),
-        "projectEnvironment": run_project_environment(get_project_environment(ctx.key)),
+        "projectEnvironment": env,
         "liveState": live_state(ctx),
     })
 

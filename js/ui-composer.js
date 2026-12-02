@@ -1,7 +1,7 @@
 /**
  * Módulo de Interfaz de Usuario para el Compositor de Mensajes (ZeroChat).
  * Gestiona el formulario del chat, textarea con auto-ajuste de altura,
- * eventos de teclado (Ctrl/Cmd+Enter envía; Enter inserta salto de línea), portapapeles (imágenes), arrastrar y soltar (drag & drop),
+ * eventos de teclado (Enter envía; Shift+Enter inserta salto de línea), portapapeles (imágenes), arrastrar y soltar (drag & drop),
  * renderizado de adjuntos, y sincronización de controles de generación (Enviar / Parar).
  */
 (function (root, factory) {
@@ -158,7 +158,7 @@
     });
 
     listen(userInput, 'keydown', event => {
-      if (event.key === 'Enter' && (event.ctrlKey || event.metaKey) && !event.isComposing) {
+      if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
         event.preventDefault();
         onSendMessage();
         return;

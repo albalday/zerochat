@@ -1109,3 +1109,49 @@ test('MCP - setProjectDirectory aplica projectEnvironment guardado y concilia ar
   assert.equal(ChatConfig.getActive().browser, 'browser_action');
   assert.deepEqual(envEvents, ['stop:memory', 'stop:playwright']);
 });
+
+test('MCP - servicios lazy registran herramientas cacheadas sin arrancarse en reconcileProjectServers', async (t) => {
+  const manager = MCP.manager;
+  const previousMcp = ChatState.get('mcp');
+  const previousClient = manager.clients.get('mcp_proxy');
+  const started = [];
+  const servers = [
+    { id: 'brave', status: 'stopped', lazy: true, toolCount: 0 },
+    { id: 'memory', status: 'stopped', toolCount: 0 }
+  ];
+  const externalTools = [
+    {
+      name: 'brave_brave_web_search',
+      description: 'Web search',
+      inputSchema: { type: 'object' },
+      metadata: { mcpServerId: 'brave', originalName: 'brave_web_search', enabledByDefault: true, replaces: ['search_web'] }
+    }
+  ];
+  manager.clients.set('mcp_proxy', {
+    async request(method, params) {
+      if (method === 'zerochat/external/servers/start') {
+        started.push(params.serverId);
+        servers[1] = { id: 'memory', status: 'running', toolCount: 0 };
+        return { servers: [...servers], externalTools };
+      }
+      return {};
+    }
+  });
+  ChatState.set('mcp', { ...previousMcp, status: 'connected', externalServers: [], externalTools: [] });
+  manager.liveServers = null;
+  manager.liveRunning = null;
+  manager.liveExternalTools = null;
+  t.after(() => {
+    AgentCore.registry.unregisterProvider('mcp_external');
+    if (previousClient) manager.clients.set('mcp_proxy', previousClient);
+    else manager.clients.delete('mcp_proxy');
+    ChatState.set('mcp', previousMcp);
+  });
+
+  await manager.applyLiveState({ servers, externalTools });
+  assert.ok(AgentCore.registry.getTool('brave_brave_web_search'));
+  assert.deepEqual(ChatState.get('mcp').externalTools.map(tool => tool.name), ['brave_brave_web_search']);
+
+  await manager.reconcileProjectServers({ mcpServers: ['brave', 'memory'], browser: 'browser_action' });
+  assert.deepEqual(started, ['memory']);
+});

@@ -240,7 +240,7 @@
       for (const serverId of desired) {
         const liveList = State.get('mcp').externalServers || [];
         const current = liveList.find(item => item?.id === serverId) || initialServers.find(item => item?.id === serverId);
-        if (!current || !McpStatus.canStart(current.status)) continue;
+        if (!current || current.lazy || !McpStatus.canStart(current.status)) continue;
         if (await manager.runExternalServerAction(serverId, 'start')) started.push(serverId);
         else failed.push(serverId);
       }

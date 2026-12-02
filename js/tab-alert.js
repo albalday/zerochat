@@ -21,6 +21,7 @@
   const BLINK_MS = 1500;
   let activeKind = null; // null | 'done' | 'permission'
   let attention = { needsInput: 0, error: 0 };
+  let chatTitle = '';
   // El título alterna solo si llegó algo nuevo con la pestaña oculta, hasta que se vuelve a ella.
   let blinkTimer = null;
   let blinkPhase = false;
@@ -49,7 +50,7 @@
   }
 
   function buildTitle() {
-    const baseTitle = t('app_title');
+    const baseTitle = chatTitle || t('app_title');
     const total = attentionTotal();
     if (blinkPhase && total > 0) return t('tab_alert_attention', { count: total, title: baseTitle });
     let title = baseTitle;
@@ -118,6 +119,13 @@
     render();
   }
 
+  function setChatTitle(title) {
+    const next = typeof title === 'string' ? title.trim() : '';
+    if (next === chatTitle) return;
+    chatTitle = next;
+    render();
+  }
+
   function mount() {
     listeners.dispose();
     baseFavicon ??= document.getElementById('app-favicon').getAttribute('href');
@@ -135,6 +143,7 @@
     notifyDone,
     notifyPermission,
     clearPermission,
-    setAttention
+    setAttention,
+    setChatTitle
   };
 }));

@@ -683,3 +683,64 @@ class StdioClientTest(unittest.TestCase):
         self.assertTrue(saw_oauth)
         _, error, _ = zerochat.dispatch_server_control("zerochat/external/servers/wait", {"serverId": "wait_srv", "wait_ms": -1})
         self.assertEqual(error["code"], -32602)
+
+    def test_lazy_start_usa_cache_de_herramientas_y_arranca_al_llamar(self):
+        root = use_data_dir(self) / "services"
+        echo_script = (
+            "import json, sys\n"
+            "for line in sys.stdin:\n"
+            "    req = json.loads(line)\n"
+            "    m = req.get('method')\n"
+            "    if m == 'initialize':\n"
+            "        res = {'protocolVersion': '2024-11-05', 'capabilities': {}, 'serverInfo': {'name': 'lazy'}}\n"
+            "    elif m == 'tools/list':\n"
+            "        res = {'tools': [{'name': 'ping', 'description': 'Ping', 'inputSchema': {'type': 'object'}}]}\n"
+            "    elif m == 'tools/call':\n"
+            "        res = {'content': [{'type': 'text', 'text': 'pong'}]}\n"
+            "    else:\n"
+            "        continue\n"
+            "    print(json.dumps({'jsonrpc': '2.0', 'id': req.get('id'), 'result': res}), flush=True)\n"
+        )
+        write_service(root, "lazy_demo", echo_script)
+        lazy_def = root / "lazy_demo" / "service.json"
+        lazy_data = json.loads(lazy_def.read_text(encoding="utf-8"))
+        lazy_data["version"] = "1.0.0"
+        lazy_data["options"] = [{"id": "MODE", "type": "text", "label": {"es": "Modo"}}]
+        lazy_def.write_text(json.dumps(lazy_data), encoding="utf-8")
+        write_service(root, "cold_demo", echo_script)
+
+        # El primer arranque (p. ej. en la interfaz) puebla la caché en SQLite.
+        first = zerochat.McpServiceManager(root)
+        self.addCleanup(first.close)
+        first.start("lazy_demo")
+        first.stop("lazy_demo")
+        self.assertEqual([t["name"] for t in first.cached_tools("lazy_demo")], ["ping"])
+
+        # En un proceso nuevo (ejecución en servidor o agy), solo cold_demo necesita arranque inicial.
+        second = zerochat.McpServiceManager(root)
+        self.addCleanup(second.close)
+        self.assertEqual(second.enable_lazy_servers(["lazy_demo", "cold_demo"]), ["cold_demo"])
+        self.assertEqual(status_of(second, "lazy_demo")["status"], "stopped")
+        self.assertTrue(status_of(second, "lazy_demo").get("lazy"))
+        self.assertNotIn("lazy", status_of(second, "cold_demo"))
+        self.assertEqual([t["name"] for t in second.tools()], [zerochat.public_tool_name("lazy_demo", "ping")])
+
+        # Un servicio no marcado como lazy no se arranca al llamarlo.
+        with self.assertRaises(ValueError):
+            second.call(zerochat.public_tool_name("cold_demo", "ping"), {})
+
+        # Al llamar a la herramienta de lazy_demo, arranca bajo demanda y responde.
+        result = second.call(zerochat.public_tool_name("lazy_demo", "ping"), {})
+        self.assertEqual(result["content"][0]["text"], "pong")
+        self.assertEqual(status_of(second, "lazy_demo")["status"], "running")
+
+        # Cambiar opciones o versión invalida la caché.
+        second.configure("lazy_demo", {"MODE": "fast"})
+        self.assertIsNone(second.cached_tools("lazy_demo"))
+        second.start("lazy_demo")
+        self.assertIsNotNone(second.cached_tools("lazy_demo"))
+        second.stop("lazy_demo")
+        service_file = root / "lazy_demo" / "service.json"
+        service_file.write_text(service_file.read_text(encoding="utf-8").replace('"1.0.0"', '"1.0.1"', 1), encoding="utf-8")
+        second.services = second._load_services()
+        self.assertIsNone(second.cached_tools("lazy_demo"))

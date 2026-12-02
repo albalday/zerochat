@@ -19,7 +19,7 @@ from pathlib import Path
 
 from browser.config import PLAYWRIGHT_SERVER_ID
 from core.environment import get_data_dir
-from mcp.manager import GLOBAL_MCP_MANAGER
+from mcp.manager import GLOBAL_MCP_MANAGER, project_mcp_servers
 from run_mode.acp import ACP_METHOD_NOT_FOUND
 from run_mode.state import RunSession, current_run_session, set_run_session
 from security.context import project_context, set_default_project_dir
@@ -94,10 +94,7 @@ class AcpToolServer:
         self.lock = threading.Lock()
         self.write_lock = threading.Lock()
         self.environment = get_project_environment(self.ctx.key)
-        servers = list(self.environment.get("mcpServers") or [])
-        if self.environment.get("browser") == PLAYWRIGHT_SERVER_ID and PLAYWRIGHT_SERVER_ID not in servers:
-            servers.append(PLAYWRIGHT_SERVER_ID)
-        for server_id in servers:
+        for server_id in GLOBAL_MCP_MANAGER.enable_lazy_servers(project_mcp_servers(self.environment)):
             try:
                 GLOBAL_MCP_MANAGER.start(server_id)
             except Exception as exc:  # noqa: BLE001 - un servicio que no arranca no deja sin las demás herramientas.
@@ -112,6 +109,7 @@ class AcpToolServer:
             conversation_id=self.own_id or None,
             controller=self.controller,
             tool_security=security if isinstance(security, dict) else None,
+            persist_state=False,
         )
 
     def _apply_tool_decision(self, tool_decision) -> None:

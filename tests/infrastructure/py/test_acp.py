@@ -643,6 +643,15 @@ class AcpToolServerTest(unittest.TestCase):
         reply = json.loads(out.getvalue())
         self.assertIn("own conversation", reply["result"]["content"][0]["text"])
 
+    def test_no_sobreescribe_la_fila_de_runs_del_padre(self):
+        parent = zerochat.RunSession(conversation_id="conv_parent", run_id="run_parent")
+        parent_row = zerochat.get_run_state("conv_parent")
+        server = zerochat.AcpToolServer({"project": str(self.ctx.workspace_dir), "controller": True, "ownId": "conv_parent"})
+        self.assertIsNone(server.session.state_conversation_id)
+        server.session.add_warning("denied")
+        self.assertEqual(zerochat.get_run_state("conv_parent"), parent_row)
+        self.assertEqual(zerochat.get_run_state("conv_parent")["run_id"], parent.run_id)
+
     def test_el_hijo_de_verdad_habla_mcp_por_stdio_y_contesta_con_error_a_lo_desconocido(self):
         config = {
             "project": str(self.ctx.workspace_dir),
