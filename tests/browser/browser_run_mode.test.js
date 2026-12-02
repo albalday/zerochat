@@ -229,7 +229,10 @@ describe('Browser UI - ejecución en servidor', { concurrency: 2 }, () => {
 
     // Al pulsar "Permitir una vez", retira el paso pausado y relanza la ejecución en el servidor con esa decisión.
     await page.locator('.tool-card-auth-prompt .btn-auth-allow-once').click();
-    await page.waitForFunction(() => document.querySelector('.server-run-live-wrapper') !== null);
+    await page.waitForFunction(() => (
+      document.querySelector('.server-run-live-wrapper') !== null
+      && window.ChatState.get('mcp').serverRuns.some(run => run.runId === 'srv_run_2')
+    ));
     assert.equal(startCalls.length, 2);
     // La decisión viaja con los argumentos de la llamada aprobada: solo vale para ella.
     assert.deepEqual(startCalls[1].tool_security.tool_decision, { toolName: 'write_file', args: { path: 'out.txt', content: 'hola' }, decision: 'allow_once' });
@@ -264,7 +267,10 @@ describe('Browser UI - ejecución en servidor', { concurrency: 2 }, () => {
       return btn && !btn.disabled;
     });
     await page.locator('.ask-user-option[data-ask-option="Staging"]').click();
-    await page.waitForFunction(() => document.querySelector('.server-run-live-wrapper') !== null);
+    await page.waitForFunction(() => (
+      document.querySelector('.server-run-live-wrapper') !== null
+      && window.ChatState.get('mcp').serverRuns.some(run => run.runId === 'srv_run_3')
+    ));
     assert.equal(startCalls.length, 3);
     assert.equal(savedConversations.get(activeConvId).history.at(-1).content, 'Staging');
 
@@ -303,7 +309,10 @@ describe('Browser UI - ejecución en servidor', { concurrency: 2 }, () => {
     // Enviar mensaje en modo servidor
     await page.locator('#user-input').fill('Prompt en chat nuevo');
     await page.locator('#btn-send').click();
-    await page.waitForFunction(() => document.querySelector('.server-run-live-wrapper') !== null);
+    await page.waitForFunction(() => (
+      document.querySelector('.server-run-live-wrapper') !== null
+      && window.ChatState.get('mcp').serverRuns.some(run => run.runId === 'srv_run_4')
+    ));
 
     // Comprobar que la ejecución en servidor se lanzó con newConvId, no con activeConvId
     assert.equal(startCalls.length, 4);

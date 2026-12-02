@@ -32,6 +32,7 @@
   const getTabAlert = () => resolveDep('ChatTabAlert', './tab-alert.js');
 
   let currentAbortController = null;
+  let pendingServerStart = null;
   let pendingTurnNotices = [];
 
   function queueTurnNotice(text) {
@@ -51,6 +52,20 @@
 
   function handleStopGeneration() {
     currentAbortController?.abort();
+  }
+
+  /**
+   * Cancela un arranque en modo servidor que aún está preparando o guardando antes de `zerochat/run/start`,
+   * revirtiendo de inmediato su estado optimista. Devuelve `true` si había un arranque optimista en curso.
+   */
+  function cancelPendingServerRun() {
+    const activeId = getState().get('sessions')?.activeId;
+    if (!pendingServerStart || pendingServerStart.sessionId !== activeId || pendingServerStart.aborted) {
+      return false;
+    }
+    pendingServerStart.aborted = true;
+    pendingServerStart.rollback();
+    return true;
   }
 
   /**
@@ -121,10 +136,13 @@
 
     const config = getConfig().getActive();
     let rollbackServerRun = null;
+    let pendingEntry = null;
     if (options.runOnServer) {
       const currentMcp = State.get('mcp') || {};
       const prevRuns = currentMcp.serverRuns || [];
       const prevFocus = currentMcp.focusRun || null;
+      const prevRunForSession = prevRuns.find(item => item.conversationId === generationSessionId) || null;
+      const prevFocusForSession = prevFocus?.conversation_id === generationSessionId ? prevFocus : null;
       const nextMcp = {
         serverRuns: [
           ...prevRuns.filter(item => item.conversationId !== generationSessionId),
@@ -136,18 +154,28 @@
           conversation_id: generationSessionId,
           run_id: '',
           status: 'running',
-          step_text: ''
+          step_text: '',
+          optimistic: true
         };
       }
       State.set('mcp', nextMcp);
       rollbackServerRun = () => {
         const latestMcp = State.get('mcp') || {};
-        const restore = { serverRuns: prevRuns };
-        if (latestMcp.focusRun?.conversation_id === generationSessionId) {
-          restore.focusRun = prevFocus;
+        const latestRuns = latestMcp.serverRuns || [];
+        const withoutOptimistic = latestRuns.filter(
+          item => !(item.conversationId === generationSessionId && item.optimistic)
+        );
+        const nextRuns = prevRunForSession && !withoutOptimistic.some(item => item.conversationId === generationSessionId)
+          ? [...withoutOptimistic, prevRunForSession]
+          : withoutOptimistic;
+        const restore = { serverRuns: nextRuns };
+        if (latestMcp.focusRun?.conversation_id === generationSessionId && latestMcp.focusRun?.optimistic) {
+          restore.focusRun = prevFocusForSession;
         }
         State.set('mcp', restore);
       };
+      pendingEntry = { sessionId: generationSessionId, aborted: false, rollback: rollbackServerRun };
+      pendingServerStart = pendingEntry;
     }
 
     let userMsgId = null;
@@ -171,10 +199,6 @@
           }));
         }
         userMsgId = options.appendUserMessage(displayText, rawText, imageAttachments);
-        if (options.runOnServer) {
-          const liveWrapper = elements.messagesList?.querySelector('.server-run-live-wrapper');
-          if (liveWrapper) elements.messagesList.appendChild(liveWrapper);
-        }
         State.appendMessage({ id: userMsgId, role: 'user', content: fullPrompt, ...(imageAttachments.length > 0 ? { images: imageAttachments } : {}) });
       }
 
@@ -184,12 +208,14 @@
       resolveDep('ChatUIReasoning', './ui-reasoning.js').closeReasoningMenu(elements);
 
       if (options.runOnServer) {
+        if (pendingEntry.aborted) return { cancelled: true };
         const savedSession = State.get('sessions')?.list?.find(s => s.id === generationSessionId);
         const readonlyId = resolveDep('ChatProfileRepository', './profile-repository.js').READONLY_PROFILE_ID;
         const activeProfile = config.activeProfile?.id === readonlyId ? null : config.activeProfile;
         // serverProfile: el perfil propio de la conversación (la de un agente), por encima del de la pestaña.
         const targetProfile = options.serverProfile || activeProfile?.name || activeProfile?.id || savedSession?.profileId || 'local';
         await options.saveCurrentSession({ serverRun: true, profileId: targetProfile });
+        if (pendingEntry.aborted) return { cancelled: true };
         const result = await options.startServerRun({
           conversationId: generationSessionId,
           profile: targetProfile
@@ -198,7 +224,7 @@
       }
     } catch (err) {
       if (rollbackServerRun) {
-        rollbackServerRun();
+        if (!pendingEntry?.aborted) rollbackServerRun();
         const errorMessage = err?.message || String(err);
         Debug.addLog('error', `[ServerRun] ${errorMessage}`);
         UIConversation.renderErrorCard(options.createAssistantMessagePlaceholder(), {
@@ -208,6 +234,8 @@
         return { error: errorMessage };
       }
       throw err;
+    } finally {
+      if (pendingEntry && pendingServerStart === pendingEntry) pendingServerStart = null;
     }
 
     const isCurrentSession = () => getSessionId() === generationSessionId;
@@ -391,6 +419,7 @@
   return {
     handleSendMessage,
     handleStopGeneration,
+    cancelPendingServerRun,
     runCancellableTask,
     queueTurnNotice,
     isGenerating

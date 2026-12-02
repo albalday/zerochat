@@ -883,6 +883,18 @@ test('MCP - applyLiveState publica el estado vivo del servidor y solo escribe lo
     assert.deepEqual(refresh.mock.calls.map(call => call.arguments[0]), [true, false]);
     unsubscribe?.();
 
+    // Un estado optimista en vuelo no se borra cuando el latido aún no trae esa ejecución.
+    ChatState.set('mcp', {
+      serverRuns: [{ conversationId: 'opt_1', runId: '', status: 'running', optimistic: true }],
+      focusRun: { conversation_id: 'opt_1', run_id: '', status: 'running', step_text: '', optimistic: true }
+    });
+    await manager.applyLiveState({ runs: [{ conversation_id: 'other_1', run_id: 'r_other', status: 'running' }], focus_run: null });
+    assert.deepEqual(ChatState.get('mcp').serverRuns, [
+      { conversationId: 'other_1', runId: 'r_other', status: 'running' },
+      { conversationId: 'opt_1', runId: '', status: 'running', optimistic: true }
+    ]);
+    assert.equal(ChatState.get('mcp').focusRun?.optimistic, true);
+
     ChatState.set('mcp', { ...ChatState.get('mcp'), status: 'disconnected' });
     assert.equal(await manager.applyLiveState(heartbeat), false, 'sin conexión no se publica');
   } finally {

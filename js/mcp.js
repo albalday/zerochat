@@ -576,17 +576,26 @@
       }
       let serverRuns = current.serverRuns;
       if (Array.isArray(payload.runs)) {
-        serverRuns = payload.runs
+        const incoming = payload.runs
           .filter(run => run && typeof run.conversation_id === 'string' && typeof run.status === 'string')
           .map(run => ({
             conversationId: run.conversation_id,
             runId: typeof run.run_id === 'string' ? run.run_id : '',
             status: run.status
           }));
+        const incomingIds = new Set(incoming.map(run => run.conversationId));
+        const optimisticRuns = (current.serverRuns || []).filter(
+          run => run?.optimistic && !incomingIds.has(run.conversationId)
+        );
+        serverRuns = [...incoming, ...optimisticRuns];
         if (JSON.stringify(serverRuns) !== JSON.stringify(current.serverRuns)) next.serverRuns = serverRuns;
       }
       if ('focus_run' in payload) {
-        const focusRun = payload.focus_run && typeof payload.focus_run === 'object' ? payload.focus_run : null;
+        const incomingFocus = payload.focus_run && typeof payload.focus_run === 'object' ? payload.focus_run : null;
+        const keepOptimisticFocus = !incomingFocus
+          && current.focusRun?.optimistic
+          && serverRuns.some(run => run.optimistic && run.conversationId === current.focusRun.conversation_id);
+        const focusRun = keepOptimisticFocus ? current.focusRun : incomingFocus;
         if (JSON.stringify(focusRun) !== JSON.stringify(current.focusRun)) next.focusRun = focusRun;
       }
       if (typeof payload.conversations_rev === 'string' && payload.conversations_rev !== current.conversationsRev) {

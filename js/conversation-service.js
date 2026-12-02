@@ -178,6 +178,7 @@
       cleanSession = { id: sessionId, signature };
     } catch (error) {
       console.warn('[ConversationService] Could not save conversation:', error);
+      if (serverRunStart) throw error;
       await getDialogs().alert(t('chat_storage_save_error'), { type: 'error' });
     }
     if (serverRunStart) setTimeout(() => options.renderSidebarChats(), 0);

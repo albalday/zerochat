@@ -722,3 +722,79 @@ test('ConversationService - saveCurrentSession con serverRun no bloquea en el re
   await new Promise(resolve => setTimeout(resolve, 10));
   assert.equal(sidebarRendered, 1);
 });
+
+test('GenerationController - rollbackServerRun conserva otras ejecuciones, cancelPendingServerRun aborta y fallo de saveCurrentSession no arranca', async t => {
+  await clearConversations(Storage);
+  const previousMcp = State.get('mcp');
+  const previousSessions = State.get('sessions');
+  const previousUIConv = globalThis.ChatUIConversation;
+  const previousUIComposer = globalThis.ChatUIComposer;
+  const previousUIReasoning = globalThis.ChatUIReasoning;
+  const previousDebug = globalThis.ChatDebug;
+  const renderedErrors = [];
+  globalThis.ChatUIConversation = { renderErrorCard: (_p, info) => renderedErrors.push(info) };
+  globalThis.ChatUIComposer = { clearAttachedFiles() {}, autoResizeTextarea() {} };
+  globalThis.ChatUIReasoning = { closeReasoningMenu() {} };
+  globalThis.ChatDebug = { addLog() {} };
+  t.after(() => {
+    State.set('mcp', previousMcp);
+    State.set('sessions', previousSessions);
+    globalThis.ChatUIConversation = previousUIConv;
+    globalThis.ChatUIComposer = previousUIComposer;
+    globalThis.ChatUIReasoning = previousUIReasoning;
+    globalThis.ChatDebug = previousDebug;
+  });
+
+  // 1. Rollback conserva cambios concurrentes en otras conversaciones y propaga el fallo real de saveCurrentSession.
+  State.replaceConversation({
+    sessionId: 'srv_rb_1',
+    sessions: [{ id: 'srv_rb_1', title: 'RB 1' }],
+    messages: [{ id: 'm1', role: 'system', content: 'sys' }]
+  });
+  State.set('mcp', { serverRuns: [], focusRun: null });
+  const originalSave = Storage.saveConversation;
+  Storage.saveConversation = async () => {
+    State.set('mcp', {
+      serverRuns: [
+        ...State.get('mcp').serverRuns,
+        { conversationId: 'other_conv', runId: 'r_other', status: 'running' }
+      ]
+    });
+    throw new Error('fallo al guardar');
+  };
+  t.after(() => { Storage.saveConversation = originalSave; });
+
+  let startCalled = 0;
+  const failRes = await GenerationController.handleSendMessage({
+    elements: { userInput: { value: 'hola' }, generationStatus: {} },
+    runOnServer: true,
+    appendUserMessage: () => 'u1',
+    createAssistantMessagePlaceholder: () => ({}),
+    saveCurrentSession: overrides => ConversationService.saveCurrentSession(appOptions(), overrides),
+    startServerRun: async () => { startCalled++; return { run_id: 'r1' }; }
+  });
+  assert.equal(failRes.error, 'fallo al guardar');
+  assert.equal(startCalled, 0);
+  assert.deepEqual(State.get('mcp').serverRuns, [{ conversationId: 'other_conv', runId: 'r_other', status: 'running' }]);
+  assert.equal(renderedErrors.at(-1).detail, 'fallo al guardar');
+
+  // 2. cancelPendingServerRun durante la fase optimista impide llamar a startServerRun y limpia la marca optimista.
+  Storage.saveConversation = originalSave;
+  State.set('mcp', { serverRuns: [], focusRun: null });
+  let releaseSave;
+  const saveGate = new Promise(resolve => { releaseSave = resolve; });
+  const pendingPromise = GenerationController.handleSendMessage({
+    elements: { userInput: { value: 'cancelame' }, generationStatus: {} },
+    runOnServer: true,
+    appendUserMessage: () => 'u2',
+    createAssistantMessagePlaceholder: () => ({}),
+    saveCurrentSession: async () => { await saveGate; },
+    startServerRun: async () => { startCalled++; return { run_id: 'r2' }; }
+  });
+  assert.equal(GenerationController.cancelPendingServerRun(), true);
+  assert.deepEqual(State.get('mcp').serverRuns, []);
+  releaseSave();
+  const cancelRes = await pendingPromise;
+  assert.equal(cancelRes.cancelled, true);
+  assert.equal(startCalled, 0);
+});

@@ -402,6 +402,7 @@
   }
 
   function handleStopCurrentGeneration() {
+    if (GenerationController.cancelPendingServerRun?.()) return;
     if (ServerRun.isActiveSessionRunning()) {
       ServerRun.cancelActive().catch(error => console.warn('[App] Could not cancel server run:', error));
       return;
@@ -458,8 +459,13 @@
     const runOnServer = Boolean(agent) || isServerRunEnabled();
     return GenerationController.handleSendMessage({
       elements,
-      appendUserMessage: (text, originalPrompt, attachedImages) => UIConversation.appendUserMessage(
-        elements.messagesList, elements.welcomeBanner, { text, originalPrompt, attachedImages }, messageCallbacks),
+      appendUserMessage: (text, originalPrompt, attachedImages) => {
+        const id = UIConversation.appendUserMessage(
+          elements.messagesList, elements.welcomeBanner, { text, originalPrompt, attachedImages }, messageCallbacks
+        );
+        syncLiveServerRun();
+        return id;
+      },
       createAssistantMessagePlaceholder: () => UIConversation.createAssistantMessagePlaceholder(elements.messagesList, null, messageCallbacks),
       updateConnectionTokensBadge,
       openDebugInterceptorModal,
