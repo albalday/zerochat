@@ -3,6 +3,7 @@ import io
 import json
 import os
 import signal
+import socket
 import subprocess
 import sys
 import threading
@@ -652,12 +653,16 @@ class StdioClientTest(unittest.TestCase):
 
     def test_start_async_y_wait_server_despiertan_con_oauth_y_fin(self):
         root = use_data_dir(self) / "services"
+        gate = socket.create_server(("127.0.0.1", 0))
+        gate.settimeout(5.0)
+        self.addCleanup(gate.close)
+        gate_port = gate.getsockname()[1]
         wait_script = (
-            "import json, sys, time\n"
+            "import json, socket, sys\n"
             "req = json.loads(sys.stdin.readline())\n"
-            "time.sleep(0.1)\n"
             "print('https://example.com/oauth/authorize?code=123', file=sys.stderr, flush=True)\n"
-            "time.sleep(0.1)\n"
+            f"with socket.create_connection(('127.0.0.1', {gate_port}), timeout=5.0) as sock:\n"
+            "    sock.recv(1)\n"
             "print(json.dumps({'jsonrpc': '2.0', 'id': req['id'], 'result': {'protocolVersion': '2024-11-05', 'serverInfo': {'name': 'wait_srv'}}}), flush=True)\n"
             "for line in sys.stdin:\n"
             "    msg = json.loads(line)\n"
@@ -675,8 +680,10 @@ class StdioClientTest(unittest.TestCase):
             waited = manager.wait_server("wait_srv", since_rev=rev, wait_ms=5000)
             rev = waited["rev"]
             srv = next(item for item in waited["servers"] if item["id"] == "wait_srv")
-            if srv.get("oauthUrl"):
+            if srv.get("oauthUrl") and not saw_oauth:
                 saw_oauth = True
+                conn, _ = gate.accept()
+                conn.close()
             if srv["status"] == "running":
                 break
         self.assertLess(time.monotonic() - started, 3.0)
