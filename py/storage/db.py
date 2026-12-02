@@ -30,9 +30,12 @@ READONLY_PROFILE_ID = "profile:mirror"
 # patrón de modelo, sin clave y solo en ejecuciones del servidor.
 AGY_CLI_TYPE = "agy-cli"
 AGY_CLI_URL = "agy-cli://local"
-AGY_CLI_MODEL_PATTERN = re.compile(r"[a-z0-9][a-z0-9._-]{0,63}")
+CODEX_CLI_TYPE = "codex-cli"
+CODEX_CLI_URL = "codex-cli://local"
+CLI_MODEL_PATTERN = re.compile(r"[a-z0-9][a-z0-9._-]{0,63}")
 CLI_PROFILE_SPECS = {
-    AGY_CLI_TYPE: {"url": AGY_CLI_URL, "executable": "agy", "model_pattern": AGY_CLI_MODEL_PATTERN},
+    AGY_CLI_TYPE: {"url": AGY_CLI_URL, "executable": "agy", "model_pattern": CLI_MODEL_PATTERN},
+    CODEX_CLI_TYPE: {"url": CODEX_CLI_URL, "executable": "codex", "model_pattern": CLI_MODEL_PATTERN},
 }
 MIRROR_PROFILE_NAME = "Espejo"
 MAX_PROFILE_NAME_LENGTH = 128

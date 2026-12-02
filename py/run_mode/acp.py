@@ -151,20 +151,20 @@ class AcpClient:
                 return ""
             return f"{text} […]" if self._stderr_truncated else text
 
-    def _error(self, message: str, *, wait_stderr: bool = True) -> str:
+    def format_error(self, message: str, *, wait_stderr: bool = True) -> str:
         stderr = self._stderr_text(wait=wait_stderr)
         return f"{message} ({stderr})" if stderr else message
 
     def _send(self, message: dict) -> None:
         proc = self.proc
         if proc is None or proc.stdin is None or proc.poll() is not None:
-            raise AcpError(self._error("The agent is not running."))
+            raise AcpError(self.format_error("The agent is not running."))
         with self._lock:
             try:
                 proc.stdin.write(json.dumps(message, ensure_ascii=False) + "\n")
                 proc.stdin.flush()
             except (OSError, ValueError) as exc:
-                raise AcpError(self._error(f"The agent closed its input: {exc}")) from exc
+                raise AcpError(self.format_error(f"The agent closed its input: {exc}")) from exc
 
     def request(self, method: str, params: dict, timeout: float | None = ACP_REQUEST_TIMEOUT_SECONDS) -> dict:
         """Envía una petición y espera su respuesta (sin plazo con timeout None: un turno dura lo que dure)."""
@@ -182,12 +182,12 @@ class AcpClient:
                 self._pending.pop(request_id, None)
         message = slot["message"]
         if message is None:
-            raise AcpError(self._error("The agent ended before answering."))
+            raise AcpError(self.format_error("The agent ended before answering."))
         if "error" in message:
             error = message["error"] if isinstance(message["error"], dict) else {}
             proc = self.proc
-            raise AcpError(self._error(f"{method}: {error.get('message') or message['error']}",
-                                       wait_stderr=proc is None or proc.poll() is not None))
+            raise AcpError(self.format_error(f"{method}: {error.get('message') or message['error']}",
+                                             wait_stderr=proc is None or proc.poll() is not None))
         result = message.get("result")
         return result if isinstance(result, dict) else {}
 
@@ -336,18 +336,20 @@ def list_agy_models() -> list[dict]:
     return models
 
 
+def cap_usage_count(raw: dict, key: str) -> int:
+    """Lee un contador entero no negativo de tokens y lo acota a RUN_USAGE_MAX."""
+    value = raw.get(key)
+    return min(value, RUN_USAGE_MAX) if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else 0
+
+
 def _usage(raw) -> dict:
     """El consumo de `session/prompt` en la forma de las ejecuciones (los tokens de prompt incluyen los de caché)."""
     raw = raw if isinstance(raw, dict) else {}
-
-    def count(key: str) -> int:
-        value = raw.get(key)
-        return min(value, RUN_USAGE_MAX) if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else 0
-
-    cached = count("cachedReadTokens")
+    cached = cap_usage_count(raw, "cachedReadTokens")
     # ACP no dice cuántas llamadas al modelo hizo el agente en el turno: 0 es «no se sabe» y la interfaz no lo muestra.
-    return {"model_calls": 0, "prompt_tokens": count("inputTokens") + cached, "completion_tokens": count("outputTokens"),
-            "cached_tokens": cached, "reasoning_tokens": count("thoughtTokens"), "estimated": False}
+    return {"model_calls": 0, "prompt_tokens": min(cap_usage_count(raw, "inputTokens") + cached, RUN_USAGE_MAX),
+            "completion_tokens": cap_usage_count(raw, "outputTokens"),
+            "cached_tokens": cached, "reasoning_tokens": cap_usage_count(raw, "thoughtTokens"), "estimated": False}
 
 
 def _step_output(update: dict) -> str:
@@ -492,11 +494,10 @@ def run_acp_turn(command: list[str], prompt: str, *, cwd: str, model: str | None
     finally:
         client.close()
     raw_usage = result.get("usage") if isinstance(result.get("usage"), dict) else {}
-    cache_write = raw_usage.get("cachedWriteTokens")
     return AcpTurn(text="".join(collector.text).strip(), stop_reason=str(result.get("stopReason") or ""),
                    session_id=session, usage=_usage(raw_usage), steps=collector.finished_steps(),
                    context_used=collector.context[0], context_size=collector.context[1], seconds=seconds,
-                   cache_write_tokens=cache_write if isinstance(cache_write, int) and not isinstance(cache_write, bool) and cache_write > 0 else 0,
+                   cache_write_tokens=cap_usage_count(raw_usage, "cachedWriteTokens"),
                    warnings=warnings)
 
 

@@ -206,7 +206,9 @@ class AcpClientTest(unittest.TestCase):
     def test_topes_de_consumo_y_salida_de_pasos_en_el_borde(self):
         n_usage = zerochat.RUN_USAGE_MAX
         self.assertEqual(zerochat._usage({"inputTokens": n_usage, "outputTokens": n_usage + 1})["prompt_tokens"], n_usage)
+        self.assertEqual(zerochat._usage({"inputTokens": n_usage, "cachedReadTokens": 1})["prompt_tokens"], n_usage)
         self.assertEqual(zerochat._usage({"inputTokens": 0, "outputTokens": n_usage + 1})["completion_tokens"], n_usage)
+        self.assertEqual(zerochat.cap_usage_count({"cachedWriteTokens": n_usage + 1}, "cachedWriteTokens"), n_usage)
         n_step = zerochat.ACP_STEP_OUTPUT_MAX
         self.assertEqual(len(zerochat._step_output({"rawOutput": "o" * n_step})), n_step)
         self.assertEqual(len(zerochat._step_output({"rawOutput": "o" * (n_step + 1)})), n_step)
@@ -819,3 +821,226 @@ class AcpPermissionTest(unittest.TestCase):
         zerochat.ACCESS_CONTROLLER.import_state({"directoryRules": [f"RW:{self.ctx.workspace_dir}/**"]}, self.ctx)
         self.assertEqual(zerochat.decide_acp_permission(write(inside), self.ctx, ask), "allow")
         self.assertEqual(asked, [])
+
+
+FAKE_CODEX = r'''
+import json, os, sys, threading
+log = open(os.environ["FAKE_CODEX_LOG"], "a")
+mode = os.environ.get("FAKE_CODEX_MODE", "")
+out_lock = threading.Lock()
+def send(msg):
+    with out_lock:
+        sys.stdout.write(json.dumps(msg) + "\n"); sys.stdout.flush()
+answers, interrupted = {}, threading.Event()
+def run_turn(msg):
+    tid = msg["params"]["threadId"]
+    turn_id = "turn-1"
+    send({"id": msg["id"], "result": {"turn": {"id": turn_id, "status": "inProgress"}}})
+    if mode == "fail":
+        send({"method": "turn/completed", "params": {"threadId": tid, "turn": {"id": turn_id, "status": "failed", "error": {"message": "bad model"}}}}); return
+    if mode == "hang":
+        interrupted.wait(10)
+        send({"method": "turn/completed", "params": {"threadId": tid, "turn": {"id": turn_id, "status": "interrupted"}}}); return
+    if mode in ("zcwait", "zcchart"):
+        tool = "browser_action" if mode == "zcwait" else "render_chart"
+        args = {"action": "open", "url": "https://x"} if mode == "zcwait" else {"type": "pie", "title": "T", "labels": ["a"], "datasets": [{"data": [1]}]}
+        out = json.dumps({"awaitingApproval": True, "toolName": "browser_action", "serverId": "", "arguments": args, "ruleOffer": None, "details": "ask"}) if mode == "zcwait" else json.dumps({"success": True})
+        item = {"type": "mcpToolCall", "id": "m1", "server": "zerochat", "tool": tool, "arguments": args, "status": "inProgress"}
+        send({"method": "item/started", "params": {"threadId": tid, "turnId": turn_id, "item": item}})
+        send({"method": "item/completed", "params": {"threadId": tid, "turnId": turn_id, "item": {**item, "status": "completed", "result": {"content": [{"type": "text", "text": out}]}}}})
+        if mode == "zcwait":
+            interrupted.wait(2)
+            send({"method": "turn/completed", "params": {"threadId": tid, "turn": {"id": turn_id, "status": "interrupted"}}}); return
+        send({"method": "item/agentMessage/delta", "params": {"threadId": tid, "turnId": turn_id, "itemId": "am1", "delta": "listo"}})
+        send({"method": "item/completed", "params": {"threadId": tid, "turnId": turn_id, "item": {"type": "agentMessage", "id": "am1", "text": "listo"}}})
+        send({"method": "turn/completed", "params": {"threadId": tid, "turn": {"id": turn_id, "status": "completed"}}}); return
+    if mode == "file":
+        target = os.environ.get("FAKE_CODEX_PATH", "a.txt")
+        item = {"type": "fileChange", "id": "fc1", "changes": [{"path": target, "kind": {"type": "add"}, "diff": "+hi"}], "status": "inProgress"}
+        send({"method": "item/started", "params": {"threadId": tid, "turnId": turn_id, "item": item}})
+        send({"id": "req-fc", "method": "item/fileChange/requestApproval", "params": {"threadId": tid, "turnId": turn_id, "itemId": "fc1"}})
+        answers.setdefault("req-fc", threading.Event()).wait(10)
+        dec = answers.get("req-fc_val", {}).get("decision")
+        if dec == "cancel":
+            send({"method": "turn/completed", "params": {"threadId": tid, "turn": {"id": turn_id, "status": "interrupted"}}}); return
+        send({"method": "item/completed", "params": {"threadId": tid, "turnId": turn_id, "item": {**item, "status": "completed" if dec == "accept" else "declined"}}})
+    else:
+        cmd = os.environ.get("FAKE_CODEX_CMD", "ls")
+        item = {"type": "commandExecution", "id": "ce1", "command": cmd, "cwd": msg["params"].get("cwd") or "", "status": "inProgress"}
+        send({"method": "item/started", "params": {"threadId": tid, "turnId": turn_id, "item": item}})
+        send({"id": "req-ce", "method": "item/commandExecution/requestApproval", "params": {"threadId": tid, "turnId": turn_id, "itemId": "ce1", "command": cmd}})
+        answers.setdefault("req-ce", threading.Event()).wait(10)
+        dec = answers.get("req-ce_val", {}).get("decision")
+        if dec == "cancel":
+            send({"method": "turn/completed", "params": {"threadId": tid, "turn": {"id": turn_id, "status": "interrupted"}}}); return
+        send({"method": "item/completed", "params": {"threadId": tid, "turnId": turn_id, "item": {**item, "status": "completed" if dec == "accept" else "declined", "aggregatedOutput": "ok" if dec == "accept" else ""}}})
+    send({"method": "thread/tokenUsage/updated", "params": {"threadId": tid, "turnId": turn_id, "tokenUsage": {
+        "total": {"inputTokens": 200, "cachedInputTokens": 50, "cacheWriteInputTokens": 5, "outputTokens": 20, "reasoningOutputTokens": 4, "totalTokens": 220},
+        "last": {"inputTokens": 120, "cachedInputTokens": 50, "cacheWriteInputTokens": 5, "outputTokens": 20, "reasoningOutputTokens": 4, "totalTokens": 140},
+        "modelContextWindow": 258400}}})
+    send({"method": "item/agentMessage/delta", "params": {"threadId": tid, "turnId": turn_id, "itemId": "am1", "delta": "hecho "}})
+    send({"method": "item/completed", "params": {"threadId": tid, "turnId": turn_id, "item": {"type": "agentMessage", "id": "am1", "text": "hecho fin"}}})
+    send({"method": "turn/completed", "params": {"threadId": tid, "turn": {"id": turn_id, "status": "completed"}}})
+
+for line in sys.stdin:
+    msg = json.loads(line)
+    log.write(json.dumps({"method": msg.get("method"), "params": msg.get("params")}) + "\n"); log.flush()
+    method = msg.get("method")
+    if method is None and msg.get("id") in ("req-ce", "req-fc"):
+        answers[f"{msg['id']}_val"] = msg.get("result") or {}; answers.setdefault(msg["id"], threading.Event()).set()
+    elif method == "initialize":
+        send({"id": msg["id"], "result": {"userAgent": "codex/0.172.0"}})
+    elif method == "model/list":
+        send({"id": msg["id"], "result": {"data": [
+            {"id": "gpt-6-luna", "model": "gpt-6-luna", "displayName": "GPT-6-Luna", "hidden": False, "isDefault": True,
+             "supportedReasoningEfforts": [{"reasoningEffort": "low"}, {"reasoningEffort": "medium"}, {"reasoningEffort": "high"}]},
+            {"id": "hidden-m", "model": "hidden-m", "displayName": "Hidden", "hidden": True, "isDefault": False, "supportedReasoningEfforts": []},
+        ], "nextCursor": None}})
+    elif method == "thread/start":
+        send({"id": msg["id"], "result": {"thread": {"id": "th-new"}}})
+    elif method == "thread/resume":
+        if mode == "noresume":
+            send({"id": msg["id"], "error": {"code": -32602, "message": "thread not found"}})
+        else:
+            send({"id": msg["id"], "result": {"thread": {"id": msg["params"]["threadId"]}}})
+    elif method == "turn/start":
+        threading.Thread(target=run_turn, args=(msg,), daemon=True).start()
+    elif method == "turn/interrupt":
+        interrupted.set()
+        send({"id": msg["id"], "result": {}})
+'''
+
+
+class CodexAdapterTest(unittest.TestCase):
+    def setUp(self):
+        use_data_dir(self)
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.dir = Path(folder.name)
+        (self.dir / "codex.py").write_text(FAKE_CODEX, encoding="utf-8")
+        self.log = self.dir / "codex.jsonl"
+        (self.dir / "proj").mkdir()
+        self.ctx = use_project(self, self.dir / "proj")
+        patcher = unittest.mock.patch.dict(os.environ, {"FAKE_CODEX_LOG": str(self.log), "FAKE_CODEX_CMD": "ls"})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        cmd_patch = unittest.mock.patch.object(zerochat, "codex_command", return_value=[sys.executable, str(self.dir / "codex.py")])
+        cmd_patch.start()
+        self.addCleanup(cmd_patch.stop)
+
+    def session(self, conversation_id=None, new_id="session_codex_1", **options):
+        data = {"settings": {"apiType": "codex-cli", "apiUrl": "codex-cli://local", "model": "gpt-6-luna"}}
+        return zerochat.RunSession(profile="Codex", profile_data=data, conversation_id=conversation_id,
+                                   new_conversation_id=None if conversation_id else new_id, **options)
+
+    def log_items(self):
+        return [json.loads(line) for line in self.log.read_text().splitlines()]
+
+    def test_modelos_comando_toml_y_resolucion_de_reasoning(self):
+        self.assertEqual(zerochat.list_codex_models(), [
+            {"id": "gpt-6-luna", "name": "GPT-6-Luna", "reasoningLevels": ["low", "medium", "high"]},
+        ])
+        with unittest.mock.patch.object(zerochat, "list_codex_models", return_value=[{"id": "gpt-6-luna", "name": "GPT-6-Luna"}]):
+            self.assertEqual(zerochat.LOCAL_METHODS["zerochat/cli/models"]({"type": "codex-cli"}, None)[0],
+                             {"models": [{"id": "gpt-6-luna", "name": "GPT-6-Luna"}]})
+        cmd = zerochat._codex_mcp_override([{"name": "zerochat", "command": "/usr/bin/py", "args": ["z.py"],
+                                             "env": [{"name": "ZEROCHAT_ACP_TOOLS", "value": '{"a": 1}'}]}])
+        self.assertIn('zerochat = {command = "/usr/bin/py", args = ["z.py"], env = {ZEROCHAT_ACP_TOOLS = "{\\"a\\": 1}"}}', cmd)
+        raw = [{"id": "gpt-6-luna", "model": "gpt-6-luna", "isDefault": True,
+                "supportedReasoningEfforts": [{"reasoningEffort": "low"}, {"reasoningEffort": "high"}]}]
+        self.assertEqual(zerochat.resolve_codex_model("gpt-6-luna", "medium", False, raw), ("gpt-6-luna", None, None))
+        self.assertEqual(zerochat.resolve_codex_model("gpt-6-luna", "none", True, raw), ("gpt-6-luna", "low", None))
+        resolved, effort, warning = zerochat.resolve_codex_model("gpt-6-luna", "xhigh", True, raw)
+        self.assertEqual((resolved, effort), ("gpt-6-luna", "high"))
+        self.assertIn("xhigh", warning)
+        with self.assertRaises(zerochat.AcpError):
+            zerochat.resolve_codex_model("inexistente", "low", True, raw)
+
+    def test_turno_codex_con_pasos_developer_instructions_y_telemetria(self):
+        session = self.session(prompt="Haz ls", system_data_prompt="Manual codex", agent="ops.codex",
+                               launch={"profile": "Codex"}, reasoning="high", reasoning_explicit=True)
+        zerochat.run_acp(session)
+        self.assertEqual((session.status, session.result), ("completed", {"text": "hecho fin"}))
+        self.assertEqual(session.usage, {"model_calls": 1, "prompt_tokens": 200, "completion_tokens": 20,
+                                         "cached_tokens": 50, "reasoning_tokens": 4, "estimated": False})
+        conv = zerochat.get_conversation("session_codex_1")
+        self.assertEqual([m["role"] for m in conv["history"]], ["user", "assistant", "tool", "assistant"])
+        call = conv["history"][1]["tool_calls"][0]
+        self.assertEqual((call["function"]["name"], json.loads(call["function"]["arguments"])["command"]), ("codex_commandExecution", "ls"))
+        self.assertEqual(conv["history"][3]["stats"]["contextTokens"], 120)
+        self.assertEqual(conv["history"][3]["stats"]["contextLimit"], 258400)
+        self.assertEqual(zerochat.get_conversation_acp("session_codex_1"), {"session": "th-new", "seen": 4})
+        started = [i["params"] for i in self.log_items() if i["method"] == "thread/start"][0]
+        self.assertEqual((started["approvalPolicy"], started["sandbox"], started["developerInstructions"]),
+                         ("untrusted", "workspace-write", "Manual codex"))
+        turn_start = [i["params"] for i in self.log_items() if i["method"] == "turn/start"][0]
+        self.assertEqual((turn_start["effort"], turn_start["input"][0]["text"]), ("high", "Haz ls"))
+
+    def test_codex_edicion_pausa_por_permiso_y_se_lanza_sin_escritura_en_proyecto(self):
+        zerochat.ACCESS_CONTROLLER.import_state({"directoryRules": [f"R:{self.ctx.workspace_dir}/**"]}, self.ctx)
+        outside = str(Path(tempfile.gettempdir()) / "otro" / "a.txt")
+        with unittest.mock.patch.dict(os.environ, {"FAKE_CODEX_MODE": "file", "FAKE_CODEX_PATH": outside}):
+            session = self.session(prompt="Edita")
+            zerochat.run_acp(session)
+        self.assertEqual((session.status, session.pending), ("needs_input", {"kind": "tool_approval", "text": "write_file"}))
+        self.assertEqual(zerochat.get_conversation_acp("session_codex_1")["pending"], {"tool": "write_file", "args": {"path": outside}})
+
+    def test_codex_mcp_zerochat_chart_pausa_fallo_y_timeout(self):
+        with unittest.mock.patch.dict(os.environ, {"FAKE_CODEX_MODE": "zcchart"}):
+            s_chart = self.session(prompt="Gráfico", new_id="session_c_chart")
+            zerochat.run_acp(s_chart)
+        self.assertEqual(s_chart.status, "completed")
+        self.assertEqual(zerochat.get_conversation("session_c_chart")["history"][1]["tool_calls"][0]["function"]["name"], "render_chart")
+
+        with unittest.mock.patch.dict(os.environ, {"FAKE_CODEX_MODE": "zcwait"}):
+            s_wait = self.session(prompt="Abre", new_id="session_c_wait")
+            zerochat.run_acp(s_wait)
+        self.assertEqual((s_wait.status, s_wait.pending), ("needs_input", {"kind": "tool_approval", "text": "browser_action"}))
+        self.assertIn("turn/interrupt", [i["method"] for i in self.log_items()])
+
+        with unittest.mock.patch.dict(os.environ, {"FAKE_CODEX_MODE": "fail"}):
+            s_fail = self.session(prompt="Falla", new_id="session_c_fail")
+            zerochat.run_acp(s_fail)
+        self.assertEqual((s_fail.status, s_fail.error), ("error", "bad model"))
+
+        with unittest.mock.patch.dict(os.environ, {"FAKE_CODEX_MODE": "hang"}):
+            s_to = self.session(prompt="Espera", new_id="session_c_to", timeout_seconds=0.1)
+            zerochat.run_acp(s_to)
+        self.assertEqual(s_to.status, "limit")
+
+    def test_codex_usa_codex_en_path_y_no_node(self):
+        zerochat.save_general_profile({"name": "Codex", "settings": {"apiType": "codex-cli", "apiUrl": "codex-cli://local"}})
+        with unittest.mock.patch.object(zerochat, "find_node_executable", return_value=None), \
+                unittest.mock.patch("shutil.which", return_value="/usr/bin/codex"):
+            zerochat.require_run_executable("Codex", for_model=False)
+        with unittest.mock.patch.object(zerochat, "find_node_executable", return_value="/usr/bin/node"), \
+                unittest.mock.patch("shutil.which", return_value=None):
+            with self.assertRaisesRegex(ValueError, "codex is not installed"):
+                zerochat.require_run_executable("Codex", for_model=True)
+
+    def test_codex_collector_no_trunca_raw_output_en_on_step_e_ignora_turn_id_ajeno(self):
+        events = []
+        collector = zerochat._CodexCollector(events.append)
+        collector.set_active(True)
+        collector.set_turn_id("turn_2")
+
+        # Una notificación tardía de otro turnId no cierra el turno activo ni contamina sus pasos.
+        collector.on_notification("turn/completed", {"turn": {"id": "turn_1", "status": "completed"}})
+        self.assertFalse(collector.turn_done.is_set())
+
+        long_payload = json.dumps({"success": False, "awaitingApproval": True, "tool": "write_file",
+                                   "args": {"path": "out.txt", "content": "x" * 4500}})
+        self.assertGreater(len(long_payload), zerochat.ACP_STEP_OUTPUT_MAX)
+        item = {
+            "id": "call_long",
+            "type": "mcpToolCall",
+            "server": zerochat.ACP_TOOLS_SERVER,
+            "tool": "write_file",
+            "arguments": {"path": "out.txt"},
+            "status": "completed",
+            "result": {"content": [{"type": "text", "text": long_payload}]},
+        }
+        collector.on_notification("item/completed", {"turnId": "turn_2", "item": item})
+        self.assertEqual(len(events), 1)
+        self.assertEqual(events[0]["rawOutput"], long_payload)
+        self.assertEqual(len(collector.finished_steps()[0]["output"]), zerochat.ACP_STEP_OUTPUT_MAX)
