@@ -18,12 +18,14 @@ from core.environment import get_no_project_dir
 from run_mode.acp import AcpError, AcpTurn, agy_command, agy_work_dir, list_agy_models, run_acp_turn
 from run_mode.acp_permissions import ACP_ALLOW, ACP_DENY, allow_acp_work_dir, decide_acp_permission
 from run_mode.acp_tools import acp_tool_name, acp_tools_server, awaiting_approval_of
+from run_mode.codex import codex_command, list_codex_models, run_codex_turn
 from run_mode.state import RunSession, run_conversation_meta
 from security.context import normalize_directory_path, project_context
 from security.controller import ACCESS_CONTROLLER
 from server.tool_calls import awaiting_approval_payload
 from storage.db import (
     AGY_CLI_TYPE,
+    CODEX_CLI_TYPE,
     MAX_CONVERSATION_TITLE_LENGTH,
     get_conversation,
     get_conversation_acp,
@@ -204,7 +206,16 @@ def _project_context_block(session: RunSession, ctx) -> str:
     )
 
 
-def _preamble(session: RunSession, history: list[dict], from_history: bool, state: dict, ctx):
+def _system_instructions(session: RunSession, ctx) -> str:
+    """Manual del agente (`systemDataPrompt`) más el bloque de modo proyecto si está activo."""
+    env_prompt = get_project_environment(ctx.key).get("systemDataPrompt")
+    system_prompt = session.system_data_prompt if session.system_data_prompt is not None else env_prompt
+    project_block = _project_context_block(session, ctx)
+    return "\n\n---\n\n".join(part for part in (system_prompt, project_block) if part)
+
+
+def _preamble(session: RunSession, history: list[dict], from_history: bool, state: dict, ctx,
+              *, instructions: str = "", include_instructions: bool = True):
     """Lo que va delante de la tarea: con una sesión nueva, el manual, el modo proyecto si aplica y toda la conversación
     previa; con una recargada, lo que otro modelo habló desde el último turno del agente (`seen`)."""
     # Copia: el historial recibe después el mensaje de la tarea y los pasos del turno; solo se quita el último si
@@ -212,17 +223,11 @@ def _preamble(session: RunSession, history: list[dict], from_history: bool, stat
     previous = list(history[:-1] if from_history else history)
     seen = state.get("seen")
     seen = min(seen, len(previous)) if isinstance(seen, int) and seen >= 0 else len(previous)
-    env_prompt = get_project_environment(ctx.key).get("systemDataPrompt")
-    system_prompt = session.system_data_prompt if session.system_data_prompt is not None else env_prompt
-    project_block = _project_context_block(session, ctx)
 
     def preamble(loaded: bool) -> str:
         parts = [history_transcript(previous[seen:] if loaded else previous)]
-        if not loaded:
-            if project_block:
-                parts.insert(0, project_block)
-            if system_prompt:
-                parts.insert(0, system_prompt)
+        if not loaded and include_instructions and instructions:
+            parts.insert(0, instructions)
         return "\n\n---\n\n".join(part for part in parts if part)
     return preamble
 
@@ -333,7 +338,9 @@ def run_acp(session: RunSession) -> None:
         return
     if adapter.work_dir is not None:
         allow_acp_work_dir(adapter.work_dir(), ctx)
-    preamble = _preamble(session, history, from_history, state, ctx)
+    instructions = _system_instructions(session, ctx)
+    preamble = _preamble(session, history, from_history, state, ctx,
+                         instructions=instructions, include_instructions=not adapter.uses_developer_instructions)
     if is_new_message:
         history.append(_message("user", task))
 
@@ -345,7 +352,7 @@ def run_acp(session: RunSession) -> None:
         turn = adapter.run_turn(
             task, cwd=str(ctx.workspace_dir), model=cli_profile_model(session), reasoning=session.reasoning,
             reasoning_explicit=session.reasoning_explicit, session_id=agent_session, preamble=preamble,
-            timeout=remaining, cancel=cancel, on_permission=on_permission, on_step=on_step,
+            instructions=instructions, timeout=remaining, cancel=cancel, on_permission=on_permission, on_step=on_step,
             mcp_servers=[acp_tools_server(str(ctx.workspace_dir), controller=session.controller,
                                           own_id=conversation_id,
                                           tool_security=session.tool_security,

@@ -49,6 +49,7 @@ PermissionHandler = Callable[[dict], str]
 # preamble(loaded) -> texto que va delante del prompt: depende de si la sesión del agente se recargó o es nueva.
 Preamble = Callable[[bool], str]
 StepHandler = Callable[[dict], None]
+NotificationHandler = Callable[[str, dict], None]
 
 
 class AcpError(RuntimeError):
@@ -89,12 +90,16 @@ class AcpClient:
     del agente (permiso, ficheros...) se atiende en su propio hilo para que una espera larga no pare las notificaciones."""
 
     def __init__(self, command: list[str], cwd: str, env: dict[str, str], on_update: StepHandler,
-                 on_request: Callable[[str, dict], dict | None]):
+                 on_request: Callable[[str, dict], dict | None], *,
+                 on_notification: NotificationHandler | None = None,
+                 on_close: Callable[[], None] | None = None):
         self.command = command
         self.cwd = cwd
         self.env = env
         self.on_update = on_update
         self.on_request = on_request
+        self.on_notification = on_notification
+        self.on_close = on_close
         self.proc: subprocess.Popen | None = None
         self._next_id = 0
         self._lock = threading.Lock()
@@ -211,6 +216,8 @@ class AcpClient:
                 pending = list(self._pending.values())
             for slot in pending:
                 slot["event"].set()
+            if self.on_close is not None:
+                self.on_close()
 
     def _dispatch(self, message: dict) -> None:
         method = message.get("method")
@@ -224,6 +231,8 @@ class AcpClient:
         params: dict = raw_params if isinstance(raw_params, dict) else {}
         if "id" in message:
             threading.Thread(target=self._answer, args=(message["id"], method, params), daemon=True).start()
+        elif self.on_notification is not None:
+            self.on_notification(method, params)
         elif method == "session/update":
             update = params.get("update")
             if isinstance(update, dict):

@@ -187,18 +187,22 @@ class StorageEngineTest(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     zerochat.save_general_profile(bad_payload)
 
-        # Un perfil agy-cli tiene su dirección fija, solo admite un modelo de agy y no lleva clave.
-        agent = {"name": "Agy", "settings": {"apiType": "agy-cli", "apiUrl": "agy-cli://local", "model": "claude-sonnet-5-5-low"}}
-        self.assertEqual(zerochat.save_general_profile(agent)["settings"]["model"], "claude-sonnet-5-5-low")
-        for label, settings in (
-            ("direccion", {"apiType": "agy-cli", "apiUrl": "agy-cli://otra", "model": "m"}),
-            ("sin_url", {"apiType": "agy-cli", "model": "m"}),
-            ("modelo", {"apiType": "agy-cli", "apiUrl": "agy-cli://local", "model": "Claude Sonnet 5.5"}),
-            ("clave", {"apiType": "agy-cli", "apiUrl": "agy-cli://local", "apiKey": "sk-x"}),
+        # Un perfil CLI tiene su dirección fija, solo admite un modelo válido y no lleva clave.
+        for cli_type, cli_url, sample_model in (
+            ("agy-cli", "agy-cli://local", "claude-sonnet-5-5-low"),
+            ("codex-cli", "codex-cli://local", "gpt-6-luna"),
         ):
-            with self.subTest(case=f"agy-cli {label}"):
-                with self.assertRaises(ValueError):
-                    zerochat.save_general_profile({"name": "Agy malo", "settings": settings})
+            agent = {"name": f"Agent-{cli_type}", "settings": {"apiType": cli_type, "apiUrl": cli_url, "model": sample_model}}
+            self.assertEqual(zerochat.save_general_profile(agent)["settings"]["model"], sample_model)
+            for label, settings in (
+                ("direccion", {"apiType": cli_type, "apiUrl": f"{cli_type}://otra", "model": "m"}),
+                ("sin_url", {"apiType": cli_type, "model": "m"}),
+                ("modelo", {"apiType": cli_type, "apiUrl": cli_url, "model": "Invalid Model"}),
+                ("clave", {"apiType": cli_type, "apiUrl": cli_url, "apiKey": "sk-x"}),
+            ):
+                with self.subTest(case=f"{cli_type} {label}"):
+                    with self.assertRaises(ValueError):
+                        zerochat.save_general_profile({"name": "CLI malo", "settings": settings})
 
         # Un perfil bloqueado no admite cambios pero puede borrarse
         locked = zerochat.save_general_profile({

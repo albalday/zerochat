@@ -1841,6 +1841,7 @@ PermissionHandler = Callable[[dict], str]
 # preamble(loaded) -> texto que va delante del prompt: depende de si la sesión del agente se recargó o es nueva.
 Preamble = Callable[[bool], str]
 StepHandler = Callable[[dict], None]
+NotificationHandler = Callable[[str, dict], None]
 
 
 class AcpError(RuntimeError):
@@ -1881,12 +1882,16 @@ class AcpClient:
     del agente (permiso, ficheros...) se atiende en su propio hilo para que una espera larga no pare las notificaciones."""
 
     def __init__(self, command: list[str], cwd: str, env: dict[str, str], on_update: StepHandler,
-                 on_request: Callable[[str, dict], dict | None]):
+                 on_request: Callable[[str, dict], dict | None], *,
+                 on_notification: NotificationHandler | None = None,
+                 on_close: Callable[[], None] | None = None):
         self.command = command
         self.cwd = cwd
         self.env = env
         self.on_update = on_update
         self.on_request = on_request
+        self.on_notification = on_notification
+        self.on_close = on_close
         self.proc: subprocess.Popen | None = None
         self._next_id = 0
         self._lock = threading.Lock()
@@ -2003,6 +2008,8 @@ class AcpClient:
                 pending = list(self._pending.values())
             for slot in pending:
                 slot["event"].set()
+            if self.on_close is not None:
+                self.on_close()
 
     def _dispatch(self, message: dict) -> None:
         method = message.get("method")
@@ -2016,6 +2023,8 @@ class AcpClient:
         params: dict = raw_params if isinstance(raw_params, dict) else {}
         if "id" in message:
             threading.Thread(target=self._answer, args=(message["id"], method, params), daemon=True).start()
+        elif self.on_notification is not None:
+            self.on_notification(method, params)
         elif method == "session/update":
             update = params.get("update")
             if isinstance(update, dict):
@@ -14449,6 +14458,7 @@ ACP_NO_WRITE_ERROR = ("agy edits the project's files without asking, and this pr
 # Las herramientas del agente se guardan con su nombre propio bajo este prefijo: la interfaz las dibuja como tarjetas
 # genéricas y no con las vistas de las herramientas de ZeroChat del mismo nombre, cuyos argumentos son otros.
 ACP_STEP_TOOL_PREFIX = "agy_"
+CODEX_STEP_TOOL_PREFIX = "codex_"
 # Lo que se le pasa al agente de la conversación que no vio (la previa a su sesión, o la de otro modelo desde su último
 # turno): solo mensajes del usuario y respuestas finales, los más recientes, con estos topes.
 ACP_HISTORY_MAX_CHARS = 20000
@@ -14484,14 +14494,31 @@ def _run_agy_turn(task: str, *, cwd: str, model: str | None, reasoning: str | No
     )
 
 
+def _run_codex_turn(task: str, *, cwd: str, model: str | None, reasoning: str | None, reasoning_explicit: bool,
+                    session_id: str | None, preamble, instructions: str, timeout: float | None,
+                    cancel: threading.Event, on_permission, on_step, mcp_servers: list[dict]) -> AcpTurn:
+    return run_codex_turn(
+        codex_command(mcp_servers), task, cwd=cwd, model=model, reasoning=reasoning,
+        reasoning_explicit=reasoning_explicit, session_id=session_id, preamble=preamble,
+        instructions=instructions, timeout=timeout, cancel=cancel, on_permission=on_permission, on_step=on_step,
+    )
+
+
 CLI_ADAPTERS: dict[str, CliAdapter] = {
     AGY_CLI_TYPE: CliAdapter(
-        api_type=AGY_CLI_TYPE,
         step_prefix=ACP_STEP_TOOL_PREFIX,
         requires_project_write=True,
         work_dir=lambda: agy_work_dir(),
         list_models=lambda: list_agy_models(),
         run_turn=_run_agy_turn,
+    ),
+    CODEX_CLI_TYPE: CliAdapter(
+        step_prefix=CODEX_STEP_TOOL_PREFIX,
+        requires_project_write=False,
+        work_dir=None,
+        list_models=lambda: list_codex_models(),
+        run_turn=_run_codex_turn,
+        uses_developer_instructions=True,
     ),
 }
 
@@ -14596,7 +14623,16 @@ def _project_context_block(session: RunSession, ctx) -> str:
     )
 
 
-def _preamble(session: RunSession, history: list[dict], from_history: bool, state: dict, ctx):
+def _system_instructions(session: RunSession, ctx) -> str:
+    """Manual del agente (`systemDataPrompt`) más el bloque de modo proyecto si está activo."""
+    env_prompt = get_project_environment(ctx.key).get("systemDataPrompt")
+    system_prompt = session.system_data_prompt if session.system_data_prompt is not None else env_prompt
+    project_block = _project_context_block(session, ctx)
+    return "\n\n---\n\n".join(part for part in (system_prompt, project_block) if part)
+
+
+def _preamble(session: RunSession, history: list[dict], from_history: bool, state: dict, ctx,
+              *, instructions: str = "", include_instructions: bool = True):
     """Lo que va delante de la tarea: con una sesión nueva, el manual, el modo proyecto si aplica y toda la conversación
     previa; con una recargada, lo que otro modelo habló desde el último turno del agente (`seen`)."""
     # Copia: el historial recibe después el mensaje de la tarea y los pasos del turno; solo se quita el último si
@@ -14604,17 +14640,11 @@ def _preamble(session: RunSession, history: list[dict], from_history: bool, stat
     previous = list(history[:-1] if from_history else history)
     seen = state.get("seen")
     seen = min(seen, len(previous)) if isinstance(seen, int) and seen >= 0 else len(previous)
-    env_prompt = get_project_environment(ctx.key).get("systemDataPrompt")
-    system_prompt = session.system_data_prompt if session.system_data_prompt is not None else env_prompt
-    project_block = _project_context_block(session, ctx)
 
     def preamble(loaded: bool) -> str:
         parts = [history_transcript(previous[seen:] if loaded else previous)]
-        if not loaded:
-            if project_block:
-                parts.insert(0, project_block)
-            if system_prompt:
-                parts.insert(0, system_prompt)
+        if not loaded and include_instructions and instructions:
+            parts.insert(0, instructions)
         return "\n\n---\n\n".join(part for part in parts if part)
     return preamble
 
@@ -14725,7 +14755,9 @@ def run_acp(session: RunSession) -> None:
         return
     if adapter.work_dir is not None:
         allow_acp_work_dir(adapter.work_dir(), ctx)
-    preamble = _preamble(session, history, from_history, state, ctx)
+    instructions = _system_instructions(session, ctx)
+    preamble = _preamble(session, history, from_history, state, ctx,
+                         instructions=instructions, include_instructions=not adapter.uses_developer_instructions)
     if is_new_message:
         history.append(_message("user", task))
 
@@ -14737,7 +14769,7 @@ def run_acp(session: RunSession) -> None:
         turn = adapter.run_turn(
             task, cwd=str(ctx.workspace_dir), model=cli_profile_model(session), reasoning=session.reasoning,
             reasoning_explicit=session.reasoning_explicit, session_id=agent_session, preamble=preamble,
-            timeout=remaining, cancel=cancel, on_permission=on_permission, on_step=on_step,
+            instructions=instructions, timeout=remaining, cancel=cancel, on_permission=on_permission, on_step=on_step,
             mcp_servers=[acp_tools_server(str(ctx.workspace_dir), controller=session.controller,
                                           own_id=conversation_id,
                                           tool_security=session.tool_security,

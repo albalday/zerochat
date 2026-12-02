@@ -1341,6 +1341,13 @@
     }
   }
 
+  /** El CLI codex (OpenAI Codex) con su propio bucle: lo ejecuta el servidor local por app-server --stdio. */
+  class CodexCliProviderAdapter extends CliProviderAdapter {
+    constructor() {
+      super({ id: 'codex-cli', label: 'Codex CLI', endpoint: 'codex-cli://local' });
+    }
+  }
+
   class ProviderRegistry {
     constructor() {
       this.adapters = new Map();
@@ -1355,6 +1362,7 @@
       this.register(new BaseProviderAdapter({ id: 'custom', label: 'Personalizado' }));
       this.register(new MirrorProviderAdapter());
       this.register(new AgyCliProviderAdapter());
+      this.register(new CodexCliProviderAdapter());
     }
 
     /**

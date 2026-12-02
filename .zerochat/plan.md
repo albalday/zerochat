@@ -49,7 +49,7 @@ Done when: Un chat de servidor, un `--run-file` y `launch_agent` pueden usar un 
 - [x] M103-T17 Revisar tratamiento de razonamiento con agentes-cli (2026-12-02)
 - [x] M103-T18 Quitar el identificador de tarea del banner de ejecución en servidor (2026-12-01)
 - [x] M103-T19 Unificar visión y código de ejecución en servidor y ejecución en servidor con agentes CLI (agy, etc.) (2026-12-02)
-- [ ] M103-T20 Adaptador y perfil codex-cli (app-server --stdio, permisos, herramientas, modelos, telemetría y pruebas; ver docs/M103-codex-claude.md)
+- [x] M103-T20 Adaptador y perfil codex-cli (app-server --stdio, permisos, herramientas, modelos, telemetría y pruebas; ver docs/M103-codex-claude.md) (2026-12-02)
 - [ ] M103-T21 Adaptador y perfil claude-cli (stream-json, --permission-prompt-tool stdio, MCP, modelos, telemetría y pruebas; ver docs/M103-codex-claude.md)
 - [x] M103-T22 No sobreescribir la fila de runs desde el servidor MCP stdio de acp_tools (2026-12-02)
 - [x] M103-T23 Arranque bajo demanda de servicios MCP en ejecuciones en servidor y agy mediante caché de definiciones de herramientas (2026-12-02)

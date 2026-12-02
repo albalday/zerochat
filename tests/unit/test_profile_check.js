@@ -99,18 +99,23 @@ test('ProfileCheck - recheck vuelve a consultar el perfil activo sin que cambie 
   assert.equal(limit(), 32768);
 });
 
-test('ChatProviders - agy-cli lista sus modelos pidiéndolos al servidor local y informa de sus fallos', async t => {
+test('ChatProviders - agy-cli y codex-cli listan sus modelos pidiéndolos al servidor local e informan de sus fallos', async t => {
   const Providers = require('../../js/providers.js');
-  const adapter = Providers.registry.get('agy-cli');
-  assert.deepEqual([adapter.getCapabilities().modelListing, adapter.getConnectionConfig().endpoint], [true, 'agy-cli://local']);
   const previous = globalThis.ChatMCP;
   t.after(() => { globalThis.ChatMCP = previous; });
-  const calls = [];
-  globalThis.ChatMCP = { manager: { requestExternalControl: async (method, params) => { calls.push([method, params]); return { models: [{ id: 'claude-sonnet-5-5-low', name: 'Claude Sonnet 5.5 (Low)' }] }; } } };
-  assert.deepEqual(await adapter.listModels(), { success: true, models: [{ id: 'claude-sonnet-5-5-low', name: 'Claude Sonnet 5.5 (Low)' }], count: 1, endpoint: 'agy-cli://local' });
-  assert.deepEqual(calls, [['zerochat/cli/models', { type: 'agy-cli' }]]);
-  globalThis.ChatMCP = { manager: { requestExternalControl: async () => { throw new Error('agy models failed'); } } };
-  assert.deepEqual(await adapter.listModels(), { success: false, error: 'agy models failed' });
+  for (const [type, endpoint, sample] of [
+    ['agy-cli', 'agy-cli://local', { id: 'claude-sonnet-5-5-low', name: 'Claude Sonnet 5.5 (Low)' }],
+    ['codex-cli', 'codex-cli://local', { id: 'gpt-6-luna', name: 'GPT-6-Luna' }],
+  ]) {
+    const adapter = Providers.registry.get(type);
+    assert.deepEqual([adapter.getCapabilities().modelListing, adapter.getConnectionConfig().endpoint], [true, endpoint]);
+    const calls = [];
+    globalThis.ChatMCP = { manager: { requestExternalControl: async (method, params) => { calls.push([method, params]); return { models: [sample] }; } } };
+    assert.deepEqual(await adapter.listModels(), { success: true, models: [sample], count: 1, endpoint });
+    assert.deepEqual(calls, [['zerochat/cli/models', { type }]]);
+  }
+  globalThis.ChatMCP = { manager: { requestExternalControl: async () => { throw new Error('cli models failed'); } } };
+  assert.deepEqual(await Providers.registry.get('codex-cli').listModels(), { success: false, error: 'cli models failed' });
 });
 
 test('ProfileCheck - un perfil que solo funciona en el servidor local se vuelve a comprobar al conectar con él', async t => {
