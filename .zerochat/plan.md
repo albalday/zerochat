@@ -73,4 +73,5 @@ Done when: Un chat de servidor, un `--run-file` y `launch_agent` pueden usar un 
 - [x] M103-T41 Actualizar documentación y validar claude-cli (2026-12-02)
 - [x] M103-T42 Pedir aprobación (aceptar o cancelar) en lugar de fallar cuando las reglas no deciden W sobre el proyecto con agy (2026-12-02)
 - [x] M103-T43 Analizar en las reglas de comandos lo que lleva dentro un envoltorio bash/sh/zsh -c|-lc (Codex) (2026-12-02)
+- [x] M103-T44 Scroll del selector de perfiles: un único contenedor con scroll (crece en vertical antes de desbordar; pantalla completa en movil) (2026-12-02)
 

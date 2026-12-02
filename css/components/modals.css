@@ -1119,13 +1119,15 @@ input.form-input[readonly]:focus-visible {
   }
 }
 
+/* El cuerpo es el único contenedor con scroll: crece con el contenido y solo
+   desborda cuando el diálogo alcanza su max-height. */
 .profile-selector-modal-body {
   padding: 0.75rem 1rem 1rem;
   display: flex;
   flex-direction: column;
   gap: 0.65rem;
   overflow-y: auto;
-  max-height: min(540px, 72vh);
+  min-height: 0;
 }
 
 /* ==========================================================================
@@ -1563,7 +1565,6 @@ input.form-input[readonly]:focus-visible {
 
   .profile-selector-modal-body {
     flex: 1;
-    max-height: none;
     padding: 1rem;
   }
 
