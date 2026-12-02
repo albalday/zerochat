@@ -6972,7 +6972,7 @@ def launch_run_file(request: dict, cwd: Path) -> dict:
     check_run_capacity()
     require_run_executable(request.get("profile") or DEFAULT_RUN_PROFILE, for_model=True)
     run_id = secrets.token_urlsafe(24)
-    env = {key: value for key, value in os.environ.items() if key not in ("ZEROCHAT_RUN_SECURITY", ZEROCHAT_RUN_SUBAGENTS_ENV)}
+    env = {key: value for key, value in os.environ.items() if not key.startswith("ZEROCHAT_RUN_")}
     env["ZEROCHAT_RUN_ID"] = run_id
     proc = subprocess.Popen(
         [sys.executable, str(Path(__file__).resolve()), "--run-file", "-"],
@@ -7544,9 +7544,13 @@ NODE_REQUIRED_MESSAGE = f"{NODE_REQUIRED_VERSION} o superior"
 NODE_REQUIRED_TOOL_ERROR = f"{NODE_REQUIRED_VERSION} or later is required on the server"
 
 
-@functools.lru_cache(maxsize=1)
+_NODE_EXECUTABLE_CACHE: list[str] = []
+
+
 def find_node_executable() -> str | None:
-    """Localiza un ejecutable de Node.js en PATH y comprueba su versión mínima."""
+    """Localiza un ejecutable de Node.js en PATH y comprueba su versión mínima (cachea solo si es válido)."""
+    if _NODE_EXECUTABLE_CACHE:
+        return _NODE_EXECUTABLE_CACHE[0]
     executable = shutil.which("node")
     if not executable:
         return None
@@ -7557,6 +7561,7 @@ def find_node_executable() -> str | None:
         match = re.search(r"v?(\d+)\.(\d+)\.", res.stdout.strip())
         if not match or (int(match.group(1)), int(match.group(2))) < NODE_MINIMUM_VERSION:
             return None
+        _NODE_EXECUTABLE_CACHE.append(executable)
         return executable
     except (OSError, subprocess.SubprocessError):
         return None
@@ -9147,7 +9152,7 @@ class JobManager:
             stderr=subprocess.STDOUT,
             # La salida va a un pipe, no a una terminal: sin esto Python la retiene en el búfer hasta salir
             # y ni la tarjeta, ni check_command, ni su pattern ven nada mientras el programa trabaja.
-            env={**os.environ, "PYTHONUNBUFFERED": "1"},
+            env={**{k: v for k, v in os.environ.items() if not k.startswith("ZEROCHAT_RUN_")}, "PYTHONUNBUFFERED": "1"},
             start_new_session=DETECTED_OS != "windows" and hasattr(os, "setsid")
         )
         if DETECTED_OS == "windows":
@@ -13685,14 +13690,16 @@ class AcpToolServer:
                 if not isinstance(message, dict):
                     continue
                 if message.get("method") == "tools/call":
+                    workers = [w for w in workers if w.is_alive()]
                     worker = threading.Thread(target=self.reply, args=(message,), daemon=True)
                     worker.start()
                     workers.append(worker)
                 else:
                     self.reply(message)
         finally:
+            deadline = time.monotonic() + 2.0
             for worker in workers:
-                worker.join()
+                worker.join(timeout=max(0.0, deadline - time.monotonic()))
             set_run_session(previous)
 
 

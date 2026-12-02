@@ -15,6 +15,7 @@ import json
 import os
 import sys
 import threading
+import time
 from pathlib import Path
 
 from browser.config import PLAYWRIGHT_SERVER_ID, set_active_browser_session
@@ -195,14 +196,16 @@ class AcpToolServer:
                 if not isinstance(message, dict):
                     continue
                 if message.get("method") == "tools/call":
+                    workers = [w for w in workers if w.is_alive()]
                     worker = threading.Thread(target=self.reply, args=(message,), daemon=True)
                     worker.start()
                     workers.append(worker)
                 else:
                     self.reply(message)
         finally:
+            deadline = time.monotonic() + 2.0
             for worker in workers:
-                worker.join()
+                worker.join(timeout=max(0.0, deadline - time.monotonic()))
             set_run_session(previous)
 
 

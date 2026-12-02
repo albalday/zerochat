@@ -531,7 +531,7 @@ class JobManager:
             stderr=subprocess.STDOUT,
             # La salida va a un pipe, no a una terminal: sin esto Python la retiene en el búfer hasta salir
             # y ni la tarjeta, ni check_command, ni su pattern ven nada mientras el programa trabaja.
-            env={**os.environ, "PYTHONUNBUFFERED": "1"},
+            env={**{k: v for k, v in os.environ.items() if not k.startswith("ZEROCHAT_RUN_")}, "PYTHONUNBUFFERED": "1"},
             start_new_session=DETECTED_OS != "windows" and hasattr(os, "setsid")
         )
         if DETECTED_OS == "windows":

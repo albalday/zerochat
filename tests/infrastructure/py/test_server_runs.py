@@ -1115,14 +1115,15 @@ class ServerRunsInfrastructureTest(unittest.TestCase):
             # Hace de zerochat --run-file -: guarda lo que recibe por stdin, su carpeta y su entorno; la prueba espera a que termine.
             script = (f"import json, os, sys; f = open({str(received)!r}, 'w'); json.dump({{'request': sys.stdin.read(), "
                       "'cwd': os.getcwd(), 'run_id': os.environ.get('ZEROCHAT_RUN_ID'), "
-                      "'security': os.environ.get('ZEROCHAT_RUN_SECURITY')}, f); f.close()")
+                      "'security': os.environ.get('ZEROCHAT_RUN_SECURITY'), "
+                      "'reasoning': os.environ.get('ZEROCHAT_RUN_REASONING')}, f); f.close()")
             seen["proc"] = real_popen([sys.executable, "-c", script], **kwargs)
             return seen["proc"]
 
         request = {"agent": "informes.diario", "prompt": "Hola", "conversation_id": "session_lanzada"}
         with mock.patch.object(zerochat.subprocess, "Popen", side_effect=fake_popen), \
                 mock.patch.object(zerochat, "find_node_executable", return_value="node"), \
-                mock.patch.dict(os.environ, {"ZEROCHAT_RUN_SECURITY": "{}", "ZEROCHAT_RUN_ID": "run_del_master"}):
+                mock.patch.dict(os.environ, {"ZEROCHAT_RUN_SECURITY": "{}", "ZEROCHAT_RUN_ID": "run_del_master", "ZEROCHAT_RUN_REASONING": "high"}):
             launched = zerochat.launch_run_file(request, ctx.workspace_dir)
         self.assertEqual(seen["cmd"][-2:], ["--run-file", "-"])
         self.assertEqual(seen["start_new_session"], os.name != "nt", "Sigue aunque termine el master")
@@ -1131,7 +1132,7 @@ class ServerRunsInfrastructureTest(unittest.TestCase):
         self.assertEqual(seen["proc"].wait(timeout=10), 0)
         got = json.loads(received.read_text())
         # Le llega el run-file Markdown de la petición, que lee con --run-file - como cualquier otro.
-        self.assertEqual(got, {"request": zerochat.format_run_request(request), "cwd": str(ctx.workspace_dir), "run_id": launched["run_id"], "security": None})
+        self.assertEqual(got, {"request": zerochat.format_run_request(request), "cwd": str(ctx.workspace_dir), "run_id": launched["run_id"], "security": None, "reasoning": None})
         self.assertEqual(zerochat.parse_run_request(got["request"].encode()), {**request, "projectMode": False, "reasoning": "medium"})
         # Otra vez la misma conversación en marcha: no se lanza.
         upsert_run({**row, "pid": os.getpid(), "pid_start": zerochat._process_start_token(os.getpid())})
@@ -1304,10 +1305,10 @@ class ServerRunsInfrastructureTest(unittest.TestCase):
         self.assertIn("ya se recibió", err["message"])
 
     def test_el_runner_exige_node_22_13_o_superior(self):
-        self.addCleanup(zerochat.find_node_executable.cache_clear)
+        self.addCleanup(zerochat._NODE_EXECUTABLE_CACHE.clear)
 
         def found(version):
-            zerochat.find_node_executable.cache_clear()
+            zerochat._NODE_EXECUTABLE_CACHE.clear()
             result = zerochat.subprocess.CompletedProcess(["node", "--version"], 0, stdout=f"{version}\n", stderr="")
             with mock.patch.object(zerochat.shutil, "which", return_value="/usr/bin/node"), \
                  mock.patch.object(zerochat.subprocess, "run", return_value=result):
@@ -1318,13 +1319,40 @@ class ServerRunsInfrastructureTest(unittest.TestCase):
         self.assertEqual(found("v22.13.0"), "/usr/bin/node")
         self.assertEqual(found("v24.0.0"), "/usr/bin/node")
 
-        zerochat.find_node_executable.cache_clear()
+        # Un fallo o ausencia inicial (None) no se cachea; un resultado válido sí.
+        zerochat._NODE_EXECUTABLE_CACHE.clear()
+        with mock.patch.object(zerochat.shutil, "which", return_value=None):
+            self.assertIsNone(zerochat.find_node_executable())
         result = zerochat.subprocess.CompletedProcess(["node", "--version"], 0, stdout="v22.13.0\n", stderr="")
         with mock.patch.object(zerochat.shutil, "which", return_value="/usr/bin/node"), \
              mock.patch.object(zerochat.subprocess, "run", return_value=result) as run_mock:
             self.assertEqual(zerochat.find_node_executable(), "/usr/bin/node")
             self.assertEqual(zerochat.find_node_executable(), "/usr/bin/node")
         run_mock.assert_called_once()
+
+    def test_run_command_no_hereda_variables_zerochat_run(self):
+        ctx = use_project(self, Path(tempfile.mkdtemp()).resolve())
+        self.addCleanup(shutil.rmtree, ctx.workspace_dir, True)
+        seen_env = {}
+
+        def fake_popen(cmd, **kwargs):
+            seen_env.update(kwargs.get("env") or {})
+            proc = mock.Mock()
+            proc.pid = 4242
+            proc.stdout = io.BytesIO(b"")
+            proc.wait.return_value = 0
+            proc.poll.return_value = 0
+            return proc
+
+        manager = zerochat.JobManager()
+        with mock.patch.object(zerochat.subprocess, "Popen", side_effect=fake_popen), \
+             mock.patch.object(zerochat, "_process_start_token", return_value=None), \
+             mock.patch.dict(os.environ, {"ZEROCHAT_RUN_ID": "r1", "ZEROCHAT_RUN_SECURITY": "{}"}):
+            job = manager.start(f"{sys.executable} -c 'print(1)'", False, ctx)
+        self.assertNotIn("ZEROCHAT_RUN_ID", seen_env)
+        self.assertNotIn("ZEROCHAT_RUN_SECURITY", seen_env)
+        self.assertEqual(seen_env.get("PYTHONUNBUFFERED"), "1")
+        self.assertGreater(job.id, 0)
 
     def test_launch_node_runner_usa_modelo_de_permisos(self):
         url = "http://127.0.0.1:9999/zerochat.html#run=r1"
