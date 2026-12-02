@@ -13,7 +13,7 @@ from pathlib import Path
 
 from core.environment import add_notice, get_dev_root
 
-SOURCE_BACKEND_VERSION = "11.10.0"
+SOURCE_BACKEND_VERSION = "11.11.0"
 
 
 def _read_source_version(filename: str) -> str | None:

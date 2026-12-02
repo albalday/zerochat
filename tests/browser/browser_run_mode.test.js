@@ -133,7 +133,10 @@ describe('Browser UI - ejecución en servidor', { concurrency: 2 }, () => {
     await page.locator('#user-input').fill('Analiza el repositorio');
     await page.locator('#btn-send').click();
 
-    await page.waitForFunction(() => document.querySelector('.server-run-live-wrapper') !== null);
+    await page.waitForFunction(() => (
+      document.querySelector('.server-run-live-wrapper') !== null
+      && window.ChatState.get('mcp').serverRuns.some(run => run.runId === 'srv_run_1')
+    ));
     const activeConvId = await page.evaluate(() => window.ChatState.get('sessions').activeId);
     assert.equal(startCalls.length, 1);
     assert.equal(startCalls[0].conversation_id, activeConvId);
