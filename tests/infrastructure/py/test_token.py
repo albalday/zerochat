@@ -75,7 +75,16 @@ class DailyTokenTest(unittest.TestCase):
         self.assertFalse(grant.allows("zerochat/conversations/list", {}))
         self.assertFalse(grant.allows("zerochat/security/policies", {}))
         self.assertFalse(grant.allows("zerochat/profiles/list", {}))
-        self.assertFalse(grant.allows("zerochat/blobs/put", {}))
+        self.assertTrue(grant.allows("zerochat/blobs/put", {}))
+        self.assertTrue(grant.allows("zerochat/blobs/get", {}))
+        self.assertFalse(grant.allows("zerochat/blobs/has", {}))
+
+        no_conv_token = zerochat.issue_runner_token("run-2", None, zerochat.project_context().key)
+        no_conv_grant = zerochat.resolve_token(no_conv_token)
+        self.assertIsNotNone(no_conv_grant)
+        self.assertFalse(no_conv_grant.allows("zerochat/blobs/put", {}))
+        self.assertFalse(no_conv_grant.allows("zerochat/blobs/get", {}))
+        zerochat.revoke_token(no_conv_token)
 
         zerochat.revoke_token(runner_token)
         self.assertIsNone(zerochat.resolve_token(runner_token))

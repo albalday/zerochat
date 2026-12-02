@@ -616,6 +616,8 @@ class TokenGrant:
                 return isinstance(conv, dict) and conv.get("id") == self.conversation_id
             if method in ("zerochat/conversations/save_chunk", "zerochat/conversations/cancel_upload"):
                 return params.get("conversationId") == self.conversation_id
+            if method in ("zerochat/blobs/put", "zerochat/blobs/get"):
+                return True
         return False
 
 
