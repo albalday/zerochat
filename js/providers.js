@@ -1310,7 +1310,7 @@
         connection: { endpoint, endpointReadOnly: true, credentials: false },
         capabilities: {
           modelListing: true, embeddings: false, temperature: false, contextWindow: false,
-          behavior: false, reasoning: false, serverOnly: true, modelOptional: true
+          behavior: false, reasoning: true, serverOnly: true, modelOptional: true
         }
       });
     }

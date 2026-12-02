@@ -36,10 +36,6 @@ from tools.filesystem import PROJECT_CONTEXT_MAX_BYTES, read_project_context
 ACP_NO_TASK_ERROR = "The conversation has no task to run."
 ACP_NO_WRITE_ERROR = ("agy edits the project's files without asking, and this project's directory rules do not allow writing "
                       "in it: give W on the project folder or use another profile.")
-# Los modelos de agy llevan el nivel de razonamiento como sufijo (claude-sonnet-5-5-low): el reasoning de la ejecución
-# lo sustituye. Sin razonamiento no hay modelo, así que none es el nivel más bajo.
-ACP_REASONING_SUFFIXES = ("low", "medium", "high", "xhigh")
-ACP_REASONING_TO_SUFFIX = {"none": "low", "low": "low", "medium": "medium", "high": "high", "xhigh": "xhigh"}
 # Las herramientas del agente se guardan con su nombre propio bajo este prefijo: la interfaz las dibuja como tarjetas
 # genéricas y no con las vistas de las herramientas de ZeroChat del mismo nombre, cuyos argumentos son otros.
 ACP_STEP_TOOL_PREFIX = "agy_"
@@ -49,17 +45,11 @@ ACP_HISTORY_MAX_CHARS = 20000
 ACP_HISTORY_MESSAGE_MAX_CHARS = 4000
 
 
-def acp_profile_model(session: RunSession) -> str | None:
-    """El modelo del perfil agy-cli de la ejecución (None: el que tenga configurado agy), con el nivel del reasoning
-    explícito de la ejecución en su sufijo si el modelo lleva uno."""
+def cli_profile_model(session: RunSession) -> str | None:
+    """El modelo configurado en el perfil CLI de la ejecución, o None si usa el predeterminado del agente."""
     settings = (session.profile_data or {}).get("settings") or {}
     model = settings.get("model")
-    if not isinstance(model, str) or not model:
-        return None
-    base, _, suffix = model.rpartition("-")
-    if session.reasoning_explicit and base and suffix in ACP_REASONING_SUFFIXES and session.reasoning in ACP_REASONING_TO_SUFFIX:
-        return f"{base}-{ACP_REASONING_TO_SUFFIX[session.reasoning]}"
-    return model
+    return model if isinstance(model, str) and model else None
 
 
 @dataclass(frozen=True)
@@ -70,16 +60,17 @@ class CliAdapter:
     step_prefix: str
     requires_project_write: bool
     work_dir: Callable[[], str] | None
-    resolve_model: Callable[[RunSession], str | None]
     list_models: Callable[[], list[dict]]
     run_turn: Callable[..., AcpTurn]
 
 
-def _run_agy_turn(task: str, *, cwd: str, model: str | None, session_id: str | None, preamble, timeout: float | None,
-                  cancel: threading.Event, on_permission, on_step, mcp_servers: list[dict]) -> AcpTurn:
+def _run_agy_turn(task: str, *, cwd: str, model: str | None, reasoning: str | None, reasoning_explicit: bool,
+                  session_id: str | None, preamble, timeout: float | None, cancel: threading.Event,
+                  on_permission, on_step, mcp_servers: list[dict]) -> AcpTurn:
     return run_acp_turn(
-        agy_command(), task, cwd=cwd, model=model, session_id=session_id, preamble=preamble,
-        timeout=timeout, cancel=cancel, on_permission=on_permission, on_step=on_step, mcp_servers=mcp_servers,
+        agy_command(), task, cwd=cwd, model=model, reasoning=reasoning, reasoning_explicit=reasoning_explicit,
+        session_id=session_id, preamble=preamble, timeout=timeout, cancel=cancel,
+        on_permission=on_permission, on_step=on_step, mcp_servers=mcp_servers,
     )
 
 
@@ -89,7 +80,6 @@ CLI_ADAPTERS: dict[str, CliAdapter] = {
         step_prefix=ACP_STEP_TOOL_PREFIX,
         requires_project_write=True,
         work_dir=lambda: agy_work_dir(),
-        resolve_model=lambda session: acp_profile_model(session),
         list_models=lambda: list_agy_models(),
         run_turn=_run_agy_turn,
     ),
@@ -335,12 +325,13 @@ def run_acp(session: RunSession) -> None:
     remaining = None if session.timeout_seconds is None else max(1.0, session.started_monotonic + session.timeout_seconds - time.monotonic())
     try:
         turn = adapter.run_turn(
-            task, cwd=str(ctx.workspace_dir), model=adapter.resolve_model(session), session_id=agent_session,
-            preamble=preamble, timeout=remaining, cancel=cancel, on_permission=on_permission,
-            on_step=on_step, mcp_servers=[acp_tools_server(str(ctx.workspace_dir), controller=session.controller,
-                                                           own_id=conversation_id,
-                                                           tool_security=session.tool_security,
-                                                           browser_session=session.browser_session)])
+            task, cwd=str(ctx.workspace_dir), model=cli_profile_model(session), reasoning=session.reasoning,
+            reasoning_explicit=session.reasoning_explicit, session_id=agent_session, preamble=preamble,
+            timeout=remaining, cancel=cancel, on_permission=on_permission, on_step=on_step,
+            mcp_servers=[acp_tools_server(str(ctx.workspace_dir), controller=session.controller,
+                                          own_id=conversation_id,
+                                          tool_security=session.tool_security,
+                                          browser_session=session.browser_session)])
     except AcpError as exc:
         _save(session, stored, history)
         session.fail(str(exc)[:500])
@@ -348,6 +339,8 @@ def run_acp(session: RunSession) -> None:
     finally:
         cancel.set()
 
+    for warning in turn.warnings:
+        session.add_warning(warning)
     _record_turn(session, stored, history, turn, blocked, step_prefix=adapter.step_prefix)
 
 

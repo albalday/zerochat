@@ -354,16 +354,24 @@ class AcpRunTest(unittest.TestCase):
         self.assertFalse(self.log.exists())
 
     def test_el_reasoning_de_la_ejecucion_cambia_el_nivel_del_modelo_de_agy(self):
-        def model(name, reasoning, explicit=None):
-            data = {"settings": {"apiType": "agy-cli", "apiUrl": "agy-cli://local", "model": name}}
-            return zerochat.acp_profile_model(zerochat.RunSession(
-                profile="Agy", profile_data=data, reasoning=reasoning, reasoning_explicit=explicit))
-        self.assertEqual(model("claude-sonnet-5-5-low", "high"), "claude-sonnet-5-5-high")
-        self.assertEqual(model("claude-sonnet-5-5-low", "medium", False), "claude-sonnet-5-5-low")
-        self.assertEqual(model("claude-sonnet-5-5-medium", "none"), "claude-sonnet-5-5-low")
-        self.assertEqual(model("claude-sonnet-5-5-medium", None), "claude-sonnet-5-5-medium")
-        self.assertEqual(model("gemini-pro-orchestrator", "high"), "gemini-pro-orchestrator", "Sin nivel en el nombre no se toca")
-        self.assertIsNone(model("", "high"))
+        available = [
+            "claude-sonnet-5-5-low", "claude-sonnet-5-5-medium", "claude-sonnet-5-5-high",
+            "gemini-4-neon-low", "gemini-4-neon-medium", "gemini-4-neon-high", "gemini-4-neon-xhigh",
+            "gemini-pro-orchestrator",
+        ]
+        self.assertEqual(zerochat.resolve_agy_model("claude-sonnet-5-5-low", "high", True, available), ("claude-sonnet-5-5-high", None))
+        self.assertEqual(zerochat.resolve_agy_model("claude-sonnet-5-5", "high", True, available), ("claude-sonnet-5-5-high", None))
+        self.assertEqual(zerochat.resolve_agy_model("claude-sonnet-5-5-low", "medium", False, available), ("claude-sonnet-5-5-low", None))
+        self.assertEqual(zerochat.resolve_agy_model("claude-sonnet-5-5", "medium", False, available), ("claude-sonnet-5-5-medium", None))
+        self.assertEqual(zerochat.resolve_agy_model("claude-sonnet-5-5-medium", "none", True, available), ("claude-sonnet-5-5-low", None))
+        self.assertEqual(zerochat.resolve_agy_model("gemini-pro-orchestrator", "high", True, available), ("gemini-pro-orchestrator", None))
+        self.assertEqual(zerochat.resolve_agy_model("", "high", True, available), (None, None))
+        # Nivel no soportado por ese modelo: ajusta al más cercano con aviso; modelo inexistente: falla para corregir el perfil.
+        resolved, warning = zerochat.resolve_agy_model("claude-sonnet-5-5", "xhigh", True, available)
+        self.assertEqual(resolved, "claude-sonnet-5-5-high")
+        self.assertIn("xhigh", warning)
+        with self.assertRaises(zerochat.AcpError):
+            zerochat.resolve_agy_model("modelo-inexistente", "medium", True, available)
         zerochat.save_general_profile({"name": "AgyLow", "settings": {
             "apiType": "agy-cli", "apiUrl": "agy-cli://local", "model": "claude-sonnet-5-5-low"}})
         parser = zerochat.build_parser()
@@ -371,14 +379,13 @@ class AcpRunTest(unittest.TestCase):
         rf_default.write_text("---\nagent: ops.a\nprofile: AgyLow\n---\n<!-- prompt -->\nhola\n", encoding="utf-8")
         s_default = zerochat.run_session_from_args(parser, parser.parse_args(["--run-file", str(rf_default)]))
         self.assertFalse(s_default.reasoning_explicit)
-        self.assertEqual(zerochat.acp_profile_model(s_default), "claude-sonnet-5-5-low")
+        self.assertEqual(zerochat.cli_profile_model(s_default), "claude-sonnet-5-5-low")
         self.assertNotIn("reasoning", s_default.launch)
         rf_explicit = self.dir / "explicit.md"
         rf_explicit.write_text("---\nagent: ops.b\nprofile: AgyLow\nreasoning: medium\n---\n<!-- prompt -->\nhola\n", encoding="utf-8")
         s_explicit = zerochat.run_session_from_args(parser, parser.parse_args(["--run-file", str(rf_explicit)]))
         self.assertTrue(s_explicit.reasoning_explicit)
-        self.assertEqual(zerochat.acp_profile_model(s_explicit), "claude-sonnet-5-5-medium")
-        self.assertEqual(s_explicit.launch["reasoning"], "medium")
+        self.assertEqual((s_explicit.reasoning, s_explicit.launch["reasoning"]), ("medium", "medium"))
 
     def test_agy_recibe_el_servidor_mcp_de_zerochat_y_sus_herramientas_se_permiten_en_el_lado_acp(self):
         with unittest.mock.patch.dict(os.environ, {"FAKE_ACP_CMD": "ls"}):
@@ -711,9 +718,16 @@ class AcpToolServerTest(unittest.TestCase):
 
 class AgyModelsTest(unittest.TestCase):
     def test_los_modelos_de_agy_se_leen_de_su_listado_ignorando_el_aviso(self):
-        output = "Fetching available models...\nclaude-sonnet-5-5-low\tClaude Sonnet 5.5 (Low)\ngemini-4-neon-high\tGemini 4 Neon (High)\n"
+        output = ("Fetching available models...\n"
+                  "claude-sonnet-5-5-low\tClaude Sonnet 5.5 (Low)\n"
+                  "claude-sonnet-5-5-high\tClaude Sonnet 5.5 (High)\n"
+                  "gemini-4-neon-high\tGemini 4 Neon (High)\n"
+                  "gemini-pro-orchestrator\tOrchestrator (Carbon)\n")
         self.assertEqual(zerochat.parse_agy_models(output), [
-            {"id": "claude-sonnet-5-5-low", "name": "Claude Sonnet 5.5 (Low)"}, {"id": "gemini-4-neon-high", "name": "Gemini 4 Neon (High)"}])
+            {"id": "claude-sonnet-5-5", "name": "Claude Sonnet 5.5", "reasoningLevels": ["low", "high"]},
+            {"id": "gemini-4-neon", "name": "Gemini 4 Neon", "reasoningLevels": ["high"]},
+            {"id": "gemini-pro-orchestrator", "name": "Orchestrator (Carbon)"},
+        ])
         self.assertEqual(zerochat.parse_agy_models("Error: not logged in\n"), [])
 
     @unittest.skipIf(os.name == "nt", "El agy de la prueba es un script POSIX")
@@ -721,10 +735,18 @@ class AgyModelsTest(unittest.TestCase):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         fake = Path(folder.name) / "agy"
-        fake.write_text("#!/bin/sh\necho 'Fetching available models...'\nprintf 'claude-sonnet-5-5-low\\tClaude Sonnet 5.5 (Low)\\n'\n")
+        fake.write_text(
+            "#!/bin/sh\necho 'Fetching available models...'\n"
+            "printf 'claude-sonnet-5-5-low\\tClaude Sonnet 5.5 (Low)\\n"
+            "claude-sonnet-5-5-high\\tClaude Sonnet 5.5 (High)\\n"
+            "gemini-pro-orchestrator-neon\\tOrchestrator (Neon)\\n'\n"
+        )
         fake.chmod(0o755)
         with unittest.mock.patch.object(zerochat, "ACP_AGY_EXECUTABLE", str(fake)):
-            self.assertEqual(zerochat.list_agy_models(), [{"id": "claude-sonnet-5-5-low", "name": "Claude Sonnet 5.5 (Low)"}])
+            self.assertEqual(zerochat.list_agy_models(), [
+                {"id": "claude-sonnet-5-5", "name": "Claude Sonnet 5.5", "reasoningLevels": ["low", "high"]},
+                {"id": "gemini-pro-orchestrator-neon", "name": "Orchestrator (Neon)"},
+            ])
         broken = Path(folder.name) / "broken"
         broken.write_text("#!/bin/sh\necho 'not logged in' >&2\nexit 1\n")
         broken.chmod(0o755)

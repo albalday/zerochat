@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import threading
 import time
@@ -39,6 +40,10 @@ ACP_AGY_SETTINGS = {"toolPermission": "request-review", "permissions": {"allow":
 # de ZeroChat, que un agente externo no debe heredar.
 ACP_REMOVED_ENV_PREFIXES = ("SSH_", "ZEROCHAT_")
 ACP_METHOD_NOT_FOUND = -32601
+# Los modelos de agy con razonamiento llevan el nivel como sufijo (-low..-xhigh).
+ACP_REASONING_SUFFIXES = ("low", "medium", "high", "xhigh")
+ACP_REASONING_TO_SUFFIX = {"none": "low", "low": "low", "medium": "medium", "high": "high", "xhigh": "xhigh"}
+_AGY_MODEL_NAME_SUFFIX = re.compile(r"\s*\((?:low|medium|high|xhigh)\)\s*$", re.IGNORECASE)
 
 PermissionHandler = Callable[[dict], str]
 # preamble(loaded) -> texto que va delante del prompt: depende de si la sesión del agente se recargó o es nueva.
@@ -65,6 +70,7 @@ class AcpTurn:
     context_size: int = 0
     cache_write_tokens: int = 0
     seconds: float = 0.0
+    warnings: list[str] = field(default_factory=list)
 
 
 # Los agentes en marcha de este proceso: una señal de parada los mata sin esperar, porque sus procesos viven en una
@@ -279,13 +285,40 @@ def agy_command() -> list[str]:
     return [ACP_AGY_EXECUTABLE, "acp", "--stdio", "--cli_dir_name", ensure_agy_settings()]
 
 
+def _split_agy_model(model_id: str) -> tuple[str, str | None]:
+    """Separa (base, sufijo) cuando un identificador de agy termina en un nivel de razonamiento conocido."""
+    base, _, suffix = model_id.rpartition("-")
+    if base and suffix in ACP_REASONING_SUFFIXES:
+        return base, suffix
+    return model_id, None
+
+
 def parse_agy_models(output: str) -> list[dict]:
-    """Los modelos de `agy models`: una línea `<id>\t<nombre>` por modelo, tras una línea de aviso que se ignora."""
-    models = []
+    """Los modelos de `agy models`: agrupa variantes que solo difieren en el sufijo de razonamiento (-low..-xhigh)
+    en un único modelo base con sus niveles soportados, y deja intactos los modelos sin sufijo."""
+    grouped: dict[str, dict] = {}
     for line in output.splitlines():
         model_id, _, name = line.partition("\t")
-        if model_id and name and " " not in model_id:
-            models.append({"id": model_id.strip(), "name": name.strip()})
+        clean_id = model_id.strip()
+        clean_name = name.strip()
+        if not clean_id or not clean_name or " " in clean_id:
+            continue
+        base, suffix = _split_agy_model(clean_id)
+        if suffix is None:
+            grouped[clean_id] = {"id": clean_id, "name": clean_name, "levels": set()}
+            continue
+        entry = grouped.get(base)
+        if entry is None:
+            stripped = _AGY_MODEL_NAME_SUFFIX.sub("", clean_name).strip() or clean_name
+            entry = {"id": base, "name": stripped, "levels": set()}
+            grouped[base] = entry
+        entry["levels"].add(suffix)
+    models = []
+    for entry in grouped.values():
+        item: dict = {"id": entry["id"], "name": entry["name"]}
+        if entry["levels"]:
+            item["reasoningLevels"] = [level for level in ACP_REASONING_SUFFIXES if level in entry["levels"]]
+        models.append(item)
     return models
 
 
@@ -374,8 +407,52 @@ class _TurnCollector:
         return [step for step in self.steps.values() if step.get("status") in ("completed", "failed")]
 
 
-def run_acp_turn(command: list[str], prompt: str, *, cwd: str, model: str | None = None, session_id: str | None = None,
-                 preamble: Preamble | None = None, mcp_servers: list[dict] | None = None, timeout: float | None = None,
+def _available_models(result: dict) -> list[str]:
+    """Lista de modelId disponibles que devuelve `session/new` o `session/load`, si la incluye."""
+    models = result.get("models")
+    raw = models.get("availableModels") if isinstance(models, dict) else result.get("availableModels")
+    if not isinstance(raw, list):
+        return []
+    return [item["modelId"] for item in raw if isinstance(item, dict) and isinstance(item.get("modelId"), str) and item["modelId"]]
+
+
+def resolve_agy_model(model: str | None, reasoning: str | None = None, reasoning_explicit: bool = False,
+                      available_models: list[str] | None = None) -> tuple[str | None, str | None]:
+    """Resuelve el modelId real para `session/set_model` y devuelve (modelo, aviso si se ajustó el nivel).
+    Con `available_models` informado por `agy`, falla con AcpError si el modelo no existe en la sesión."""
+    if not isinstance(model, str) or not model:
+        return None, None
+    base, profile_suffix = _split_agy_model(model)
+    if not available_models:
+        if reasoning_explicit and profile_suffix is not None and reasoning in ACP_REASONING_TO_SUFFIX:
+            return f"{base}-{ACP_REASONING_TO_SUFFIX[reasoning]}", None
+        return model, None
+    available_set = set(available_models)
+    variants = [s for s in ACP_REASONING_SUFFIXES if f"{base}-{s}" in available_set]
+    if not variants:
+        if model in available_set:
+            return model, None
+        if base in available_set:
+            return base, None
+        raise AcpError(f"Model '{model}' is not available in agy; check the profile configuration.")
+    if reasoning_explicit and reasoning in ACP_REASONING_TO_SUFFIX:
+        wanted = ACP_REASONING_TO_SUFFIX[reasoning]
+    elif profile_suffix is not None:
+        wanted = profile_suffix
+    else:
+        wanted = "medium"
+    if wanted in variants:
+        return f"{base}-{wanted}", None
+    idx = ACP_REASONING_SUFFIXES.index(wanted)
+    lower = [s for s in variants if ACP_REASONING_SUFFIXES.index(s) < idx]
+    chosen = lower[-1] if lower else variants[0]
+    requested = reasoning if (reasoning_explicit and reasoning) else wanted
+    return f"{base}-{chosen}", f"Model '{base}' does not support reasoning '{requested}'; using '{chosen}'."
+
+
+def run_acp_turn(command: list[str], prompt: str, *, cwd: str, model: str | None = None, reasoning: str | None = None,
+                 reasoning_explicit: bool = False, session_id: str | None = None, preamble: Preamble | None = None,
+                 mcp_servers: list[dict] | None = None, timeout: float | None = None,
                  on_permission: PermissionHandler | None = None, on_step: StepHandler | None = None,
                  cancel: threading.Event | None = None) -> AcpTurn:
     """Un turno completo: arranca el agente, abre (o recarga con `session_id`) su sesión, fija el modelo y envía el
@@ -395,12 +472,16 @@ def run_acp_turn(command: list[str], prompt: str, *, cwd: str, model: str | None
 
     client = AcpClient(command, cwd, acp_environment(), collector, handle_request)
     client.start()
+    warnings: list[str] = []
     try:
         client.request("initialize", {"protocolVersion": ACP_PROTOCOL_VERSION, "clientCapabilities": {},
                                       "clientInfo": {"name": "zerochat", "version": "1"}})
-        session, loaded = _open_session(client, cwd, session_id, mcp_servers or [])
-        if model:
-            client.request("session/set_model", {"sessionId": session, "modelId": model})
+        session, loaded, available_models = _open_session(client, cwd, session_id, mcp_servers or [])
+        resolved_model, warning = resolve_agy_model(model, reasoning, reasoning_explicit, available_models)
+        if warning:
+            warnings.append(warning)
+        if resolved_model:
+            client.request("session/set_model", {"sessionId": session, "modelId": resolved_model})
         before = preamble(loaded) if preamble is not None else ""
         if before:
             prompt = f"{before}\n\n---\n\n{prompt}"
@@ -415,22 +496,23 @@ def run_acp_turn(command: list[str], prompt: str, *, cwd: str, model: str | None
     return AcpTurn(text="".join(collector.text).strip(), stop_reason=str(result.get("stopReason") or ""),
                    session_id=session, usage=_usage(raw_usage), steps=collector.finished_steps(),
                    context_used=collector.context[0], context_size=collector.context[1], seconds=seconds,
-                   cache_write_tokens=cache_write if isinstance(cache_write, int) and not isinstance(cache_write, bool) and cache_write > 0 else 0)
+                   cache_write_tokens=cache_write if isinstance(cache_write, int) and not isinstance(cache_write, bool) and cache_write > 0 else 0,
+                   warnings=warnings)
 
 
-def _open_session(client: AcpClient, cwd: str, session_id: str | None, mcp_servers: list[dict]) -> tuple[str, bool]:
-    """(sesión, si se recargó una existente)."""
+def _open_session(client: AcpClient, cwd: str, session_id: str | None, mcp_servers: list[dict]) -> tuple[str, bool, list[str]]:
+    """(sesión, si se recargó una existente, modelos disponibles que informó la sesión)."""
     if session_id:
         try:
-            client.request("session/load", {"sessionId": session_id, "cwd": cwd, "mcpServers": mcp_servers})
-            return session_id, True
+            loaded_result = client.request("session/load", {"sessionId": session_id, "cwd": cwd, "mcpServers": mcp_servers})
+            return session_id, True, _available_models(loaded_result)
         except AcpError:
             pass  # La sesión ya no existe en el agente: se abre una nueva.
     created = client.request("session/new", {"cwd": cwd, "mcpServers": mcp_servers})
     opened = created.get("sessionId")
     if not isinstance(opened, str) or not opened:
         raise AcpError("The agent did not open a session.")
-    return opened, False
+    return opened, False, _available_models(created)
 
 
 def _prompt(client: AcpClient, session: str, prompt: str, timeout: float | None, cancel: threading.Event | None) -> dict:

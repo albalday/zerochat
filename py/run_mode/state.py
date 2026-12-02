@@ -95,6 +95,8 @@ DEFAULT_RUN_REASONING = "medium"
 RUN_FILE_MAX_BYTES = MAX_HTTP_BODY_BYTES
 # Marca que pasa start_server_run al hijo de una conversación interactiva cuando «Subagentes» está encendido.
 ZEROCHAT_RUN_SUBAGENTS_ENV = "ZEROCHAT_RUN_SUBAGENTS"
+# Nivel de razonamiento que pasa start_server_run al hijo de un chat en servidor.
+ZEROCHAT_RUN_REASONING_ENV = "ZEROCHAT_RUN_REASONING"
 # Error que escribe el runner al interrumpirse sin resultado (p. ej. SIGTERM); stop_agent lo reconoce para marcar parada.
 RUN_INTERRUPTED_ERROR = "El runner se cerró o la ejecución se interrumpió sin resultado."
 
@@ -552,6 +554,9 @@ def start_server_run(params: dict) -> dict:
     subagents = params.get("subagents", False)
     if not isinstance(subagents, bool):
         raise ValueError("subagents debe ser true o false.")
+    reasoning = params.get("reasoning")
+    if reasoning is not None and (not isinstance(reasoning, str) or reasoning not in RUN_REASONING_LEVELS):
+        raise ValueError(f"reasoning debe ser uno de: {', '.join(RUN_REASONING_LEVELS)}")
 
     require_run_executable(profile_name, for_model=False)
 
@@ -572,6 +577,10 @@ def start_server_run(params: dict) -> dict:
         env[ZEROCHAT_RUN_SUBAGENTS_ENV] = "1"
     else:
         env.pop(ZEROCHAT_RUN_SUBAGENTS_ENV, None)
+    if reasoning and not conv.get("agent"):
+        env[ZEROCHAT_RUN_REASONING_ENV] = reasoning
+    else:
+        env.pop(ZEROCHAT_RUN_REASONING_ENV, None)
 
     now = int(time.time() * 1000)
     mark_conversation_server_run(clean_conv_id, profile_name)

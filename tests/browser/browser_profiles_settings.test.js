@@ -411,9 +411,9 @@ test('Browser UI - un perfil agy-cli solo se lista en modo servidor y al guardar
     assert.equal((await listed()).filter(id => id.includes('Agy')).length, 1);
     await page.click('[data-profile-id="profile:Agy"]');
     assert.equal(await page.evaluate(() => window.ChatConfig.getActive().apiType), 'agy-cli');
-    // agy gestiona su propio razonamiento, pero sí admite «Subagentes» en modo servidor.
+    // Los perfiles CLI admiten tanto el selector de razonamiento como «Subagentes» en modo servidor.
     await page.click('#btn-reasoning');
-    assert.equal(await page.locator('#reasoning-intensity').isHidden(), true);
+    assert.equal(await page.locator('#reasoning-intensity').isHidden(), false);
     assert.equal(await page.locator('#chk-subagents').evaluate(el => el.closest('.settings-section-card').hidden), false);
     await page.click('#btn-close-reasoning');
     // Con él activo no se puede salir del modo servidor: el conmutador se bloquea y dice por qué.

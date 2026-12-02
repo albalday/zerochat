@@ -46,7 +46,7 @@ Done when: Un chat de servidor, un `--run-file` y `launch_agent` pueden usar un 
 - [x] M103-T14 Limpieza M103: retirar parámetros muertos o solo de pruebas en acp.py y db.py, unificar RUN_USAGE_MAX en core/limits.py, bordes N/N+1 en test_acp.py, línea duplicada en browser_profiles_settings y py/README.md (2026-12-01)
 - [x] M103-T15 Sufijo de modelo en acp_run.py solo con reasoning explícito (2026-12-01)
 - [ ] M103-T16 Progreso en vivo en texto plano en ejecuciones CLI (búfer acotado en step_text durante el turno y decidir según claude/codex si dejar de guardar tarjetas de pasos al final)
-- [ ] M103-T17 Revisar tratamiento de razonamiento con agentes-cli
+- [x] M103-T17 Revisar tratamiento de razonamiento con agentes-cli (2026-12-02)
 - [x] M103-T18 Quitar el identificador de tarea del banner de ejecución en servidor (2026-12-01)
 - [x] M103-T19 Unificar visión y código de ejecución en servidor y ejecución en servidor con agentes CLI (agy, etc.) (2026-12-02)
 - [ ] M103-T20 Adaptador y perfil codex-cli (app-server --stdio, permisos, herramientas, modelos, telemetría y pruebas; ver docs/M103-codex-claude.md)

@@ -46,6 +46,8 @@ from run_mode.state import (
     RUN_EXPORT_FORMATS,
     RUN_FILE_MAX_BYTES,
     RUN_LAUNCH_KEYS,
+    RUN_REASONING_LEVELS,
+    ZEROCHAT_RUN_REASONING_ENV,
     ZEROCHAT_RUN_SUBAGENTS_ENV,
     RunSession,
     announce_run_conversation,
@@ -306,6 +308,11 @@ def run_session_from_args(parser: ZeroChatArgumentParser, args) -> RunSession | 
     subagents_env = os.environ.pop(ZEROCHAT_RUN_SUBAGENTS_ENV, None)
     subagents = (args.run_file is None and conversation_id is not None and not (conv and conv.get("agent"))
                  and subagents_env == "1")
+    reasoning_env = os.environ.pop(ZEROCHAT_RUN_REASONING_ENV, None)
+    if (args.run_file is None and conversation_id is not None and not (conv and conv.get("agent"))
+            and reasoning_env in RUN_REASONING_LEVELS):
+        options = {**options, "reasoning": reasoning_env}
+        explicit_reasoning = True
     return RunSession(prompt, profile_name, export_path, conversation_id=conversation_id, profile_data=profile_data,
                       new_conversation_id=new_conversation_id, system_data_prompt=options.get("systemDataPrompt"),
                       max_steps=options.get("maxSteps"), timeout_seconds=options.get("timeout"),
