@@ -112,6 +112,42 @@
     }
   }
 
+  function resolveServerRunTarget(config, options, savedSession) {
+    const ProfileRepo = resolveDep('ChatProfileRepository', './profile-repository.js');
+    const activeProfile = config.activeProfile?.id === ProfileRepo.READONLY_PROFILE_ID ? null : config.activeProfile;
+    // serverProfile: el perfil propio de la conversación (la de un agente), por encima del de la pestaña.
+    const targetProfile = options.serverProfile || activeProfile?.name || activeProfile?.id || savedSession?.profileId || 'local';
+    const lookupProfile = nameOrId => (
+      ProfileRepo.get(nameOrId) || ProfileRepo.list().find(p => p.name === nameOrId) || null
+    );
+    const profileSettings = options.serverProfile
+      ? lookupProfile(options.serverProfile)?.settings
+      : (activeProfile ? config : lookupProfile(savedSession?.profileId)?.settings);
+    const requiresProjectWrite = profileSettings
+      ? resolveDep('ChatProviders', './providers.js').registry.resolve(profileSettings.apiUrl, profileSettings.apiType).getCapabilities().requiresProjectWrite === true
+      : false;
+    return { targetProfile, requiresProjectWrite };
+  }
+
+  async function confirmAgyProjectWrite({ requiresProjectWrite, conversationId, toolDecision }) {
+    if (!requiresProjectWrite || toolDecision) return { ok: true, allowProjectWrite: false };
+    const mcp = resolveDep('ChatMCP', './mcp.js').manager;
+    if (!mcp.isProxyConnected()) {
+      return { ok: true, allowProjectWrite: false };
+    }
+    const check = await mcp.checkProjectWrite(conversationId);
+    const Dialogs = resolveDep('ChatDialogs', './ui-dialogs.js');
+    if (check?.status === 'deny') {
+      await Dialogs.alert(t('agy_project_write_denied_rule', { cwd: check.cwd || '' }), { type: 'error' });
+      return { ok: false, allowProjectWrite: false };
+    }
+    if (check?.status === 'ask') {
+      const accepted = await Dialogs.confirm(t('agy_project_write_confirm', { cwd: check.cwd || '' }), { type: 'warning' });
+      return { ok: Boolean(accepted), allowProjectWrite: Boolean(accepted) };
+    }
+    return { ok: true, allowProjectWrite: false };
+  }
+
   async function handleSendMessage(options) {
     const { elements, resume = false } = options;
     const State = getState();
@@ -135,9 +171,24 @@
     }
 
     const config = getConfig().getActive();
+    let serverTargetProfile = '';
+    let allowProjectWrite = false;
     let rollbackServerRun = null;
     let pendingEntry = null;
     if (options.runOnServer) {
+      const savedSession = State.get('sessions')?.list?.find(s => s.id === generationSessionId);
+      const target = resolveServerRunTarget(config, options, savedSession);
+      serverTargetProfile = target.targetProfile;
+      if (target.requiresProjectWrite && !options.toolDecision) {
+        const writeApproval = await confirmAgyProjectWrite({
+          requiresProjectWrite: target.requiresProjectWrite,
+          conversationId: generationSessionId,
+          toolDecision: options.toolDecision
+        });
+        if (!writeApproval.ok) return { cancelled: true };
+        allowProjectWrite = writeApproval.allowProjectWrite;
+      }
+
       const currentMcp = State.get('mcp') || {};
       const prevRuns = currentMcp.serverRuns || [];
       const prevFocus = currentMcp.focusRun || null;
@@ -209,16 +260,12 @@
 
       if (options.runOnServer) {
         if (pendingEntry.aborted) return { cancelled: true };
-        const savedSession = State.get('sessions')?.list?.find(s => s.id === generationSessionId);
-        const readonlyId = resolveDep('ChatProfileRepository', './profile-repository.js').READONLY_PROFILE_ID;
-        const activeProfile = config.activeProfile?.id === readonlyId ? null : config.activeProfile;
-        // serverProfile: el perfil propio de la conversación (la de un agente), por encima del de la pestaña.
-        const targetProfile = options.serverProfile || activeProfile?.name || activeProfile?.id || savedSession?.profileId || 'local';
-        await options.saveCurrentSession({ serverRun: true, profileId: targetProfile });
+        await options.saveCurrentSession({ serverRun: true, profileId: serverTargetProfile });
         if (pendingEntry.aborted) return { cancelled: true };
         const result = await options.startServerRun({
           conversationId: generationSessionId,
-          profile: targetProfile
+          profile: serverTargetProfile,
+          allowProjectWrite
         });
         return { serverRun: true, conversationId: generationSessionId, runId: result?.run_id || '' };
       }

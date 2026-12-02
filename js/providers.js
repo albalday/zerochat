@@ -31,7 +31,8 @@
     contextWindow: true,  // El perfil fija o publica una ventana de contexto (un agente CLI gestiona la suya)
     behavior: true,       // El perfil lleva prompt del sistema y temperatura (un agente CLI usa los suyos)
     serverOnly: false,    // Solo se ejecuta en el servidor local (un agente CLI): ni chat en el navegador ni lista sin modo servidor
-    modelOptional: false  // Sin modelo usa el suyo por defecto: no hay nada que comprobar en su lista
+    modelOptional: false, // Sin modelo usa el suyo por defecto: no hay nada que comprobar en su lista
+    requiresProjectWrite: false // El agente edita dentro de la carpeta del proyecto sin pedir permiso cada vez
   };
 
   // Campos de los mensajes del asistente en los que los servidores compatibles con OpenAI
@@ -1303,14 +1304,14 @@
 
   /** Base común para agentes CLI con su propio bucle (agy, codex, claude): corren en el servidor local. */
   class CliProviderAdapter extends BaseProviderAdapter {
-    constructor({ id, label, endpoint = `${id}://local` }) {
+    constructor({ id, label, endpoint = `${id}://local`, requiresProjectWrite = false }) {
       super({
         id,
         label,
         connection: { endpoint, endpointReadOnly: true, credentials: false },
         capabilities: {
           modelListing: true, embeddings: false, temperature: false, contextWindow: false,
-          behavior: false, reasoning: true, serverOnly: true, modelOptional: true
+          behavior: false, reasoning: true, serverOnly: true, modelOptional: true, requiresProjectWrite
         }
       });
     }
@@ -1347,8 +1348,12 @@
       this.register(new OpenRouterProviderAdapter());
       this.register(new BaseProviderAdapter({ id: 'custom', label: 'Personalizado' }));
       this.register(new MirrorProviderAdapter());
-      for (const [id, label] of [['agy-cli', 'Agy CLI'], ['codex-cli', 'Codex CLI'], ['claude-cli', 'Claude CLI']]) {
-        this.register(new CliProviderAdapter({ id, label }));
+      for (const [id, label, requiresProjectWrite] of [
+        ['agy-cli', 'Agy CLI', true],
+        ['codex-cli', 'Codex CLI', false],
+        ['claude-cli', 'Claude CLI', false]
+      ]) {
+        this.register(new CliProviderAdapter({ id, label, requiresProjectWrite }));
       }
     }
 

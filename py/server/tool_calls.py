@@ -15,8 +15,9 @@ from mcp.manager import GLOBAL_MCP_MANAGER, public_tool_name
 from run_mode.state import current_run_session
 from security.context import SecurityContext
 from security.controller import ACCESS_CONTROLLER
-from security.rules import COMMAND_TOOL, JOB_CONTROL_TOOL, POLICY_ASK, POLICY_DENY
+from security.rules import COMMAND_TOOL, JOB_CONTROL_TOOL, POLICY_ALLOW, POLICY_ASK, POLICY_DENY
 from server.state import BROWSER_LEASES, BROWSER_LEASE_IDLE_SECONDS
+from storage.db import get_conversation_acp
 from tools.agents import CONTROLLER_TOOLS
 from tools.browser_action import close_browser_session
 from tools.browser_secret import PLAYWRIGHT_LOCAL_TOOLS
@@ -260,9 +261,29 @@ def _authorize(params: dict, ctx: SecurityContext) -> RpcOutcome:
     return {"authorized": True, "result": exec_res, "policies": ACCESS_CONTROLLER.export_state(ctx)}, None, tool_err
 
 
+def evaluate_project_write(ctx: SecurityContext, conversation_id: str | None = None) -> tuple[str, dict, object]:
+    """Evalúa si las reglas del proyecto permiten escribir en su carpeta (para agentes como agy que editan sin pedir)."""
+    write_args = {"path": str(ctx.workspace_dir / ".zerochat-agy-write")}
+    decision = ACCESS_CONTROLLER.evaluate_authorization("write_file", write_args, ctx)
+    if decision.status == POLICY_ASK and conversation_id:
+        acp_state = get_conversation_acp(conversation_id)
+        if isinstance(acp_state, dict) and acp_state.get("projectWrite") is True:
+            return POLICY_ALLOW, write_args, decision
+    return decision.status, write_args, decision
+
+
+def _check_project_write(params: dict, ctx: SecurityContext) -> RpcOutcome:
+    conv_id = params.get("conversation_id")
+    if conv_id is not None and not isinstance(conv_id, str):
+        return rpc_error(INVALID_PARAMS, "conversation_id debe ser una cadena o null.")
+    status, _, _ = evaluate_project_write(ctx, conv_id or None)
+    return rpc_result({"status": status, "cwd": str(ctx.workspace_dir)})
+
+
 SECURITY_METHODS = {
     "zerochat/security/update": lambda params, ctx: rpc_result({"policies": ACCESS_CONTROLLER.import_state(params, context=ctx)}),
     "zerochat/security/authorize": _authorize,
+    "zerochat/security/check_project_write": _check_project_write,
 }
 
 

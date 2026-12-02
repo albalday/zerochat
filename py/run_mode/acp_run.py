@@ -20,9 +20,8 @@ from run_mode.claude import list_claude_models, run_claude_turn
 from run_mode.codex import list_codex_models, run_codex_turn
 from run_mode.state import RUN_PROGRESS_TEXT_MAX, RunSession, run_conversation_meta
 from security.context import conversation_project, project_context
-from security.controller import ACCESS_CONTROLLER
 from security.rules import POLICY_DENY, POLICY_ASK
-from server.tool_calls import awaiting_approval_payload
+from server.tool_calls import awaiting_approval_payload, evaluate_project_write
 from storage.db import (
     AGY_CLI_TYPE,
     CLAUDE_CLI_TYPE,
@@ -382,12 +381,13 @@ def _project_write_allowed(session: RunSession, ctx, stored: dict | None, histor
     """Algunos agentes (agy) no piden permiso para editar dentro del proyecto, así que las reglas no pueden decidir cada
     edición: si prohíben W sobre su carpeta la ejecución falla; si no lo deciden, se pregunta una vez antes de lanzar el
     agente (pausa con la tarjeta de aprobación; denegada al reanudar, se cancela). True si puede seguir."""
-    write_args = {"path": str(ctx.workspace_dir / ".zerochat-agy-write")}
-    decision = ACCESS_CONTROLLER.evaluate_authorization("write_file", write_args, ctx)
-    if decision.status == POLICY_DENY:
+    status, write_args, decision = evaluate_project_write(ctx)
+    if status == POLICY_DENY:
         session.fail(ACP_NO_WRITE_ERROR)
         return False
-    if decision.status != POLICY_ASK or session.take_approved_call("write_file", write_args):
+    if status != POLICY_ASK or session.take_approved_call("write_file", write_args):
+        return True
+    if state.get("projectWrite") is True or session.allow_project_write:
         return True
     if resume_write:
         session.fail(ACP_WRITE_DENIED_ERROR)
@@ -431,6 +431,7 @@ def run_acp(session: RunSession) -> None:
     if not task:
         session.fail(ACP_NO_TASK_ERROR)
         return
+    project_write = bool(state.get("projectWrite") is True or (adapter.requires_project_write and session.allow_project_write))
     if adapter.requires_project_write and not _project_write_allowed(
             session, ctx, stored, history, state, task, is_new_message=is_new_message, from_history=from_history,
             resume_write=resume_write):
@@ -457,7 +458,9 @@ def run_acp(session: RunSession) -> None:
                                           tool_security=session.tool_security,
                                           browser_session=session.browser_session)])
     except AcpError as exc:
-        _save(session, stored, history)
+        saved_id = _save(session, stored, history)
+        if project_write:
+            set_conversation_acp(saved_id, {**state, "projectWrite": True})
         session.fail(str(exc)[:500])
         return
     finally:
@@ -465,7 +468,7 @@ def run_acp(session: RunSession) -> None:
 
     for warning in turn.warnings:
         session.add_warning(warning)
-    _record_turn(session, stored, history, turn, blocked)
+    _record_turn(session, stored, history, turn, blocked, project_write=project_write)
 
 
 def _turn_stats(turn: AcpTurn) -> dict:
@@ -482,7 +485,8 @@ def _turn_stats(turn: AcpTurn) -> dict:
     return stats
 
 
-def _record_turn(session: RunSession, stored: dict | None, history: list[dict], turn: AcpTurn, blocked: dict) -> None:
+def _record_turn(session: RunSession, stored: dict | None, history: list[dict], turn: AcpTurn, blocked: dict,
+                 *, project_write: bool = False) -> None:
     """Guarda el turno en la conversación (gráficos render_chart, la respuesta o la llamada a la espera de la persona)
     y deja su resultado en la sesión."""
     with session.lock:
@@ -504,7 +508,12 @@ def _record_turn(session: RunSession, stored: dict | None, history: list[dict], 
         turn_assistant[-1]["stats"] = _turn_stats(turn)
     saved_id = _save(session, stored, history)
     # seen: hasta dónde vio el agente la conversación, para pasarle solo lo nuevo si otro modelo sigue antes que él.
-    set_conversation_acp(saved_id, {"session": turn.session_id, "seen": len(history), **({"pending": pending} if pending else {})})
+    set_conversation_acp(saved_id, {
+        "session": turn.session_id,
+        "seen": len(history),
+        **({"pending": pending} if pending else {}),
+        **({"projectWrite": True} if project_write else {}),
+    })
     if pending:
         session.pause({"kind": "tool_approval", "text": pending["tool"]})
     elif turn.stop_reason == "cancelled":

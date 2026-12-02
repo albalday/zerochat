@@ -472,10 +472,11 @@
       saveCurrentSession,
       runOnServer,
       serverProfile: agent?.profileId || '',
-      startServerRun: ({ conversationId, profile }) => ServerRun.start({
+      startServerRun: ({ conversationId, profile, allowProjectWrite }) => ServerRun.start({
         conversationId,
         profile: profile || getActiveProfileName(),
         toolDecision: sendOptions.toolDecision,
+        allowProjectWrite,
         ...(!agent ? { reasoning: getRuntimeConfig().reasoningEffort } : {}),
         ...(!agent && UIReasoning.isSubagentsActive(getRuntimeConfig()) ? { subagents: true } : {})
       }),

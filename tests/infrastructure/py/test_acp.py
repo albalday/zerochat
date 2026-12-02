@@ -385,6 +385,24 @@ class AcpRunTest(unittest.TestCase):
         self.assertEqual((resumed.status, resumed.error), ("error", zerochat.ACP_WRITE_DENIED_ERROR))
         self.assertFalse(self.log.exists())
 
+    def test_aprobacion_modal_de_escritura_lanza_agy_y_recuerda_el_permiso_en_la_conversacion(self):
+        zerochat.ACCESS_CONTROLLER.import_state({"directoryRules": [f"R:{self.ctx.workspace_dir}/**"]}, self.ctx)
+        outcome = zerochat.dispatch_security("zerochat/security/check_project_write", {"conversation_id": "session_acp_1"}, self.ctx)
+        self.assertEqual(outcome[0]["status"], "ask")
+
+        session = self.session(prompt="Haz algo", allow_project_write=True)
+        zerochat.run_acp(session)
+        self.assertEqual(session.status, "needs_input")
+        self.assertEqual(zerochat.get_conversation_acp("session_acp_1")["pending"], {"tool": "run_command", "args": {"command": "curl http://x"}})
+        self.assertTrue(zerochat.get_conversation_acp("session_acp_1").get("projectWrite"))
+
+        outcome_after = zerochat.dispatch_security("zerochat/security/check_project_write", {"conversation_id": "session_acp_1"}, self.ctx)
+        self.assertEqual(outcome_after[0]["status"], "allow")
+
+        zerochat.ACCESS_CONTROLLER.import_state({"tools": {"write_file": {"policy": "deny"}}}, self.ctx)
+        outcome_denied = zerochat.dispatch_security("zerochat/security/check_project_write", {"conversation_id": "session_acp_1"}, self.ctx)
+        self.assertEqual(outcome_denied[0]["status"], "deny")
+
     def test_el_reasoning_de_la_ejecucion_cambia_el_nivel_del_modelo_de_agy(self):
         available = [
             "claude-sonnet-5-5-low", "claude-sonnet-5-5-medium", "claude-sonnet-5-5-high",

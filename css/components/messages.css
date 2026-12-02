@@ -644,6 +644,20 @@
   font-weight: 600;
 }
 
+.server-run-banner.is-completed {
+  background-color: var(--bg-surface);
+  border-color: var(--border-color);
+  color: var(--text-secondary);
+}
+
+.server-run-banner.is-completed .server-run-banner-icon {
+  color: var(--success);
+}
+
+.server-run-banner.is-completed .server-run-banner-title {
+  color: var(--text-secondary);
+}
+
 .server-run-banner.is-error {
   background-color: var(--danger-soft);
   border-color: var(--danger);
@@ -664,6 +678,41 @@
 
 .server-run-banner-title {
   color: var(--text-main);
+}
+
+.server-run-toggle-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  margin-left: auto;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  background: transparent;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-sm);
+  color: var(--text-muted);
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+
+.server-run-toggle-btn:hover {
+  background-color: var(--bg-hover);
+  color: var(--text-main);
+  border-color: var(--border-focus);
+}
+
+.server-run-toggle-btn svg {
+  transition: transform 0.15s ease;
+}
+
+.server-run-banner.is-collapsed .server-run-toggle-btn svg {
+  transform: rotate(-90deg);
+}
+
+.server-run-banner.is-collapsed .server-run-step {
+  display: none;
 }
 
 /* El progreso ocupa su propia línea completa: el título no le recorta el ancho. */

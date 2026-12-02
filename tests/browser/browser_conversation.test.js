@@ -712,7 +712,7 @@ test('Browser UI - la conversación de un agente se supervisa en solo lectura si
     await page.fill('#user-input', 'Octubre');
     await page.click('#btn-send');
     await page.waitForFunction(() => window.__runs.length === 1);
-    assert.deepEqual(await page.evaluate(() => window.__runs[0]), { conversationId: 'ag1', profile: 'Remoto chat', toolDecision: undefined });
+    assert.deepEqual(await page.evaluate(() => window.__runs[0]), { conversationId: 'ag1', profile: 'Remoto chat', toolDecision: undefined, allowProjectWrite: false });
     // Contestada la pregunta, el compositor se oculta; mientras el agente se ejecuta, el aviso lleva el botón de detener.
     await page.evaluate(() => {
       window.__cancelled = [];

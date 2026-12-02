@@ -22,6 +22,20 @@
   const getToolCards = () => resolveDep('ChatToolCards', './tool-cards.js');
   const getDebug = () => resolveDep('ChatDebug', './debug.js');
 
+  // Última ejecución en servidor vista por conversación en esta sesión (en memoria, sin persistir).
+  // Permite conservar la caja de diálogo colapsada tras terminar el turno hasta que llegue otro turno o se borre.
+  const lastServerRunByConversation = new Map();
+
+  function dismissStoredServerRun(conversationId) {
+    if (!conversationId) return;
+    const prev = lastServerRunByConversation.get(conversationId);
+    if (prev && prev.runId) {
+      lastServerRunByConversation.set(conversationId, { runId: prev.runId, dismissed: true });
+    } else {
+      lastServerRunByConversation.delete(conversationId);
+    }
+  }
+
   function createActionButton(doc, { className, icon, titleKey, onClick }) {
     const button = doc.createElement('button');
     button.type = 'button';
@@ -379,6 +393,9 @@
       for (let i = lastUserIdx; i < wrappers.length; i++) wrappers[i].remove();
     }
     syncLastTurnDeleteButtons(messagesList);
+    const activeId = getState().get('sessions')?.activeId;
+    dismissStoredServerRun(activeId);
+    messagesList.querySelector('.server-run-live-wrapper')?.remove();
     getDebug().addLog('system', t('msg_deleted_log', { count: result.removedCount }));
     if (!messagesList.querySelector('.message-wrapper')) {
       messagesList.appendChild(welcomeBanner);
@@ -470,6 +487,10 @@
       createActionButton(doc, { className: 'btn-delete', icon: 'trash', titleKey: 'btn_undo_last_turn_title', onClick: () => onDelete() })
     );
 
+    if (!existingMsgId) {
+      dismissStoredServerRun(getState().get('sessions')?.activeId);
+      container.querySelector('.server-run-live-wrapper')?.remove();
+    }
     insertMessage(container, wrapper, !existingMsgId, { force: true });
     syncLastTurnDeleteButtons(container);
     return msgId;
@@ -625,47 +646,136 @@
     getMarkdown().attachContentListeners(content);
   }
 
+  function placeServerRunWrapper(messagesList, wrapper, ended) {
+    if (!ended) {
+      if (messagesList.lastElementChild !== wrapper) messagesList.appendChild(wrapper);
+      return;
+    }
+    const wrappers = [...messagesList.querySelectorAll('.message-wrapper:not(.server-run-live-wrapper)')];
+    const lastUser = wrappers.findLast(el => el.classList.contains('user'));
+    const lastAssistant = wrappers.findLast(el => el.classList.contains('assistant'));
+    const assistantFollowsLastUser = Boolean(lastAssistant) && (
+      !lastUser
+      || Boolean(lastUser.compareDocumentPosition(lastAssistant) & 4) // DOCUMENT_POSITION_FOLLOWING
+    );
+    if (assistantFollowsLastUser) {
+      if (wrapper.nextElementSibling !== lastAssistant) messagesList.insertBefore(wrapper, lastAssistant);
+    } else if (messagesList.lastElementChild !== wrapper) {
+      messagesList.appendChild(wrapper);
+    }
+  }
+
+  function syncServerRunBannerToggle(bannerEl, toggleBtn, stepEl, stepText, collapsed) {
+    const hasStep = Boolean(stepText);
+    bannerEl.classList.toggle('is-collapsed', hasStep && collapsed);
+    stepEl.hidden = !hasStep || collapsed;
+    toggleBtn.hidden = !hasStep;
+    if (!hasStep) return;
+    const label = t(collapsed ? 'server_run_btn_expand' : 'server_run_btn_collapse');
+    toggleBtn.setAttribute('aria-expanded', String(!collapsed));
+    toggleBtn.title = label;
+    toggleBtn.setAttribute('aria-label', label);
+  }
+
   /**
-   * Muestra o actualiza al final de la conversación el bloque en vivo de una tarea ejecutándose
-   * en el servidor local (o que terminó con error): la cabecera de la tarea y el paso actual de `focusRun`.
-   * Lo que va haciendo se ve en los mensajes de la conversación grabada, que la página recarga.
+   * Muestra o actualiza el bloque de ejecución en servidor: mientras corre va al final con el paso en vivo;
+   * al terminar, si tuvo texto en su caja de diálogo (o terminó en error/límite), se coloca antes de la última
+   * respuesta del asistente y se minimiza automáticamente en memoria durante la sesión hasta el siguiente turno.
    */
   function renderLiveServerRun(messagesList, welcomeBanner, activeRun, focusRun) {
-    if (!activeRun || !['running', 'error', 'limit'].includes(activeRun.status)) {
-      messagesList.querySelector('.server-run-live-wrapper')?.remove();
-      return null;
+    const activeSessionId = getState().get('sessions')?.activeId;
+    const conversationId = activeSessionId || activeRun?.conversationId || focusRun?.conversation_id || '';
+    const focus = focusRun && (!conversationId || focusRun.conversation_id === conversationId) ? focusRun : null;
+    const prev = conversationId ? lastServerRunByConversation.get(conversationId) : null;
+    const hasActiveStatus = Boolean(activeRun && ['running', 'error', 'limit'].includes(activeRun.status));
+
+    let entry = null;
+    if (hasActiveStatus) {
+      const runId = activeRun.runId || focus?.run_id || '';
+      const ended = activeRun.status !== 'running';
+      const isNewRun = Boolean(
+        !prev
+        || prev.dismissed
+        || (runId && prev.runId && prev.runId !== runId)
+        || (focus?.optimistic && prev.status !== 'running')
+      );
+      const focusStep = typeof focus?.step_text === 'string' ? focus.step_text.trim() : '';
+      const stepText = focusStep || (!isNewRun && !focus?.optimistic ? (prev?.stepText || '') : '');
+      const errorText = typeof focus?.error === 'string' && focus.error.trim()
+        ? focus.error.trim()
+        : (!isNewRun ? (prev?.error || '') : '');
+      let collapsed = !isNewRun ? Boolean(prev?.collapsed) : false;
+      if (ended && stepText && (!prev || prev.status === 'running' || isNewRun)) collapsed = true;
+      entry = { runId, status: activeRun.status, stepText, error: errorText, collapsed, dismissed: false };
+      if (conversationId) lastServerRunByConversation.set(conversationId, entry);
+    } else {
+      const focusStep = typeof focus?.step_text === 'string' ? focus.step_text.trim() : '';
+      const focusRunId = focus?.run_id || '';
+      const isNeedsInput = focus?.status === 'needs_input';
+      const focusEnded = Boolean(focus && ['completed', 'error', 'limit'].includes(focus.status));
+      const sameStoredRun = Boolean(prev && (!focusRunId || !prev.runId || prev.runId === focusRunId));
+      const wasDismissed = Boolean(prev?.dismissed && (!focusRunId || prev.runId === focusRunId));
+      const stepText = isNeedsInput
+        ? ''
+        : (focusEnded && focusStep
+          ? focusStep
+          : (sameStoredRun && !wasDismissed ? (prev?.stepText || '') : ''));
+
+      if (!wasDismissed && stepText) {
+        const status = focusEnded ? focus.status : 'completed';
+        const errorText = typeof focus?.error === 'string' && focus.error.trim()
+          ? focus.error.trim()
+          : (sameStoredRun ? (prev?.error || '') : '');
+        const collapsed = sameStoredRun && prev && prev.status !== 'running'
+          ? Boolean(prev.collapsed)
+          : true;
+        entry = { runId: focusRunId || prev?.runId || '', status, stepText, error: errorText, collapsed, dismissed: false };
+        if (conversationId) lastServerRunByConversation.set(conversationId, entry);
+      } else {
+        if (conversationId && !wasDismissed) lastServerRunByConversation.delete(conversationId);
+        messagesList.querySelector('.server-run-live-wrapper')?.remove();
+        return null;
+      }
     }
-    // Error y límite terminan la ejecución: su banner lleva el motivo en lugar del paso en curso.
-    const ended = activeRun.status !== 'running';
+
+    const ended = entry.status !== 'running';
+    const isError = entry.status === 'error' || entry.status === 'limit';
     welcomeBanner.hidden = true;
     let wrapper = messagesList.querySelector('.server-run-live-wrapper');
     if (!wrapper) {
       const doc = messagesList.ownerDocument;
       wrapper = doc.createElement('div');
       wrapper.className = 'message-wrapper assistant server-run-live-wrapper';
-      wrapper.innerHTML = `<div class="message-row assistant"><div class="message-content-wrapper"><div class="message-content"><div class="server-run-banner"><span class="server-run-banner-icon">${Icons.get('clock', { size: 14 })}</span><span class="server-run-banner-title"></span><span class="server-run-step" hidden></span></div></div></div></div>`;
-      messagesList.appendChild(wrapper);
-    } else if (messagesList.lastElementChild !== wrapper) {
+      wrapper.innerHTML = `<div class="message-row assistant"><div class="message-content-wrapper"><div class="message-content"><div class="server-run-banner"><span class="server-run-banner-icon">${Icons.get('clock', { size: 14 })}</span><span class="server-run-banner-title"></span><button type="button" class="server-run-toggle-btn" hidden>${Icons.get('chevron-down', { size: 14 })}</button><span class="server-run-step" hidden></span></div></div></div></div>`;
       messagesList.appendChild(wrapper);
     }
+    placeServerRunWrapper(messagesList, wrapper, ended);
 
-    const focus = focusRun && focusRun.conversation_id === activeRun.conversationId ? focusRun : null;
     const bannerEl = wrapper.querySelector('.server-run-banner');
-    bannerEl.classList.toggle('is-error', ended);
-    if (ended) {
-      const reason = typeof focus?.error === 'string' && focus.error.trim() ? focus.error.trim() : t('notice_error');
-      wrapper.querySelector('.server-run-banner-title').textContent = activeRun.status === 'limit'
-        ? t('server_run_limit_banner', { reason })
-        : t('server_run_error_banner', { error: reason });
+    bannerEl.classList.toggle('is-error', isError);
+    bannerEl.classList.toggle('is-completed', entry.status === 'completed');
+
+    const titleEl = wrapper.querySelector('.server-run-banner-title');
+    if (entry.status === 'limit') {
+      titleEl.textContent = t('server_run_limit_banner', { reason: entry.error || t('notice_error') });
+    } else if (entry.status === 'error') {
+      titleEl.textContent = t('server_run_error_banner', { error: entry.error || t('notice_error') });
+    } else if (entry.status === 'completed') {
+      titleEl.textContent = t('server_run_completed_banner');
     } else {
-      wrapper.querySelector('.server-run-banner-title').textContent = t('server_run_active_banner');
+      titleEl.textContent = t('server_run_active_banner');
     }
 
     const stepEl = wrapper.querySelector('.server-run-step');
-    const stepText = !ended && typeof focus?.step_text === 'string' ? focus.step_text.trim() : '';
-    stepEl.textContent = stepText;
-    stepEl.hidden = !stepText;
-    scrollToBottom(messagesList);
+    const toggleBtn = wrapper.querySelector('.server-run-toggle-btn');
+    stepEl.textContent = entry.stepText;
+    syncServerRunBannerToggle(bannerEl, toggleBtn, stepEl, entry.stepText, entry.collapsed);
+    toggleBtn.onclick = () => {
+      entry.collapsed = !entry.collapsed;
+      syncServerRunBannerToggle(bannerEl, toggleBtn, stepEl, entry.stepText, entry.collapsed);
+    };
+
+    if (!ended) scrollToBottom(messagesList);
     return wrapper;
   }
 

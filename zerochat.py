@@ -6592,6 +6592,8 @@ RUN_FILE_MAX_BYTES = MAX_HTTP_BODY_BYTES
 ZEROCHAT_RUN_SUBAGENTS_ENV = "ZEROCHAT_RUN_SUBAGENTS"
 # Nivel de razonamiento que pasa start_server_run al hijo de un chat en servidor.
 ZEROCHAT_RUN_REASONING_ENV = "ZEROCHAT_RUN_REASONING"
+# Aprobación explícita en el modal de la interfaz para que agy escriba en el proyecto sin regla W.
+ZEROCHAT_RUN_PROJECT_WRITE_ENV = "ZEROCHAT_RUN_PROJECT_WRITE"
 # Error que escribe el runner al interrumpirse sin resultado (p. ej. SIGTERM); stop_agent lo reconoce para marcar parada.
 RUN_INTERRUPTED_ERROR = "El runner se cerró o la ejecución se interrumpió sin resultado."
 
@@ -7062,6 +7064,13 @@ def check_run_capacity():
                          "wait for one to finish before starting another.")
 
 
+def _set_run_flag(env: dict[str, str], name: str, value: str | None) -> None:
+    if value:
+        env[name] = value
+    else:
+        env.pop(name, None)
+
+
 def start_server_run(params: dict) -> dict:
     """Inicia una ejecución en segundo plano para una conversación, en su proyecto o, si no tiene, en la carpeta general."""
     if not isinstance(params, dict):
@@ -7083,6 +7092,9 @@ def start_server_run(params: dict) -> dict:
     reasoning = params.get("reasoning")
     if reasoning is not None and (not isinstance(reasoning, str) or reasoning not in RUN_REASONING_LEVELS):
         raise ValueError(f"reasoning debe ser uno de: {', '.join(RUN_REASONING_LEVELS)}")
+    allow_project_write = params.get("allow_project_write", False)
+    if not isinstance(allow_project_write, bool):
+        raise ValueError("allow_project_write debe ser true o false.")
 
     require_run_executable(profile_name, for_model=False)
 
@@ -7099,14 +7111,10 @@ def start_server_run(params: dict) -> dict:
     env["ZEROCHAT_RUN_ID"] = run_id
     if tool_security:
         env["ZEROCHAT_RUN_SECURITY"] = json.dumps(tool_security, ensure_ascii=False)
-    if subagents and not conv.get("agent"):
-        env[ZEROCHAT_RUN_SUBAGENTS_ENV] = "1"
-    else:
-        env.pop(ZEROCHAT_RUN_SUBAGENTS_ENV, None)
-    if reasoning and not conv.get("agent"):
-        env[ZEROCHAT_RUN_REASONING_ENV] = reasoning
-    else:
-        env.pop(ZEROCHAT_RUN_REASONING_ENV, None)
+    is_chat = not conv.get("agent")
+    _set_run_flag(env, ZEROCHAT_RUN_SUBAGENTS_ENV, "1" if subagents and is_chat else None)
+    _set_run_flag(env, ZEROCHAT_RUN_REASONING_ENV, reasoning if reasoning and is_chat else None)
+    _set_run_flag(env, ZEROCHAT_RUN_PROJECT_WRITE_ENV, "1" if allow_project_write else None)
 
     now = int(time.time() * 1000)
     mark_conversation_server_run(clean_conv_id, profile_name)
@@ -7288,7 +7296,7 @@ class RunSession(ControllerState):
                  agent: str | None = None, launch: dict | None = None, controller: bool = False,
                  track_run: bool = False, reasoning: str | None = None, subagents: bool = False, browser_session: str | None = None,
                  fallback_profile: str | None = None, reasoning_explicit: bool | None = None,
-                 persist_state: bool = True):
+                 persist_state: bool = True, allow_project_write: bool = False):
         super().__init__()
         env_run_id = os.environ.get("ZEROCHAT_RUN_ID", "").strip()
         self.run_id = run_id.strip() if (run_id and isinstance(run_id, str) and run_id.strip()) else (env_run_id or secrets.token_urlsafe(24))
@@ -7335,6 +7343,7 @@ class RunSession(ControllerState):
         # runner pase al de respaldo (zerochat/run/fallback). La conversación queda con el usado en profileId.
         self.fallback_profile = fallback_profile
         self.used_profile = profile
+        self.allow_project_write = bool(allow_project_write)
         # Fichero donde se escribe la conversación exportada (formato por su extensión); None, sin exportar.
         self.export_path = export_path
         self.exported = False
@@ -13685,9 +13694,29 @@ def _authorize(params: dict, ctx: SecurityContext) -> RpcOutcome:
     return {"authorized": True, "result": exec_res, "policies": ACCESS_CONTROLLER.export_state(ctx)}, None, tool_err
 
 
+def evaluate_project_write(ctx: SecurityContext, conversation_id: str | None = None) -> tuple[str, dict, object]:
+    """Evalúa si las reglas del proyecto permiten escribir en su carpeta (para agentes como agy que editan sin pedir)."""
+    write_args = {"path": str(ctx.workspace_dir / ".zerochat-agy-write")}
+    decision = ACCESS_CONTROLLER.evaluate_authorization("write_file", write_args, ctx)
+    if decision.status == POLICY_ASK and conversation_id:
+        acp_state = get_conversation_acp(conversation_id)
+        if isinstance(acp_state, dict) and acp_state.get("projectWrite") is True:
+            return POLICY_ALLOW, write_args, decision
+    return decision.status, write_args, decision
+
+
+def _check_project_write(params: dict, ctx: SecurityContext) -> RpcOutcome:
+    conv_id = params.get("conversation_id")
+    if conv_id is not None and not isinstance(conv_id, str):
+        return rpc_error(INVALID_PARAMS, "conversation_id debe ser una cadena o null.")
+    status, _, _ = evaluate_project_write(ctx, conv_id or None)
+    return rpc_result({"status": status, "cwd": str(ctx.workspace_dir)})
+
+
 SECURITY_METHODS = {
     "zerochat/security/update": lambda params, ctx: rpc_result({"policies": ACCESS_CONTROLLER.import_state(params, context=ctx)}),
     "zerochat/security/authorize": _authorize,
+    "zerochat/security/check_project_write": _check_project_write,
 }
 
 
@@ -15382,12 +15411,13 @@ def _project_write_allowed(session: RunSession, ctx, stored: dict | None, histor
     """Algunos agentes (agy) no piden permiso para editar dentro del proyecto, así que las reglas no pueden decidir cada
     edición: si prohíben W sobre su carpeta la ejecución falla; si no lo deciden, se pregunta una vez antes de lanzar el
     agente (pausa con la tarjeta de aprobación; denegada al reanudar, se cancela). True si puede seguir."""
-    write_args = {"path": str(ctx.workspace_dir / ".zerochat-agy-write")}
-    decision = ACCESS_CONTROLLER.evaluate_authorization("write_file", write_args, ctx)
-    if decision.status == POLICY_DENY:
+    status, write_args, decision = evaluate_project_write(ctx)
+    if status == POLICY_DENY:
         session.fail(ACP_NO_WRITE_ERROR)
         return False
-    if decision.status != POLICY_ASK or session.take_approved_call("write_file", write_args):
+    if status != POLICY_ASK or session.take_approved_call("write_file", write_args):
+        return True
+    if state.get("projectWrite") is True or session.allow_project_write:
         return True
     if resume_write:
         session.fail(ACP_WRITE_DENIED_ERROR)
@@ -15431,6 +15461,7 @@ def run_acp(session: RunSession) -> None:
     if not task:
         session.fail(ACP_NO_TASK_ERROR)
         return
+    project_write = bool(state.get("projectWrite") is True or (adapter.requires_project_write and session.allow_project_write))
     if adapter.requires_project_write and not _project_write_allowed(
             session, ctx, stored, history, state, task, is_new_message=is_new_message, from_history=from_history,
             resume_write=resume_write):
@@ -15457,7 +15488,9 @@ def run_acp(session: RunSession) -> None:
                                           tool_security=session.tool_security,
                                           browser_session=session.browser_session)])
     except AcpError as exc:
-        _save(session, stored, history)
+        saved_id = _save(session, stored, history)
+        if project_write:
+            set_conversation_acp(saved_id, {**state, "projectWrite": True})
         session.fail(str(exc)[:500])
         return
     finally:
@@ -15465,7 +15498,7 @@ def run_acp(session: RunSession) -> None:
 
     for warning in turn.warnings:
         session.add_warning(warning)
-    _record_turn(session, stored, history, turn, blocked)
+    _record_turn(session, stored, history, turn, blocked, project_write=project_write)
 
 
 def _turn_stats(turn: AcpTurn) -> dict:
@@ -15482,7 +15515,8 @@ def _turn_stats(turn: AcpTurn) -> dict:
     return stats
 
 
-def _record_turn(session: RunSession, stored: dict | None, history: list[dict], turn: AcpTurn, blocked: dict) -> None:
+def _record_turn(session: RunSession, stored: dict | None, history: list[dict], turn: AcpTurn, blocked: dict,
+                 *, project_write: bool = False) -> None:
     """Guarda el turno en la conversación (gráficos render_chart, la respuesta o la llamada a la espera de la persona)
     y deja su resultado en la sesión."""
     with session.lock:
@@ -15504,7 +15538,12 @@ def _record_turn(session: RunSession, stored: dict | None, history: list[dict], 
         turn_assistant[-1]["stats"] = _turn_stats(turn)
     saved_id = _save(session, stored, history)
     # seen: hasta dónde vio el agente la conversación, para pasarle solo lo nuevo si otro modelo sigue antes que él.
-    set_conversation_acp(saved_id, {"session": turn.session_id, "seen": len(history), **({"pending": pending} if pending else {})})
+    set_conversation_acp(saved_id, {
+        "session": turn.session_id,
+        "seen": len(history),
+        **({"pending": pending} if pending else {}),
+        **({"projectWrite": True} if project_write else {}),
+    })
     if pending:
         session.pause({"kind": "tool_approval", "text": pending["tool"]})
     elif turn.stop_reason == "cancelled":
@@ -16497,13 +16536,16 @@ def run_session_from_args(parser: ZeroChatArgumentParser, args) -> RunSession | 
             and reasoning_env in RUN_REASONING_LEVELS):
         options = {**options, "reasoning": reasoning_env}
         explicit_reasoning = True
+    project_write_env = os.environ.pop(ZEROCHAT_RUN_PROJECT_WRITE_ENV, None)
+    allow_project_write = args.run_file is None and conversation_id is not None and project_write_env == "1"
     return RunSession(prompt, profile_name, export_path, conversation_id=conversation_id, profile_data=profile_data,
                       new_conversation_id=new_conversation_id, system_data_prompt=options.get("systemDataPrompt"),
                       max_steps=options.get("maxSteps"), timeout_seconds=options.get("timeout"),
                       project_mode=options.get("projectMode"), agent=options.get("agent"), launch=launch,
                       controller=bool(options.get("controller")), track_run=args.run_file is not None,
                       reasoning=options.get("reasoning"), subagents=subagents, browser_session=options.get("browserSession"),
-                      fallback_profile=fallback_profile, reasoning_explicit=explicit_reasoning)
+                      fallback_profile=fallback_profile, reasoning_explicit=explicit_reasoning,
+                      allow_project_write=allow_project_write)
 
 
 def _require_no_active_run(conversation_id: str | None):

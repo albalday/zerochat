@@ -1025,18 +1025,25 @@
       return this.requestExternalControl('zerochat/project/secrets/delete', { name });
     }
 
+    checkProjectWrite(conversationId = null) {
+      return this.requestExternalControl('zerochat/security/check_project_write', {
+        ...(conversationId ? { conversation_id: conversationId } : {})
+      });
+    }
+
     /**
      * Lanza en segundo plano en el servidor local un turno de continuación (`zerochat --conversation <id>`).
      * Actualiza el estado vivo de `serverRuns` y mantiene activo el seguimiento por long-poll.
      */
-    async startServerRun({ conversationId, profile, prompt = null, toolSecurity = null, subagents = false, reasoning = null }) {
+    async startServerRun({ conversationId, profile, prompt = null, toolSecurity = null, subagents = false, reasoning = null, allowProjectWrite = false }) {
       const params = {
         conversation_id: conversationId,
         profile,
         ...(prompt ? { prompt } : {}),
         ...(toolSecurity ? { tool_security: toolSecurity } : {}),
         ...(subagents === true ? { subagents: true } : {}),
-        ...(typeof reasoning === 'string' && reasoning ? { reasoning } : {})
+        ...(typeof reasoning === 'string' && reasoning ? { reasoning } : {}),
+        ...(allowProjectWrite === true ? { allow_project_write: true } : {})
       };
       const result = await this.requestExternalControl('zerochat/run/start', params);
       this.liveStateSeq += 1;

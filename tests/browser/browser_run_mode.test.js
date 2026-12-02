@@ -325,5 +325,57 @@ describe('Browser UI - ejecución en servidor', { concurrency: 2 }, () => {
 
     // Comprobar que activeConvId sigue intacta en el almacenamiento
     assert.equal(savedConversations.get(activeConvId).history.at(-1).content, 'Staging');
+
+    // Al completarse con step_text y respuesta del modelo, la tarjeta queda minimizada antes de la respuesta
+    const newConvRecord = savedConversations.get(newConvId);
+    const updatedAt = (newConvRecord.updatedAt || 0) + 1000;
+    newConvRecord.updatedAt = updatedAt;
+    newConvRecord.history.push({ id: 'msg_ast_new_1', role: 'assistant', content: 'Respuesta final del servidor.' });
+    currentRuns = [];
+    currentFocusRun = {
+      conversation_id: newConvId,
+      run_id: 'srv_run_4',
+      status: 'completed',
+      step_text: 'Paso final de progreso',
+      conversation_updated_at: updatedAt
+    };
+    await page.evaluate(() => window.ChatMCP.manager.readLiveState());
+    await page.waitForFunction(() => (
+      document.querySelector('.server-run-banner.is-completed.is-collapsed') !== null
+      && document.querySelector('.message-wrapper.assistant:not(.server-run-live-wrapper)') !== null
+    ));
+
+    const completedView = await page.evaluate(() => {
+      const wrapper = document.querySelector('.server-run-live-wrapper');
+      const banner = wrapper?.querySelector('.server-run-banner');
+      const stepEl = wrapper?.querySelector('.server-run-step');
+      const lastAssistant = [...document.querySelectorAll('.message-wrapper.assistant:not(.server-run-live-wrapper)')].at(-1);
+      return {
+        title: wrapper?.querySelector('.server-run-banner-title')?.textContent,
+        isCollapsed: banner?.classList.contains('is-collapsed'),
+        stepHidden: stepEl?.hidden,
+        stepText: stepEl?.textContent,
+        beforeLastAssistant: Boolean(wrapper && lastAssistant && wrapper.nextElementSibling === lastAssistant)
+      };
+    });
+    assert.deepEqual(completedView, {
+      title: 'Ejecución en el servidor completada',
+      isCollapsed: true,
+      stepHidden: true,
+      stepText: 'Paso final de progreso',
+      beforeLastAssistant: true
+    });
+
+    // Al pulsar el botón de desplegar se muestra la caja de diálogo
+    await page.locator('.server-run-toggle-btn').click();
+    assert.equal(await page.evaluate(() => document.querySelector('.server-run-step')?.hidden), false);
+
+    // Al enviar otro turno, la tarjeta completada del turno anterior desaparece y arranca la nueva
+    await page.locator('#user-input').fill('Siguiente turno');
+    await page.locator('#btn-send').click();
+    await page.waitForFunction(() => (
+      document.querySelector('.server-run-banner:not(.is-completed)') !== null
+      && window.ChatState.get('mcp').serverRuns.some(run => run.runId === 'srv_run_5')
+    ));
   });
 });

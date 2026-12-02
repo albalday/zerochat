@@ -48,6 +48,7 @@ from run_mode.state import (
     RUN_INTERRUPTED_ERROR,
     RUN_LAUNCH_KEYS,
     RUN_REASONING_LEVELS,
+    ZEROCHAT_RUN_PROJECT_WRITE_ENV,
     ZEROCHAT_RUN_REASONING_ENV,
     ZEROCHAT_RUN_SUBAGENTS_ENV,
     RunSession,
@@ -303,13 +304,16 @@ def run_session_from_args(parser: ZeroChatArgumentParser, args) -> RunSession | 
             and reasoning_env in RUN_REASONING_LEVELS):
         options = {**options, "reasoning": reasoning_env}
         explicit_reasoning = True
+    project_write_env = os.environ.pop(ZEROCHAT_RUN_PROJECT_WRITE_ENV, None)
+    allow_project_write = args.run_file is None and conversation_id is not None and project_write_env == "1"
     return RunSession(prompt, profile_name, export_path, conversation_id=conversation_id, profile_data=profile_data,
                       new_conversation_id=new_conversation_id, system_data_prompt=options.get("systemDataPrompt"),
                       max_steps=options.get("maxSteps"), timeout_seconds=options.get("timeout"),
                       project_mode=options.get("projectMode"), agent=options.get("agent"), launch=launch,
                       controller=bool(options.get("controller")), track_run=args.run_file is not None,
                       reasoning=options.get("reasoning"), subagents=subagents, browser_session=options.get("browserSession"),
-                      fallback_profile=fallback_profile, reasoning_explicit=explicit_reasoning)
+                      fallback_profile=fallback_profile, reasoning_explicit=explicit_reasoning,
+                      allow_project_write=allow_project_write)
 
 
 def _require_no_active_run(conversation_id: str | None):

@@ -97,6 +97,8 @@ RUN_FILE_MAX_BYTES = MAX_HTTP_BODY_BYTES
 ZEROCHAT_RUN_SUBAGENTS_ENV = "ZEROCHAT_RUN_SUBAGENTS"
 # Nivel de razonamiento que pasa start_server_run al hijo de un chat en servidor.
 ZEROCHAT_RUN_REASONING_ENV = "ZEROCHAT_RUN_REASONING"
+# Aprobación explícita en el modal de la interfaz para que agy escriba en el proyecto sin regla W.
+ZEROCHAT_RUN_PROJECT_WRITE_ENV = "ZEROCHAT_RUN_PROJECT_WRITE"
 # Error que escribe el runner al interrumpirse sin resultado (p. ej. SIGTERM); stop_agent lo reconoce para marcar parada.
 RUN_INTERRUPTED_ERROR = "El runner se cerró o la ejecución se interrumpió sin resultado."
 
@@ -567,6 +569,13 @@ def check_run_capacity():
                          "wait for one to finish before starting another.")
 
 
+def _set_run_flag(env: dict[str, str], name: str, value: str | None) -> None:
+    if value:
+        env[name] = value
+    else:
+        env.pop(name, None)
+
+
 def start_server_run(params: dict) -> dict:
     """Inicia una ejecución en segundo plano para una conversación, en su proyecto o, si no tiene, en la carpeta general."""
     if not isinstance(params, dict):
@@ -588,6 +597,9 @@ def start_server_run(params: dict) -> dict:
     reasoning = params.get("reasoning")
     if reasoning is not None and (not isinstance(reasoning, str) or reasoning not in RUN_REASONING_LEVELS):
         raise ValueError(f"reasoning debe ser uno de: {', '.join(RUN_REASONING_LEVELS)}")
+    allow_project_write = params.get("allow_project_write", False)
+    if not isinstance(allow_project_write, bool):
+        raise ValueError("allow_project_write debe ser true o false.")
 
     require_run_executable(profile_name, for_model=False)
 
@@ -604,14 +616,10 @@ def start_server_run(params: dict) -> dict:
     env["ZEROCHAT_RUN_ID"] = run_id
     if tool_security:
         env["ZEROCHAT_RUN_SECURITY"] = json.dumps(tool_security, ensure_ascii=False)
-    if subagents and not conv.get("agent"):
-        env[ZEROCHAT_RUN_SUBAGENTS_ENV] = "1"
-    else:
-        env.pop(ZEROCHAT_RUN_SUBAGENTS_ENV, None)
-    if reasoning and not conv.get("agent"):
-        env[ZEROCHAT_RUN_REASONING_ENV] = reasoning
-    else:
-        env.pop(ZEROCHAT_RUN_REASONING_ENV, None)
+    is_chat = not conv.get("agent")
+    _set_run_flag(env, ZEROCHAT_RUN_SUBAGENTS_ENV, "1" if subagents and is_chat else None)
+    _set_run_flag(env, ZEROCHAT_RUN_REASONING_ENV, reasoning if reasoning and is_chat else None)
+    _set_run_flag(env, ZEROCHAT_RUN_PROJECT_WRITE_ENV, "1" if allow_project_write else None)
 
     now = int(time.time() * 1000)
     mark_conversation_server_run(clean_conv_id, profile_name)
@@ -793,7 +801,7 @@ class RunSession(ControllerState):
                  agent: str | None = None, launch: dict | None = None, controller: bool = False,
                  track_run: bool = False, reasoning: str | None = None, subagents: bool = False, browser_session: str | None = None,
                  fallback_profile: str | None = None, reasoning_explicit: bool | None = None,
-                 persist_state: bool = True):
+                 persist_state: bool = True, allow_project_write: bool = False):
         super().__init__()
         env_run_id = os.environ.get("ZEROCHAT_RUN_ID", "").strip()
         self.run_id = run_id.strip() if (run_id and isinstance(run_id, str) and run_id.strip()) else (env_run_id or secrets.token_urlsafe(24))
@@ -840,6 +848,7 @@ class RunSession(ControllerState):
         # runner pase al de respaldo (zerochat/run/fallback). La conversación queda con el usado en profileId.
         self.fallback_profile = fallback_profile
         self.used_profile = profile
+        self.allow_project_write = bool(allow_project_write)
         # Fichero donde se escribe la conversación exportada (formato por su extensión); None, sin exportar.
         self.export_path = export_path
         self.exported = False

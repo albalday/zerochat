@@ -798,3 +798,106 @@ test('GenerationController - rollbackServerRun conserva otras ejecuciones, cance
   assert.equal(cancelRes.cancelled, true);
   assert.equal(startCalled, 0);
 });
+
+test('GenerationController - agy-cli pide confirmacion modal cuando falta permiso W en el proyecto', async t => {
+  await clearConversations(Storage);
+  const Config = require('../../js/config-store.js');
+  const ProfileRepo = require('../../js/profile-repository.js');
+  const previousMcpState = State.get('mcp');
+  const previousChatMCP = globalThis.ChatMCP;
+  const previousDialogs = globalThis.ChatDialogs;
+  const previousUIConv = globalThis.ChatUIConversation;
+  const previousUIComposer = globalThis.ChatUIComposer;
+  const previousUIReasoning = globalThis.ChatUIReasoning;
+  const previousDebug = globalThis.ChatDebug;
+
+  let checkStatus = 'ask';
+  let confirmResult = false;
+  let confirmCalls = 0;
+  let alertCalls = 0;
+  let startPayload = null;
+  let savedCalls = 0;
+
+  globalThis.ChatMCP = {
+    manager: {
+      isProxyConnected: () => true,
+      checkProjectWrite: async () => ({ status: checkStatus, cwd: '/tmp/vs' })
+    }
+  };
+  globalThis.ChatDialogs = {
+    confirm: async () => { confirmCalls += 1; return confirmResult; },
+    alert: async () => { alertCalls += 1; }
+  };
+  globalThis.ChatUIConversation = { renderErrorCard: () => {}, removeTypingIndicator: () => {}, scrollToBottom: () => {} };
+  globalThis.ChatUIComposer = { clearAttachedFiles: () => {}, autoResizeTextarea: () => {} };
+  globalThis.ChatUIReasoning = { closeReasoningMenu: () => {} };
+  globalThis.ChatDebug = { addLog: () => {} };
+
+  ProfileRepo.registerSessionProfile({
+    id: 'p_agy', name: 'Agy', settings: { apiType: 'agy-cli', apiUrl: 'agy-cli://local' }
+  });
+  Config.activateProfile('p_agy', { sessionOnly: true });
+
+  t.after(() => {
+    Config.activateFallbackProfile();
+    State.set('mcp', previousMcpState);
+    globalThis.ChatMCP = previousChatMCP;
+    globalThis.ChatDialogs = previousDialogs;
+    globalThis.ChatUIConversation = previousUIConv;
+    globalThis.ChatUIComposer = previousUIComposer;
+    globalThis.ChatUIReasoning = previousUIReasoning;
+    globalThis.ChatDebug = previousDebug;
+  });
+
+  State.replaceConversation({
+    sessionId: 'agy_w_1',
+    sessions: [{ id: 'agy_w_1', title: 'Agy W' }],
+    messages: [{ id: 'm1', role: 'system', content: 'sys' }]
+  });
+  State.set('mcp', { serverRuns: [], focusRun: null });
+
+  const input = { value: 'edita esto' };
+  const cancelledRes = await GenerationController.handleSendMessage({
+    elements: { userInput: input, generationStatus: {} },
+    runOnServer: true,
+    appendUserMessage: () => 'u1',
+    createAssistantMessagePlaceholder: () => ({}),
+    saveCurrentSession: async () => { savedCalls += 1; },
+    startServerRun: async payload => { startPayload = payload; return { run_id: 'r1' }; }
+  });
+  assert.equal(cancelledRes.cancelled, true);
+  assert.equal(confirmCalls, 1);
+  assert.equal(savedCalls, 0);
+  assert.equal(startPayload, null);
+  assert.equal(input.value, 'edita esto');
+  assert.deepEqual(State.get('mcp').serverRuns, []);
+
+  checkStatus = 'deny';
+  const deniedRes = await GenerationController.handleSendMessage({
+    elements: { userInput: input, generationStatus: {} },
+    runOnServer: true,
+    appendUserMessage: () => 'u1',
+    createAssistantMessagePlaceholder: () => ({}),
+    saveCurrentSession: async () => { savedCalls += 1; },
+    startServerRun: async payload => { startPayload = payload; return { run_id: 'r1' }; }
+  });
+  assert.equal(deniedRes.cancelled, true);
+  assert.equal(alertCalls, 1);
+  assert.equal(savedCalls, 0);
+  assert.equal(startPayload, null);
+
+  checkStatus = 'ask';
+  confirmResult = true;
+  const acceptedRes = await GenerationController.handleSendMessage({
+    elements: { userInput: input, generationStatus: {} },
+    runOnServer: true,
+    appendUserMessage: () => 'u2',
+    createAssistantMessagePlaceholder: () => ({}),
+    saveCurrentSession: async () => { savedCalls += 1; },
+    startServerRun: async payload => { startPayload = payload; return { run_id: 'r2' }; }
+  });
+  assert.equal(acceptedRes.serverRun, true);
+  assert.equal(confirmCalls, 2);
+  assert.equal(savedCalls, 1);
+  assert.equal(startPayload.allowProjectWrite, true);
+});

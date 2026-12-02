@@ -53,8 +53,11 @@
 
       // Barra de herramientas superior
       server_run_active_banner: 'Ejecutándose en el servidor',
+      server_run_completed_banner: 'Ejecución en el servidor completada',
       server_run_error_banner: 'Error en la ejecución en el servidor: {error}',
       server_run_limit_banner: 'Ejecución en el servidor detenida: {reason}',
+      server_run_btn_collapse: 'Minimizar progreso',
+      server_run_btn_expand: 'Mostrar progreso',
       profile_badge_title: 'Perfil activo',
       profile_check_checking: 'Comprobando el modelo…',
       profile_check_ready: 'Modelo listo',
@@ -783,6 +786,8 @@
       btn_save_profile_title: 'Guardar los cambios del perfil',
       msg_profile_saved: 'Perfil "{name}" guardado con éxito.',
       msg_profile_server_only_saved: 'Perfil "{name}" guardado. Es un perfil solo de servidor: no aparece en la lista ni se activa hasta que pases al modo servidor (conmutador «Ejecución en segundo plano» del menú de perfiles).',
+      agy_project_write_confirm: 'Este proyecto ({cwd}) no tiene permiso de escritura (W). Pese a ello, si aceptas, agy podrá escribir en ese proyecto porque edita sus ficheros sin pedir confirmación. ¿Continuar?',
+      agy_project_write_denied_rule: 'Las reglas de este proyecto ({cwd}) prohíben escribir (write_file denegado). Como agy edita los ficheros del proyecto sin pedir confirmación, no puede usarse aquí.',
       msg_profile_saved_pending_sync: 'Perfil "{name}" guardado en este navegador. Se sincronizará al conectar con el servidor.',
       msg_profile_deleted: 'Perfil "{name}" eliminado correctamente.',
       profile_save_changes_required: 'No hay cambios pendientes: Guardar cierra el panel.',
@@ -1066,8 +1071,11 @@
 
       // Barra de herramientas superior
       server_run_active_banner: 'Running on server',
+      server_run_completed_banner: 'Server run completed',
       server_run_error_banner: 'Server run error: {error}',
       server_run_limit_banner: 'Server run stopped: {reason}',
+      server_run_btn_collapse: 'Minimize progress',
+      server_run_btn_expand: 'Show progress',
       profile_badge_title: 'Active profile',
       profile_check_checking: 'Checking the model…',
       profile_check_ready: 'Model ready',
@@ -1796,6 +1804,8 @@
       btn_save_profile_title: 'Save profile changes',
       msg_profile_saved: 'Profile "{name}" saved successfully.',
       msg_profile_server_only_saved: 'Profile "{name}" saved. It is a server-only profile: it does not show in the list or become active until you switch to server mode (the “Background execution” switch of the profile menu).',
+      agy_project_write_confirm: 'This project ({cwd}) does not have write permission (W). Even so, if you accept, agy will be able to write in this project because it edits project files without asking. Continue?',
+      agy_project_write_denied_rule: 'This project’s rules ({cwd}) forbid writing (write_file denied). Because agy edits project files without asking, it cannot be used here.',
       msg_profile_saved_pending_sync: 'Profile "{name}" saved in this browser. It will sync when connected to the server.',
       msg_profile_deleted: 'Profile "{name}" deleted successfully.',
       profile_save_changes_required: 'No pending changes: Save closes the panel.',
