@@ -6437,7 +6437,7 @@ def _set_secret(server_id: str, params: dict) -> RpcOutcome:
 
 
 
-RUN_PROGRESS_TEXT_MAX = 500
+RUN_PROGRESS_TEXT_MAX = 2000
 # Permisos denegados que guarda una ejecución en sus avisos (cada uno recortado como el progreso); del resto, solo cuántos.
 RUN_WARNINGS_MAX = 20
 RUN_PROGRESS_KIND_PATTERN = re.compile(r"[a-z_]{1,32}")

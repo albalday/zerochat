@@ -666,12 +666,13 @@
   color: var(--text-main);
 }
 
+/* El progreso ocupa su propia línea completa: el título no le recorta el ancho. */
 .server-run-step {
+  flex: 0 0 100%;
   font-family: var(--font-mono);
   font-size: 0.75rem;
   font-weight: 500;
   line-height: 1.4;
-  max-width: 100%;
   padding: 0.1rem 0.45rem;
   border-radius: var(--radius-sm);
   background-color: var(--bg-surface);
