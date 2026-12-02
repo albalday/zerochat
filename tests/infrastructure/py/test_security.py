@@ -360,6 +360,24 @@ class PolicyEvaluationTest(ControllerTestCase):
             self.assertEqual(self.evaluate("run_command", {"command": "bash -lc 'sudo make'"}).rule_offer["command"], "sudo make *")
             self.assertEqual(self.evaluate("run_command", {"command": "bash -c 'git log $(rm x)'"}).reason, "command_chaining_requires_approval")
             self.assertEqual(zerochat.split_command("bash -c ls extra"), [("", "bash -c ls extra")])
+        # "$(cat <<'X' … X)" con el delimitador entre comillas es un argumento literal (el commit de los agentes CLI):
+        # se valida por partes con su cuerpo entre comillas simples, que las comprobaciones de rutas siguen viendo.
+        with unittest.mock.patch.object(zerochat, "COMMAND_SHELL", "posix"):
+            commit = "git commit -q -m \"$(cat <<'EOF'\nfix: a && b; $(rm x) `y`\n\nCo-Authored-By: X <x@y>\nEOF\n)\" && git log -1"
+            self.assertTrue(self.evaluate("run_command", {"command": commit}).allowed)
+            self.assertEqual(zerochat.split_command("git commit -m \"$(cat <<\"E\"\na\nb\n\nE\n)\""), [("", "git commit -m 'a\nb'")])
+            heredoc_python = "python3 -c \"$(cat <<'E'\nprint(open('/etc/passwd').read())\nE\n)\""
+            self.assertEqual(self.evaluate("run_command", {"command": heredoc_python}).reason, "command_outside_allowed_patterns")
+            # Entre comillas simples es texto: no se reescribe ni desalinea las comillas del resto.
+            quoted = "echo 'a \"$(cat <<\"E\"\nx\nE\n)\" b'"
+            self.assertEqual(zerochat.split_command(quoted), [("", quoted)])
+            # Delimitador sin comillas (el cuerpo se expande), <<-, otra orden, cat con argumentos, una línea igual al
+            # delimitador dentro del cuerpo (sh lo cerraría ahí) o algo entre el delimitador y el ')'.
+            for command in ("git commit -m \"$(cat <<EOF\n$(rm x)\nEOF\n)\"", "git commit -m \"$(cat <<-'E'\nx\nE\n)\"",
+                            "git commit -m \"$(sh <<'E'\nrm x\nE\n)\"", "git commit -m \"$(cat f <<'E'\nx\nE\n)\"",
+                            "git commit -m \"$(cat <<'E'\nx\nE\nrm x\nE\n)\"", "git commit -m \"$(cat <<'E'\nx\nE\nrm x\n)\""):
+                dec = self.evaluate("run_command", {"command": command})
+                self.assertEqual((dec.reason, dec.rule_offer), ("command_chaining_requires_approval", None), command)
         # Lo que no se puede validar por partes pide permiso sin oferta de patrón
         # Una redirección segura solo lo es entera: ni un fichero que empieza por /dev/null ni el descriptor 10.
         with unittest.mock.patch.object(zerochat, "COMMAND_SHELL", "posix"):

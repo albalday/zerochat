@@ -2746,6 +2746,9 @@ POWERSHELL_SAFE_REDIRECTION_PATTERN = re.compile(rf"(?:[\d*]?>>?\s*\$null|\d?>&\
 # rechazan en split_command; dentro de comillas son parte de un argumento literal (p. ej. python3 -c '...\n...').
 SHELL_SPLIT_UNSUPPORTED = re.compile(r"`|\$\(|[<>]\(")
 POWERSHELL_SPLIT_UNSUPPORTED = re.compile(r"[`{}]|\$\(|[<>]\(")
+# "$(cat <<'X'\n…\nX\n)" con el delimitador entre comillas: sh no expande el cuerpo y cat lo devuelve tal cual, así
+# que es un argumento literal (el mensaje de commit de los agentes CLI). Otra forma sigue siendo una sustitución.
+_LITERAL_HEREDOC = re.compile(r"""\"\$\(cat <<(['"])(\w+)\1\n(.*?)\n\2\n\)\"""", re.DOTALL)
 # PowerShell también acepta como comillas las tipográficas: se leen como las ASCII.
 _POWERSHELL_QUOTES = str.maketrans({"\u2018": "'", "\u2019": "'", "\u201a": "'", "\u201b": "'",
                                     "\u201c": '"', "\u201d": '"', "\u201e": '"'})
@@ -2838,13 +2841,13 @@ def split_command(cmd: str) -> list[tuple[str, str]] | None:
     que no se puede validar por partes: sustitución de comandos, saltos de línea, '&' en segundo
     plano, subshells, redirecciones a ficheros (salvo las de SAFE_REDIRECTION_PATTERN), palabras
     reservadas de la shell, comillas sin cerrar, un subcomando vacío o un cd que no sea 'cd <dir>'. Un subcomando
-    envuelto en `bash -lc '…'` se sustituye por las partes de lo que lleva dentro (unwrap_shell_command).
+    envuelto en `bash -lc '…'` se sustituye por las partes de lo que lleva dentro (unwrap_shell_command), y un
+    heredoc literal, por su cuerpo entre comillas simples (_literal_heredocs).
     """
     powershell = COMMAND_SHELL == "powershell"
     if not isinstance(cmd, str):
         return None
-    if powershell:
-        cmd = cmd.translate(_POWERSHELL_QUOTES)
+    cmd = cmd.translate(_POWERSHELL_QUOTES) if powershell else _literal_heredocs(cmd)
     if (POWERSHELL_SPLIT_UNSUPPORTED if powershell else SHELL_SPLIT_UNSUPPORTED).search(_mask_single_quoted(cmd)):
         return None
     text = (POWERSHELL_SAFE_REDIRECTION_PATTERN if powershell else SAFE_REDIRECTION_PATTERN).sub(" ", cmd)
@@ -2895,6 +2898,36 @@ def _expand_shell_wrappers(segments: list[tuple[str, str]]) -> list[tuple[str, s
             return None
         expanded.extend([(operator, parts[0][1]), *parts[1:]])
     return expanded
+
+
+def _literal_heredocs(cmd: str) -> str:
+    """
+    El comando con cada _LITERAL_HEREDOC que abre comillas fuera de comillas sustituido por su cuerpo entre comillas
+    simples: el mismo argumento, con sus rutas a la vista de las comprobaciones. Solo fuera de comillas, para no
+    desalinear las del resto ('"$(…)"' dentro de comillas simples es texto); un cuerpo con una línea igual al
+    delimitador se queda como está, porque sh cerraría ahí el heredoc y ejecutaría lo que sigue.
+    """
+    out, quote, i = [], "", 0
+    while i < len(cmd):
+        ch = cmd[i]
+        if not quote and ch == '"':
+            match = _LITERAL_HEREDOC.match(cmd, i)
+            if match and match.group(2) not in match.group(3).split("\n"):
+                # La sustitución quita los saltos de línea finales de lo que devuelve cat.
+                out.append(shlex.quote(match.group(3).rstrip("\n")))
+                i = match.end()
+                continue
+        if ch == "\\" and quote != "'":
+            out.append(cmd[i:i + 2])
+            i += 2
+            continue
+        if quote:
+            quote = "" if ch == quote else quote
+        elif ch in "'\"":
+            quote = ch
+        out.append(ch)
+        i += 1
+    return "".join(out)
 
 
 def _mask_single_quoted(text: str) -> str:

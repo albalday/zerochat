@@ -13,6 +13,8 @@ const { tokenDataDir, freePort } = require('../helpers/backend-env.js');
 
 const repoRoot = path.resolve(__dirname, '../..');
 const backendPath = path.join(repoRoot, 'zerochat.py');
+// Tope real del texto de progreso, leído del backend para probar su borde exacto.
+const PROGRESS_MAX = Number(fs.readFileSync(backendPath, 'utf8').match(/^RUN_PROGRESS_TEXT_MAX = (\d+)$/m)[1]);
 
 const tempDirs = [];
 function tempDir(prefix) {
@@ -101,8 +103,8 @@ if delivered["export"]:
     info["limit_after_export"] = post_status(1024 * 1024 + 1)
     save()
 if scenario == "ok":
-    rpc("zerochat/run/progress", kind="tool", text="y" * 500)
-    rpc("zerochat/run/progress", kind="tool", text="x" * 501)
+    rpc("zerochat/run/progress", kind="tool", text="y" * ${PROGRESS_MAX})
+    rpc("zerochat/run/progress", kind="tool", text="x" * ${PROGRESS_MAX + 1})
     info["usage_reply"] = rpc("zerochat/run/usage", model_calls=1, prompt_tokens=120, completion_tokens=8, cached_tokens=0,
                               reasoning_tokens=0, estimated=False)
     info["bad_result"] = rpc("zerochat/run/result", text="a", error="b").get("error", {}).get("message")
@@ -264,8 +266,8 @@ test('zerochat.py --prompt: arranque normal, respuesta solo en stdout, códigos 
     assert.equal(unexported.stdout, 'Respuesta a: hola\n');
     assert.match(unexported.stderr, /\[run\] No se pudo escribir .*directorio\.json/);
     // El progreso se registra en stderr recortado en su tope exacto.
-    assert.match(ok.stderr, new RegExp(`\\[run\\] tool: ${'y'.repeat(500)}\\n`));
-    assert.match(ok.stderr, new RegExp(`\\[run\\] tool: ${'x'.repeat(500)}…\\n`));
+    assert.match(ok.stderr, new RegExp(`\\[run\\] tool: ${'y'.repeat(PROGRESS_MAX)}\\n`));
+    assert.match(ok.stderr, new RegExp(`\\[run\\] tool: ${'x'.repeat(PROGRESS_MAX)}…\\n`));
     assert.match(ok.stderr, /ZeroChat Local Server/, 'la cabecera del arranque va a stderr');
 
     assert.equal(failed.code, 1, failed.stderr);
