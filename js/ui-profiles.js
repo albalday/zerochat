@@ -285,7 +285,7 @@
     const activeId = runtimeConfig().activeProfile?.id;
     const actionButton = (profile, action, icon, titleKey) => {
       const title = t(titleKey);
-      return `<button type="button" class="btn-profile-item-action btn-profile-item-${action}" data-profile-action="${action}" data-target-id="${escapeHtml(profile.id)}" title="${escapeHtml(title)}" aria-label="${escapeHtml(`${title}: ${profile.name}`)}">${Icons.get(icon, { size: 14 })}</button>`;
+      return `<button type="button" class="btn-profile-item-action btn-profile-item-${action}" data-profile-action="${action}" data-target-id="${escapeHtml(profile.id)}" title="${escapeHtml(title)}" aria-label="${escapeHtml(`${title}: ${profile.name}`)}">${Icons.get(icon, { size: 16 })}</button>`;
     };
     const listed = getProfiles().list().filter(profile => serverModeActive || !isServerOnlyProfile(profile));
     els.activeProfileList.innerHTML = listed.map(profile => {

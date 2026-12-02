@@ -1440,8 +1440,8 @@
 .header-profile-item-actions {
   display: flex;
   align-items: center;
-  gap: 0.15rem;
-  padding-right: 0.25rem;
+  gap: 0.4rem;
+  padding-right: 0.35rem;
   flex-shrink: 0;
 }
 
@@ -1449,11 +1449,11 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 26px;
-  height: 26px;
+  width: 34px;
+  height: 34px;
   padding: 0;
   border: 1px solid transparent;
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-md);
   background: transparent;
   color: var(--text-muted);
   cursor: pointer;

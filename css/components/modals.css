@@ -1106,8 +1106,8 @@ input.form-input[readonly]:focus-visible {
    Selector de Perfil Activo (<dialog class="settings-modal profile-selector-modal">)
    ========================================================================== */
 .profile-selector-modal {
-  max-width: 460px;
-  width: min(460px, 94vw);
+  max-width: 560px;
+  width: min(560px, 94vw);
 }
 
 @media (min-width: 641px) {
@@ -1125,7 +1125,7 @@ input.form-input[readonly]:focus-visible {
   flex-direction: column;
   gap: 0.65rem;
   overflow-y: auto;
-  max-height: min(460px, 65vh);
+  max-height: min(540px, 72vh);
 }
 
 /* ==========================================================================
