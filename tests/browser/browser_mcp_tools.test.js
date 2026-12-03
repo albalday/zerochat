@@ -225,14 +225,15 @@ test('Browser UI - la tarjeta de autorización sale del historial, inspecciona c
         function: { name: 'run_command', arguments: JSON.stringify({ command: 'git status' }) }
       }, { ruleOffer: { type: 'command', command: 'git status' } });
       await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-      const shortInspectHidden = Boolean(shortCard.querySelector('.btn-auth-header-inspect')?.hidden);
+      const shortInspectBtn = shortCard.querySelector('.btn-auth-header-inspect');
+      const shortInspectVisible = Boolean(shortInspectBtn && !shortInspectBtn.hidden);
       shortCard.querySelector('.btn-auth-allow-once').click();
       await shortPending;
 
       container.remove();
       return {
         beforeText, whileAskingText, afterText, headerClamped, headerInspectVisible, headerNoticeText,
-        headerInspectRemoved, shortInspectHidden, inspectVisible, noticeText, longPattern, fullCommand
+        headerInspectRemoved, shortInspectVisible, inspectVisible, noticeText, longPattern, fullCommand
       };
     });
     assert.equal(cmdResult.beforeText, `${cmdResult.longPattern} …`);
@@ -242,7 +243,7 @@ test('Browser UI - la tarjeta de autorización sale del historial, inspecciona c
     assert.equal(cmdResult.headerInspectVisible, true);
     assert.equal(cmdResult.headerNoticeText, cmdResult.fullCommand);
     assert.equal(cmdResult.headerInspectRemoved, true);
-    assert.equal(cmdResult.shortInspectHidden, true);
+    assert.equal(cmdResult.shortInspectVisible, true);
     assert.equal(cmdResult.inspectVisible, true);
     assert.equal(cmdResult.noticeText, cmdResult.longPattern);
 

@@ -577,7 +577,6 @@
       cmdHeaderInspectBtn.className = 'btn-auth-cmd-inspect btn-auth-header-inspect';
       cmdHeaderInspectBtn.title = inspectTitle;
       cmdHeaderInspectBtn.setAttribute('aria-label', inspectTitle);
-      cmdHeaderInspectBtn.hidden = true;
       Utils.setTrustedHtml(cmdHeaderInspectBtn, SEARCH_SVG);
       cmdHeaderInspectBtn.addEventListener('click', async (e) => {
         e.stopPropagation();
@@ -585,22 +584,6 @@
       });
       cmdHeaderEl.insertAdjacentElement('afterend', cmdHeaderInspectBtn);
     }
-    let headerInspectRaf = 0;
-    const syncHeaderInspect = () => {
-      headerInspectRaf = 0;
-      if (!cmdHeaderEl || !cmdHeaderInspectBtn || !cmdHeaderInspectBtn.isConnected) return;
-      cmdHeaderInspectBtn.hidden = cmdHeaderEl.scrollHeight <= cmdHeaderEl.clientHeight + 1;
-    };
-    const scheduleHeaderInspect = () => {
-      if (headerInspectRaf) return;
-      headerInspectRaf = requestAnimationFrame(syncHeaderInspect);
-    };
-    const cmdHeaderObserver = cmdHeaderEl && typeof ResizeObserver === 'function'
-      ? new ResizeObserver(scheduleHeaderInspect)
-      : null;
-    cmdHeaderObserver?.observe(cmdHeaderEl);
-    requestAnimationFrame(scheduleHeaderInspect);
-
     const badge = card.querySelector('.tool-card-badge');
     renderPendingAuthBadge(badge);
 
@@ -690,9 +673,6 @@
       const cleanup = () => {
         authPromptEl.remove();
         cardEl.classList.remove('tool-card-auth-active');
-        if (headerInspectRaf) cancelAnimationFrame(headerInspectRaf);
-        headerInspectRaf = 0;
-        cmdHeaderObserver?.disconnect();
         cmdHeaderInspectBtn?.remove();
         if (cmdHeaderEl && cmdHeaderPrevText !== null) cmdHeaderEl.textContent = cmdHeaderPrevText;
         if (wasCollapsed) collapseCard(card);

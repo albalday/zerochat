@@ -81,4 +81,5 @@ Done when: Un chat de servidor, un `--run-file` y `launch_agent` pueden usar un 
 - [x] M103-T49 Simplificar proveedores CLI en frontend (providers.js, ui-profiles, profile-check, switch-model) e higiene final (2026-12-02)
 - [x] M103-T50 Modal de confirmacion de escritura en proyecto para agy-cli cuando falta W (2026-12-02)
 - [x] M103-T51 Mantener visible y minimizada la tarjeta de ejecución en servidor tras terminar el turno si tiene step_text (2026-12-02)
+- [x] M103-T52 Always show the command inspect button on authorization cards (2026-12-03)
 
