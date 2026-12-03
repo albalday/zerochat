@@ -383,8 +383,11 @@ class PolicyEvaluationTest(ControllerTestCase):
         with unittest.mock.patch.object(zerochat, "COMMAND_SHELL", "posix"):
             self.assertEqual(zerochat.split_command("git log >/dev/null 2>&1| git status"), [("", "git log"), ("|", "git status")])
             self.assertTrue(self.evaluate("run_command", {"command": "git log --grep='$(x) `y` <(z)' && git status"}).allowed)
+            # La continuación '\' + salto se borra como en sh, salvo entre comillas simples.
+            self.assertEqual(zerochat.split_command("git log \\\n -e \"a\\\nb\" 'c\\\nd' && su\\\ndo x"),
+                             [("", "git log  -e \"ab\" 'c\\\nd'"), ("&&", "sudo x")])
         unsplittable = ("git log >/dev/null.txt", "git log 2>/dev/null-x", "git log 2>&10", "git log > out.txt", "git log $(rm x)", "git log `rm x`", "git status & rm x", "(git status)",
-                        "if git status; then rm x; fi", "git status &&", "git log\nrm x", "git log \\\nrm x", 'git log "a',
+                        "if git status; then rm x; fi", "git status &&", "git log\nrm x", 'git log "a',
                         "eval 'echo x > out'", "source evil.sh", ". evil.sh", "exec sh",
                         'git log "$(rm x)"', "git log it\\'s $(rm x)")
         for command in unsplittable:

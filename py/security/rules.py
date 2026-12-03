@@ -143,7 +143,8 @@ def split_command(cmd: str) -> list[tuple[str, str]] | None:
     """
     Parte un comando por sus operadores de shell fuera de comillas (&&, ||, ; y |) en
     [(operador anterior, subcomando)], para validar cada subcomando por separado. None si usa algo
-    que no se puede validar por partes: sustitución de comandos, saltos de línea, '&' en segundo
+    que no se puede validar por partes: sustitución de comandos, saltos de línea (no las continuaciones '\' + salto, que
+    se quitan como hace sh), '&' en segundo
     plano, subshells, redirecciones a ficheros (salvo las de SAFE_REDIRECTION_PATTERN), palabras
     reservadas de la shell, comillas sin cerrar, un subcomando vacío o un cd que no sea 'cd <dir>'. Un subcomando
     envuelto en `bash -lc '…'` se sustituye por las partes de lo que lleva dentro (unwrap_shell_command), y un
@@ -160,6 +161,10 @@ def split_command(cmd: str) -> list[tuple[str, str]] | None:
     while i < len(text):
         ch = text[i]
         two = text[i:i + 2]
+        # Continuación de línea: sh borra '\' + salto fuera de comillas simples; se analiza lo que ejecutará.
+        if two == "\\\n" and quote != "'" and not powershell:
+            i += 2
+            continue
         if quote:
             # En PowerShell la \ no escapa: "C:\" cierra la comilla.
             if ch == "\\" and quote == '"' and not powershell:
@@ -167,7 +172,7 @@ def split_command(cmd: str) -> list[tuple[str, str]] | None:
                 i += 2
                 continue
             quote = "" if ch == quote else quote
-        elif ch == "\\" and not powershell and two not in ("\\\n", "\\\r"):
+        elif ch == "\\" and not powershell and two != "\\\r":
             current += two
             i += 2
             continue
