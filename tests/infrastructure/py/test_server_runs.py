@@ -1345,7 +1345,9 @@ class ServerRunsInfrastructureTest(unittest.TestCase):
             return proc
 
         manager = zerochat.JobManager()
+        # El proceso falso no tiene handle que meter en el Job Object de Windows.
         with mock.patch.object(zerochat.subprocess, "Popen", side_effect=fake_popen), \
+             mock.patch.object(zerochat, "_WindowsKillOnCloseJob"), \
              mock.patch.object(zerochat, "_process_start_token", return_value=None), \
              mock.patch.dict(os.environ, {"ZEROCHAT_RUN_ID": "r1", "ZEROCHAT_RUN_SECURITY": "{}"}):
             job = manager.start(f"{sys.executable} -c 'print(1)'", False, ctx)
