@@ -27,7 +27,7 @@ from run_mode.acp import (
     safe_permission,
     start_turn_cancel_watch,
 )
-from run_mode.acp_tools import format_mcp_step_name, mcp_servers_map
+from run_mode.acp_tools import ACP_TOOLS_SERVER, format_mcp_step_name, mcp_servers_map
 from storage.db import CODEX_EXECUTABLE
 
 CODEX_SANDBOX_MODE = "workspace-write"
@@ -525,6 +525,10 @@ def _codex_request_handler(cwd: str, collector: _CodexCollector, on_permission: 
         if method == "item/permissions/requestApproval":
             return {"permissions": {}, "scope": "turn"}
         if method == "mcpServer/elicitation/request":
+            # Codex pide aprobación por elicitation antes de llamar a una herramienta MCP; las de ZeroChat las autoriza acp_tools.
+            meta = params.get("_meta") if isinstance(params.get("_meta"), dict) else {}
+            if params.get("serverName") == ACP_TOOLS_SERVER and meta.get("codex_approval_kind") == "mcp_tool_call":
+                return {"action": "accept", "content": {}}
             return {"action": "decline"}
         if method == "item/tool/requestUserInput":
             return {"answers": {}}

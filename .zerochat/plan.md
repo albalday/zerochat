@@ -83,4 +83,5 @@ Done when: Un chat de servidor, un `--run-file` y `launch_agent` pueden usar un 
 - [x] M103-T51 Mantener visible y minimizada la tarjeta de ejecución en servidor tras terminar el turno si tiene step_text (2026-12-02)
 - [x] M103-T52 Always show the command inspect button on authorization cards (2026-12-03)
 - [x] M103-T53 Treat backslash-newline as sh line continuation when splitting run_command (2026-12-03)
+- [x] M103-T54 Soportar ask_user en perfiles CLI (acp_tools.py, pausa needs_input ask_user en acp_run.py, verificación en agy/codex/claude y pruebas) (2026-12-03)
 

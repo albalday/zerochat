@@ -33,13 +33,26 @@ def prompt(msg):
         send({"jsonrpc": "2.0", "id": msg["id"], "result": {"stopReason": "cancelled"}}); return
     if mode == "stuck":
         threading.Event().wait(10); return
-    if mode in ("zcwait", "zcchart"):
+    if mode in ("zcwait", "zcchart", "zcask"):
         # Una herramienta del servidor MCP de ZeroChat: agy la llama mcp_zerochat_<herramienta> y da su salida en rawOutput.
-        name, raw, output = ("mcp_zerochat_run_command", {"command": "curl http://x", "toolSummary": "c"},
-                             json.dumps({"awaitingApproval": True, "toolName": "run_command", "serverId": "", "arguments": {"command": "curl http://x"},
-                                         "ruleOffer": None, "details": "fuera"})) if mode == "zcwait" else (
-                             "mcp_zerochat_render_chart", {"type": "pie", "title": "T", "labels": ["a"], "datasets": [{"data": [1]}], "toolSummary": "g"},
-                             json.dumps({"success": True, "type": "pie", "title": "T"}))
+        if mode == "zcwait":
+            name, raw, output = (
+                "mcp_zerochat_run_command", {"command": "curl http://x", "toolSummary": "c"},
+                json.dumps({"awaitingApproval": True, "toolName": "run_command", "serverId": "", "arguments": {"command": "curl http://x"},
+                            "ruleOffer": None, "details": "fuera"}),
+            )
+        elif mode == "zcask":
+            name, raw, output = (
+                "mcp_zerochat_ask_user", {"question": "¿Qué plan?", "options": [{"label": "A"}, {"label": "B"}]},
+                json.dumps({"askUser": True, "status": "shown_to_user", "question": "¿Qué plan?",
+                            "options": [{"label": "A"}, {"label": "B"}],
+                            "note": "The user's answer will arrive as the next user message. Do not answer for them."}),
+            )
+        else:
+            name, raw, output = (
+                "mcp_zerochat_render_chart", {"type": "pie", "title": "T", "labels": ["a"], "datasets": [{"data": [1]}], "toolSummary": "g"},
+                json.dumps({"success": True, "type": "pie", "title": "T"}),
+            )
         call = {"sessionUpdate": "tool_call", "toolCallId": "z1", "name": name, "kind": "other", "title": "Run " + name, "status": "pending", "rawInput": raw}
         update(session, call)
         send({"jsonrpc": "2.0", "id": "perm", "method": "session/request_permission", "params": {"sessionId": session, "toolCall": call,
@@ -47,8 +60,9 @@ def prompt(msg):
         answers.setdefault("perm", threading.Event()).wait(10)
         if answers.get("perm_value", {}).get("outcome", {}).get("optionId") == "allow":
             update(session, {"sessionUpdate": "tool_call_update", "toolCallId": "z1", "status": "completed", "rawOutput": output})
-        cancelled.wait(1 if mode == "zcwait" else 0)
-        update(session, {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "listo"}})
+        cancelled.wait(1 if mode in ("zcwait", "zcask") else 0)
+        if mode != "zcask":
+            update(session, {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "listo"}})
         send({"jsonrpc": "2.0", "id": msg["id"], "result": {"stopReason": "cancelled" if cancelled.is_set() else "end_turn"}}); return
     command = os.environ.get("FAKE_ACP_CMD", "ls")
     call = {"sessionUpdate": "tool_call", "toolCallId": "t1", "name": "run_command", "kind": "execute", "title": command,
@@ -469,6 +483,32 @@ class AcpRunTest(unittest.TestCase):
         self.assertEqual((call["function"]["name"], json.loads(call["function"]["arguments"])),
                          ("render_chart", {"type": "pie", "title": "T", "labels": ["a"], "datasets": [{"data": [1]}]}))
 
+    def test_ask_user_de_zerochat_pausa_en_needs_input_y_se_reanuda_con_la_respuesta(self):
+        with unittest.mock.patch.dict(os.environ, {"FAKE_ACP_MODE": "zcask"}):
+            paused = self.session(prompt="Elige plan")
+            zerochat.run_acp(paused)
+        self.assertEqual((paused.status, paused.pending), ("needs_input", {"kind": "ask_user", "text": "¿Qué plan?"}))
+        self.assertIn("session/cancel", [item["method"] for item in self.log_items()])
+        acp_state = zerochat.get_conversation_acp("session_acp_1")
+        self.assertNotIn("pending", acp_state)
+        self.assertEqual(acp_state["seen"], 3)
+        history = zerochat.get_conversation("session_acp_1")["history"]
+        self.assertEqual([m["role"] for m in history], ["user", "assistant", "tool"])
+        self.assertEqual(history[1]["tool_calls"][0]["function"]["name"], "ask_user")
+        self.assertEqual(json.loads(history[1]["tool_calls"][0]["function"]["arguments"]),
+                         {"question": "¿Qué plan?", "options": [{"label": "A"}, {"label": "B"}]})
+        self.assertEqual((history[2]["name"], json.loads(history[2]["content"])["status"]), ("ask_user", "shown_to_user"))
+
+        # La interfaz guarda la opción pulsada como mensaje user y reanuda sin prompt explícito.
+        zerochat.save_conversation({"id": "session_acp_1", "title": "Elige plan"},
+                                   [*history, {"id": "u_ans", "role": "user", "content": "A"}])
+        with unittest.mock.patch.dict(os.environ, {"FAKE_ACP_CMD": "ls"}):
+            resumed = self.session(conversation_id="session_acp_1")
+            zerochat.run_acp(resumed)
+        self.assertEqual((resumed.status, resumed.result), ("completed", {"text": "hecho fin"}))
+        self.assertEqual(self.prompts()[-1], "A")
+        self.assertEqual(zerochat.get_conversation_acp("session_acp_1")["seen"], 5)
+
     def test_el_resumen_lleva_solo_mensajes_y_respuestas_finales_los_mas_recientes_con_tope(self):
         messages = [{"role": "system", "content": "formato"}, {"role": "user", "content": "Hola"},
                     {"role": "assistant", "content": "", "tool_calls": [{"id": "c"}]}, {"role": "tool", "content": "{...}"},
@@ -677,7 +717,7 @@ class AcpToolServerTest(unittest.TestCase):
 
     def test_ofrece_solo_lo_que_agy_no_tiene(self):
         names = self.names(self.server())
-        self.assertEqual(names[0], "render_chart")
+        self.assertEqual(names[:2], ["render_chart", "ask_user"])
         self.assertIn("browser_action", names, "El navegador de ZeroChat, si es el del proyecto")
         self.assertNotIn("browser_fill_secret", names, "browser_action no arrastra las locales de Playwright")
         self.assertFalse({"run_command", "read_file", "write_file", "check_agents"} & set(names))
@@ -695,13 +735,14 @@ class AcpToolServerTest(unittest.TestCase):
         zerochat.save_project_environment(self.ctx.key, {
             "browser": "playwright",
             "mcpServers": ["mail"],
-            "enabledTools": {"render_chart": False, "mail_send": True, "browser_session": False},
+            "enabledTools": {"render_chart": False, "ask_user": False, "mail_send": True, "browser_session": False},
         })
         with unittest.mock.patch.object(zerochat.GLOBAL_MCP_MANAGER, "start") as start_mock, \
                 unittest.mock.patch.object(zerochat.GLOBAL_MCP_MANAGER, "tools", return_value=mcp_tools):
             pw_names = self.names(self.server())
         self.assertEqual([c.args[0] for c in start_mock.call_args_list], ["mail", "playwright"])
         self.assertEqual(pw_names, ["browser_fill_secret", "playwright_browser_navigate", "mail_read", "mail_send"])
+        self.assertTrue(self.server().call("ask_user", {"question": "¿?", "options": ["A", "B"]})["isError"])
         zerochat.save_project_environment(self.ctx.key, {"browser": "none"})
         with unittest.mock.patch.object(zerochat.GLOBAL_MCP_MANAGER, "tools", return_value=mcp_tools[:1]):
             none_names = self.names(self.server())
@@ -715,6 +756,39 @@ class AcpToolServerTest(unittest.TestCase):
         self.assertEqual((ok["isError"], json.loads(ok["content"][0]["text"])["success"]), (False, True))
         self.assertTrue(server.call("render_chart", {"type": "radar", "labels": [], "datasets": []})["isError"])
         self.assertIn("not offered", server.call("run_command", {"command": "ls"})["content"][0]["text"])
+
+    def test_ask_user_valida_opciones_y_limites_y_devuelve_marcador(self):
+        server = self.server()
+        self.assertTrue(server.call("ask_user", {"question": "  ", "options": ["A", "B"]})["isError"])
+        self.assertTrue(server.call("ask_user", {"question": "¿?", "options": ["A"]})["isError"])
+        self.assertTrue(server.call("ask_user", {"question": "¿?", "options": ["A", "a"]})["isError"])
+        self.assertTrue(server.call("ask_user", {"question": "¿?", "options": ["A", "B", "C", "D", "E"]})["isError"])
+
+        q_max, l_max, d_max = zerochat.ASK_USER_MAX_QUESTION_CHARS, zerochat.ASK_USER_MAX_LABEL_CHARS, zerochat.ASK_USER_MAX_DESCRIPTION_CHARS
+        exact = server.call("ask_user", {
+            "question": "q" * q_max,
+            "options": [
+                {"label": "l" * l_max, "description": "d" * d_max},
+                {"label": "Opción 2"},
+                {"label": "Opción 3"},
+                {"label": "Opción 4"},
+            ],
+        })
+        self.assertFalse(exact["isError"])
+        exact_marker = zerochat.ask_user_of(exact["content"][0]["text"])
+        self.assertEqual((len(exact_marker["question"]), len(exact_marker["options"])), (q_max, 4))
+        self.assertEqual(exact_marker["question"], "q" * q_max)
+        self.assertEqual((exact_marker["options"][0]["label"], exact_marker["options"][0]["description"]), ("l" * l_max, "d" * d_max))
+
+        clipped = server.call("ask_user", {
+            "question": "q" * (q_max + 1),
+            "options": [{"label": "l" * (l_max + 1), "description": "d" * (d_max + 1)}, "B"],
+        })
+        clipped_marker = zerochat.ask_user_of(clipped["content"][0]["text"])
+        self.assertEqual((len(clipped_marker["question"]), clipped_marker["question"][-1]), (q_max, "…"))
+        self.assertEqual((len(clipped_marker["options"][0]["label"]), clipped_marker["options"][0]["label"][-1]), (l_max, "…"))
+        self.assertEqual((len(clipped_marker["options"][0]["description"]), clipped_marker["options"][0]["description"][-1]), (d_max, "…"))
+        self.assertIsNone(zerochat.ask_user_of(json.dumps({"askUser": True})))
 
     def test_lo_que_las_reglas_no_deciden_vuelve_a_la_espera_y_la_llamada_aprobada_pasa_una_vez(self):
         args = {"action": "open", "url": "https://example.com"}
@@ -1096,6 +1170,14 @@ class CodexAdapterTest(unittest.TestCase):
             zerochat.run_acp(s_wait)
         self.assertEqual((s_wait.status, s_wait.pending), ("needs_input", {"kind": "tool_approval", "text": "browser_action"}))
         self.assertIn("turn/interrupt", [i["method"] for i in self.log_items()])
+
+        req = zerochat._codex_request_handler(str(self.ctx.workspace_dir), zerochat._CodexCollector(None), None, None)
+        self.assertEqual(req("mcpServer/elicitation/request", {"serverName": "zerochat", "_meta": {"codex_approval_kind": "mcp_tool_call"}}),
+                         {"action": "accept", "content": {}})
+        self.assertEqual(req("mcpServer/elicitation/request", {"serverName": "other", "_meta": {"codex_approval_kind": "mcp_tool_call"}}),
+                         {"action": "decline"})
+        self.assertEqual(req("mcpServer/elicitation/request", {"serverName": "zerochat", "_meta": {}}),
+                         {"action": "decline"})
 
         with unittest.mock.patch.dict(os.environ, {"FAKE_CODEX_MODE": "fail"}):
             s_fail = self.session(prompt="Falla", new_id="session_c_fail")

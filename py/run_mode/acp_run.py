@@ -15,7 +15,14 @@ from dataclasses import dataclass
 
 from run_mode.acp import AcpError, AcpTurn, agy_command, agy_work_dir, list_agy_models, run_acp_turn
 from run_mode.acp_permissions import ACP_ALLOW, ACP_DENY, allow_acp_work_dir, decide_acp_permission
-from run_mode.acp_tools import CHART_TOOL, acp_tool_name, acp_tools_server, awaiting_approval_of
+from run_mode.acp_tools import (
+    ASK_USER_TOOL,
+    CHART_TOOL,
+    acp_tool_name,
+    acp_tools_server,
+    ask_user_of,
+    awaiting_approval_of,
+)
 from run_mode.claude import list_claude_models, run_claude_turn
 from run_mode.codex import list_codex_models, run_codex_turn
 from run_mode.state import RUN_PROGRESS_TEXT_MAX, RunSession, run_conversation_meta
@@ -359,12 +366,21 @@ def _cli_handlers(session: RunSession, ctx, cancel: threading.Event, blocked: di
                 progress.add_text(content["text"])
             return
         # Una herramienta de ZeroChat que las reglas no deciden vuelve a la espera de la persona: se pausa como las del
-        # agente, con su nombre, sus argumentos y la regla que se ofrece.
-        waiting = awaiting_approval_of(update.get("rawOutput"))
+        # agente, con su nombre, sus argumentos y la regla que se ofrece; ask_user cede el turno con la pregunta.
+        raw_output = update.get("rawOutput")
+        waiting = awaiting_approval_of(raw_output)
         if waiting and not blocked:
-            blocked.update(id=update.get("toolCallId"), tool=str(waiting.get("toolName") or ""),
+            blocked.update(id=update.get("toolCallId"), kind="tool_approval",
+                           tool=str(waiting.get("toolName") or ""),
                            args=waiting.get("arguments") if isinstance(waiting.get("arguments"), dict) else {},
                            payload=waiting)
+            cancel.set()
+            return
+        asked = ask_user_of(raw_output)
+        if asked and not blocked:
+            blocked.update(id=update.get("toolCallId"), kind="ask_user", tool=ASK_USER_TOOL,
+                           args={"question": asked["question"], "options": asked["options"]},
+                           payload={"status": "shown_to_user", "note": str(asked.get("note") or "")})
             cancel.set()
 
     return on_permission, on_step
@@ -494,12 +510,18 @@ def _record_turn(session: RunSession, stored: dict | None, history: list[dict], 
     turn_start = len(history)
     history.extend(_step_messages([step for step in turn.steps if step["id"] != blocked.get("id")]))
     pending = None
+    pause_info = None
     if blocked:
-        payload = blocked.get("payload") or awaiting_approval_payload(
-            blocked["tool"], blocked["args"], "mcp-proxy", "", blocked["decision"]
-        )
-        history.extend(_pending_messages(turn.text, blocked["tool"], blocked["args"], payload))
-        pending = {"tool": blocked["tool"], "args": blocked["args"]}
+        if blocked.get("kind") == "ask_user":
+            history.extend(_pending_messages(turn.text, ASK_USER_TOOL, blocked["args"], blocked["payload"]))
+            pause_info = {"kind": "ask_user", "text": blocked["args"]["question"]}
+        else:
+            payload = blocked.get("payload") or awaiting_approval_payload(
+                blocked["tool"], blocked["args"], "mcp-proxy", "", blocked["decision"]
+            )
+            history.extend(_pending_messages(turn.text, blocked["tool"], blocked["args"], payload))
+            pending = {"tool": blocked["tool"], "args": blocked["args"]}
+            pause_info = {"kind": "tool_approval", "text": pending["tool"]}
     elif turn.text:
         history.append(_message("assistant", turn.text))
     # Las estadísticas van en el último mensaje del asistente de este turno (la respuesta o la llamada que espera).
@@ -514,8 +536,8 @@ def _record_turn(session: RunSession, stored: dict | None, history: list[dict], 
         **({"pending": pending} if pending else {}),
         **({"projectWrite": True} if project_write else {}),
     })
-    if pending:
-        session.pause({"kind": "tool_approval", "text": pending["tool"]})
+    if pause_info:
+        session.pause(pause_info)
     elif turn.stop_reason == "cancelled":
         if session.timeout_seconds is not None and time.monotonic() >= session.started_monotonic + session.timeout_seconds:
             session.reach_limit(f"Límite de {session.timeout_seconds} s alcanzado.")

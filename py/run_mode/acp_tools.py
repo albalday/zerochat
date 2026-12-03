@@ -35,6 +35,12 @@ ACP_TOOLS_SERVER = "zerochat"
 ACP_TOOLS_PREFIX = f"mcp_{ACP_TOOLS_SERVER}_"
 CHART_TOOL = "render_chart"
 CHART_TYPES = ("bar", "line", "pie", "doughnut")
+ASK_USER_TOOL = "ask_user"
+ASK_USER_MIN_OPTIONS = 2
+ASK_USER_MAX_OPTIONS = 4
+ASK_USER_MAX_QUESTION_CHARS = 500
+ASK_USER_MAX_LABEL_CHARS = 120
+ASK_USER_MAX_DESCRIPTION_CHARS = 300
 # La misma definición que js/tools/builtin/render-chart.tool.js: la tarjeta de la interfaz la dibuja con estos argumentos.
 CHART_TOOL_DEFINITION = {
     "name": CHART_TOOL,
@@ -50,6 +56,36 @@ CHART_TOOL_DEFINITION = {
                 "label": {"type": "string"}, "data": {"type": "array", "items": {"type": "number"}}, "color": {"type": "string"}}}},
         },
         "required": ["type", "title", "labels", "datasets"],
+    },
+}
+# La misma definición que js/tools/builtin/ask-user.tool.js: la tarjeta de la conversación dibuja los botones y cede el turno.
+ASK_USER_TOOL_DEFINITION = {
+    "name": ASK_USER_TOOL,
+    "description": (
+        "Ask a multiple-choice question and end your turn; the pick arrives as the next user message. "
+        "Use only when blocked on a decision that is the user's (approve a plan, pick between incompatible options). "
+        "Not for permission to go on, answers you can find, or open questions."
+    ),
+    "inputSchema": {
+        "type": "object",
+        "properties": {
+            "question": {"type": "string", "description": "Clear, specific question ending in ?"},
+            "options": {
+                "type": "array",
+                "minItems": ASK_USER_MIN_OPTIONS,
+                "maxItems": ASK_USER_MAX_OPTIONS,
+                "description": f"{ASK_USER_MIN_OPTIONS}-{ASK_USER_MAX_OPTIONS} exclusive choices; the user may type another answer.",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "label": {"type": "string", "description": "1-6 words; sent as the reply."},
+                        "description": {"type": "string", "description": "Optional one-line consequence."},
+                    },
+                    "required": ["label"],
+                },
+            },
+        },
+        "required": ["question", "options"],
     },
 }
 
@@ -94,13 +130,25 @@ def format_mcp_step_name(server: str, tool: str) -> str:
     return f"{server}_{tool}" if server else tool
 
 
-def awaiting_approval_of(output) -> dict | None:
-    """La llamada a la espera de la persona que devolvió este servidor, a partir de la salida que agy informa."""
+def _parse_marker(output, key: str) -> dict | None:
     try:
         data = json.loads(output) if isinstance(output, str) else None
     except ValueError:
         return None
-    return data if isinstance(data, dict) and data.get("awaitingApproval") is True else None
+    return data if isinstance(data, dict) and data.get(key) is True else None
+
+
+def awaiting_approval_of(output) -> dict | None:
+    """La llamada a la espera de la persona que devolvió este servidor, a partir de la salida que el agente informa."""
+    return _parse_marker(output, "awaitingApproval")
+
+
+def ask_user_of(output) -> dict | None:
+    """La pregunta ask_user que devolvió este servidor para ceder el turno a la persona."""
+    data = _parse_marker(output, "askUser")
+    if data is None or not isinstance(data.get("question"), str) or not isinstance(data.get("options"), list):
+        return None
+    return data
 
 
 class AcpToolServer:
@@ -147,6 +195,8 @@ class AcpToolServer:
         enabled = self.environment.get("enabledTools") or {}
         browser = self.environment.get("browser")
         tools = [CHART_TOOL_DEFINITION] if _is_tool_enabled(enabled, CHART_TOOL) else []
+        if _is_tool_enabled(enabled, ASK_USER_TOOL):
+            tools.append(ASK_USER_TOOL_DEFINITION)
         if browser == "browser_action" and _is_tool_enabled(enabled, "browser_action"):
             tools += [_mcp_definition(item) for item in LOCAL_TOOLS_DEFINITIONS if item["name"] == "browser_action"]
         elif browser == PLAYWRIGHT_SERVER_ID:
@@ -165,6 +215,8 @@ class AcpToolServer:
             return _text_result(f"Tool '{name}' is not offered to this agent.", error=True)
         if name == CHART_TOOL:
             return _chart_result(args)
+        if name == ASK_USER_TOOL:
+            return _ask_user_result(args)
         result, error, _ = call_tool(
             {"name": name, "arguments": args, "_meta": {"zerochatConversationId": self.own_id}},
             self.ctx,
@@ -256,6 +308,46 @@ def _chart_result(args: dict) -> dict:
     if not all(isinstance(item, dict) and isinstance(item.get("data"), list) for item in datasets):
         return _text_result("Each dataset needs a data list of numbers.", error=True)
     return _text_result(json.dumps({"success": True, "type": args["type"], "title": args.get("title") or "Chart"}))
+
+
+def _clip_text(value, limit: int) -> str:
+    text = value.strip() if isinstance(value, str) else ""
+    return f"{text[:limit - 1]}…" if len(text) > limit else text
+
+
+def _ask_user_result(args: dict) -> dict:
+    """Valida la pregunta y sus opciones y devuelve el marcador para pausar el turno del agente en needs_input."""
+    question = _clip_text(args.get("question"), ASK_USER_MAX_QUESTION_CHARS)
+    if not question:
+        return _text_result(json.dumps({"success": False, "error": "question must be a non-empty string."}), error=True)
+    raw_options = args.get("options") if isinstance(args.get("options"), list) else []
+    seen: set[str] = set()
+    options: list[dict] = []
+    for item in raw_options:
+        raw_label = item if isinstance(item, str) else item.get("label") if isinstance(item, dict) else None
+        label = _clip_text(raw_label, ASK_USER_MAX_LABEL_CHARS)
+        if not label:
+            continue
+        key = label.lower()
+        if key in seen:
+            continue
+        seen.add(key)
+        raw_desc = item.get("description") if isinstance(item, dict) else None
+        desc = _clip_text(raw_desc, ASK_USER_MAX_DESCRIPTION_CHARS)
+        options.append({"label": label, **({"description": desc} if desc else {})})
+    if not (ASK_USER_MIN_OPTIONS <= len(options) <= ASK_USER_MAX_OPTIONS):
+        return _text_result(
+            json.dumps({"success": False, "error": f"options must contain {ASK_USER_MIN_OPTIONS} to {ASK_USER_MAX_OPTIONS} distinct choices with a non-empty label."}),
+            error=True,
+        )
+    payload = {
+        "askUser": True,
+        "status": "shown_to_user",
+        "question": question,
+        "options": options,
+        "note": "The user's answer will arrive as the next user message. Do not answer for them.",
+    }
+    return _text_result(json.dumps(payload, ensure_ascii=False))
 
 
 def serve_acp_tools() -> None:
