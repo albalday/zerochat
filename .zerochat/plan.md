@@ -104,4 +104,5 @@ Done when: Un chat de servidor, un `--run-file` y `launch_agent` pueden usar un 
 - [x] M103-T72 Motores del navegador propio: solo Chromium de Playwright y navegadores del sistema (retirar Firefox y WebKit) (dropped: user decision)
 - [x] M103-T73 Retirar la autocomprobación --test de la CLI (2026-12-04)
 - [ ] M103-T74 Permitir un perfil CLI como perfil de respaldo de un agente: comprobar en Python si el perfil principal está listo antes de lanzar y, si no lo está y el respaldo es CLI, ir a run_acp (hoy el cambio vive en js/run-mode.js y validate_run_profile_options lo rechaza)
+- [ ] M103-T75 Pasar las opciones de Ajustes › Navegador a la pantalla MCP (configuración del servicio Playwright) y retirar la sección Navegador
 
