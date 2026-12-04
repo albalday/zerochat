@@ -382,13 +382,14 @@ def is_workspace_local_command(segment: str) -> bool:
 def command_outside_references(segment: str) -> list[str] | None:
     """
     Rutas externas o con '..' que aparecen como argumentos del subcomando para validarlas frente a
-    directoryRules; [] si es local al proyecto, o None si lleva órdenes globales, $, ~, texto con
-    rutas incrustadas no validables como argumento de ruta, o si el texto sale del proyecto pero sus
-    palabras no dejan ninguna ruta que validar (grep -f"/etc/passwd" . queda en -f/etc/passwd).
+    directoryRules; [] si es local al proyecto, o None si lleva órdenes globales, $ que expanda la shell (no
+    el literal entre comillas simples), ~, texto con rutas incrustadas no validables como argumento de ruta,
+    o si el texto sale del proyecto pero sus palabras no dejan ninguna ruta que validar
+    (grep -f"/etc/passwd" . queda en -f/etc/passwd).
     """
     if is_workspace_local_command(segment):
         return []
-    if invokes_global_command(segment) or "$" in segment or "~" in segment:
+    if invokes_global_command(segment) or "$" in _mask_single_quoted(segment) or "~" in segment:
         return None
     try:
         tokens = split_words(segment)

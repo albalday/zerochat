@@ -321,6 +321,10 @@ class PolicyEvaluationTest(ControllerTestCase):
         self.assertEqual(self.evaluate("run_command", {"command": f"ls {norm_ro}"}).status, "ask")
         self.assertTrue(self.evaluate("run_command", {"command": f"ls {norm_rw}"}).allowed)
         self.assertTrue(self.evaluate("run_command", {"command": f"git -C {norm_rw} status"}).allowed)
+        # Un $ entre comillas simples es texto literal; entre comillas dobles o sin comillas lo expande la shell
+        self.assertTrue(self.evaluate("run_command", {"command": f"grep '\\$(' {norm_rw}/a.sh"}).allowed)
+        for command in (f'grep "$(id)" {norm_rw}/a.sh', f"grep $PAT {norm_rw}/a.sh", f"grep 'x'$(id) {norm_rw}/a.sh"):
+            self.assertEqual(self.evaluate("run_command", {"command": command}).status, "ask", command)
         self.assertEqual(self.evaluate("run_command", {"command": f"cd {norm_rw} && ls ../extra_rw/x"}).reason, "command_directory_without_execute")
         set_rules(self.controller, [f"RWX:{self.norm_ws}/**", f"R:{norm_ro}/**", f"RWX:{norm_rw}/**"], self.ctx)
         self.assertTrue(self.evaluate("run_command", {"command": f"cd {norm_rw} && ls ../extra_rw/x"}).allowed)

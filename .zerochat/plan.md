@@ -89,5 +89,5 @@ Done when: Un chat de servidor, un `--run-file` y `launch_agent` pueden usar un 
 - [x] M103-T57 Perfil copilot-cli en el frontend (CliProviderAdapter, editor de perfiles, ES/EN) y ayuda (2026-12-04)
 - [x] M103-T58 Pruebas de copilot-cli y validación contra el agente real (permisos, MCP stdio de ZeroChat, ask_user, reanudación, telemetría); py/README y docs/architecture (2026-12-04)
 - [x] M103-T59 Alinear la carga propia de instrucciones del repo en los adaptadores CLI: desactivarla solo cuando se inyecta el bloque de modo proyecto (codex -c project_doc_max_bytes=0; sonda barata de claude con --setting-sources "" y de agy) y dejarla fuera de modo proyecto (2026-12-04)
-- [ ] M103-T60 Ignore $ inside single quotes in command_outside_references (use masked text like matches_command_pattern)
+- [x] M103-T60 Ignore $ inside single quotes in command_outside_references (use masked text like matches_command_pattern) (2026-12-04)
 
