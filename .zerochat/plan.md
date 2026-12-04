@@ -105,4 +105,5 @@ Done when: Un chat de servidor, un `--run-file` y `launch_agent` pueden usar un 
 - [x] M103-T73 Retirar la autocomprobación --test de la CLI (2026-12-04)
 - [ ] M103-T74 Permitir un perfil CLI como perfil de respaldo de un agente: comprobar en Python si el perfil principal está listo antes de lanzar y, si no lo está y el respaldo es CLI, ir a run_acp (hoy el cambio vive en js/run-mode.js y validate_run_profile_options lo rechaza)
 - [ ] M103-T75 Pasar las opciones de Ajustes › Navegador a la pantalla MCP (configuración del servicio Playwright) y retirar la sección Navegador
+- [ ] M103-T76 maxSteps con un perfil de agente CLI: ignorarlo con un aviso (warning en la ejecución y en launch_agent) en lugar de rechazar la ejecución (CLI_UNSUPPORTED_OPTIONS en validate_run_profile_options)
 
