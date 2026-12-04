@@ -3202,10 +3202,8 @@ def validate_profile_payload(record: dict) -> tuple[str, str, str, dict, str | N
         raise ValueError("Los ajustes del perfil deben ser un objeto")
 
     settings = dict(settings_source)
-    has_api_key = "apiKey" in settings or "apiKey" in record
+    has_api_key = "apiKey" in settings
     raw_key = settings.pop("apiKey", None)
-    if raw_key is None:
-        raw_key = record.get("apiKey")
     api_key = str(raw_key or "").strip() if has_api_key else None
     _validate_cli_profile_settings(settings, api_key)
     return profile_id, name, description, settings, api_key

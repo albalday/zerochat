@@ -97,4 +97,5 @@ Done when: Un chat de servidor, un `--run-file` y `launch_agent` pueden usar un 
 - [x] M103-T65 Adaptadores CLI: CliTurnRequest (dataclass) para run_turn sin parámetros descartados (del/lambdas, project_rules por defecto en codex, ModelResolver), normalizar rawOutput.content de Copilot en _step_output en lugar de _parse_marker (2026-12-04)
 - [x] M103-T66 Perfil y razonamiento por conversación: guardar profileId (solo id) y reasoningEffort en sesiones (py/storage/db.py, js/storage.js, js/conversation-service.js), restaurarlos al cambiar/ramificar chat con aviso si falta el perfil, persistir cambios manuales y limpiar búsqueda por nombre en resolveServerRunTarget (2026-12-04)
 - [x] M103-T67 Borrar compatibilidad hacia atrás ya aplicada a la única base: esquema SQLite unificado como versión 14 (sin migraciones de datos ni soporte de migraciones con código), sin respaldo nodeMajor en instaladores MCP ni delete activeProfileName en config-store (2026-12-04)
+- [x] M103-T68 Remove backward-compatibility leftovers from frontend storage (2026-12-04)
 

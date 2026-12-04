@@ -36,7 +36,7 @@
 
   function ensureBlobSyncCache() {
     const mcp = getMCP();
-    const client = mcp?.manager?.clients?.get?.(mcp.PROXY_ID || 'mcp_proxy') || null;
+    const client = mcp?.manager?.clients?.get?.(mcp.PROXY_ID) || null;
     if (client !== syncedBlobClient) {
       syncedBlobIds.clear();
       syncedBlobClient = client;
@@ -315,8 +315,8 @@
     return record;
   }
 
-  const fromMessageRecord = ({ id, messageId, conversationId, position, blobIds, ...message }) => ({
-    id: messageId || id,
+  const fromMessageRecord = ({ id: _recordId, messageId, conversationId, position, blobIds, ...message }) => ({
+    id: messageId,
     ...message
   });
 

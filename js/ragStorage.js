@@ -33,7 +33,7 @@
   }
 
   function isQuotaError(error) {
-    return Boolean(error && (error.name === 'QuotaExceededError' || error.name === 'NS_ERROR_DOM_QUOTA_REACHED' || error.code === 22 || error.code === 1014));
+    return error?.name === 'QuotaExceededError';
   }
 
   /** Traduce los fallos de escritura a errores propios: cuota agotada o fallo genérico con su acción. */
@@ -213,7 +213,7 @@
     if (!branchId || !path) return null;
     const cleanPath = String(path).trim();
     const docs = await getDocumentsByBranch(branchId);
-    return docs.find(doc => doc.path === cleanPath || doc.title === cleanPath) || null;
+    return docs.find(doc => doc.path === cleanPath) || null;
   }
 
   async function getDocumentImages(documentId) {
@@ -225,7 +225,7 @@
   async function getDocumentImage(documentId, imageId) {
     const cleanId = String(imageId || '').trim();
     const images = await getDocumentImages(documentId);
-    return images.find(img => img.id === cleanId || `${documentId}:${img.id}` === cleanId) || null;
+    return images.find(img => img.id === cleanId) || null;
   }
 
   async function getDocumentsByBranch(branchId) {
@@ -287,7 +287,7 @@
       fileType: document.fileType,
       mimeType: document.mimeType,
       fileSize: document.fileSize,
-      imageCount: document.imageCount || images.length,
+      imageCount: document.imageCount,
       images: images.length > 0 ? images : undefined,
       chunks: chunks.map(({ order, title, content, pageStart, pageEnd }) => ({ order, title, content, pageStart, pageEnd }))
     };
