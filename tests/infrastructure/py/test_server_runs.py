@@ -1620,7 +1620,7 @@ class ServerRunsInfrastructureTest(unittest.TestCase):
             self.assertIsNotNone(zerochat.get_run_state("conv_val"))
             conv_data = zerochat.get_conversation("conv_val")
             self.assertEqual(conv_data.get("serverRun"), True)
-            self.assertEqual(conv_data.get("profileId"), "valid-profile")
+            self.assertEqual(conv_data.get("profileId"), "profile:valid-profile")
 
             # Conflicto mientras la ejecución sigue en marcha
             with self.assertRaises(ValueError) as cm:

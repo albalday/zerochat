@@ -330,6 +330,12 @@
         if (reasoningEffort) Config.updateRuntime({ reasoningEffort });
         turn.appConfig = Config.getActive();
         turn.connection = connectionFor(turn.appConfig, apiKey);
+        if (typeof params.onModelSwitched === 'function') {
+          params.onModelSwitched({
+            profileId: turn.appConfig.activeProfile?.id || '',
+            reasoningEffort: turn.appConfig.reasoningEffort || ''
+          });
+        }
         return {
           profile: turn.appConfig.activeProfile?.name || '',
           model: turn.appConfig.model,

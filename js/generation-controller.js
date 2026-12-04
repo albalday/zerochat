@@ -116,13 +116,10 @@
     const ProfileRepo = resolveDep('ChatProfileRepository', './profile-repository.js');
     const activeProfile = config.activeProfile?.id === ProfileRepo.READONLY_PROFILE_ID ? null : config.activeProfile;
     // serverProfile: el perfil propio de la conversación (la de un agente), por encima del de la pestaña.
-    const targetProfile = options.serverProfile || activeProfile?.name || activeProfile?.id || savedSession?.profileId || 'local';
-    const lookupProfile = nameOrId => (
-      ProfileRepo.get(nameOrId) || ProfileRepo.list().find(p => p.name === nameOrId) || null
-    );
+    const targetProfile = options.serverProfile || activeProfile?.id || savedSession?.profileId || 'local';
     const profileSettings = options.serverProfile
-      ? lookupProfile(options.serverProfile)?.settings
-      : (activeProfile ? config : lookupProfile(savedSession?.profileId)?.settings);
+      ? ProfileRepo.get(options.serverProfile)?.settings
+      : (activeProfile ? config : ProfileRepo.get(savedSession?.profileId)?.settings);
     const requiresProjectWrite = profileSettings
       ? resolveDep('ChatProviders', './providers.js').registry.resolve(profileSettings.apiUrl, profileSettings.apiType).getCapabilities().requiresProjectWrite === true
       : false;
@@ -260,7 +257,11 @@
 
       if (options.runOnServer) {
         if (pendingEntry.aborted) return { cancelled: true };
-        await options.saveCurrentSession({ serverRun: true, profileId: serverTargetProfile });
+        await options.saveCurrentSession({
+          serverRun: true,
+          profileId: serverTargetProfile,
+          ...(config.reasoningEffort ? { reasoningEffort: config.reasoningEffort } : {})
+        });
         if (pendingEntry.aborted) return { cancelled: true };
         const result = await options.startServerRun({
           conversationId: generationSessionId,
@@ -325,6 +326,10 @@
     const ProjectContext = resolveDep('ChatProjectContext', './project-context.js');
     // Cada paso cerrado queda grabado, como en el runner: si la pestaña se cierra a mitad del turno, se conserva lo hecho.
     let stepSave = Promise.resolve();
+    let turnMetaOverrides = {};
+    const saveTurnSession = () => options.saveCurrentSession(
+      Object.keys(turnMetaOverrides).length ? turnMetaOverrides : undefined
+    );
 
     let cancelled = false;
     pendingTurnNotices = [];
@@ -354,6 +359,13 @@
         appConfig: config,
         // switch_model cambia de perfil como el selector (activateConnectionProfile es síncrona).
         activateProfile: profileId => resolveDep('ChatUIProfiles', './ui-profiles.js').activateConnectionProfile(profileId),
+        onModelSwitched: switched => {
+          turnMetaOverrides = {
+            ...turnMetaOverrides,
+            ...(switched?.profileId ? { profileId: switched.profileId } : {}),
+            ...(switched?.reasoningEffort ? { reasoningEffort: switched.reasoningEffort } : {})
+          };
+        },
         assistantMsgId,
         currentRagSystemContext,
         projectContext,
@@ -373,7 +385,7 @@
         onStepHistory: history => {
           if (!isCurrentSession()) return;
           State.replaceMessages(history);
-          stepSave = stepSave.then(() => options.saveCurrentSession())
+          stepSave = stepSave.then(() => saveTurnSession())
             .catch(error => console.warn('[GenerationController] Could not save the step:', error));
         },
         onLog: (type, text) => {
@@ -457,7 +469,7 @@
       await stepSave;
       await finishGeneration(elements, {
         skipSave: !isCurrentSession(),
-        saveCurrentSession: options.saveCurrentSession,
+        saveCurrentSession: saveTurnSession,
         notifyDone: !cancelled && isCurrentSession()
       });
     }

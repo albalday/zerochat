@@ -18,7 +18,7 @@ from pathlib import Path
 
 from browser.config import validate_browser_session_name
 from core.environment import DETECTED_OS, get_no_project_dir
-from core.limits import MAX_HTTP_BODY_BYTES, RUN_USAGE_MAX
+from core.limits import MAX_HTTP_BODY_BYTES, RUN_REASONING_LEVELS, RUN_USAGE_MAX
 from core.logging import console_error, log_event, timestamp_message
 from core.live_events import notify_live_change
 from core.process import _kill_process_tree, _pid_alive, _process_start_token, wait_pid_exit
@@ -89,7 +89,6 @@ _MARKDOWN_FENCE_CLOSE = re.compile(r"[ ]{0,3}(`{3,}|~{3,})[ \t]*")
 # fallbackProfile, cada continuación vuelve a probar primero el principal.
 RUN_LAUNCH_KEYS = ("fallbackProfile", "systemDataPrompt", "projectMode", "controller", "reasoning", "browserSession") + tuple(RUN_FILE_LIMIT_KEYS)
 # Niveles de razonamiento de --run-file (los del selector de la interfaz) y el que usa si no indica ninguno.
-RUN_REASONING_LEVELS = ("none", "low", "medium", "high", "xhigh")
 DEFAULT_RUN_REASONING = "medium"
 # El prompt acaba en la conversación, que se guarda por HTTP: no cabe uno mayor que el cuerpo admitido.
 RUN_FILE_MAX_BYTES = MAX_HTTP_BODY_BYTES
@@ -457,7 +456,7 @@ def _conversation_updated_at(conversation_id: str) -> int | None:
         return None
 
 
-def _run_target(params: dict) -> tuple[str, dict, str]:
+def _run_target(params: dict) -> tuple[str, dict, str, str]:
     """La conversación de la ejecución y el nombre de su perfil: el pedido o, si no, el de la conversación."""
     conv_id = params.get("conversation_id")
     if not isinstance(conv_id, str) or not conv_id.strip():
@@ -477,7 +476,7 @@ def _run_target(params: dict) -> tuple[str, dict, str]:
     profile_entry = get_general_profile(profile) or get_general_profile_by_name(profile)
     if not profile_entry:
         raise ValueError(f"Perfil del servidor '{profile}' no encontrado.")
-    return clean_conv_id, conv, profile_entry.get("name", profile.strip())
+    return clean_conv_id, conv, profile_entry.get("name", profile.strip()), profile_entry.get("id", profile.strip())
 
 
 def cli_profile_spec(profile_name: str | None) -> dict | None:
@@ -580,7 +579,7 @@ def start_server_run(params: dict) -> dict:
     """Inicia una ejecución en segundo plano para una conversación, en su proyecto o, si no tiene, en la carpeta general."""
     if not isinstance(params, dict):
         raise ValueError("Parámetros no válidos.")
-    clean_conv_id, conv, profile_name = _run_target(params)
+    clean_conv_id, conv, profile_name, profile_id = _run_target(params)
     check_no_active_run(clean_conv_id)
     check_run_capacity()
 
@@ -622,7 +621,7 @@ def start_server_run(params: dict) -> dict:
     _set_run_flag(env, ZEROCHAT_RUN_PROJECT_WRITE_ENV, "1" if allow_project_write else None)
 
     now = int(time.time() * 1000)
-    mark_conversation_server_run(clean_conv_id, profile_name)
+    mark_conversation_server_run(clean_conv_id, profile_id if is_chat else profile_name, reasoning if reasoning and is_chat else None)
 
     proc = subprocess.Popen(
         cmd,

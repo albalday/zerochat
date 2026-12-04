@@ -834,12 +834,10 @@
       activateConnectionProfile(option.dataset.profileId);
       if (alreadyActive) getProfileCheck().recheck();
       const { allowed } = getBackgroundEligibility(runtimeConfig(), getMCP().manager.isProxyConnected());
-      if (serverModeActive && !allowed) {
-        setServerMode(false);
-        if (typeof options.onServerModeChanged === 'function') options.onServerModeChanged(false);
-      } else {
-        syncActiveProfileTrigger();
-        if (serverModeActive && typeof options.onServerModeChanged === 'function') options.onServerModeChanged(true);
+      if (serverModeActive && !allowed) setServerMode(false);
+      else syncActiveProfileTrigger();
+      if (typeof options.onProfileChanged === 'function') {
+        options.onProfileChanged(option.dataset.profileId, serverModeActive, runtimeConfig().reasoningEffort);
       }
       options.updateUIFromConfig();
       closeProfileMenu();

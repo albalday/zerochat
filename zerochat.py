@@ -89,6 +89,8 @@ LONG_POLL_MAX_WAIT_MS = 30000
 TOOL_WAIT_MAX_SECONDS = 240
 # Tope de cada contador de consumo de una ejecución (zerochat/run/usage y ACP).
 RUN_USAGE_MAX = 10 ** 12
+# Niveles de razonamiento válidos en perfiles, conversaciones y ejecuciones.
+RUN_REASONING_LEVELS = ("none", "low", "medium", "high", "xhigh")
 
 # --- core.live_events ---
 """Avisos de cambio del estado vivo que sigue el latido: cada dominio avisa y server/state despierta a quien espera."""
@@ -3417,6 +3419,8 @@ def _row_to_conversation_header(row: sqlite3.Row) -> dict:
     extra = json.loads(row["extra_json"]) if row["extra_json"] else {}
     if "profile_id" in extra:
         header["profileId"] = extra["profile_id"]
+    if extra.get("reasoning_effort"):
+        header["reasoningEffort"] = extra["reasoning_effort"]
     if "server_run" in extra:
         header["serverRun"] = bool(extra["server_run"])
     if extra.get("project"):
@@ -3507,6 +3511,15 @@ def _conversation_extra(session_meta: dict) -> dict:
     profile_id = session_meta.get("profileId")
     if profile_id and isinstance(profile_id, str) and profile_id.strip():
         extra["profile_id"] = profile_id.strip()
+    reasoning_effort = session_meta.get("reasoningEffort")
+    if reasoning_effort is not None:
+        if not isinstance(reasoning_effort, str):
+            raise ValueError(f"reasoningEffort debe ser uno de: {', '.join(RUN_REASONING_LEVELS)}")
+        clean_effort = reasoning_effort.strip()
+        if clean_effort:
+            if clean_effort not in RUN_REASONING_LEVELS:
+                raise ValueError(f"reasoningEffort debe ser uno de: {', '.join(RUN_REASONING_LEVELS)}")
+            extra["reasoning_effort"] = clean_effort
     if session_meta.get("serverRun") is not None:
         extra["server_run"] = bool(session_meta.get("serverRun"))
     project = session_meta.get("project")
@@ -3816,11 +3829,14 @@ def _patch_conversation_extra(session_id: str, patch: dict) -> bool:
     return True
 
 
-def mark_conversation_server_run(session_id: str, profile_name: str | None = None) -> bool:
-    """Marca la conversación en SQLite como ejecutada en servidor asociándole el perfil."""
+def mark_conversation_server_run(session_id: str, profile_name: str | None = None,
+                                 reasoning_effort: str | None = None) -> bool:
+    """Marca la conversación en SQLite como ejecutada en servidor asociándole el perfil y, si se indica, el razonamiento."""
     patch: dict = {"server_run": True}
     if profile_name:
         patch["profile_id"] = str(profile_name).strip()
+    if reasoning_effort and reasoning_effort in RUN_REASONING_LEVELS:
+        patch["reasoning_effort"] = reasoning_effort
     return _patch_conversation_extra(session_id, patch)
 
 
@@ -6841,7 +6857,6 @@ _MARKDOWN_FENCE_CLOSE = re.compile(r"[ ]{0,3}(`{3,}|~{3,})[ \t]*")
 # fallbackProfile, cada continuación vuelve a probar primero el principal.
 RUN_LAUNCH_KEYS = ("fallbackProfile", "systemDataPrompt", "projectMode", "controller", "reasoning", "browserSession") + tuple(RUN_FILE_LIMIT_KEYS)
 # Niveles de razonamiento de --run-file (los del selector de la interfaz) y el que usa si no indica ninguno.
-RUN_REASONING_LEVELS = ("none", "low", "medium", "high", "xhigh")
 DEFAULT_RUN_REASONING = "medium"
 # El prompt acaba en la conversación, que se guarda por HTTP: no cabe uno mayor que el cuerpo admitido.
 RUN_FILE_MAX_BYTES = MAX_HTTP_BODY_BYTES
@@ -7209,7 +7224,7 @@ def _conversation_updated_at(conversation_id: str) -> int | None:
         return None
 
 
-def _run_target(params: dict) -> tuple[str, dict, str]:
+def _run_target(params: dict) -> tuple[str, dict, str, str]:
     """La conversación de la ejecución y el nombre de su perfil: el pedido o, si no, el de la conversación."""
     conv_id = params.get("conversation_id")
     if not isinstance(conv_id, str) or not conv_id.strip():
@@ -7229,7 +7244,7 @@ def _run_target(params: dict) -> tuple[str, dict, str]:
     profile_entry = get_general_profile(profile) or get_general_profile_by_name(profile)
     if not profile_entry:
         raise ValueError(f"Perfil del servidor '{profile}' no encontrado.")
-    return clean_conv_id, conv, profile_entry.get("name", profile.strip())
+    return clean_conv_id, conv, profile_entry.get("name", profile.strip()), profile_entry.get("id", profile.strip())
 
 
 def cli_profile_spec(profile_name: str | None) -> dict | None:
@@ -7332,7 +7347,7 @@ def start_server_run(params: dict) -> dict:
     """Inicia una ejecución en segundo plano para una conversación, en su proyecto o, si no tiene, en la carpeta general."""
     if not isinstance(params, dict):
         raise ValueError("Parámetros no válidos.")
-    clean_conv_id, conv, profile_name = _run_target(params)
+    clean_conv_id, conv, profile_name, profile_id = _run_target(params)
     check_no_active_run(clean_conv_id)
     check_run_capacity()
 
@@ -7374,7 +7389,7 @@ def start_server_run(params: dict) -> dict:
     _set_run_flag(env, ZEROCHAT_RUN_PROJECT_WRITE_ENV, "1" if allow_project_write else None)
 
     now = int(time.time() * 1000)
-    mark_conversation_server_run(clean_conv_id, profile_name)
+    mark_conversation_server_run(clean_conv_id, profile_id if is_chat else profile_name, reasoning if reasoning and is_chat else None)
 
     proc = subprocess.Popen(
         cmd,
@@ -15781,9 +15796,13 @@ def _save(session: RunSession, stored: dict | None, history: list[dict]) -> str:
         project = conversation_project(ctx)
     first_user = next((m["content"] for m in history if m.get("role") == "user" and isinstance(m.get("content"), str)), "")
     title = (stored or {}).get("title") or next((line for line in first_user.splitlines() if line.strip()), "").strip()
+    profile_id = session.used_profile if session.agent else ((session.profile_data or {}).get("id") or session.used_profile)
+    valid_reasoning = session.reasoning if session.reasoning in RUN_REASONING_LEVELS else None
+    reasoning_effort = None if session.agent else (valid_reasoning or (stored or {}).get("reasoningEffort"))
     meta = run_conversation_meta({
         "id": conversation_id, "title": title[:MAX_CONVERSATION_TITLE_LENGTH], "project": project,
-        "serverRun": True, "profileId": session.used_profile,
+        "serverRun": True, "profileId": profile_id,
+        **({"reasoningEffort": reasoning_effort} if reasoning_effort else {}),
     }, session)
     save_conversation(meta, history)
     return conversation_id

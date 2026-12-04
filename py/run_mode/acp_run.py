@@ -13,6 +13,7 @@ import uuid
 from collections.abc import Callable
 from dataclasses import dataclass
 
+from core.limits import RUN_REASONING_LEVELS
 from run_mode.acp import AcpError, AcpTurn, CliTurnRequest, agy_work_dir, list_agy_models, run_agy_turn
 from run_mode.acp_permissions import ACP_ALLOW, ACP_DENY, allow_acp_work_dir, decide_acp_permission
 from run_mode.acp_tools import (
@@ -277,9 +278,13 @@ def _save(session: RunSession, stored: dict | None, history: list[dict]) -> str:
         project = conversation_project(ctx)
     first_user = next((m["content"] for m in history if m.get("role") == "user" and isinstance(m.get("content"), str)), "")
     title = (stored or {}).get("title") or next((line for line in first_user.splitlines() if line.strip()), "").strip()
+    profile_id = session.used_profile if session.agent else ((session.profile_data or {}).get("id") or session.used_profile)
+    valid_reasoning = session.reasoning if session.reasoning in RUN_REASONING_LEVELS else None
+    reasoning_effort = None if session.agent else (valid_reasoning or (stored or {}).get("reasoningEffort"))
     meta = run_conversation_meta({
         "id": conversation_id, "title": title[:MAX_CONVERSATION_TITLE_LENGTH], "project": project,
-        "serverRun": True, "profileId": session.used_profile,
+        "serverRun": True, "profileId": profile_id,
+        **({"reasoningEffort": reasoning_effort} if reasoning_effort else {}),
     }, session)
     save_conversation(meta, history)
     return conversation_id

@@ -32,6 +32,7 @@ from core.environment import (
     reset_notices,
     set_active_address,
 )
+from core.limits import RUN_REASONING_LEVELS
 from core.logging import console_log, current_console_control, mute_console, set_console_control, timestamp_message
 from core.version import DEFAULT_UI_URL, UI_VERSION, VERSION, check_version, is_installed_runtime
 from run_mode.acp import kill_active_agents
@@ -47,7 +48,6 @@ from run_mode.state import (
     RUN_FILE_MAX_BYTES,
     RUN_INTERRUPTED_ERROR,
     RUN_LAUNCH_KEYS,
-    RUN_REASONING_LEVELS,
     ZEROCHAT_RUN_PROJECT_WRITE_ENV,
     ZEROCHAT_RUN_REASONING_ENV,
     ZEROCHAT_RUN_SUBAGENTS_ENV,

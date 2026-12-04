@@ -418,6 +418,7 @@ class StorageEngineTest(unittest.TestCase):
             "createdAt": 1700000000000,
             "updatedAt": 1700000001000,
             "profileId": "deepseek",
+            "reasoningEffort": "high",
             "serverRun": True
         }
         messages = [
@@ -430,6 +431,7 @@ class StorageEngineTest(unittest.TestCase):
         self.assertEqual(saved["title"], "Conversación de prueba")
         self.assertEqual(saved["messageCount"], 3)
         self.assertEqual(saved["profileId"], "deepseek")
+        self.assertEqual(saved["reasoningEffort"], "high")
         self.assertEqual(saved["serverRun"], True)
 
         retrieved = zerochat.get_conversation("session_test_123")
@@ -446,7 +448,10 @@ class StorageEngineTest(unittest.TestCase):
         self.assertNotIn("agent", res_ext["conversation"])
         zerochat.delete_conversation("conv_ext_no_agent")
         self.assertEqual(retrieved["profileId"], "deepseek")
+        self.assertEqual(retrieved["reasoningEffort"], "high")
         self.assertEqual(retrieved["serverRun"], True)
+        with self.assertRaises(ValueError):
+            zerochat.save_conversation({"id": "conv_bad_reasoning", "reasoningEffort": "turbo"}, messages)
         self.assertEqual(len(retrieved["history"]), 3)
         self.assertEqual(retrieved["history"][0]["id"], "system_root")
         self.assertEqual(retrieved["history"][1]["content"], "¿Cómo estás?")

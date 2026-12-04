@@ -103,16 +103,18 @@
   }
 
   /**
-   * Modo servidor y perfil de una sesión: los de `overrides` o, si no, los del perfil activo en
-   * configuración (con respaldo en `base` o `'local'` en modo segundo plano).
+   * Modo servidor, perfil (siempre id) y razonamiento de una sesión: prevalecen `overrides`, luego lo
+   * guardado en `base` (para no pisar chats existentes con el estado global) y por último el estado activo.
    */
   function resolveSessionMode(options, base, overrides = {}) {
     const serverRun = overrides.serverRun !== undefined ? Boolean(overrides.serverRun) : options.isServerMode();
-    const activeProfile = getConfig().getActive()?.activeProfile;
+    const activeConfig = getConfig().getActive();
+    const activeProfile = activeConfig?.activeProfile;
     const readonlyId = resolveDep('ChatProfileRepository', './profile-repository.js').READONLY_PROFILE_ID;
     const usableActive = serverRun && activeProfile?.id === readonlyId ? null : activeProfile;
-    const profileId = overrides.profileId || usableActive?.name || usableActive?.id || base?.profileId || (serverRun ? 'local' : '');
-    return { serverRun, profileId };
+    const profileId = overrides.profileId || base?.profileId || usableActive?.id || (serverRun ? 'local' : '');
+    const reasoningEffort = overrides.reasoningEffort || base?.reasoningEffort || activeConfig?.reasoningEffort || '';
+    return { serverRun, profileId, ...(reasoningEffort ? { reasoningEffort } : {}) };
   }
 
   /**
@@ -475,7 +477,7 @@
     }
     getState().saveSessionMetadata(branchSession);
     showActiveSession(options, { resetComposer: true });
-    options.onSessionSwitched(branchSession);
+    await options.onSessionSwitched(branchSession);
     return true;
   }
 
