@@ -85,6 +85,8 @@ def _run_agy_turn(task: str, *, cwd: str, model: str | None, reasoning: str | No
 
 
 CLI_ADAPTERS: dict[str, CliAdapter] = {
+    # agy carga siempre AGENTS.md y GEMINI.md del proyecto como reglas del workspace (no tiene forma de evitarlo): en
+    # modo proyecto recibe las normas dos veces.
     AGY_CLI_TYPE: CliAdapter(
         requires_project_write=True,
         work_dir=lambda: agy_work_dir(),
@@ -95,10 +97,11 @@ CLI_ADAPTERS: dict[str, CliAdapter] = {
         requires_project_write=False,
         work_dir=None,
         list_models=lambda: list_codex_models(),
-        run_turn=lambda task, project_rules, **options: run_codex_turn(task, **options),
+        run_turn=lambda task, **options: run_codex_turn(task, **options),
         uses_developer_instructions=True,
     ),
     # Claude Code pide permiso también para editar dentro del proyecto y recibe el manual con --append-system-prompt.
+    # Con --setting-sources "" no carga CLAUDE.md ni AGENTS.md del repositorio, haya o no modo proyecto.
     CLAUDE_CLI_TYPE: CliAdapter(
         requires_project_write=False,
         work_dir=None,

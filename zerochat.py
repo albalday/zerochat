@@ -14667,9 +14667,11 @@ def _codex_mcp_override(mcp_servers: list[dict] | None) -> str:
     return _toml_value(mcp_servers_map(mcp_servers))
 
 
-def codex_command(mcp_servers: list[dict] | None = None) -> list[str]:
-    """Comando de `codex app-server --stdio` aislado de los MCPs personales del usuario."""
-    return [CODEX_EXECUTABLE, "app-server", "--stdio", "-c", f"mcp_servers={_codex_mcp_override(mcp_servers)}"]
+def codex_command(mcp_servers: list[dict] | None = None, *, repo_instructions: bool = True) -> list[str]:
+    """Comando de `codex app-server --stdio` aislado de los MCPs personales del usuario; sin el AGENTS.md del
+    repositorio (`project_doc_max_bytes=0`) cuando ZeroChat ya le pasa las normas en el bloque de modo proyecto."""
+    command = [CODEX_EXECUTABLE, "app-server", "--stdio", "-c", f"mcp_servers={_codex_mcp_override(mcp_servers)}"]
+    return command if repo_instructions else [*command, "-c", "project_doc_max_bytes=0"]
 
 
 def parse_codex_models(data: list) -> list[dict]:
@@ -15142,13 +15144,13 @@ def _codex_request_handler(cwd: str, collector: _CodexCollector, on_permission: 
 def run_codex_turn(prompt: str, *, cwd: str, model: str | None = None,
                    reasoning: str | None = None, reasoning_explicit: bool = False,
                    session_id: str | None = None, preamble: Preamble | None = None,
-                   instructions: str = "", timeout: float | None = None,
+                   instructions: str = "", project_rules: bool = False, timeout: float | None = None,
                    on_permission: PermissionHandler | None = None, on_step: StepHandler | None = None,
                    cancel: threading.Event | None = None, mcp_servers: list[dict] | None = None) -> AcpTurn:
     """Ejecuta un turno completo de Codex (`app-server --stdio`) y devuelve AcpTurn."""
     collector = _CodexCollector(on_step)
     client = AcpClient(
-        codex_command(mcp_servers), cwd, acp_environment(),
+        codex_command(mcp_servers, repo_instructions=not project_rules), cwd, acp_environment(),
         on_request=_codex_request_handler(cwd, collector, on_permission, cancel),
         on_notification=collector.on_notification,
         on_close=collector.turn_done.set,
@@ -15392,6 +15394,8 @@ def _run_agy_turn(task: str, *, cwd: str, model: str | None, reasoning: str | No
 
 
 CLI_ADAPTERS: dict[str, CliAdapter] = {
+    # agy carga siempre AGENTS.md y GEMINI.md del proyecto como reglas del workspace (no tiene forma de evitarlo): en
+    # modo proyecto recibe las normas dos veces.
     AGY_CLI_TYPE: CliAdapter(
         requires_project_write=True,
         work_dir=lambda: agy_work_dir(),
@@ -15402,10 +15406,11 @@ CLI_ADAPTERS: dict[str, CliAdapter] = {
         requires_project_write=False,
         work_dir=None,
         list_models=lambda: list_codex_models(),
-        run_turn=lambda task, project_rules, **options: run_codex_turn(task, **options),
+        run_turn=lambda task, **options: run_codex_turn(task, **options),
         uses_developer_instructions=True,
     ),
     # Claude Code pide permiso también para editar dentro del proyecto y recibe el manual con --append-system-prompt.
+    # Con --setting-sources "" no carga CLAUDE.md ni AGENTS.md del repositorio, haya o no modo proyecto.
     CLAUDE_CLI_TYPE: CliAdapter(
         requires_project_write=False,
         work_dir=None,

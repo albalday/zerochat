@@ -1105,8 +1105,9 @@ class CodexAdapterTest(unittest.TestCase):
         patcher = unittest.mock.patch.dict(os.environ, {"FAKE_CODEX_LOG": str(self.log), "FAKE_CODEX_CMD": "/bin/bash -lc 'ls -la'"})
         patcher.start()
         self.addCleanup(patcher.stop)
+        self.real_codex_command = zerochat.codex_command
         cmd_patch = unittest.mock.patch.object(zerochat, "codex_command", return_value=[sys.executable, str(self.dir / "codex.py")])
-        cmd_patch.start()
+        self.codex_command = cmd_patch.start()
         self.addCleanup(cmd_patch.stop)
 
     def session(self, conversation_id=None, new_id="session_codex_1", **options):
@@ -1140,6 +1141,16 @@ class CodexAdapterTest(unittest.TestCase):
         self.assertIn("does not support", warning_nr)
         with self.assertRaises(zerochat.AcpError):
             zerochat.resolve_codex_model("inexistente", "low", True, raw)
+
+    def test_en_modo_proyecto_codex_no_lee_por_su_cuenta_el_agents_md_que_ya_recibe(self):
+        (self.ctx.workspace_dir / ".zerochat").mkdir()
+        (self.ctx.workspace_dir / ".zerochat" / "task.py").write_text("# ok\n", encoding="utf-8")
+        (self.ctx.workspace_dir / "AGENTS.md").write_text("# Reglas\n", encoding="utf-8")
+        zerochat.run_acp(self.session(prompt="Con proyecto", new_id="session_codex_on"))
+        zerochat.run_acp(self.session(prompt="Sin proyecto", new_id="session_codex_off", project_mode=False))
+        self.assertEqual([call.kwargs["repo_instructions"] for call in self.codex_command.call_args_list], [False, True])
+        self.assertEqual(self.real_codex_command([], repo_instructions=False)[-2:], ["-c", "project_doc_max_bytes=0"])
+        self.assertNotIn("project_doc_max_bytes=0", self.real_codex_command([]))
 
     def test_turno_codex_con_pasos_developer_instructions_y_telemetria(self):
         session = self.session(prompt="Haz ls", system_data_prompt="Manual codex", agent="ops.codex",

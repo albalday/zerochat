@@ -64,9 +64,11 @@ def _codex_mcp_override(mcp_servers: list[dict] | None) -> str:
     return _toml_value(mcp_servers_map(mcp_servers))
 
 
-def codex_command(mcp_servers: list[dict] | None = None) -> list[str]:
-    """Comando de `codex app-server --stdio` aislado de los MCPs personales del usuario."""
-    return [CODEX_EXECUTABLE, "app-server", "--stdio", "-c", f"mcp_servers={_codex_mcp_override(mcp_servers)}"]
+def codex_command(mcp_servers: list[dict] | None = None, *, repo_instructions: bool = True) -> list[str]:
+    """Comando de `codex app-server --stdio` aislado de los MCPs personales del usuario; sin el AGENTS.md del
+    repositorio (`project_doc_max_bytes=0`) cuando ZeroChat ya le pasa las normas en el bloque de modo proyecto."""
+    command = [CODEX_EXECUTABLE, "app-server", "--stdio", "-c", f"mcp_servers={_codex_mcp_override(mcp_servers)}"]
+    return command if repo_instructions else [*command, "-c", "project_doc_max_bytes=0"]
 
 
 def parse_codex_models(data: list) -> list[dict]:
@@ -539,13 +541,13 @@ def _codex_request_handler(cwd: str, collector: _CodexCollector, on_permission: 
 def run_codex_turn(prompt: str, *, cwd: str, model: str | None = None,
                    reasoning: str | None = None, reasoning_explicit: bool = False,
                    session_id: str | None = None, preamble: Preamble | None = None,
-                   instructions: str = "", timeout: float | None = None,
+                   instructions: str = "", project_rules: bool = False, timeout: float | None = None,
                    on_permission: PermissionHandler | None = None, on_step: StepHandler | None = None,
                    cancel: threading.Event | None = None, mcp_servers: list[dict] | None = None) -> AcpTurn:
     """Ejecuta un turno completo de Codex (`app-server --stdio`) y devuelve AcpTurn."""
     collector = _CodexCollector(on_step)
     client = AcpClient(
-        codex_command(mcp_servers), cwd, acp_environment(),
+        codex_command(mcp_servers, repo_instructions=not project_rules), cwd, acp_environment(),
         on_request=_codex_request_handler(cwd, collector, on_permission, cancel),
         on_notification=collector.on_notification,
         on_close=collector.turn_done.set,
