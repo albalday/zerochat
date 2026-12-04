@@ -100,7 +100,7 @@ Done when: Un chat de servidor, un `--run-file` y `launch_agent` pueden usar un 
 - [x] M103-T68 Remove backward-compatibility leftovers from frontend storage (2026-12-04)
 - [x] M103-T69 Unificar download_doc en fetch_web_page (misma ejecución): alias, interruptor, i18n y estilos huérfanos (2026-12-04)
 - [x] M103-T70 Retirar browser_action: Playwright MCP como única herramienta de navegación (selector sí/no), BrowserLease y aviso de arranque (2026-12-04)
-- [ ] M103-T71 User-Agent del navegador propio solo automático: retirar modos rotate y custom
-- [ ] M103-T72 Motores del navegador propio: solo Chromium de Playwright y navegadores del sistema (retirar Firefox y WebKit)
-- [ ] M103-T73 Retirar la autocomprobación --test de la CLI
+- [x] M103-T71 User-Agent del navegador propio solo automático: retirar modos rotate y custom (dropped: user decision: the user's saved Playwright config uses a custom desktop User-Agent and the last captured one is a mobile Android UA, so auto-only would switch the model browser to mobile pages)
+- [x] M103-T72 Motores del navegador propio: solo Chromium de Playwright y navegadores del sistema (retirar Firefox y WebKit) (dropped: user decision)
+- [x] M103-T73 Retirar la autocomprobación --test de la CLI (2026-12-04)
 

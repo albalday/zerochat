@@ -1,5 +1,3 @@
-import contextlib
-import io
 import json
 import sys
 import tempfile
@@ -45,13 +43,3 @@ class EnvironmentTest(unittest.TestCase):
             with self.assertRaises(UnicodeEncodeError):
                 zerochat._write_private_text(target, "abc\ud800")
             self.assertEqual(list(Path(folder).iterdir()), [])
-
-
-class SelfTestTest(unittest.TestCase):
-    def test_test_comprueba_las_herramientas_locales_en_una_carpeta_propia(self):
-        use_data_dir(self)
-        output = io.StringIO()
-        with contextlib.redirect_stdout(output):
-            self.assertIs(zerochat.run_self_test(), True)
-        self.assertIn("TEST all local tools ready.", output.getvalue())
-        self.assertNotIn("error", output.getvalue())

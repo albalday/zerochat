@@ -16469,7 +16469,6 @@ def build_parser() -> ZeroChatArgumentParser:
     parser.add_argument("--no-browser", action="store_true", help="No abrir automáticamente el navegador")
     parser.add_argument("--keep-server", action="store_true", help="Servidor: seguir en marcha al cerrar el navegador (no se combina con --prompt)")
     parser.add_argument("--no-venv", action="store_true", help="Omitir la comprobación/creación de ~/zerochat/.venv")
-    parser.add_argument("--test", action="store_true", help="Ejecutar autocomprobación interna de herramientas")
     parser.add_argument("--list-profiles", action="store_true", help="Listar los perfiles de conexión generales almacenados en el servidor local")
     parser.add_argument("--prompt", default=None, help="Ejecutar este prompt sin interfaz gráfica con Node.js, imprimir solo la respuesta final y terminar (salida 0 terminado, 1 error de generación, 2 runner cerrado sin resultado, 3 fallo de arranque, 4 argumentos no válidos, 5 pausada a la espera del usuario, con su pregunta en la salida, 6 límite de --run-file alcanzado)")
     parser.add_argument("--conversation", default=None, help="Con --prompt o para continuar, id de la conversación almacenada en SQLite")
@@ -16690,28 +16689,6 @@ def redirect_log(args):
     elif session:
         sys.stdout = sys.stderr
     return result_out
-
-
-def run_self_test() -> bool:
-    """
-    --test: comprueba las herramientas locales básicas sin arrancar el servidor, en una carpeta temporal
-    propia para no depender de dónde se ejecute. Devuelve si todas funcionan.
-    """
-    with tempfile.TemporaryDirectory(prefix="zerochat-test-") as folder:
-        ctx = SecurityContext(Path(folder).resolve())
-        checks = {
-            "write_file": lambda: write_file("prueba.txt", "hola\n", ctx=ctx),
-            "list_directory": lambda: list_directory(".", ctx=ctx),
-            "read_file": lambda: read_file("prueba.txt", ctx=ctx),
-            "run_command": lambda: run_command("echo hola", ctx=ctx),
-        }
-        passed = True
-        for name, check in checks.items():
-            ok = json.loads(check()).get("success") is True
-            passed = passed and ok
-            print(timestamp_message(f"TEST {name} {'ok' if ok else 'error'}"))
-    print(timestamp_message("TEST all local tools ready." if passed else "TEST some local tools failed."))
-    return passed
 
 
 def prepare_environment(args, is_dev: bool):
@@ -16989,9 +16966,6 @@ def _start(parser: ZeroChatArgumentParser, args, session: RunSession | None):
                 api_url = settings.get("apiUrl") or ""
                 print(f"- {p['name']} ({api_type} / {model}) [{api_url}]")
         return
-
-    if args.test:
-        sys.exit(0 if run_self_test() else 1)
 
     dev_root = get_dev_root()
     static_root = get_static_root()
