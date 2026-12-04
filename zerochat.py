@@ -2950,35 +2950,10 @@ _UPLOAD_ID_PATTERN = re.compile(r"^[A-Za-z0-9_.:-]{1,128}$")
 _PENDING_CONVERSATION_UPLOADS: dict[str, dict] = {}
 
 
-def _obfuscate_saved_api_keys(conn: sqlite3.Connection):
-    """Las API keys de los perfiles del servidor, guardadas en claro hasta ahora, pasan a guardarse ofuscadas."""
-    rows = conn.execute("SELECT id, api_key FROM profiles WHERE api_key != '';").fetchall()
-    for row in rows:
-        if not row["api_key"].startswith(OBFUSCATION_PREFIX):
-            conn.execute("UPDATE profiles SET api_key = ? WHERE id = ?;", (obfuscate_secret(row["api_key"]), row["id"]))
-
-
-def _strip_profile_mcp_and_browser(conn: sqlite3.Connection):
-    """Retira `mcpServers` y `playwrightBrowser` de todos los perfiles: el entorno de ejecución pasa a definirse por proyecto."""
-    rows = conn.execute("SELECT id, settings_json FROM profiles;").fetchall()
-    for row in rows:
-        try:
-            settings = json.loads(row["settings_json"])
-        except (json.JSONDecodeError, TypeError):
-            continue
-        if not isinstance(settings, dict):
-            continue
-        removed = any(key in settings for key in ("mcpServers", "playwrightBrowser"))
-        if not removed:
-            continue
-        settings.pop("mcpServers", None)
-        settings.pop("playwrightBrowser", None)
-        conn.execute("UPDATE profiles SET settings_json = ? WHERE id = ?;", (json.dumps(settings), row["id"]))
-
-
-# Cada migración es SQL o, si necesita código (ofuscar), una función que recibe la conexión.
-STORAGE_MIGRATIONS: list[tuple[int, str, str | typing.Callable[[sqlite3.Connection], None]]] = [
-    (1, "001_create_profiles_table", """
+# Esquema de la base. La 14 es el esquema completo: las bases que ya existían tienen apuntadas las versiones 1 a 14
+# y no la repiten, así que cada cambio posterior es una migración nueva a partir de la 15.
+STORAGE_MIGRATIONS: list[tuple[int, str, str]] = [
+    (14, "014_initial_schema", """
         CREATE TABLE IF NOT EXISTS profiles (
             id TEXT PRIMARY KEY,
             name TEXT UNIQUE NOT NULL,
@@ -2991,14 +2966,14 @@ STORAGE_MIGRATIONS: list[tuple[int, str, str | typing.Callable[[sqlite3.Connecti
         );
         CREATE INDEX IF NOT EXISTS idx_profiles_name ON profiles(name);
         CREATE INDEX IF NOT EXISTS idx_profiles_updated_at ON profiles(updated_at);
-    """),
-    (2, "002_create_conversations_tables", """
+
         CREATE TABLE IF NOT EXISTS conversations (
             id TEXT PRIMARY KEY,
             title TEXT NOT NULL,
             created_at INTEGER NOT NULL,
             updated_at INTEGER NOT NULL,
-            message_count INTEGER NOT NULL DEFAULT 0
+            message_count INTEGER NOT NULL DEFAULT 0,
+            extra_json TEXT DEFAULT '{}'
         );
         CREATE INDEX IF NOT EXISTS idx_conversations_updated_at ON conversations(updated_at);
 
@@ -3012,8 +2987,7 @@ STORAGE_MIGRATIONS: list[tuple[int, str, str | typing.Callable[[sqlite3.Connecti
             FOREIGN KEY(conversation_id) REFERENCES conversations(id) ON DELETE CASCADE,
             PRIMARY KEY (conversation_id, position)
         );
-    """),
-    (3, "003_create_blobs_table", """
+
         CREATE TABLE IF NOT EXISTS blobs (
             id TEXT PRIMARY KEY,
             mime_type TEXT NOT NULL,
@@ -3022,20 +2996,7 @@ STORAGE_MIGRATIONS: list[tuple[int, str, str | typing.Callable[[sqlite3.Connecti
             created_at INTEGER NOT NULL
         );
         CREATE INDEX IF NOT EXISTS idx_blobs_created_at ON blobs(created_at);
-    """),
-    (4, "004_add_extra_json_to_conversations", """
-        ALTER TABLE conversations ADD COLUMN extra_json TEXT DEFAULT '{}';
-    """),
-    (5, "005_create_security_policies_table", """
-        CREATE TABLE IF NOT EXISTS security_policies (
-            id TEXT PRIMARY KEY,
-            user_id TEXT,
-            data_json TEXT NOT NULL,
-            updated_at INTEGER NOT NULL
-        );
-        CREATE INDEX IF NOT EXISTS idx_security_policies_user ON security_policies(user_id);
-    """),
-    (6, "006_create_conversation_blobs_table", """
+
         CREATE TABLE IF NOT EXISTS conversation_blobs (
             conversation_id TEXT NOT NULL,
             blob_id TEXT NOT NULL,
@@ -3043,35 +3004,35 @@ STORAGE_MIGRATIONS: list[tuple[int, str, str | typing.Callable[[sqlite3.Connecti
             PRIMARY KEY (conversation_id, blob_id)
         );
         CREATE INDEX IF NOT EXISTS idx_conversation_blobs_blob_id ON conversation_blobs(blob_id);
-        INSERT OR IGNORE INTO conversation_blobs (conversation_id, blob_id)
-        SELECT DISTINCT messages.conversation_id, TRIM(json_extract(image.value, '$.blobId'))
-        FROM messages, json_each(messages.extra_json, '$.images') AS image
-        WHERE json_valid(messages.extra_json)
-            AND json_extract(image.value, '$.blobId') IS NOT NULL
-            AND TRIM(json_extract(image.value, '$.blobId')) != '';
-    """),
-    (7, "007_obfuscate_profile_api_keys", _obfuscate_saved_api_keys),
-    (8, "008_create_secrets_table", """
+
+        CREATE TABLE IF NOT EXISTS security_policies (
+            id TEXT PRIMARY KEY,
+            user_id TEXT,
+            data_json TEXT NOT NULL,
+            updated_at INTEGER NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_security_policies_user ON security_policies(user_id);
+
         CREATE TABLE IF NOT EXISTS secrets (
             name TEXT PRIMARY KEY,
             value TEXT NOT NULL,
             updated_at INTEGER NOT NULL
         );
-    """),
-    (9, "009_strip_profile_mcp_and_browser", _strip_profile_mcp_and_browser),
-    (10, "010_create_project_environments_table", """
+
         CREATE TABLE IF NOT EXISTS project_environments (
             project_key TEXT PRIMARY KEY,
             config_json TEXT NOT NULL,
             updated_at INTEGER NOT NULL
         );
-    """),
-    (11, "011_create_settings_and_runs_tables", """
+
         CREATE TABLE IF NOT EXISTS settings (
             key TEXT PRIMARY KEY,
             value_json TEXT NOT NULL,
             updated_at INTEGER NOT NULL
         );
+
+        -- La fila de una ejecución sigue al terminar: quien la lanzó lee en ella el final, la respuesta, los avisos
+        -- y los tokens gastados (zerochat/run/usage), igual que el controlador que la vigila.
         CREATE TABLE IF NOT EXISTS runs (
             conversation_id TEXT PRIMARY KEY,
             run_id TEXT NOT NULL,
@@ -3082,21 +3043,12 @@ STORAGE_MIGRATIONS: list[tuple[int, str, str | typing.Callable[[sqlite3.Connecti
             status TEXT NOT NULL,
             step_text TEXT NOT NULL DEFAULT '',
             pending_json TEXT,
-            error TEXT
+            error TEXT,
+            finished_at INTEGER,
+            result_text TEXT,
+            warnings_json TEXT,
+            usage_json TEXT
         );
-    """),
-    (12, "012_split_security_policies_by_project", """
-        DELETE FROM security_policies WHERE id = 'default';
-    """),
-    # La fila de una ejecución sigue al terminar bien: quien la lanzó lee en ella el final, la respuesta y los avisos.
-    (13, "013_add_run_outcome_columns", """
-        ALTER TABLE runs ADD COLUMN finished_at INTEGER;
-        ALTER TABLE runs ADD COLUMN result_text TEXT;
-        ALTER TABLE runs ADD COLUMN warnings_json TEXT;
-    """),
-    # Tokens que lleva gastados la ejecución (zerochat/run/usage), para quien la lanzó y el controlador que la vigila.
-    (14, "014_add_run_usage_column", """
-        ALTER TABLE runs ADD COLUMN usage_json TEXT;
     """),
 ]
 # Tope de un secreto guardado (una API key cabe de sobra).
@@ -3151,10 +3103,7 @@ def _apply_migrations(conn: sqlite3.Connection):
     applied = {row["version"] for row in conn.execute("SELECT version FROM schema_migrations;").fetchall()}
     for version, description, migration in STORAGE_MIGRATIONS:
         if version not in applied:
-            if callable(migration):
-                migration(conn)
-            else:
-                conn.executescript(migration)
+            conn.executescript(migration)
             conn.execute(
                 "INSERT INTO schema_migrations (version, applied_at, description) VALUES (?, ?, ?);",
                 (version, int(time.time() * 1000), description)
@@ -5530,15 +5479,11 @@ class McpServiceManager:
     def _check_node_requirement(self, server_id: str, installer: dict, node: str):
         """Comprueba la versión mínima de Node.js que declara el instalador."""
         node_requirement = installer.get("requirements", {}).get("node")
-        if node_requirement is None:
-            # Compatibilidad con instaladores creados antes de requirements.node.
-            required_node_major = int(installer.get("product", {}).get("nodeMajor", 18))
-        elif not isinstance(node_requirement, dict):
+        if not isinstance(node_requirement, dict):
             raise RuntimeError("El requisito Node.js debe ser un objeto en installer.json")
-        else:
-            required_node_major = node_requirement.get("minimumMajor")
-            if not isinstance(required_node_major, int) or isinstance(required_node_major, bool) or required_node_major < 1:
-                raise RuntimeError("El requisito Node.js debe definir minimumMajor como un entero positivo")
+        required_node_major = node_requirement.get("minimumMajor")
+        if not isinstance(required_node_major, int) or isinstance(required_node_major, bool) or required_node_major < 1:
+            raise RuntimeError("El requisito Node.js debe definir minimumMajor como un entero positivo")
         version_result = subprocess.run(
             [node, "--version"], capture_output=True, text=True, timeout=5
         )

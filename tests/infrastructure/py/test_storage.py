@@ -1,5 +1,4 @@
 import os
-import sqlite3
 import stat
 import unittest
 from unittest import mock
@@ -12,63 +11,14 @@ class StorageEngineTest(unittest.TestCase):
         self.storage_dir = self.data_dir / "storage"
         self.db_path = self.storage_dir / "zerochat.db"
 
-    def test_inicializacion_permisos_y_migracion_a_base_existente(self):
-        # Simula una base existente con migraciones 1, 2 y 3 aplicadas (sin extra_json en conversations)
-        self.storage_dir.mkdir(parents=True, exist_ok=True)
-        conn = sqlite3.connect(str(self.db_path))
-        conn.execute("""
-            CREATE TABLE schema_migrations (
-                version INTEGER PRIMARY KEY,
-                applied_at INTEGER NOT NULL,
-                description TEXT NOT NULL
-            );
-        """)
-        conn.execute("INSERT INTO schema_migrations VALUES (1, 1000, '001_create_profiles_table');")
-        conn.execute("""
-            CREATE TABLE profiles (
-                id TEXT PRIMARY KEY, name TEXT UNIQUE NOT NULL, description TEXT DEFAULT '',
-                settings_json TEXT NOT NULL, api_key TEXT DEFAULT '', version INTEGER DEFAULT 1,
-                created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL
-            );
-        """)
-        # Una clave guardada en claro antes de la migración 7.
-        conn.execute("INSERT INTO profiles (id, name, settings_json, api_key, created_at, updated_at) "
-                     "VALUES ('profile:viejo', 'Viejo', '{\"model\":\"gpt-4\",\"mcpServers\":[\"memory\"],\"playwrightBrowser\":{\"mode\":\"own\",\"engine\":\"chromium\"}}', 'sk-en-claro', 1, 1);")
-        conn.execute("INSERT INTO schema_migrations VALUES (2, 2000, '002_create_conversations_tables');")
-        conn.execute("""
-            CREATE TABLE conversations (
-                id TEXT PRIMARY KEY, title TEXT NOT NULL, created_at INTEGER NOT NULL,
-                updated_at INTEGER NOT NULL, message_count INTEGER NOT NULL DEFAULT 0
-            );
-        """)
-        conn.execute("""
-            CREATE TABLE messages (
-                conversation_id TEXT NOT NULL, position INTEGER NOT NULL, id TEXT NOT NULL,
-                role TEXT NOT NULL, content TEXT NOT NULL, extra_json TEXT DEFAULT '{}',
-                FOREIGN KEY(conversation_id) REFERENCES conversations(id) ON DELETE CASCADE,
-                PRIMARY KEY (conversation_id, position)
-            );
-        """)
-        conn.execute("INSERT INTO schema_migrations VALUES (3, 3000, '003_create_blobs_table');")
-        conn.execute("""
-            CREATE TABLE blobs (
-                id TEXT PRIMARY KEY, mime_type TEXT NOT NULL, size INTEGER NOT NULL,
-                data BLOB NOT NULL, created_at INTEGER NOT NULL
-            );
-        """)
-        conn.commit()
-        conn.close()
-
-        # Al abrir con zerochat.open_storage, se deben aplicar todas las migraciones sin errores y fijar permisos 0700/0600
+    def test_inicializacion_esquema_y_permisos(self):
+        # Una base nueva recibe el esquema completo como versión 14, con permisos 0700/0600.
         with zerochat.open_storage() as conn:
             tables = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table';").fetchall()}
             migrations = {row["version"] for row in conn.execute("SELECT version FROM schema_migrations;").fetchall()}
-            columns = {row["name"] for row in conn.execute("PRAGMA table_info(conversations);").fetchall()}
-            stored_key = conn.execute("SELECT api_key FROM profiles WHERE id = 'profile:viejo';").fetchone()["api_key"]
-        for expected_table in ("schema_migrations", "profiles", "conversations", "messages", "blobs", "conversation_blobs", "security_policies", "project_environments", "settings", "runs"):
+        for expected_table in ("schema_migrations", "profiles", "conversations", "messages", "blobs", "conversation_blobs", "security_policies", "secrets", "project_environments", "settings", "runs"):
             self.assertIn(expected_table, tables)
-        self.assertEqual(migrations, {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14})
-        self.assertIn("extra_json", columns)
+        self.assertEqual(migrations, {14})
         if os.name != "nt":
             self.assertEqual(stat.S_IMODE(self.storage_dir.stat().st_mode), 0o700)
             self.assertEqual(stat.S_IMODE(self.db_path.stat().st_mode), 0o600)
@@ -85,22 +35,6 @@ class StorageEngineTest(unittest.TestCase):
             with mock.patch.object(type(wal_path), "chmod", unlink_wal_then_chmod):
                 with zerochat.open_storage():
                     pass
-        # La 7 ofusca la clave que estaba en claro y la 9 retira mcpServers/playwrightBrowser de los perfiles.
-        self.assertNotIn("sk-en-claro", stored_key)
-        migrated_profile = zerochat.get_general_profile_with_key("profile:viejo")
-        self.assertEqual(migrated_profile["settings"]["apiKey"], "sk-en-claro")
-        self.assertNotIn("mcpServers", migrated_profile["settings"])
-        self.assertNotIn("playwrightBrowser", migrated_profile["settings"])
-
-        # list_conversations y save_conversation funcionan correctamente tras la migración
-        saved = zerochat.save_conversation({
-            "id": "migrated_conv_1",
-            "title": "Migrada con éxito",
-            "profileId": "deepseek"
-        }, [{"id": "m1", "role": "user", "content": "hola"}])
-        self.assertEqual(saved["profileId"], "deepseek")
-        listed = zerochat.list_conversations()
-        self.assertTrue(any(c["id"] == "migrated_conv_1" and c["profileId"] == "deepseek" for c in listed))
 
     def test_guardar_listar_recuperar_actualizar_y_borrar_perfil_general(self):
         first_id = zerochat.get_server_id()

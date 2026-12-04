@@ -91,7 +91,6 @@
 
   function normalize(config = {}) {
     const next = { ...clone(DEFAULTS), ...clone(config) };
-    delete next.activeProfileName;
     next.apiUrl = String(next.apiUrl || DEFAULTS.apiUrl).trim() || DEFAULTS.apiUrl;
     next.apiType = String(next.apiType || DEFAULTS.apiType).trim() || DEFAULTS.apiType;
     delete next.apiKey;
