@@ -84,6 +84,20 @@ describe('Browser UI - generación, estado y paneles auxiliares', { concurrency:
     });
   });
 
+  test('Browser UI - el resultado real de cada turno pone el punto del perfil activo', async () => {
+    await withTestApp(async page => {
+      const check = () => page.evaluate(() => window.ChatState.get('ui').profileCheck);
+      await page.waitForFunction(() => window.ChatState.get('ui').profileCheck.status !== 'checking');
+      await page.evaluate(() => window.ChatState.setProfileCheck({ status: 'error', reason: 'unreachable', message: 'x' }));
+      await useProvider(page, async () => ({ accumulatedText: 'Hola', toolCalls: null, stats: null }));
+      await send(page, 'Hola');
+      assert.equal((await check()).status, 'ready', 'El modelo respondió aunque la comprobación fallara');
+      await useProvider(page, async () => { throw Object.assign(new Error('Invalid key'), { modelUnavailable: true, status: 401 }); });
+      await send(page, 'Otra');
+      assert.deepEqual(await check(), { status: 'error', reason: 'auth', message: 'Invalid key' });
+    });
+  });
+
   test('Browser UI - una respuesta cortada conserva el texto y avisa, y parar a mitad conserva el mensaje del usuario', async () => {
     await withTestApp(async page => {
       await useProvider(page, async () => ({ accumulatedText: 'Parcial', toolCalls: null, stats: null, truncated: true }));

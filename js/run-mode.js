@@ -179,12 +179,10 @@
       };
       if (profile) await activateNamed(profile);
 
-      // La comprobación del perfil, como en la interfaz: da el límite de contexto real y avisa si el modelo no está listo.
-      // Si el turno no llega al modelo, el servidor lo repite con el perfil de respaldo (error_kind en el resultado).
+      // La comprobación del perfil, como en la interfaz, solo para el límite de contexto real: si el turno no llega al
+      // modelo, lo dice su resultado (error_kind) y el servidor lo repite con el perfil de respaldo.
       getProfileCheck().start();
       await getProfileCheck().settled();
-      const check = getState().get('ui').profileCheck;
-      if (check.status === 'error') console.warn(`[RunMode] The model is not ready (${check.reason}): ${check.message}`);
       // El razonamiento de --run-file va después del perfil, que trae el suyo; sin él (null) queda el del perfil.
       if (typeof reasoning === 'string') getConfig().updateRuntime({ reasoningEffort: reasoning });
 

@@ -514,7 +514,7 @@ test('Browser UI - abrir una conversación guardada con otro perfil no cambia el
 });
 
 
-test('Browser UI - el perfil activo se vuelve a comprobar al pulsarlo o inspeccionarlo y, si falló, al volver a la pestaña o terminar un turno', async () => {
+test('Browser UI - el perfil activo se vuelve a comprobar al pulsarlo o inspeccionarlo', async () => {
   const browser = await createTestBrowser();
   try {
     const page = await browser.newPage();
@@ -530,18 +530,6 @@ test('Browser UI - el perfil activo se vuelve a comprobar al pulsarlo o inspecci
       window.ChatProfileCheck.recheck = () => { window.__rechecks += 1; return recheck(); };
     });
     const rechecks = () => page.evaluate(() => window.__rechecks);
-    const status = () => page.evaluate(() => window.ChatState.get('ui').profileCheck.status);
-    // Cada disparador espera a que termine la comprobación anterior: mientras dura no está en error.
-    const settled = () => page.waitForFunction(() => window.ChatState.get('ui').profileCheck.status !== 'checking');
-    const autoTriggers = async () => {
-      await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
-      await settled();
-      await page.evaluate(() => {
-        window.ChatState.set('streaming', { isGenerating: true });
-        window.ChatState.set('streaming', { isGenerating: false });
-      });
-      await settled();
-    };
 
     await page.click('#active-profile-trigger');
     await page.click('[data-profile-id="profile:remote"]');
@@ -551,29 +539,19 @@ test('Browser UI - el perfil activo se vuelve a comprobar al pulsarlo o inspecci
     await page.click('[data-profile-id="profile:remote"]');
     assert.equal(await rechecks(), 1);
 
-    // En error, volver a la pestaña y terminar un turno lo comprueban de nuevo.
-    await settled();
-    await autoTriggers();
-    assert.equal(await rechecks(), 3);
-
-    // Listo, no.
+    // Inspeccionar el perfil activo lo comprueba; otro perfil, no.
     await page.click('#active-profile-trigger');
     await page.click('[data-profile-id="profile:local"]');
     await page.waitForFunction(() => window.ChatState.get('ui').profileCheck.status === 'ready');
-    await autoTriggers();
-    assert.equal(await rechecks(), 3);
-    assert.equal(await status(), 'ready');
-
-    // Inspeccionar el perfil activo lo comprueba; otro perfil, no.
     await page.click('#active-profile-trigger');
     await page.click('.header-profile-item:has([data-profile-id="profile:remote"]) [data-profile-action="inspect"]');
     await page.waitForFunction(() => document.getElementById('inspector-dialog').open);
-    assert.equal(await rechecks(), 3);
+    assert.equal(await rechecks(), 1);
     await page.evaluate(() => document.getElementById('inspector-dialog').close());
     await page.click('#active-profile-trigger');
     await page.click('.header-profile-item:has([data-profile-id="profile:local"]) [data-profile-action="inspect"]');
     await page.waitForFunction(() => document.getElementById('inspector-dialog').open);
-    assert.equal(await rechecks(), 4);
+    assert.equal(await rechecks(), 2);
   } finally {
     await browser.close();
   }

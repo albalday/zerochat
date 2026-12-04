@@ -277,7 +277,7 @@
           onLog({ type: 'error', text: errorMessage });
           onLog({ type: 'raw', subtype: 'incoming', text: `<<< INCOMING HTTP ${response.status} ${response.statusText}\n${finalErrorMsg || errorMessage}` });
         }
-        const error = new Error(errorMessage);
+        const error = Object.assign(new Error(errorMessage), { status: response.status });
         throw MODEL_UNAVAILABLE_HTTP_STATUSES.has(response.status) || response.status >= 500 ? markModelUnavailable(error) : error;
       }
     }

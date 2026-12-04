@@ -431,12 +431,15 @@
         } else {
           UIConversation.renderConnectionError(parts, message, config.apiUrl);
         }
+        if (loopResult.error.modelUnavailable === true) resolveDep('ChatProfileCheck', './profile-check.js').reportTurn(loopResult.error);
         // Sin conexión con el modelo y sin ningún paso hecho: la ejecución puede repetir el turno con su perfil de respaldo.
         const modelUnavailable = loopResult.error.modelUnavailable === true && loopResult.stepsCount === 0;
         return modelUnavailable ? { error: message, errorKind: resolveDep('ChatAPI', './api.js').MODEL_UNAVAILABLE } : { error: message };
       } else {
         Debug.setStatus('done', t('debug_status_done'));
       }
+      // El modelo respondió: el punto del selector queda en verde aunque la comprobación al activarlo fallara.
+      resolveDep('ChatProfileCheck', './profile-check.js').reportTurn();
 
       if (loopResult.truncated) UIConversation.renderTruncationNotice(content);
 

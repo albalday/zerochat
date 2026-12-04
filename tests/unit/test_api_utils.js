@@ -129,7 +129,8 @@ test('Api - corta en límite de salida, ignora chunks ilegibles, reintenta pará
       return error;
     };
     for (const status of [401, 403, 404, 408, 429, 500, 503]) {
-      assert.equal((await failure(async () => new Response('{}', { status }))).modelUnavailable, true, `HTTP ${status}`);
+      const error = await failure(async () => new Response('{}', { status }));
+      assert.deepEqual([error.modelUnavailable, error.status], [true, status], `HTTP ${status}`);
     }
     assert.equal((await failure(async () => { throw new TypeError('fetch failed'); })).modelUnavailable, true);
     assert.equal((await failure(async () => new Response('{}', { status: 400 }))).modelUnavailable, undefined);

@@ -36,7 +36,7 @@
       <h2>2. Indicador de contexto</h2>
       <p>El indicador, por ejemplo <code>~1.4k / 128k*</code>, compara tokens usados con la capacidad del modelo. <code>~</code> indica una estimación de uso y <code>*</code> una capacidad calculada.</p>
       <p>Al arrancar o elegir un perfil, ZeroChat consulta la lista de modelos del servidor con su API key: muestra un punto verde junto al perfil si está listo (o rojo con el motivo si el servidor no responde, rechaza la clave o no tiene el modelo) y toma la capacidad publicada. Si el servidor no la publica, usa una capacidad calculada; los perfiles WebLLM usan su propia ventana configurada.</p>
-      <p>La capacidad no se guarda en el perfil: se comprueba cada vez. Para reintentar manualmente tras arrancar un servidor local, pulsa el perfil activo en el menú o usa la lupa; si quedó en rojo, también se comprueba al volver a la pestaña y al terminar cada respuesta.</p>
+      <p>La capacidad no se guarda en el perfil: se comprueba cada vez. Para reintentar manualmente tras arrancar un servidor local, pulsa el perfil activo en el menú o usa la lupa; después, cada respuesta pone el punto en verde si el modelo contestó, o en rojo si no se pudo llegar a él.</p>
       <ul><li><strong>Normal:</strong> menos del 60%.</li>
       <li><strong>Advertencia:</strong> desde el 60% hasta menos del 85%.</li>
       <li><strong>Crítico:</strong> desde el 85%.</li></ul>

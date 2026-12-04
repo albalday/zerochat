@@ -554,9 +554,6 @@
   }
 
   const isBusy = () => State.isConversationBusy();
-  const recheckFailedProfile = () => {
-    if (State.get('ui').profileCheck.status === 'error') ProfileCheck.recheck();
-  };
   const renderProjectPanel = () => UIProject.renderProjectPanel(elements);
 
   // ==========================================================================
@@ -925,10 +922,6 @@
 
   function subscribeToState() {
     State.subscribe('streaming', syncComposerBusyControls);
-    // Un turno terminado puede indicar que el servidor ya responde: el perfil en error se vuelve a comprobar.
-    State.subscribe(state => state.streaming.isGenerating, (generating, wasGenerating) => {
-      if (wasGenerating && !generating) recheckFailedProfile();
-    });
     State.subscribe(state => state.sessions.activeId, () => {
       syncComposerBusyControls();
       syncLiveServerRun();
@@ -1080,12 +1073,10 @@
         .then(() => ConversationService.switchToSession(launchChatId, getConversationServiceOptions()))
         .catch(error => console.warn('[App] Could not open the requested conversation:', error));
     }
-    // Al volver a la pestaña se relee enseguida el estado vivo del servidor local (o se reconecta) y se vuelve a
-    // comprobar el perfil si había fallado.
+    // Al volver a la pestaña se relee enseguida el estado vivo del servidor local (o se reconecta).
     document.addEventListener('visibilitychange', () => {
       if (document.visibilityState !== 'visible') return;
       MCP.manager.onPageVisible();
-      recheckFailedProfile();
     });
     TabAlert.mount();
     State.subscribe(state => getAttentionCounts(state.sessions, state.mcp), syncAttention);
