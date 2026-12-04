@@ -716,8 +716,8 @@ class AccessController:
                     f"El comando usa sintaxis de shell que no se puede validar por partes: {raw_command}", None)
         patterns = self._command_patterns(view)
         cwd, by_rule, uncovered = ctx.workspace_dir, False, []
-        # Rutas que dejan sin cubrir un subcomando; None si alguno pide permiso por otra causa ($, ~, órdenes globales).
-        outside: list[str] | None = []
+        # Accesos y rutas que dejan sin cubrir un subcomando; None si alguno pide permiso por otra causa ($, ~, órdenes globales).
+        outside: list[tuple[str, str]] | None = []
         expand_paths = not rebinds_path_variables(raw_command)
         for operator, segment in segments:
             directory = cd_target(segment)
@@ -733,11 +733,11 @@ class AccessController:
             elif any(matches_command_pattern(segment, p) for p in patterns):
                 continue
             else:
-                # Local o con rutas dentro de reglas RW del proyecto, con ~, $HOME y $PWD ya expandidos.
+                # Local o con rutas dentro de reglas del proyecto (X el programa, RW el resto), con ~, $HOME y $PWD ya expandidos.
                 refs = command_outside_references(expand_path_references(segment, str(cwd)) if expand_paths else segment)
                 missing = None if refs is None else [
-                    target for target in (self._command_target(cwd, ref) for ref in refs)
-                    if not self.evaluate_directory_rule("RW", target, view["directoryRules"], ctx)["allowed"]]
+                    (access, target) for access, target in ((access, self._command_target(cwd, ref)) for access, ref in refs)
+                    if not self.evaluate_directory_rule(access, target, view["directoryRules"], ctx)["allowed"]]
                 if missing == [] and (operator != "|" or segment.split()[0] in WORKSPACE_TRUST_PIPE_FILTERS):
                     by_rule = True
                     continue
@@ -753,14 +753,14 @@ class AccessController:
         offer = self._command_folder_offer(raw_command, outside, view, ctx) if outside else None
         return POLICY_ASK, reason, details, offer or command_rule_offer(uncovered)
 
-    def _command_folder_offer(self, raw_command: str, targets: list[str], view: dict, ctx: SecurityContext) -> dict | None:
+    def _command_folder_offer(self, raw_command: str, targets: list[tuple[str, str]], view: dict, ctx: SecurityContext) -> dict | None:
         """
-        Regla RW sobre la carpeta común de las rutas que faltan, solo si con ella el comando entero pasaría y la
+        Regla sobre la carpeta común de las rutas que faltan, con los accesos que piden (RW, X para un programa), solo si con ella el comando entero pasaría y la
         carpeta está dentro de la personal (nunca ella entera, una oculta como .ssh ni las del sistema): un nombre de
         fichero que cambia cada día no cabe en un patrón de comando, y la carpeta sí se puede conceder en el proyecto.
         """
         folders = []
-        for target in targets:
+        for _, target in targets:
             resolved = ctx.resolve_path(target)
             if resolved is None:
                 return None
@@ -772,11 +772,12 @@ class AccessController:
         home = Path.home().resolve()
         if home not in common.parents or any(part.startswith(".") for part in common.relative_to(home).parts):
             return None
-        rule = f"RW:{normalize_directory_path(str(common))}/**"
+        access = "".join(ch for ch in "RWX" if any(ch in needed for needed, _ in targets))
+        rule = f"{access}:{normalize_directory_path(str(common))}/**"
         widened = {**view, "directoryRules": [*view["directoryRules"], rule]}
         if self._evaluate_command(raw_command, widened, ctx)[0] != POLICY_ALLOW:
             return None
-        return {"type": "directory", "access": "RW", "directoryRule": rule}
+        return {"type": "directory", "access": access, "directoryRule": rule}
 
     def _evaluate_path(self, tool_name: str, access: str, path: str, view: dict, ctx: SecurityContext) -> tuple[str, str, str, dict | None]:
         """Herramientas integradas de ficheros: reglas de directorio del proyecto."""

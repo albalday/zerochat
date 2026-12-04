@@ -128,6 +128,8 @@ def matches_directory_pattern(path: str, pattern: str) -> bool:
 
 # Shells cuyo `-c`/`-lc '<comando>'` se analiza como el comando que llevan dentro.
 WRAPPER_SHELLS = ("bash", "sh", "zsh")
+# Intérpretes cuyo primer argumento, si no es una opción, es el programa que ejecutan (python3 x.py, bash x.sh).
+SCRIPT_INTERPRETERS = frozenset(("python", "python3", "node", "perl", "ruby", *WRAPPER_SHELLS))
 
 
 def unwrap_shell_command(command: str) -> str:
@@ -427,10 +429,10 @@ def is_workspace_local_command(segment: str) -> bool:
     return not invokes_global_command(segment) and not WORKSPACE_TRUST_OUTSIDE_REFERENCE.search(segment)
 
 
-def command_outside_references(segment: str) -> list[str] | None:
+def command_outside_references(segment: str) -> list[tuple[str, str]] | None:
     """
-    Rutas externas o con '..' que aparecen como argumentos del subcomando para validarlas frente a
-    directoryRules; [] si es local al proyecto, o None si lleva órdenes globales, $ que expanda la shell (no
+    Rutas externas o con '..' que aparecen como palabras del subcomando, con el acceso que hay que validar frente a
+    directoryRules (_executed_words: X para el programa que se ejecuta, RW para el resto); [] si es local al proyecto, o None si lleva órdenes globales, $ que expanda la shell (no
     el literal entre comillas simples) o ~ que no haya sustituido antes expand_path_references, texto con rutas
     incrustadas no validables como argumento de ruta,
     o si el texto sale del proyecto pero sus palabras no dejan ninguna ruta que validar
@@ -446,16 +448,33 @@ def command_outside_references(segment: str) -> list[str] | None:
         return None
     if not tokens:
         return None
-    refs = []
-    for token in tokens:
+    refs, executed = [], _executed_words(tokens)
+    for index, token in enumerate(tokens):
         if not WORKSPACE_TRUST_OUTSIDE_REFERENCE.search(token):
             continue
         candidate = token.split("=", 1)[1] if ("=" in token and not _COMMAND_PATH_START.match(token)) else token
         tail = candidate[2:] if re.match(r"^[A-Za-z]:[\\/]", candidate) else candidate[1:]
         if not _COMMAND_PATH_START.match(candidate) or _COMMAND_INTERNAL_OUTSIDE_REF.search(tail):
             return None
-        refs.append(candidate)
+        refs.append(("X" if index in executed else "RW", candidate))
     return refs or None
+
+
+def _executed_words(tokens: list[str]) -> set[int]:
+    """
+    Posiciones de las palabras que se ejecutan: el programa (la primera tras las asignaciones de variables) y, si es
+    un intérprete de SCRIPT_INTERPRETERS, la siguiente si no es una opción (python3 -u x.py valida x.py con RW).
+    """
+    program = next((i for i, token in enumerate(tokens) if not ENV_ASSIGNMENT.fullmatch(token)), None)
+    if program is None:
+        return set()
+    word = tokens[program]
+    if COMMAND_SHELL == "powershell":
+        word = word.replace("\\", "/").lower().removesuffix(".exe")
+    script = program + 1
+    if word.rsplit("/", 1)[-1] in SCRIPT_INTERPRETERS and script < len(tokens) and not tokens[script].startswith("-"):
+        return {program, script}
+    return {program}
 
 
 @functools.lru_cache(maxsize=512)

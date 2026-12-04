@@ -40,12 +40,13 @@ def acp_tool(tool_call: dict) -> tuple[str, dict]:
 
 
 def allow_acp_work_dir(work_dir: str, ctx: SecurityContext) -> None:
-    """Concede en la capa de sesión lectura y escritura sobre la carpeta de trabajo propia del agente (`work_dir`,
-    donde deja sus salidas truncadas y scripts de `scratch/`), sin guardarla en las reglas permanentes del proyecto."""
+    """Concede en la capa de sesión lectura, escritura y ejecución sobre la carpeta de trabajo propia del agente
+    (`work_dir`, donde deja sus salidas truncadas y los scripts de `scratch/` que luego ejecuta), sin guardarla en las
+    reglas permanentes del proyecto."""
     folder = normalize_directory_path(work_dir).rstrip("/")
     if not folder:
         return
-    rule = f"RW:{folder}/**"
+    rule = f"RWX:{folder}/**"
     current = ACCESS_CONTROLLER.export_state(ctx)["directoryRules"]
     if rule not in current:
         ACCESS_CONTROLLER.apply_session_overlay({"directoryRules": [*current, rule]}, ctx)
