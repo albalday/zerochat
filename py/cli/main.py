@@ -59,6 +59,7 @@ from run_mode.state import (
     run_outcome,
     set_run_session,
     strip_implicit_cli_reasoning,
+    take_fallback,
     validate_run_profile_options,
 )
 from mcp.manager import GLOBAL_MCP_MANAGER
@@ -212,7 +213,7 @@ def _run_profile(parser: ZeroChatArgumentParser, raw_profile: str | None, conv: 
 
 def _run_fallback_profile(parser: ZeroChatArgumentParser, raw_fallback: str | None, profile_name: str) -> str | None:
     """El nombre del perfil de respaldo de --run-file (o de su lanzamiento al continuarla): tiene que existir en el
-    servidor, ser otro que el principal y no ser un perfil CLI."""
+    servidor, ser otro que el principal y tener instalado su ejecutable (el agente CLI o Node)."""
     try:
         return validate_run_profile_options(profile_name, {}, fallback_profile=raw_fallback, for_model=False)
     except ValueError as exc:
@@ -443,16 +444,21 @@ def start_interface(args, parser, server: ThreadingHTTPServer, ui_url: str):
         if not args.no_browser:
             launch_browser(launch_url(ui_url))
         return
-    session.runner_token = issue_runner_token(session.run_id, session.conversation_id or session.new_conversation_id,
-                                              project_context().key)
-    runner = launch_node_runner(launch_url(ui_url, token=session.runner_token))
+
+    def launch_runner():
+        """Un runner de Node con su credencial, atada a la conversación de la ejecución."""
+        session.runner_token = issue_runner_token(session.run_id, session.conversation_id or session.new_conversation_id,
+                                                  project_context().key)
+        return launch_node_runner(launch_url(ui_url, token=session.runner_token))
+
+    runner = launch_runner()
     if runner is None:
         server.server_close()
         mute_console()
         sys.exit(RUN_EXIT_SETUP)
     runner_proc, runner_log = runner
     session.runner_started = True
-    threading.Thread(target=run_supervisor, args=(server, session, runner_proc, runner_log), daemon=True).start()
+    threading.Thread(target=run_supervisor, args=(server, session, runner_proc, runner_log, launch_runner), daemon=True).start()
 
 
 def start_heartbeat_watchdog(server: ThreadingHTTPServer, require_initial: bool):
@@ -561,21 +567,36 @@ def main():
     session = run_session_from_args(parser, args)
     set_run_session(session)
     try:
-        if is_cli_run(session):
-            _start_acp(parser, args, session)
+        if session is None:
+            redirect_log(args)
+            _start(parser, args, None)
         else:
-            _start(parser, args, session)
+            _run(parser, args, session)
     except SystemExit:
         # Salir antes de lanzar el runner (entorno sin guardar, sin Node, puerto ocupado...) no deja fila en runs.
         discard_unstarted_run(session)
         raise
 
 
-def _start_acp(parser: ZeroChatArgumentParser, args, session: RunSession):
-    """Una ejecución con un perfil CLI: sin servidor ni runner de Node, el agente hace el turno por su protocolo stdio
-    y esta sale con su resultado. Una señal de parada mata antes al agente, que vive en su propia sesión de proceso."""
+def _run(parser: ZeroChatArgumentParser, args, session: RunSession):
+    """Una ejecución: el turno con su perfil, por el runner de Node o por el agente CLI, y, si no llegó al modelo y hay
+    perfil de respaldo, otra vez con él por su motor (take_fallback). El paso de Node a Node lo hace el supervisor sin
+    cerrar el servidor; los demás, aquí, tras terminar el primer intento. Sale con el resultado del último."""
     _prepare_run_environment(parser, args, session)
     result_out = redirect_log(args)
+    first = True
+    while first or take_fallback(session):
+        if is_cli_run(session):
+            _start_acp(session)
+        else:
+            _start(parser, args, session)
+        first = False
+    finish_run(result_out)
+
+
+def _start_acp(session: RunSession):
+    """Un turno con un perfil CLI: sin servidor ni runner de Node, el agente lo hace por su protocolo stdio. Una señal
+    de parada mata antes al agente, que vive en su propia sesión de proceso."""
     session.runner_started = True  # La fila de runs sigue aunque salga con error: es su resultado.
 
     def stop(_signum, _frame):
@@ -592,14 +613,10 @@ def _start_acp(parser: ZeroChatArgumentParser, args, session: RunSession):
         run_error(RUN_INTERRUPTED_ERROR)
         mute_console()
         raise
-    finish_run(result_out)
 
 
 def _start(parser: ZeroChatArgumentParser, args, session: RunSession | None):
-    """Prepara y arranca el servidor y, en modo ejecución, el runner de Node; vuelve al detenerse el servidor."""
-    _prepare_run_environment(parser, args, session)
-    result_out = redirect_log(args)
-
+    """Arranca el servidor y, en modo ejecución, el runner de Node; vuelve al detenerse el servidor."""
     if getattr(args, "list_profiles", False):
         profiles = list_general_profiles()
         if not profiles:
@@ -639,9 +656,6 @@ def _start(parser: ZeroChatArgumentParser, args, session: RunSession | None):
         start_heartbeat_watchdog(server, require_initial=not args.no_browser)
     install_signal_handlers(server)
     serve(server)
-
-    if current_run_session():
-        finish_run(result_out)
 
 
 if __name__ == "__main__":

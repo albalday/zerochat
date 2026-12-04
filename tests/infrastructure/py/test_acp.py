@@ -372,6 +372,29 @@ class AcpRunTest(unittest.TestCase):
         # La misma llamada vuelve a pedir permiso (no hay aprobación): se pausa otra vez en lugar de ejecutarse.
         self.assertEqual(resumed.status, "needs_input")
 
+    def test_el_turno_que_no_llega_al_modelo_se_repite_una_vez_con_el_respaldo_por_su_motor(self):
+        zerochat.save_general_profile({"name": "Normal", "settings": {"apiType": "openai"}})
+        session = self.session(prompt="Hola", fallback_profile="Normal")
+        attempts = []
+
+        def cli_turn(s):
+            attempts.append(("cli", s.used_profile))
+            s.fail("could not start", zerochat.RUN_ERROR_MODEL_UNAVAILABLE)
+
+        def node_turn(_parser, _args, s):
+            attempts.append(("node", s.used_profile))
+            s.fail("fetch failed", zerochat.RUN_ERROR_MODEL_UNAVAILABLE)
+
+        with unittest.mock.patch.object(zerochat, "_prepare_run_environment"), \
+                unittest.mock.patch.object(zerochat, "redirect_log"), \
+                unittest.mock.patch.object(zerochat, "_start_acp", side_effect=cli_turn), \
+                unittest.mock.patch.object(zerochat, "_start", side_effect=node_turn), \
+                unittest.mock.patch.object(zerochat, "finish_run") as finish, \
+                unittest.mock.patch("sys.stderr", io.StringIO()):
+            zerochat._run(unittest.mock.Mock(), unittest.mock.Mock(), session)
+        self.assertEqual(attempts, [("cli", "Agy"), ("node", "Normal")], "Una sola vez, aunque el respaldo tampoco llegue")
+        finish.assert_called_once()
+
     def test_sin_tarea_o_con_un_agente_que_no_arranca_la_ejecucion_falla_con_su_motivo(self):
         # Un mensaje del usuario ya respondido, vacío o de evidencia visual no se lanza.
         for bad_id, bad_history in (
@@ -645,7 +668,10 @@ class AcpRunTest(unittest.TestCase):
         self.assertIn("maxSteps, --export", str(raised.exception))
         self.assertNotIn("controller", str(raised.exception), "Con las herramientas de ZeroChat, agy puede ser controlador")
         zerochat._check_cli_run(Parser(), args, {"controller": True}, "otro-perfil")
-        with self.assertRaisesRegex(ValueError, "perfil de respaldo"):
+        # Un perfil CLI vale de respaldo si su ejecutable está instalado, como el principal.
+        with unittest.mock.patch("shutil.which", return_value="/usr/bin/agy"):
+            self.assertEqual(zerochat._run_fallback_profile(Parser(), "Agy", "Normal"), "Agy")
+        with unittest.mock.patch("shutil.which", return_value=None), self.assertRaisesRegex(ValueError, "no está instalado"):
             zerochat._run_fallback_profile(Parser(), "Agy", "Normal")
 
         # launch_agent comparte la misma validación antes de lanzar procesos ni crear filas en runs.
@@ -656,15 +682,14 @@ class AcpRunTest(unittest.TestCase):
             bad_cli = json.loads(zerochat.launch_agent(agent="ops.a", prompt="Hola", profile="Agy", max_steps=5, ctx=self.ctx))
             self.assertFalse(bad_cli["success"])
             self.assertIn("maxSteps", bad_cli["error"])
-            bad_fb = json.loads(zerochat.launch_agent(agent="ops.b", prompt="Hola", profile="Normal", fallback_profile="Agy", ctx=self.ctx))
+            with unittest.mock.patch("shutil.which", return_value=None):
+                bad_fb = json.loads(zerochat.launch_agent(agent="ops.b", prompt="Hola", profile="Normal", fallback_profile="Agy", ctx=self.ctx))
             self.assertFalse(bad_fb["success"])
-            self.assertIn("fallbackProfile", bad_fb["error"])
+            self.assertIn("not installed", bad_fb["error"])
             launch_mock.assert_not_called()
 
     def test_interrupcion_de_start_acp_registra_error_y_mata_al_agente(self):
         session = self.session(prompt="Espera", new_id="session_sig")
-        parser = zerochat.build_parser()
-        args = parser.parse_args(["--prompt", "Espera"])
         installed = {}
 
         def record_signal(sig, handler):
@@ -680,7 +705,7 @@ class AcpRunTest(unittest.TestCase):
                 unittest.mock.patch.object(zerochat, "run_acp", side_effect=simulate_signal), \
                 unittest.mock.patch("sys.stderr", io.StringIO()), \
                 self.assertRaises(SystemExit) as exited:
-            zerochat._start_acp(parser, args, session)
+            zerochat._start_acp(session)
         self.assertEqual(exited.exception.code, zerochat.RUN_EXIT_NO_RESULT)
         kill_mock.assert_called_once_with()
         if hasattr(zerochat.signal, "SIGHUP"):

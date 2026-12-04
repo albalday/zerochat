@@ -1271,6 +1271,31 @@ class ServerRunsInfrastructureTest(unittest.TestCase):
             zerochat.run_supervisor(mock.Mock(), zerochat.RunSession(conversation_id=conv_id), runner_proc=runner)
         kill.assert_called_once_with(runner, grace_seconds=1.0)
 
+        # El turno que no llegó al modelo se repite una vez en otro runner con un respaldo de modelo, sin cerrar el
+        # servidor; con un respaldo CLI no se relanza el runner: lo repite quien abrió el servidor.
+        zerochat.save_general_profile({"name": "local", "settings": {}})
+        zerochat.save_general_profile({"name": "respaldo", "settings": {}})
+        zerochat.save_general_profile({"name": "Agy", "settings": {"apiType": "agy-cli", "apiUrl": "agy-cli://local"}})
+        retried = zerochat.RunSession("Hola", "local", new_conversation_id="session_relanza", fallback_profile="respaldo")
+        retried.fail("fetch failed", zerochat.RUN_ERROR_MODEL_UNAVAILABLE)
+        first = mock.Mock()
+
+        def relaunch():
+            retried.complete("Hecho")
+            return mock.Mock(), None
+
+        with mock.patch.object(zerochat, "stop_zerochat_server"), mock.patch.object(zerochat, "_kill_process_tree") as kill:
+            zerochat.run_supervisor(mock.Mock(), retried, runner_proc=first, relaunch=relaunch)
+        kill.assert_called_once_with(first, grace_seconds=1.0)
+        self.assertEqual((retried.used_profile, retried.status, retried.result_text), ("respaldo", "completed", "Hecho"))
+        to_cli = zerochat.RunSession("Hola", "local", new_conversation_id="session_a_cli", fallback_profile="Agy")
+        to_cli.fail("fetch failed", zerochat.RUN_ERROR_MODEL_UNAVAILABLE)
+        not_relaunched = mock.Mock()
+        with mock.patch.object(zerochat, "stop_zerochat_server"):
+            zerochat.run_supervisor(mock.Mock(), to_cli, runner_proc=mock.Mock(), relaunch=not_relaunched)
+        not_relaunched.assert_not_called()
+        self.assertEqual((to_cli.used_profile, to_cli.error_kind), ("local", zerochat.RUN_ERROR_MODEL_UNAVAILABLE))
+
     def test_los_limites_de_pasos_y_tiempo_terminan_con_estado_limit_y_codigo_6(self):
         # El runner solo puede declarar el límite de pasos, y solo en una ejecución que lo tiene.
         sin_tope = zerochat.RunSession("Hola", new_conversation_id="session_sin_tope")
@@ -1889,7 +1914,7 @@ class FinishRunOutputTest(unittest.TestCase):
         self.assertIn("Ejecución terminada", log.getvalue())
         self.assertNotIn("tardía", log.getvalue())
 
-    def test_el_perfil_de_respaldo_se_valida_se_conserva_al_reanudar_y_queda_como_perfil_usado_solo_si_se_pasa_a_el(self):
+    def test_el_perfil_de_respaldo_se_valida_se_conserva_al_reanudar_y_repite_una_vez_el_turno_que_no_llego_al_modelo(self):
         run_id = mock.patch.dict(os.environ, {"ZEROCHAT_RUN_ID": "run_respaldo"})
         run_id.start()
         self.addCleanup(run_id.stop)
@@ -1916,25 +1941,29 @@ class FinishRunOutputTest(unittest.TestCase):
         self.assertEqual(session.launch, {"profile": "local", "fallbackProfile": "respaldo", "projectMode": False, "reasoning": "medium"})
         zerochat.RUN_SESSION = session
         delivered, err, _ = dispatch_run("zerochat/run/prompt", {"run_id": session.run_id})
-        self.assertEqual((err, delivered["profile"], delivered["fallback_profile"]), (None, "local", "respaldo"))
+        self.assertEqual((err, delivered["profile"], delivered["prompt"]), (None, "local", "Hola"))
         save_conversation = lambda: zerochat.dispatch_conversations("zerochat/conversations/save", {
             "conversation": {"id": "session_respaldo"}, "messages": [{"id": "u1", "role": "user", "content": "Hola"}]})
         saved, err, _ = save_conversation()
         self.assertEqual((err, saved["conversation"]["profileId"]), (None, "local"), "Sin pasar al respaldo queda el principal")
 
-        # El runner pasa al de respaldo una sola vez, con un motivo válido: queda como perfil usado y en los avisos.
-        self.assertIn("zerochat/run/fallback", zerochat.RUNNER_ALLOWED_METHODS)
-        _, err, _ = dispatch_run("zerochat/run/fallback", {"run_id": session.run_id, "reason": "no listo"})
-        self.assertEqual(err["code"], zerochat.INVALID_PARAMS)
-        switched, err, _ = dispatch_run("zerochat/run/fallback", {"run_id": session.run_id, "reason": "unreachable"})
-        self.assertEqual((err, switched), (None, {"profile": "respaldo"}))
-        _, err, _ = dispatch_run("zerochat/run/fallback", {"run_id": session.run_id, "reason": "unreachable"})
-        self.assertEqual(err["code"], zerochat.INVALID_PARAMS, "Solo una vez")
+        # Solo un turno que no llegó al modelo pasa al respaldo; el intento fallido ya guardó el mensaje, así que el
+        # de respaldo continúa la conversación sin repetirlo, con el prompt y el resultado listos para otro intento.
+        self.assertFalse(zerochat.take_fallback(session), "Sin fallo no hay respaldo")
+        session.fail("fetch failed", zerochat.RUN_ERROR_MODEL_UNAVAILABLE)
+        self.assertTrue(zerochat.take_fallback(session))
+        self.assertEqual((session.profile, session.used_profile, session.profile_data["name"], session.prompt, session.conversation_id),
+                         ("respaldo", "respaldo", "respaldo", None, "session_respaldo"))
+        self.assertEqual((session.status, session.result, session.error, session.finished.is_set()), ("running", None, None, False))
         self.assertEqual(zerochat.get_run_state("session_respaldo")["warnings"],
-                         ["El perfil local no está listo (unreachable): se usa el de respaldo respaldo"])
+                         ["El perfil local no llegó a su modelo (fetch failed): se repite el turno con el de respaldo respaldo"])
+        delivered, err, _ = dispatch_run("zerochat/run/prompt", {"run_id": session.run_id})
+        self.assertEqual((err, delivered["profile"], delivered["prompt"]), (None, "respaldo", None))
         saved, err, _ = save_conversation()
         self.assertEqual((err, saved["conversation"]["profileId"]), (None, "respaldo"))
         self.assertEqual(zerochat.get_conversation_launch("session_respaldo")["profile"], "local")
+        session.fail("fetch failed", zerochat.RUN_ERROR_MODEL_UNAVAILABLE)
+        self.assertFalse(zerochat.take_fallback(session), "Solo una vez")
         zerochat.RUN_SESSION = None
         zerochat.remove_run_state("session_respaldo")
 
@@ -1942,10 +1971,14 @@ class FinishRunOutputTest(unittest.TestCase):
         resumed = zerochat.run_session_from_args(parser, parser.parse_args(["--conversation", "session_respaldo"]))
         self.assertEqual((resumed.profile, resumed.fallback_profile, resumed.used_profile), ("local", "respaldo", "local"))
         zerochat.remove_run_state("session_respaldo")
-        # Sin perfil de respaldo, el runner no puede pasar a ninguno.
-        zerochat.RUN_SESSION = zerochat.RunSession("Hola", "local")
-        _, err, _ = dispatch_run("zerochat/run/fallback", {"run_id": zerochat.RUN_SESSION.run_id, "reason": "auth"})
-        self.assertEqual(err["code"], zerochat.INVALID_PARAMS)
+        # Sin perfil de respaldo no se repite; si el intento no guardó la conversación, el respaldo lleva el prompt.
+        alone = zerochat.RunSession("Hola", "local")
+        alone.fail("fetch failed", zerochat.RUN_ERROR_MODEL_UNAVAILABLE)
+        self.assertFalse(zerochat.take_fallback(alone))
+        unsaved = zerochat.RunSession("Hola", "local", fallback_profile="respaldo")
+        unsaved.fail("fetch failed", zerochat.RUN_ERROR_MODEL_UNAVAILABLE)
+        self.assertTrue(zerochat.take_fallback(unsaved))
+        self.assertEqual((unsaved.prompt, unsaved.conversation_id), ("Hola", None))
 
     def test_la_conversacion_nueva_de_run_file_queda_como_ejecucion_en_servidor_con_su_perfil(self):
         use_data_dir(self)

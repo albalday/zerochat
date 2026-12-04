@@ -75,7 +75,8 @@ RUN_EXPORT_FORMATS = {".md": "markdown", ".json": "json", ".html": "html"}
 RUN_EXPORT_MAX_BODY_BYTES = 64 * 1024 * 1024
 # Petición de --run-file: lo que quien lanza la ejecución fija en ella. Nunca lleva permisos, herramientas ni servicios
 # MCP, que salen siempre del entorno guardado del proyecto, así que no puede ampliarlos.
-# fallbackProfile: el perfil de respaldo, que se usa solo si el modelo del principal (profile) no está listo al arrancar.
+# fallbackProfile: el perfil de respaldo (de modelo o CLI), con el que se repite el turno si el del principal (profile)
+# no llegó al modelo (RUN_ERROR_MODEL_UNAVAILABLE).
 RUN_FILE_TEXT_KEYS = ("conversation_id", "prompt", "profile", "fallbackProfile", "agent")
 # Límites opcionales de la ejecución: llamadas al modelo y segundos desde el arranque del proceso, con su máximo.
 RUN_FILE_LIMIT_KEYS = {"maxSteps": 1000, "timeout": 24 * 60 * 60}
@@ -501,15 +502,14 @@ def strip_implicit_cli_reasoning(data: dict, profile_name: str | None, explicit_
 
 
 # Lo que el bucle de un agente CLI (no el runner de Node) no puede cumplir: se rechaza en lugar de ignorarse en silencio.
-CLI_UNSUPPORTED_OPTIONS = ("maxSteps", "fallbackProfile")
+CLI_UNSUPPORTED_OPTIONS = ("maxSteps",)
 
 
 def validate_run_profile_options(profile_name: str | None, options: dict, *, fallback_profile: str | None = None,
                                  export_requested: bool = False, for_model: bool = False) -> str | None:
     """Valida que el perfil principal y el de respaldo (si se indica) admitan las opciones de la ejecución."""
     if profile_uses_cli(profile_name):
-        unsupported = [key for key in CLI_UNSUPPORTED_OPTIONS
-                       if options.get(key) or (key == "fallbackProfile" and fallback_profile)]
+        unsupported = [key for key in CLI_UNSUPPORTED_OPTIONS if options.get(key)]
         if export_requested:
             unsupported.append("--export")
         if unsupported:
@@ -525,9 +525,8 @@ def validate_run_profile_options(profile_name: str | None, options: dict, *, fal
     if match["name"] == profile_name:
         raise ValueError(f"The fallback profile '{fallback_profile}' is the same as the main profile." if for_model
                          else f"el perfil de respaldo '{fallback_profile}' es el mismo que el principal")
-    if profile_uses_cli(match["name"]):
-        raise ValueError("A CLI agent profile cannot be used as fallbackProfile." if for_model
-                         else "un perfil de agente CLI no puede usarse como perfil de respaldo")
+    # El respaldo tiene que poder arrancar: su ejecutable (agente CLI o Node) se exige al lanzar, como el del principal.
+    require_run_executable(match["name"], for_model=for_model)
     return match["name"]
 
 
@@ -846,8 +845,8 @@ class RunSession(ControllerState):
         # Perfil (nombre o id) que la interfaz usa solo en esta ejecución; por defecto, local del servidor.
         self.profile = profile
         self.profile_data = profile_data
-        # Perfil de respaldo de --run-file (nombre) y el que la ejecución usa de verdad: el principal salvo que el
-        # runner pase al de respaldo (zerochat/run/fallback). La conversación queda con el usado en profileId.
+        # Perfil de respaldo de --run-file (nombre) y el que la ejecución usa de verdad: el principal salvo que el turno
+        # no llegue a su modelo y se repita con el de respaldo (take_fallback). La conversación queda con el usado en profileId.
         self.fallback_profile = fallback_profile
         self.used_profile = profile
         self.allow_project_write = bool(allow_project_write)
@@ -1057,12 +1056,47 @@ def _rpc_prompt(params: dict, session: RunSession) -> RpcOutcome:
     # tarjeta pausada (take_approved_call), así que el runner no recibe nada de él.
     return rpc_result({"prompt": session.prompt, "conversation_id": session.conversation_id,
                        "new_conversation_id": session.new_conversation_id, "profile": session.profile,
-                       "profile_data": session.profile_data, "fallback_profile": session.fallback_profile,
+                       "profile_data": session.profile_data,
                        # Para switch_model, que busca por nombre: el runner no puede listar los perfiles con su credencial.
                        # El listado no lleva API keys; la del que active la pide con zerochat/run/profile.
                        "profiles": list_general_profiles(),
                        "export": export_format, "max_steps": session.max_steps, "project_mode": session.project_mode,
                        "reasoning": session.reasoning, "subagents": session.controller})
+
+
+def take_fallback(session: RunSession) -> bool:
+    """Si el turno no llegó al modelo (RUN_ERROR_MODEL_UNAVAILABLE) y la ejecución tiene perfil de respaldo sin usar,
+    prepara la sesión para repetirlo con él, una sola vez, por su motor (runner de Node o agente CLI): el perfil pasa a
+    ser el usado y el aviso queda en la fila de runs. Si el intento fallido ya guardó el mensaje del usuario, el de
+    respaldo continúa esa conversación en lugar de añadirlo otra vez."""
+    with session.lock:
+        if (session.error_kind != RUN_ERROR_MODEL_UNAVAILABLE or not session.fallback_profile
+                or session.used_profile == session.fallback_profile):
+            return False
+        failed_profile, reason = session.used_profile, session.error
+    match = get_general_profile_by_name(session.fallback_profile)
+    profile_data = get_general_profile_with_key(match["id"]) if match else None
+    if profile_data is None:
+        return False
+    target = session.conversation_id or session.new_conversation_id
+    stored = get_conversation(target) if target else None
+    history = stored.get("history") if isinstance(stored, dict) else None
+    saved_turn = bool(history) and history[-1].get("role") == "user"
+    with session.lock:
+        session.profile = session.used_profile = profile_data["name"]
+        session.profile_data = profile_data
+        if saved_turn:
+            session.prompt = None
+            session.conversation_id = target
+        session.result = session.error = session.error_kind = session.result_text = session.pending = session.stop_reason = None
+        session.status = "running"
+        session.step_text = ""
+        session.prompt_delivered = False
+        session.finished.clear()
+        write_run_state(session)
+    session.add_warning(f"El perfil {failed_profile} no llegó a su modelo ({reason}): se repite el turno con el de "
+                        f"respaldo {profile_data['name']}", label="Aviso")
+    return True
 
 
 def _rpc_profile(params: dict, session: RunSession) -> RpcOutcome:
@@ -1073,21 +1107,6 @@ def _rpc_profile(params: dict, session: RunSession) -> RpcOutcome:
         return rpc_error(INVALID_PARAMS, "Perfil del servidor no encontrado.")
     log_event(f"[run] Se entrega al runner el perfil {profile['name']} con su clave")
     return rpc_result({"profile": profile})
-
-
-def _rpc_fallback(params: dict, session: RunSession) -> RpcOutcome:
-    """El modelo del perfil principal no está listo al arrancar (reason, el motivo de la comprobación del perfil): el
-    runner pasa, una sola vez, al de respaldo de la ejecución, que queda como el perfil usado y en sus avisos."""
-    reason = params.get("reason")
-    if not isinstance(reason, str) or not RUN_PROGRESS_KIND_PATTERN.fullmatch(reason):
-        return rpc_error(INVALID_PARAMS, "Motivo no válido.")
-    with session.lock:
-        if not session.fallback_profile or session.used_profile == session.fallback_profile:
-            return rpc_error(INVALID_PARAMS, "La ejecución no tiene un perfil de respaldo al que pasar.")
-        session.used_profile = session.fallback_profile
-    session.add_warning(f"El perfil {session.profile} no está listo ({reason}): se usa el de respaldo {session.fallback_profile}",
-                        label="Aviso")
-    return rpc_result({"profile": session.fallback_profile})
 
 
 def _capped(text: str, limit: int) -> str:
@@ -1176,7 +1195,6 @@ RUN_CONTROL_METHODS = {"zerochat/run/start": _rpc_start, "zerochat/run/cancel": 
 RUN_SESSION_METHODS = {
     "zerochat/run/prompt": _rpc_prompt,
     "zerochat/run/profile": _rpc_profile,
-    "zerochat/run/fallback": _rpc_fallback,
     "zerochat/run/progress": _rpc_progress,
     "zerochat/run/usage": _rpc_usage,
     "zerochat/run/export": _rpc_export,

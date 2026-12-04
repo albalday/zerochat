@@ -9,7 +9,7 @@ import threading
 import time
 from http.server import ThreadingHTTPServer
 from pathlib import Path
-from typing import IO
+from typing import IO, Callable
 
 from auth.tokens import revoke_token
 from core.environment import get_data_dir, get_dev_root
@@ -25,7 +25,9 @@ from run_mode.state import (
     NODE_REQUIRED_MESSAGE,
     RunSession,
     find_node_executable,
+    profile_uses_cli,
     run_error,
+    take_fallback,
     write_run_state,
 )
 from server.state import (
@@ -54,11 +56,36 @@ def runner_exit_reason(proc: subprocess.Popen, stderr_log: IO[bytes] | None) -> 
     return f"{reason}: {tail}" if tail else f"{reason}."
 
 
+RunnerLaunch = Callable[[], "tuple[subprocess.Popen, IO[bytes]] | None"]
+
+
 def run_supervisor(server: ThreadingHTTPServer, session: RunSession, runner_proc: subprocess.Popen | None = None,
-                   runner_log: IO[bytes] | None = None):
+                   runner_log: IO[bytes] | None = None, relaunch: RunnerLaunch | None = None):
     """Detiene el servidor al recibir el resultado, si termina el runner propio o al vencer el timeout de --run-file,
     contado desde el arranque del proceso: entonces termina el runner, y lo hecho ya está grabado. Sin timeout, lo que
-    dura una ejecución lo decide quien la lanza (la cancela o la interrumpe)."""
+    dura una ejecución lo decide quien la lanza (la cancela o la interrumpe).
+
+    Si el turno no llegó al modelo y el perfil de respaldo también es de modelo, relaunch abre otro runner que lo
+    repite con él (take_fallback); con un respaldo CLI, lo repite quien lanzó el servidor al detenerse este."""
+    while _await_runner(session, runner_proc, runner_log):
+        if relaunch is None or runner_proc is None or profile_uses_cli(session.fallback_profile) or not take_fallback(session):
+            break
+        _kill_process_tree(runner_proc, grace_seconds=1.0)
+        if session.runner_token:
+            revoke_token(session.runner_token)
+        runner = relaunch()
+        if runner is None:
+            session.fail("No se pudo lanzar el runner de Node.js del perfil de respaldo.")
+            break
+        runner_proc, runner_log = runner
+    if session.runner_token:
+        revoke_token(session.runner_token)
+    stop_zerochat_server(server)
+
+
+def _await_runner(session: RunSession, runner_proc: subprocess.Popen | None, runner_log: IO[bytes] | None) -> bool:
+    """Espera el resultado, el final del runner o el timeout y anota el error de un final sin resultado; False si el
+    servidor ya se está deteniendo (el latido o una señal), que deja el resultado vacío."""
     wake = threading.Event()
     proc_done = threading.Event()
     session.set_wake_event(wake)
@@ -76,7 +103,7 @@ def run_supervisor(server: ThreadingHTTPServer, session: RunSession, runner_proc
         if _SERVER_SHUTTING_DOWN.is_set():
             if runner_proc is not None:
                 _kill_process_tree(runner_proc, grace_seconds=1.0)
-            return
+            return False
         if not woken and session.reach_limit(f"Límite de {session.timeout_seconds} s alcanzado."):
             if runner_proc is not None:
                 _kill_process_tree(runner_proc, grace_seconds=1.0)
@@ -91,9 +118,7 @@ def run_supervisor(server: ThreadingHTTPServer, session: RunSession, runner_proc
             session.status = "error"
             session.error = session.stop_reason or ("El runner se cerró sin resultado." if runner_proc else "La ejecución se interrumpió sin resultado.")
             write_run_state(session)
-    if session.runner_token:
-        revoke_token(session.runner_token)
-    stop_zerochat_server(server)
+    return True
 
 
 def _runner_cache_file() -> Path:
