@@ -14,7 +14,6 @@ import json
 import os
 import re
 import tempfile
-import threading
 from pathlib import Path
 
 from core.environment import get_data_dir
@@ -23,7 +22,7 @@ from run_mode.acp import (
     AcpClient,
     AcpError,
     AcpTurn,
-    Preamble,
+    CliTurnRequest,
     acp_environment,
     resolve_cli_effort,
     run_acp_turn,
@@ -94,11 +93,10 @@ def copilot_effort(model: str | None, reasoning: str | None, reasoning_explicit:
     return resolve_cli_effort(reasoning, list(COPILOT_REASONING_LEVELS), model or "auto")
 
 
-def resolve_copilot_model(model: str | None, reasoning: str | None, reasoning_explicit: bool,
-                          available_models: list[str]) -> tuple[str | None, str | None]:
+def resolve_copilot_model(request: CliTurnRequest, available_models: list[str]) -> tuple[str | None, str | None]:
     """El modelId de `session/set_model`: el del perfil tal cual (el nivel va en la orden). Uno que la sesión no
     ofrece es un error del perfil."""
-    del reasoning, reasoning_explicit
+    model = request.model
     if not model:
         return None, None
     if available_models and model not in available_models:
@@ -150,18 +148,12 @@ def list_copilot_models() -> list[dict]:
     return models
 
 
-def run_copilot_turn(task: str, *, cwd: str, model: str | None, reasoning: str | None, reasoning_explicit: bool,
-                     session_id: str | None, preamble: Preamble, instructions: str, project_rules: bool,
-                     timeout: float | None, cancel: threading.Event, on_permission, on_step,
-                     mcp_servers: list[dict]) -> AcpTurn:
+def run_copilot_turn(request: CliTurnRequest) -> AcpTurn:
     """Un turno de Copilot: el manual y lo previo van en el preámbulo, como con agy (Copilot no tiene otra vía)."""
-    del instructions
-    effort, warning = copilot_effort(model, reasoning, reasoning_explicit)
+    effort, warning = copilot_effort(request.model, request.reasoning, request.reasoning_explicit)
     turn = run_acp_turn(
-        copilot_command(effort=effort, repo_instructions=not project_rules), task, cwd=cwd, model=model,
-        session_id=session_id, preamble=preamble, timeout=timeout, cancel=cancel, on_permission=on_permission,
-        on_step=on_step, mcp_servers=mcp_servers, env=copilot_environment(copilot_home()),
-        resolve_model=resolve_copilot_model, tool_name=copilot_tool_name,
+        copilot_command(effort=effort, repo_instructions=not request.project_rules), request,
+        env=copilot_environment(copilot_home()), resolve_model=resolve_copilot_model, tool_name=copilot_tool_name,
     )
     if warning:
         turn.warnings.insert(0, warning)

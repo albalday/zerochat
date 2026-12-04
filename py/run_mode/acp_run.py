@@ -13,7 +13,7 @@ import uuid
 from collections.abc import Callable
 from dataclasses import dataclass
 
-from run_mode.acp import AcpError, AcpTurn, agy_command, agy_work_dir, list_agy_models, run_acp_turn
+from run_mode.acp import AcpError, AcpTurn, CliTurnRequest, agy_work_dir, list_agy_models, run_agy_turn
 from run_mode.acp_permissions import ACP_ALLOW, ACP_DENY, allow_acp_work_dir, decide_acp_permission
 from run_mode.acp_tools import (
     ASK_USER_TOOL,
@@ -69,19 +69,8 @@ class CliAdapter:
     requires_project_write: bool
     work_dir: Callable[[], str] | None
     list_models: Callable[[], list[dict]]
-    run_turn: Callable[..., AcpTurn]
+    run_turn: Callable[[CliTurnRequest], AcpTurn]
     uses_developer_instructions: bool = False
-
-
-def _run_agy_turn(task: str, *, cwd: str, model: str | None, reasoning: str | None, reasoning_explicit: bool,
-                  session_id: str | None, preamble, instructions: str, project_rules: bool, timeout: float | None,
-                  cancel: threading.Event, on_permission, on_step, mcp_servers: list[dict]) -> AcpTurn:
-    del instructions, project_rules
-    return run_acp_turn(
-        agy_command(), task, cwd=cwd, model=model, reasoning=reasoning, reasoning_explicit=reasoning_explicit,
-        session_id=session_id, preamble=preamble, timeout=timeout, cancel=cancel,
-        on_permission=on_permission, on_step=on_step, mcp_servers=mcp_servers,
-    )
 
 
 CLI_ADAPTERS: dict[str, CliAdapter] = {
@@ -91,13 +80,13 @@ CLI_ADAPTERS: dict[str, CliAdapter] = {
         requires_project_write=True,
         work_dir=lambda: agy_work_dir(),
         list_models=lambda: list_agy_models(),
-        run_turn=_run_agy_turn,
+        run_turn=run_agy_turn,
     ),
     CODEX_CLI_TYPE: CliAdapter(
         requires_project_write=False,
         work_dir=None,
         list_models=lambda: list_codex_models(),
-        run_turn=lambda task, **options: run_codex_turn(task, **options),
+        run_turn=run_codex_turn,
         uses_developer_instructions=True,
     ),
     # Claude Code pide permiso también para editar dentro del proyecto y recibe el manual con --append-system-prompt.
@@ -106,7 +95,7 @@ CLI_ADAPTERS: dict[str, CliAdapter] = {
         requires_project_write=False,
         work_dir=None,
         list_models=lambda: list_claude_models(),
-        run_turn=lambda task, project_rules, **options: run_claude_turn(task, **options),
+        run_turn=run_claude_turn,
         uses_developer_instructions=True,
     ),
     # Copilot pide permiso también para editar dentro del proyecto; el manual va en el preámbulo, como con agy.
@@ -477,14 +466,15 @@ def run_acp(session: RunSession) -> None:
     on_permission, on_step = _cli_handlers(session, ctx, cancel, blocked)
     remaining = None if session.timeout_seconds is None else max(1.0, session.started_monotonic + session.timeout_seconds - time.monotonic())
     try:
-        turn = adapter.run_turn(
-            task, cwd=str(ctx.workspace_dir), model=cli_profile_model(session), reasoning=session.reasoning,
+        turn = adapter.run_turn(CliTurnRequest(
+            task=task, cwd=str(ctx.workspace_dir), model=cli_profile_model(session), reasoning=session.reasoning,
             reasoning_explicit=session.reasoning_explicit, session_id=agent_session, preamble=preamble,
-            instructions=instructions, project_rules=project_rules, timeout=remaining, cancel=cancel, on_permission=on_permission, on_step=on_step,
+            instructions=instructions, project_rules=project_rules, timeout=remaining, cancel=cancel,
+            on_permission=on_permission, on_step=on_step,
             mcp_servers=[acp_tools_server(str(ctx.workspace_dir), controller=session.controller,
                                           own_id=conversation_id,
                                           tool_security=session.tool_security,
-                                          browser_session=session.browser_session)])
+                                          browser_session=session.browser_session)]))
     except AcpError as exc:
         saved_id = _save(session, stored, history)
         if project_write:

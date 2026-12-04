@@ -116,6 +116,17 @@ for line in sys.stdin:
 '''
 
 
+def agy_turn(command, task, **fields):
+    """Un turno de run_acp_turn como lo hace agy (su entorno y su forma de resolver el modelo), con lo que la prueba no
+    fija sin valor: sin modelo, sesión, preámbulo, plazo ni manejadores."""
+    request = zerochat.CliTurnRequest(**{
+        "task": task, "cwd": "", "model": None, "reasoning": None, "reasoning_explicit": False, "session_id": None,
+        "preamble": None, "instructions": "", "project_rules": False, "timeout": None, "cancel": None,
+        "on_permission": None, "on_step": None, "mcp_servers": [], **fields})
+    return zerochat.run_acp_turn(command, request, env=zerochat.acp_environment(),
+                                 resolve_model=zerochat.resolve_agy_turn_model)
+
+
 class AcpClientTest(unittest.TestCase):
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
@@ -138,7 +149,7 @@ class AcpClientTest(unittest.TestCase):
             asked.append(tool_call["rawInput"]["CommandLine"])
             return "allow"
 
-        turn = zerochat.run_acp_turn(self.command, "Haz ls", cwd=str(self.dir), model="claude-sonnet-5-5-low",
+        turn = agy_turn(self.command, "Haz ls", cwd=str(self.dir), model="claude-sonnet-5-5-low",
                                      on_permission=permission, on_step=steps.append)
         self.assertEqual((turn.text, turn.stop_reason, turn.session_id), ("hecho fin", "end_turn", "sess-new"))
         self.assertEqual(turn.steps, [{"id": "t1", "name": "run_command", "kind": "execute", "title": "ls",
@@ -157,27 +168,27 @@ class AcpClientTest(unittest.TestCase):
         self.assertEqual(self.received()[3]["params"]["prompt"], [{"type": "text", "text": "Haz ls"}])
 
     def test_sin_manejador_o_con_un_fallo_al_decidir_el_permiso_se_deniega(self):
-        denied = zerochat.run_acp_turn(self.command, "x", cwd=str(self.dir))
+        denied = agy_turn(self.command, "x", cwd=str(self.dir))
         self.assertEqual(denied.text, "denegado fin")
 
         def broken(tool_call):
             raise RuntimeError("boom")
 
-        failed = zerochat.run_acp_turn(self.command, "x", cwd=str(self.dir), on_permission=broken)
+        failed = agy_turn(self.command, "x", cwd=str(self.dir), on_permission=broken)
         self.assertEqual(failed.text, "denegado fin")
 
     def prompts(self):
         return [item["params"]["prompt"][0]["text"] for item in self.received() if item["method"] == "session/prompt"]
 
     def test_continuar_recarga_la_sesion_sin_su_historial_ni_el_manual_y_si_no_existe_abre_otra_con_el(self):
-        resumed = zerochat.run_acp_turn(self.command, "x", cwd=str(self.dir), session_id="sess-old",
+        resumed = agy_turn(self.command, "x", cwd=str(self.dir), session_id="sess-old",
                                         preamble=lambda loaded: "" if loaded else "Manual", on_permission=lambda call: "allow")
         self.assertEqual((resumed.session_id, resumed.text), ("sess-old", "hecho fin"))
         self.assertIn("session/load", [item["method"] for item in self.received()])
         self.assertEqual(self.prompts(), ["x"], "Una sesión recargada ya tiene el manual")
         self.log.write_text("")
         with unittest.mock.patch.dict(os.environ, {"FAKE_ACP_MODE": "noload"}):
-            fallback = zerochat.run_acp_turn(self.command, "x", cwd=str(self.dir), session_id="sess-old",
+            fallback = agy_turn(self.command, "x", cwd=str(self.dir), session_id="sess-old",
                                              preamble=lambda loaded: "" if loaded else "Manual", on_permission=lambda call: "allow")
         self.assertEqual(fallback.session_id, "sess-new")
         self.assertIn("session/new", [item["method"] for item in self.received()])
@@ -185,17 +196,17 @@ class AcpClientTest(unittest.TestCase):
 
     def test_el_plazo_o_la_cancelacion_envian_session_cancel_y_devuelven_cancelled(self):
         with unittest.mock.patch.dict(os.environ, {"FAKE_ACP_MODE": "hang"}):
-            timed_out = zerochat.run_acp_turn(self.command, "x", cwd=str(self.dir), timeout=0.5)
+            timed_out = agy_turn(self.command, "x", cwd=str(self.dir), timeout=0.5)
         self.assertEqual(timed_out.stop_reason, "cancelled")
         self.assertIn("session/cancel", [item["method"] for item in self.received()])
         stop = threading.Event()
         threading.Timer(0.5, stop.set).start()
         with unittest.mock.patch.dict(os.environ, {"FAKE_ACP_MODE": "hang"}):
-            cancelled = zerochat.run_acp_turn(self.command, "x", cwd=str(self.dir), cancel=stop)
+            cancelled = agy_turn(self.command, "x", cwd=str(self.dir), cancel=stop)
         self.assertEqual(cancelled.stop_reason, "cancelled")
         with unittest.mock.patch.dict(os.environ, {"FAKE_ACP_MODE": "stuck"}), \
                 unittest.mock.patch.object(zerochat, "ACP_CANCEL_GRACE_SECONDS", 0.05):
-            stuck = zerochat.run_acp_turn(self.command, "x", cwd=str(self.dir), timeout=0.05)
+            stuck = agy_turn(self.command, "x", cwd=str(self.dir), timeout=0.05)
         self.assertEqual(stuck.stop_reason, "cancelled")
 
     def test_una_parada_mata_a_los_agentes_en_marcha_aunque_vivan_en_su_propia_sesion(self):
@@ -207,15 +218,15 @@ class AcpClientTest(unittest.TestCase):
 
     def test_un_ejecutable_inexistente_es_un_error_del_agente(self):
         with self.assertRaises(zerochat.AcpError):
-            zerochat.run_acp_turn([str(self.dir / "no-existe")], "x", cwd=str(self.dir))
+            agy_turn([str(self.dir / "no-existe")], "x", cwd=str(self.dir))
         n = zerochat.ACP_STDERR_MAX_CHARS
         script = "import sys; sys.stderr.write(sys.argv[1]); sys.exit(1)"
         with self.assertRaises(zerochat.AcpError) as exact:
-            zerochat.run_acp_turn([sys.executable, "-c", script, "e" * n], "x", cwd=str(self.dir))
+            agy_turn([sys.executable, "-c", script, "e" * n], "x", cwd=str(self.dir))
         self.assertIn("e" * n, str(exact.exception))
         self.assertNotIn("[…]", str(exact.exception))
         with self.assertRaises(zerochat.AcpError) as over:
-            zerochat.run_acp_turn([sys.executable, "-c", script, "e" * (n + 1)], "x", cwd=str(self.dir))
+            agy_turn([sys.executable, "-c", script, "e" * (n + 1)], "x", cwd=str(self.dir))
         self.assertIn("e" * n + " […]", str(over.exception))
 
     def test_el_entorno_del_agente_no_hereda_ssh_ni_zerochat(self):
@@ -223,7 +234,7 @@ class AcpClientTest(unittest.TestCase):
                                                   "ZEROCHAT_RUN_ID": "z", "HOME": "/h"}, clear=True):
             self.assertEqual(zerochat.acp_environment(), {"PATH": "/bin", "HOME": "/h"})
         with unittest.mock.patch.dict(os.environ, {"SSH_CONNECTION": "1", "ZEROCHAT_RUN_ID": "2"}):
-            zerochat.run_acp_turn(self.command, "x", cwd=str(self.dir))
+            agy_turn(self.command, "x", cwd=str(self.dir))
         self.assertEqual(self.received()[0]["env"], [])
 
     def test_los_ajustes_propios_de_agy_piden_permiso_y_el_comando_los_usa(self):

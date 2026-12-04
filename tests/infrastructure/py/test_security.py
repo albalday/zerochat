@@ -331,17 +331,16 @@ class PolicyEvaluationTest(ControllerTestCase):
         self.assertEqual(self.evaluate("run_command", {"command": f"python3 -c \"import os; os.system('cat {norm_rw}/x')\""}).status, "ask")
         self.assertEqual(self.evaluate("run_command", {"command": f"ls {norm_rw}/../extra_ro"}).status, "ask")
 
-        # El programa que se ejecuta (la primera palabra o el script de un intérprete) pide X; sus argumentos, RW
+        # El programa que se ejecuta (la primera palabra tras las asignaciones) vale con X o RW; sus argumentos, con RW
         extra_x = self.base_dir / "extra_x"
         extra_x.mkdir()
         norm_x = zerochat.normalize_directory_path(str(extra_x.resolve()))
         set_rules(self.controller, [f"RWX:{self.norm_ws}/**", f"X:{norm_x}/**", f"RW:{norm_rw}/**"], self.ctx)
         with unittest.mock.patch.object(zerochat, "COMMAND_SHELL", "posix"):
-            for command in (f"{norm_x}/tool --out {norm_rw}/r.txt", f"A=1 {norm_x}/tool", f"python3 {norm_x}/s.py",
-                            f"bash {norm_x}/s.sh", f"{norm_x}/python3 {norm_x}/s.py"):
+            for command in (f"{norm_x}/tool --out {norm_rw}/r.txt", f"A=1 {norm_x}/tool", f"{norm_rw}/tool",
+                            f"python3 {norm_rw}/s.py"):
                 self.assertTrue(self.evaluate("run_command", {"command": command}).allowed, command)
-            for command in (f"cat {norm_x}/s.py", f"python3 -u {norm_x}/s.py", f"{norm_x}/tool {norm_x}/data",
-                            f"{norm_rw}/tool", f"python3 {norm_rw}/s.py", f"env {norm_x}/tool"):
+            for command in (f"cat {norm_x}/s.py", f"python3 {norm_x}/s.py", f"{norm_x}/tool {norm_x}/data"):
                 self.assertEqual(self.evaluate("run_command", {"command": command}).status, "ask", command)
 
         # RWX:/** desbloquea todo el árbol y comandos compuestos solo en ese proyecto
@@ -457,11 +456,10 @@ class PolicyEvaluationTest(ControllerTestCase):
         (home / ".ssh").mkdir()
         norm_out = zerochat.normalize_directory_path(str(outbox))
         with unittest.mock.patch.object(Path, "home", return_value=home):
-            for command, access in ((f"cp informes/r.html {norm_out}/ && ls -la {norm_out}/", "RW"),
-                                    (f"cp informes/r.html {norm_out}/nuevo.html", "RW"), (f"{norm_out}/run.sh", "X"),
-                                    (f"python3 {norm_out}/run.py {norm_out}/data.csv", "RWX")):
+            for command in (f"cp informes/r.html {norm_out}/ && ls -la {norm_out}/", f"cp informes/r.html {norm_out}/nuevo.html",
+                            f"{norm_out}/run.sh"):
                 offer = self.evaluate("run_command", {"command": command}).rule_offer
-                self.assertEqual(offer, {"type": "directory", "access": access, "directoryRule": f"{access}:{norm_out}/**"}, command)
+                self.assertEqual(offer, {"type": "directory", "access": "RW", "directoryRule": f"RW:{norm_out}/**"}, command)
             # Ni la carpeta personal entera, ni una oculta, ni fuera de ella, ni si con la regla seguiría preguntando
             for command in (f"ls {home}", f"cat {home}/.ssh/id_rsa", "cat /etc/hosts", f"ls {norm_out} | python3",
                             f"sudo ls {norm_out}", f"cp {norm_out}/a ~/b"):
@@ -1049,12 +1047,10 @@ class PowerShellCommandTest(ControllerTestCase):
 
     def test_powershell_paths_and_global_commands_need_approval(self):
         # Las rutas de Windows llegan enteras a las reglas de directorio (sh dejaba C:\x en C:x, que no es una ruta)
-        self.assertEqual(zerochat.command_outside_references("Get-Content 'C:\\Users\\x\\a b.txt' C:\\Windows\\win.ini"),
-                         [("RW", "C:\\Users\\x\\a b.txt"), ("RW", "C:\\Windows\\win.ini")])
-        self.assertEqual(zerochat.command_outside_references("cat ..\\otro\\a.txt"), [("RW", "..\\otro\\a.txt")])
-        # El programa y el script de un intérprete se ejecutan (X), sin distinguir mayúsculas ni .exe
-        self.assertEqual(zerochat.command_outside_references("C:\\Tools\\Python.EXE C:\\x\\s.py"),
-                         [("X", "C:\\Tools\\Python.EXE"), ("X", "C:\\x\\s.py")])
+        self.assertEqual(zerochat.command_outside_references("Get-Content 'C:\\Users\\x\\a b.txt' C:\\Windows\\win.ini", None),
+                         [("C:\\Users\\x\\a b.txt", False), ("C:\\Windows\\win.ini", False)])
+        self.assertEqual(zerochat.command_outside_references("C:\\Tools\\tool.exe ..\\otro\\a.txt", None),
+                         [("C:\\Tools\\tool.exe", True), ("..\\otro\\a.txt", False)])
         for command in ("cat ..\\otro\\a.txt", "C:\\Windows\\System32\\sudo.exe ls", "runas /user:admin cmd",
                         "Start-Process pwsh -Verb RunAs", "Format-Volume -DriveLetter D", "Stop-Service wuauserv",
                         "npm test; Restart-Computer"):

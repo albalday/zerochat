@@ -50,14 +50,38 @@ PermissionHandler = Callable[[dict], str]
 Preamble = Callable[[bool], str]
 StepHandler = Callable[[dict], None]
 NotificationHandler = Callable[[str, dict], None]
-# resolve(model, reasoning, reasoning_explicit, available_models) -> (modelId para session/set_model o None, aviso).
-ModelResolver = Callable[[str | None, str | None, bool, list[str]], tuple[str | None, str | None]]
+# resolve(request, available_models) -> (modelId para session/set_model o None, aviso).
+ModelResolver = Callable[["CliTurnRequest", list[str]], tuple[str | None, str | None]]
 # tool_name(tool_call) -> nombre de la herramienta cuando el agente no lo da (Copilot solo da un título).
 ToolNamer = Callable[[dict], str | None]
 
 
 class AcpError(RuntimeError):
     """El agente no pudo atender una petición: no arrancó, murió, respondió con error o no contestó a tiempo."""
+
+
+@dataclass(frozen=True)
+class CliTurnRequest:
+    """Lo que una ejecución pide a un adaptador CLI para un turno; cada adaptador usa lo que su agente admite.
+    `preamble(loaded)` da lo que va delante del prompt según la sesión se haya recargado o sea nueva, `instructions` es
+    el manual para los agentes que lo reciben aparte (codex, claude) y `project_rules`, si el preámbulo o el manual
+    llevan ya el bloque del modo proyecto (el agente no debe cargar AGENTS.md por su cuenta). `on_permission(tool_call)`
+    devuelve 'allow', 'deny' o 'ask' (sin él se deniega todo), `on_step(update)` recibe cada paso y fragmento de texto,
+    y `cancel` o el plazo (`timeout`, en segundos) cancelan el turno."""
+    task: str
+    cwd: str
+    model: str | None
+    reasoning: str | None
+    reasoning_explicit: bool
+    session_id: str | None
+    preamble: Preamble | None
+    instructions: str
+    project_rules: bool
+    timeout: float | None
+    cancel: threading.Event | None
+    on_permission: PermissionHandler | None
+    on_step: StepHandler | None
+    mcp_servers: list[dict]
 
 
 @dataclass
@@ -382,12 +406,20 @@ def _usage(raw) -> dict:
             "cached_tokens": cached, "reasoning_tokens": cap_usage_count(raw, "thoughtTokens"), "estimated": False}
 
 
+def _raw_output_text(raw) -> str | None:
+    """La salida que el agente informa de un paso como texto: tal cual, en `output` (la de un comando de agy) o en
+    `content` (Copilot, la de una herramienta MCP); None si no la trae como texto."""
+    if isinstance(raw, str):
+        return raw
+    if isinstance(raw, dict):
+        return next((raw[key] for key in ("output", "content") if isinstance(raw.get(key), str)), None)
+    return None
+
+
 def _step_output(update: dict) -> str:
     """El resultado legible de un paso: la salida del comando o el texto o diff de su contenido."""
-    raw = update.get("rawOutput")
-    if isinstance(raw, dict) and isinstance(raw.get("output"), str):
-        return raw["output"][:ACP_STEP_OUTPUT_MAX]
-    if isinstance(raw, str) and raw:
+    raw = _raw_output_text(update.get("rawOutput"))
+    if raw:
         return raw[:ACP_STEP_OUTPUT_MAX]
     parts = []
     for item in update.get("content") or []:
@@ -442,6 +474,10 @@ class _TurnCollector:
                 output = _step_output(update)
                 if output:
                     step["output"] = output
+                # on_step recibe la salida como texto, como la dan los demás adaptadores (codex, claude).
+                raw_text = _raw_output_text(update.get("rawOutput"))
+                if raw_text is not None:
+                    update = {**update, "rawOutput": raw_text}
                 emit = True
         if emit and self.on_step is not None:
             self.on_step(update)
@@ -572,46 +608,39 @@ def resolve_agy_model(model: str | None, reasoning: str | None = None, reasoning
     return f"{base}-{chosen}", warning
 
 
-def run_acp_turn(command: list[str], prompt: str, *, cwd: str, model: str | None = None, reasoning: str | None = None,
-                 reasoning_explicit: bool = False, session_id: str | None = None, preamble: Preamble | None = None,
-                 mcp_servers: list[dict] | None = None, timeout: float | None = None,
-                 on_permission: PermissionHandler | None = None, on_step: StepHandler | None = None,
-                 cancel: threading.Event | None = None, env: dict[str, str] | None = None,
-                 resolve_model: ModelResolver | None = None, tool_name: ToolNamer | None = None) -> AcpTurn:
-    """Un turno completo: arranca el agente, abre (o recarga con `session_id`) su sesión, fija el modelo y envía el
-    prompt hasta su fin. `preamble(loaded)` da lo que va delante del prompt según la sesión se haya recargado o sea
-    nueva (también si la de `session_id` ya no existe): el agente no tiene manual de sistema ni el historial previo. `mcp_servers` son los servidores MCP que el agente arranca para
-    la sesión (los de session/new). `on_permission(tool_call)` devuelve 'allow' o 'deny' para cada
-    petición de permiso (sin él se deniegan todas); `on_step(update)` recibe cada llamada a herramienta, cada cambio
-    de su estado y los fragmentos de texto del agente; `cancel` o el
-    plazo (`timeout`, en segundos) cancelan el turno con `session/cancel` y devuelven stop_reason 'cancelled'. `env`
-    (por defecto `acp_environment()`) es el entorno del agente y `resolve_model` (por defecto el de agy, con sufijos de
-    nivel) traduce el modelo del perfil al modelId de `session/set_model`; `tool_name` nombra las llamadas que el agente
-    no nombra (también en sus peticiones de permiso). AcpError si el agente falla."""
-    collector = _TurnCollector(on_step, tool_name)
+def run_acp_turn(command: list[str], request: CliTurnRequest, *, env: dict[str, str], resolve_model: ModelResolver,
+                 tool_name: ToolNamer | None = None) -> AcpTurn:
+    """Un turno completo de un agente ACP (`command`, con el entorno `env`): lo arranca, abre (o recarga con
+    `request.session_id`) su sesión, fija el modelo que da `resolve_model` y envía el prompt hasta su fin, con el
+    preámbulo de `request` según la sesión se haya recargado o sea nueva (también si la guardada ya no existe): el
+    agente no tiene manual de sistema ni el historial previo. `request.mcp_servers` son los servidores MCP que el agente
+    arranca para la sesión (los de session/new); la cancelación o el plazo envían `session/cancel` y devuelven
+    stop_reason 'cancelled'. `tool_name` nombra las llamadas que el agente no nombra (también en sus peticiones de
+    permiso). AcpError si el agente falla."""
+    collector = _TurnCollector(request.on_step, tool_name)
 
     def handle_request(method: str, params: dict) -> dict | None:
         if method == "session/request_permission":
             tool_call = params.get("toolCall") if isinstance(params.get("toolCall"), dict) else {}
-            return _permission_reply({**params, "toolCall": collector.with_name(tool_call)}, on_permission)
+            return _permission_reply({**params, "toolCall": collector.with_name(tool_call)}, request.on_permission)
         return None
 
-    client = AcpClient(command, cwd, env if env is not None else acp_environment(), collector, handle_request)
+    client = AcpClient(command, request.cwd, env, collector, handle_request)
     client.start()
     warnings: list[str] = []
     try:
         client.request("initialize", {"protocolVersion": ACP_PROTOCOL_VERSION, "clientCapabilities": {},
                                       "clientInfo": {"name": "zerochat", "version": "1"}})
-        session, loaded, available_models = _open_session(client, cwd, session_id, mcp_servers or [])
-        resolved_model, warning = (resolve_model or resolve_agy_model)(model, reasoning, reasoning_explicit, available_models)
+        session, loaded, available_models = _open_session(client, request.cwd, request.session_id, request.mcp_servers)
+        resolved_model, warning = resolve_model(request, available_models)
         if warning:
             warnings.append(warning)
         if resolved_model:
             client.request("session/set_model", {"sessionId": session, "modelId": resolved_model})
-        prompt = apply_preamble(prompt, preamble, loaded)
+        prompt = apply_preamble(request.task, request.preamble, loaded)
         collector.set_active(True)
         started = time.monotonic()
-        result = _prompt(client, session, prompt, timeout, cancel)
+        result = _prompt(client, session, prompt, request.timeout, request.cancel)
         seconds = time.monotonic() - started
     finally:
         client.close()
@@ -622,6 +651,17 @@ def run_acp_turn(command: list[str], prompt: str, *, cwd: str, model: str | None
                    context_used=context[0], context_size=context[1], seconds=seconds,
                    cache_write_tokens=cap_usage_count(raw_usage, "cachedWriteTokens"),
                    warnings=warnings)
+
+
+def resolve_agy_turn_model(request: CliTurnRequest, available_models: list[str]) -> tuple[str | None, str | None]:
+    """El ModelResolver de agy: el nivel de razonamiento va como sufijo del modelo (resolve_agy_model)."""
+    return resolve_agy_model(request.model, request.reasoning, request.reasoning_explicit, available_models)
+
+
+def run_agy_turn(request: CliTurnRequest) -> AcpTurn:
+    """Un turno de agy: el manual y lo previo van en el preámbulo (agy carga además AGENTS.md y GEMINI.md por su cuenta,
+    sin forma de evitarlo, así que `project_rules` no cambia nada)."""
+    return run_acp_turn(agy_command(), request, env=acp_environment(), resolve_model=resolve_agy_turn_model)
 
 
 def _open_session(client: AcpClient, cwd: str, session_id: str | None, mcp_servers: list[dict]) -> tuple[str, bool, list[str]]:
