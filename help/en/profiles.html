@@ -25,7 +25,34 @@
     </header>
 
     <div class="card">
-      <h2>1. Managing profiles</h2>
+      <h2>1. Command-line agents: your existing plan, no API key</h2>
+      <p>If you already use <strong>Antigravity</strong> (<code>agy</code>), <strong>OpenAI Codex</strong> (<code>codex</code>) or <strong>Claude Code</strong> (<code>claude</code>), an <strong>Agy CLI</strong>, <strong>Codex CLI</strong> or <strong>Claude CLI</strong> profile is the most direct way to start: it needs no API key because it uses the account you signed into the CLI with. If that account is your subscription, usage goes to the plan you already have with the provider rather than separate per-token billing.</p>
+      <p><strong>ZeroChat does not install or configure any CLI.</strong> It only needs a working one: the command installed on the local server machine, reachable in the <code>PATH</code> of the process that starts the server and already signed in. If the CLI answers on its own in a terminal on that machine, ZeroChat can use it; otherwise, the error shows when querying models or on run.</p>
+      <div class="table-responsive"><table><thead><tr><th>Profile</th><th>Command</th><th>How ZeroChat runs it</th></tr></thead>
+      <tbody><tr><td>Agy CLI</td><td><code>agy</code></td><td><code>agy acp --stdio</code>, ACP protocol</td></tr>
+      <tr><td>Codex CLI</td><td><code>codex</code></td><td><code>codex app-server --stdio</code></td></tr>
+      <tr><td>Claude CLI</td><td><code>claude</code></td><td><code>claude -p</code> with <code>stream-json</code> input and output</td></tr></tbody></table></div>
+      <h3>Common to all three</h3>
+      <p>The profile does not connect to a model: it hands the turn to the agent, which works with its own loop and its own tools. The local server starts it and talks to it over standard input/output.</p>
+      <ul>
+        <li><strong>Server only.</strong> The browser cannot run it: the profile only shows in the list with the <strong>Background execution</strong> switch on. If you create it without it, ZeroChat saves it and tells you where it will be. It also works for <code>--run-file</code> and for <code>launch_agent</code> subagents.</li>
+        <li><strong>Model.</strong> Query lists the models offered by the CLI. Without a model, the agent uses its default one. The editor does not show context window, system prompt or temperature.</li>
+        <li><strong>Permissions.</strong> ZeroChat configures the agent to ask permission and each request is decided by your project's rules: what they do not decide pauses the run with the usual approval card.</li>
+        <li><strong>ZeroChat tools.</strong> Besides its own, the agent gets the ones only ZeroChat has: <code>render_chart</code> (the chart shows in the conversation), the project's browser, its MCP services and, for an agent with <code>controller: true</code>, the controller tools. A ZeroChat process that the agent starts for the session serves them, and each call goes through ZeroChat's permissions like any other.</li>
+        <li><strong>Telemetry.</strong> The context indicator shows what the agent's session takes up and its size, as reported by the agent; before its first turn it is not shown. Each answer keeps the turn's input, output, cache and reasoning tokens and its duration.</li>
+        <li><strong>Conversation.</strong> The task, the <code>render_chart</code> charts and its answer are saved (the steps show live while it works), and the agent's session is reused when continuing. If the conversation came from another profile, or another profile spoke since its last turn, it gets that part as context: only the messages and final answers, up to about 20,000 characters of the most recent ones. <code>switch_model</code> cannot move to a CLI profile in the middle of another model's turn: the agent runs whole turns, so switch to it for the next message. It does not support <code>maxSteps</code>, <code>fallbackProfile</code> or <code>--export</code>.</li>
+      </ul>
+      <h3>Differences between them</h3>
+      <ul>
+        <li><strong>Reasoning.</strong> In <code>agy</code> the level is part of the model name (<code>-low</code>, <code>-medium</code>, <code>-high</code>); in <code>codex</code> and <code>claude</code> it is sent as <code>effort</code> when changed or set by a run-file.</li>
+        <li><strong>In-project edits.</strong> <code>codex</code> and <code>claude</code> ask permission for each edit. <code>agy</code> edits inside the project without asking: if the rules forbid writing in its folder it does not run and, if they do not decide, it asks for an approval before starting (approving launches the task; denying cancels it); writes in its working folder (<code>~/.gemini/antigravity-cli/brain</code>) are granted for the session.</li>
+        <li><strong>Claude Code.</strong> Runs reads and the commands it considers read-only without asking, and only gets its working tools (commands, files, web search and subagents), not the ones that wait for a person; it does not use your personal settings, hooks or MCP services.</li>
+        <li><strong>Agy over SSH.</strong> If you start the server from an SSH session, <code>agy</code> may not find its session (it looks for its token in the desktop keyring); the error shows in the run.</li>
+      </ul>
+    </div>
+
+    <div class="card">
+      <h2>2. Managing profiles</h2>
       <p>A profile holds only the model connection: provider, URL, API key, model and generation settings (temperature, system instructions and reasoning). Enabled tools, MCP services and browser settings belong to the <strong>project environment</strong> (in Settings), not the profile. Click the profile name in the header to select, create, edit or delete one; you can switch profiles between messages and the history carries over to the new provider.</p>
       <p>The editor is organised into collapsible sections (Connection, WebGPU execution parameters for WebLLM only, and Behaviour) that summarise their contents when collapsed. With Google Gemini, temperature is disabled because Google is retiring custom sampling parameters. The context limit is never stored in the profile: ZeroChat queries it automatically from the server whenever a profile is selected or edited.</p>
       <p><strong>Save</strong> applies changes in both this browser and the connected local server. On connect, profiles sync keeping the most recent version; if you switch to another server that already has profiles, ZeroChat offers to merge both sets or cancel without deleting your local profiles (offline deletions are not remembered). <strong>Lock changes</strong> prevents accidental edits but is not computer access control.</p>
@@ -33,23 +60,22 @@
     </div>
 
     <div class="card">
-      <h2>2. Providers and protocols</h2>
+      <h2>3. Providers and protocols</h2>
       <div class="table-responsive"><table><thead><tr><th>Provider</th><th>Connection</th><th>Requirement</th></tr></thead>
-      <tbody><tr><td>OpenAI and compatible servers</td><td>Compatible chat API; for example LM Studio, LocalAI or vLLM</td><td>Server URL, model and key if required</td></tr>
+      <tbody><tr><td>Agy CLI, Codex CLI and Claude CLI</td><td><code>agy-cli://local</code>, <code>codex-cli://local</code>, <code>claude-cli://local</code>: the command-line agent, over its stdio protocol</td><td>The CLI installed and signed in on the local server machine, no API key; background execution only (see section 1)</td></tr>
+      <tr><td>OpenAI and compatible servers</td><td>Compatible chat API; for example LM Studio, LocalAI or vLLM</td><td>Server URL, model and key if required</td></tr>
       <tr><td>Ollama</td><td><code>http://localhost:11434</code></td><td>Running service and allowed origin</td></tr>
       <tr><td>OpenRouter</td><td><code>https://openrouter.ai/api/v1</code></td><td>API key; <a href="openrouter-free.html">how to obtain one</a></td></tr>
       <tr><td>Anthropic Claude</td><td><code>https://api.anthropic.com/v1</code> or any server with the Messages API (<code>/v1/messages</code>), such as llama.cpp</td><td>API key if the server requires one</td></tr>
       <tr><td>Google Gemini</td><td>OpenAI-compatible endpoint</td><td>API key; <a href="gemini-free.html">how to obtain one</a></td></tr>
       <tr><td>WebLLM</td><td><code>webllm://local</code></td><td>WebGPU and a downloaded model</td></tr>
       <tr><td>Mirror</td><td>Local simulation</td><td>No key or inference</td></tr>
-      <tr><td>Agy CLI</td><td><code>agy-cli://local</code>, Antigravity's command-line agent over the ACP protocol</td><td>Local server with <code>agy</code> installed and signed in; background execution only (see section 7)</td></tr>
-      <tr><td>Codex CLI</td><td><code>codex-cli://local</code>, OpenAI Codex's command-line agent over <code>app-server --stdio</code></td><td>Local server with <code>codex</code> installed and signed in; background execution only (see section 7)</td></tr>
-      <tr><td>Claude CLI</td><td><code>claude-cli://local</code>, Claude Code through <code>claude -p</code> with <code>stream-json</code> input and output</td><td>Local server with <code>claude</code> installed and signed in; background execution only (see section 7)</td></tr></tbody></table></div>
+</tbody></table></div>
       <p>Chat compatibility does not mean every model supports images, tools or reasoning. CORS, local network permissions and browser restrictions also apply.</p>
     </div>
 
     <div class="card">
-      <h2>3. Querying the server</h2>
+      <h2>4. Querying the server</h2>
       <ol><li>Select the API type and enter the URL and key where required.</li>
       <li>Press <strong>Query</strong> to retrieve models and available information.</li>
       <li>Select the model, review settings and save.</li></ol>
@@ -58,14 +84,14 @@
     </div>
 
     <div class="card">
-      <h2>4. Inspecting a profile</h2>
+      <h2>5. Inspecting a profile</h2>
       <p>The magnifying glass in the selector queries the configured model and displays availability, context and capability diagnostics. If it fails, check the URL, key, running service and browser access.</p>
       <p>Vision is marked as confirmed or unsupported when the server declares which inputs the model accepts (llama.cpp, LM Studio, Ollama and OpenRouter do); otherwise the adapter's declaration or the model-name hint is shown.</p>
       <p>Diagnostics help locate problems but do not certify compatibility with every feature. Try a simple conversation before adding images or tools.</p>
     </div>
 
     <div class="card">
-      <h2>5. Ollama and CORS</h2>
+      <h2>6. Ollama and CORS</h2>
       <p>If the browser blocks access through CORS, allow the origin used to open ZeroChat in Ollama's configuration and restart its service. For GitHub Pages, the origin is <code>https://albalday.github.io</code>.</p>
       <div class="code-wrapper"><pre><code># Linux / macOS
 OLLAMA_ORIGINS="https://albalday.github.io" ollama serve
@@ -77,23 +103,9 @@ ollama serve</code></pre></div>
     </div>
 
     <div class="card">
-      <h2>6. Mirror profile</h2>
+      <h2>7. Mirror profile</h2>
       <p>Mirror is a read-only test profile that displays the message and normalized request structure without calling a model. Use it to inspect the interface and request format.</p>
       <p>It does not generate AI answers or validate an external provider. A working Mirror profile does not establish that networking or credentials are configured correctly.</p>
-    </div>
-
-    <div class="card">
-      <h2>7. Command-line agent profiles (Agy CLI, Codex CLI and Claude CLI)</h2>
-      <p>An <strong>Agy CLI</strong>, <strong>Codex CLI</strong> or <strong>Claude CLI</strong> profile does not connect to a model: it hands the turn to <code>agy</code>, <code>codex</code> or <code>claude</code>, with its own loop and its own tools. The local server runs it over stdio without an API key, reusing the CLI session signed in on that machine. Each command-line agent has its own connection type.</p>
-      <ul>
-        <li><strong>Server only.</strong> The browser cannot run it: the profile only shows in the list with the <strong>Background execution</strong> switch on. If you create it without it, ZeroChat saves it and tells you where it will be. It also works for <code>--run-file</code> and for <code>launch_agent</code> subagents.</li>
-        <li><strong>Model.</strong> Query lists the models from the CLI (<code>agy models</code>, <code>codex</code> or <code>claude</code>). Without a model, the agent uses its default one. In <code>agy</code> the reasoning level is part of the model name (<code>-low</code>, <code>-medium</code>, <code>-high</code>); in <code>codex</code> and <code>claude</code> it is sent as <code>effort</code> when changed or set by a run-file. The editor does not show context window, system prompt or temperature.</li>
-        <li><strong>Permissions.</strong> ZeroChat configures the agent to ask permission and each request is decided by your project's rules: what they do not decide pauses the run with the usual approval card. <code>agy</code> edits inside the project without asking: if the rules forbid writing in its folder it does not run and, if they do not decide, it asks for an approval before starting (approving launches the task; denying cancels it); writes in its working folder (<code>~/.gemini/antigravity-cli/brain</code>) are granted for the session. <code>codex</code> and <code>claude</code> ask permission for in-project edits too. <code>claude</code> runs reads and the commands it considers read-only without asking, and only gets its working tools (commands, files, web search and subagents), not the ones that wait for a person; it does not use your personal settings, hooks or MCP services.</li>
-        <li><strong>ZeroChat tools.</strong> Besides its own, the agent gets the ones only ZeroChat has: <code>render_chart</code> (the chart shows in the conversation), the project's browser, its MCP services and, for an agent with <code>controller: true</code>, the controller tools. A ZeroChat process that the agent starts for the session serves them, and each call goes through ZeroChat's permissions like any other.</li>
-        <li><strong>Telemetry.</strong> The context indicator shows what the agent's session takes up and its size, as reported by the agent; before its first turn it is not shown. Each answer keeps the turn's input, output, cache and reasoning tokens and its duration.</li>
-        <li><strong>Conversation.</strong> The task, the <code>render_chart</code> charts and its answer are saved (the steps show live while it works), and the agent's session is reused when continuing. If the conversation came from another profile, or another profile spoke since its last turn, it gets that part as context: only the messages and final answers, up to about 20,000 characters of the most recent ones. <code>switch_model</code> cannot move to a CLI profile in the middle of another model's turn: the agent runs whole turns, so switch to it for the next message. It does not support <code>maxSteps</code>, <code>fallbackProfile</code> or <code>--export</code>.</li>
-      </ul>
-      <p>If you start the server from an SSH session, <code>agy</code> may not find its session (it looks for its token in the desktop keyring); the error shows in the run.</p>
     </div>
 
     <nav class="page-navigation" aria-label="Help navigation">
