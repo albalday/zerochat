@@ -321,28 +321,11 @@ class PolicyEvaluationTest(ControllerTestCase):
         self.assertEqual(self.evaluate("run_command", {"command": f"ls {norm_ro}"}).status, "ask")
         self.assertTrue(self.evaluate("run_command", {"command": f"ls {norm_rw}"}).allowed)
         self.assertTrue(self.evaluate("run_command", {"command": f"git -C {norm_rw} status"}).allowed)
-        # En sh, un $ entre comillas simples es texto literal; entre comillas dobles o sin comillas lo expande la shell
-        with unittest.mock.patch.object(zerochat, "COMMAND_SHELL", "posix"):
-            self.assertTrue(self.evaluate("run_command", {"command": f"grep '\\$(' {norm_rw}/a.sh"}).allowed)
-            for command in (f'grep "$(id)" {norm_rw}/a.sh', f"grep $PAT {norm_rw}/a.sh", f"grep 'x'$(id) {norm_rw}/a.sh"):
-                self.assertEqual(self.evaluate("run_command", {"command": command}).status, "ask", command)
         self.assertEqual(self.evaluate("run_command", {"command": f"cd {norm_rw} && ls ../extra_rw/x"}).reason, "command_directory_without_execute")
         set_rules(self.controller, [f"RWX:{self.norm_ws}/**", f"R:{norm_ro}/**", f"RWX:{norm_rw}/**"], self.ctx)
         self.assertTrue(self.evaluate("run_command", {"command": f"cd {norm_rw} && ls ../extra_rw/x"}).allowed)
         self.assertEqual(self.evaluate("run_command", {"command": f"python3 -c \"import os; os.system('cat {norm_rw}/x')\""}).status, "ask")
         self.assertEqual(self.evaluate("run_command", {"command": f"ls {norm_rw}/../extra_ro"}).status, "ask")
-
-        # El programa que se ejecuta (la primera palabra tras las asignaciones) vale con X o RW; sus argumentos, con RW
-        extra_x = self.base_dir / "extra_x"
-        extra_x.mkdir()
-        norm_x = zerochat.normalize_directory_path(str(extra_x.resolve()))
-        set_rules(self.controller, [f"RWX:{self.norm_ws}/**", f"X:{norm_x}/**", f"RW:{norm_rw}/**"], self.ctx)
-        with unittest.mock.patch.object(zerochat, "COMMAND_SHELL", "posix"):
-            for command in (f"{norm_x}/tool --out {norm_rw}/r.txt", f"A=1 {norm_x}/tool", f"{norm_rw}/tool",
-                            f"python3 {norm_rw}/s.py"):
-                self.assertTrue(self.evaluate("run_command", {"command": command}).allowed, command)
-            for command in (f"cat {norm_x}/s.py", f"python3 {norm_x}/s.py", f"{norm_x}/tool {norm_x}/data"):
-                self.assertEqual(self.evaluate("run_command", {"command": command}).status, "ask", command)
 
         # RWX:/** desbloquea todo el árbol y comandos compuestos solo en ese proyecto
         other = self.base_dir / "restricted_other"
@@ -351,6 +334,27 @@ class PolicyEvaluationTest(ControllerTestCase):
         set_rules(self.controller, ["RWX:/**"], self.ctx)
         self.assertTrue(self.evaluate("run_command", {"command": "cat /etc/passwd > /tmp/out && $(true)"}).allowed)
         self.assertEqual(self.evaluate("run_command", {"command": "cat /etc/passwd"}, ctx_other).status, "ask")
+
+    @unittest.skipIf(os.name == "nt", "Comillas y rutas absolutas de sh")
+    def test_sh_quoting_and_executed_program_are_checked_against_directory_rules(self):
+        extra_rw, extra_x = self.base_dir / "extra_rw", self.base_dir / "extra_x"
+        extra_rw.mkdir()
+        extra_x.mkdir()
+        norm_rw = zerochat.normalize_directory_path(str(extra_rw.resolve()))
+        norm_x = zerochat.normalize_directory_path(str(extra_x.resolve()))
+        with unittest.mock.patch.object(zerochat, "COMMAND_SHELL", "posix"):
+            # Un $ entre comillas simples es texto literal; entre comillas dobles o sin comillas lo expande la shell
+            set_rules(self.controller, [f"RWX:{self.norm_ws}/**", f"RW:{norm_rw}/**"], self.ctx)
+            self.assertTrue(self.evaluate("run_command", {"command": f"grep '\\$(' {norm_rw}/a.sh"}).allowed)
+            for command in (f'grep "$(id)" {norm_rw}/a.sh', f"grep $PAT {norm_rw}/a.sh", f"grep 'x'$(id) {norm_rw}/a.sh"):
+                self.assertEqual(self.evaluate("run_command", {"command": command}).status, "ask", command)
+            # El programa que se ejecuta (la primera palabra tras las asignaciones) vale con X o RW; sus argumentos, con RW
+            set_rules(self.controller, [f"RWX:{self.norm_ws}/**", f"X:{norm_x}/**", f"RW:{norm_rw}/**"], self.ctx)
+            for command in (f"{norm_x}/tool --out {norm_rw}/r.txt", f"A=1 {norm_x}/tool", f"{norm_rw}/tool",
+                            f"python3 {norm_rw}/s.py"):
+                self.assertTrue(self.evaluate("run_command", {"command": command}).allowed, command)
+            for command in (f"cat {norm_x}/s.py", f"python3 {norm_x}/s.py", f"{norm_x}/tool {norm_x}/data"):
+                self.assertEqual(self.evaluate("run_command", {"command": command}).status, "ask", command)
 
     def test_compound_commands_are_validated_by_subcommand(self):
         set_patterns(self.controller, "git *", "npm run *")
