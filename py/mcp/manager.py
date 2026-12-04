@@ -376,15 +376,11 @@ class McpServiceManager:
     def _check_node_requirement(self, server_id: str, installer: dict, node: str):
         """Comprueba la versión mínima de Node.js que declara el instalador."""
         node_requirement = installer.get("requirements", {}).get("node")
-        if node_requirement is None:
-            # Compatibilidad con instaladores creados antes de requirements.node.
-            required_node_major = int(installer.get("product", {}).get("nodeMajor", 18))
-        elif not isinstance(node_requirement, dict):
+        if not isinstance(node_requirement, dict):
             raise RuntimeError("El requisito Node.js debe ser un objeto en installer.json")
-        else:
-            required_node_major = node_requirement.get("minimumMajor")
-            if not isinstance(required_node_major, int) or isinstance(required_node_major, bool) or required_node_major < 1:
-                raise RuntimeError("El requisito Node.js debe definir minimumMajor como un entero positivo")
+        required_node_major = node_requirement.get("minimumMajor")
+        if not isinstance(required_node_major, int) or isinstance(required_node_major, bool) or required_node_major < 1:
+            raise RuntimeError("El requisito Node.js debe definir minimumMajor como un entero positivo")
         version_result = subprocess.run(
             [node, "--version"], capture_output=True, text=True, timeout=5
         )

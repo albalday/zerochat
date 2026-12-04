@@ -367,5 +367,4 @@ class RealNodeRunTest(unittest.TestCase):
         tool_names = [tool["function"]["name"] for tool in stream_req.get("tools", [])]
         self.assertIn("Entorno exclusivo proyecto CLI", system_text)
         self.assertNotIn("search_web", tool_names)
-        self.assertNotIn("browser_action", tool_names)
 

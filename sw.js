@@ -4,7 +4,7 @@
  * y actualización en segundo plano (Stale-While-Revalidate).
  */
 
-const CACHE_NAME = 'zerochat-v11.15.0';
+const CACHE_NAME = 'zerochat-v11.16.0';
 
 const PRECACHE_ASSETS = [
   './zerochat.html',
@@ -62,7 +62,6 @@ const PRECACHE_ASSETS = [
   './js/tools/builtin/execute-javascript.tool.js',
   './js/tools/builtin/search-web.tool.js',
   './js/tools/builtin/fetch-web-page.tool.js',
-  './js/tools/builtin/download-doc.tool.js',
   './js/tools/builtin/download-image.tool.js',
   './js/tools/builtin/render-chart.tool.js',
   './js/tools/builtin/list-documents.tool.js',

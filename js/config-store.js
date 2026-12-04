@@ -91,10 +91,8 @@
 
   function normalize(config = {}) {
     const next = { ...clone(DEFAULTS), ...clone(config) };
-    delete next.activeProfileName;
     next.apiUrl = String(next.apiUrl || DEFAULTS.apiUrl).trim() || DEFAULTS.apiUrl;
     next.apiType = String(next.apiType || DEFAULTS.apiType).trim() || DEFAULTS.apiType;
-    delete next.apiKey;
     next.model = String(next.model || '').trim();
     const contextLimit = Number(next.modelContextLimit);
     next.modelContextLimit = Number.isFinite(contextLimit) && contextLimit > 0 ? Math.floor(contextLimit) : null;
@@ -118,7 +116,7 @@
     next.browser = Defaults.BROWSER_TOOLS.includes(next.browser) ? next.browser : DEFAULTS.browser;
     next.modelReasoningConfig = next.modelReasoningConfig && typeof next.modelReasoningConfig === 'object' ? clone(next.modelReasoningConfig) : null;
     const webllmConfig = next.webllmConfig && typeof next.webllmConfig === 'object' ? clone(next.webllmConfig) : clone(DEFAULTS.webllmConfig);
-    // Solo se admiten los tamaños ofrecidos en la interfaz; los valores antiguos pasan al predeterminado.
+    // Solo se admiten los tamaños ofrecidos en la interfaz; cualquier otro pasa al predeterminado.
     if (!Defaults.WEBLLM_CONTEXT_WINDOW_SIZES.includes(Number(webllmConfig.context_window_size))) {
       webllmConfig.context_window_size = WEBLLM_DEFAULT_CONTEXT_WINDOW_SIZE;
     }

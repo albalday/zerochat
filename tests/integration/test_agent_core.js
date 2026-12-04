@@ -12,7 +12,7 @@ const call = (name, args = {}) => ({ id: `call_${name}`, type: 'function', funct
 test('AgentCore - ToolRegistry resuelve nativas/alias y conserva mayúsculas en MCP', () => {
   const registry = new ToolRegistry();
 
-  for (const name of ['execute_javascript', 'search_web', 'fetch_web_page', 'download_doc', 'render_chart']) {
+  for (const name of ['execute_javascript', 'search_web', 'fetch_web_page', 'render_chart']) {
     assert.equal(registry.getTool(name).name, name);
   }
   assert.equal(registry.getTool('executejs').name, 'execute_javascript');
@@ -22,9 +22,8 @@ test('AgentCore - ToolRegistry resuelve nativas/alias y conserva mayúsculas en 
   assert.equal(registry.getTool('duckduckgo').name, 'search_web');
   assert.equal(registry.getTool('Search-Web').name, 'search_web');
   assert.equal(registry.getTool('fetchwebpage').name, 'fetch_web_page');
-  assert.equal(registry.getTool('downloaddoc').name, 'download_doc');
-  assert.equal(registry.getTool('download_pdf').name, 'download_doc');
-  assert.equal(registry.getTool('downloadpdf').name, 'download_doc');
+  assert.equal(registry.getTool('download_doc').name, 'fetch_web_page');
+  assert.equal(registry.getTool('downloadpdf').name, 'fetch_web_page');
   assert.equal(registry.getTool('renderchart').name, 'render_chart');
   assert.equal(registry.getTool('buscar_en_documentos').name, 'search_knowledge_base');
   assert.equal(registry.getTool('unknown_tool'), null);
@@ -148,11 +147,10 @@ test('AgentCore - las definiciones y la guía del prompt siguen los interruptore
   const registry = new ToolRegistry();
   const config = enabledTools => ConfigStore.normalize({ enabledTools });
 
-  const names = registry.getActiveDefinitions(config({ search_web: false, download_doc: false })).map(d => d.function.name);
+  const names = registry.getActiveDefinitions(config({ search_web: false })).map(d => d.function.name);
   assert.ok(names.includes('execute_javascript'));
   assert.ok(names.includes('fetch_web_page'));
   assert.ok(!names.includes('search_web'));
-  assert.ok(!names.includes('download_doc'));
   // Las de conocimiento local no tienen interruptor: dependen de que haya ramas RAG activas.
   assert.ok(!names.includes('list_documents'));
   const ragNames = registry.getActiveDefinitions(ConfigStore.normalize({ activeRagBranchIds: ['branch_1'] })).map(d => d.function.name);
@@ -160,26 +158,23 @@ test('AgentCore - las definiciones y la guía del prompt siguen los interruptore
     assert.ok(ragNames.includes(name), name);
   }
 
-  const guide = registry.getActivePromptGuide(config({ search_web: false, download_doc: false }));
+  const guide = registry.getActivePromptGuide(config({ search_web: false }));
   assert.match(guide, /AVAILABLE TOOLS AND FUNCTIONS/);
   assert.match(guide, /execute_javascript/);
   assert.doesNotMatch(guide, /search_web/);
   assert.match(guide, new RegExp(AgentCore.TOOL_WORKFLOW_INSTRUCTION.slice(0, 30).replace(/[*]/g, '\\*')));
 
-  // La herramienta de navegación de Ajustes › Navegador: browser_action o Playwright MCP, nunca los
-  // dos, aunque el interruptor general de browser_action esté apagado.
-  registry.registerTool(makeTool({ name: 'browser_action', category: 'mcp', settings: { showInSettings: true }, metadata: { mcpServerId: 'mcp_proxy' }, execute: async () => '' }));
+  // La herramienta de navegación de Ajustes › Navegador: Playwright MCP con sus locales, o ninguna.
   registry.registerTool(makeTool({ name: 'browser_fill_secret', category: 'mcp', settings: { showInSettings: true }, metadata: { mcpServerId: 'mcp_proxy' }, execute: async () => '' }));
   registry.registerTool(makeTool({ name: 'browser_session', category: 'mcp', settings: { showInSettings: true }, metadata: { mcpServerId: 'mcp_proxy' }, execute: async () => '' }));
   registry.registerTool(makeTool({ name: 'playwright_browser_click', category: 'mcp', settings: { showInSettings: true }, metadata: { mcpServerId: 'playwright' }, execute: async () => '' }));
-  const browserTools = (browser, enabledTools = { browser_action: false }) => registry.getActiveDefinitions(ConfigStore.normalize({ browser, enabledTools }))
-    .map(d => d.function.name).filter(name => ['browser_action', 'browser_fill_secret', 'browser_session', 'playwright_browser_click'].includes(name));
-  assert.deepEqual(browserTools('browser_action'), ['browser_action']);
+  const browserTools = (browser, enabledTools = {}) => registry.getActiveDefinitions(ConfigStore.normalize({ browser, enabledTools }))
+    .map(d => d.function.name).filter(name => ['browser_fill_secret', 'browser_session', 'playwright_browser_click'].includes(name));
   assert.deepEqual(browserTools('playwright'), ['browser_fill_secret', 'browser_session', 'playwright_browser_click']);
   assert.deepEqual(browserTools('playwright', { browser_fill_secret: false }), ['browser_session', 'playwright_browser_click'],
     'enabledTools puede quitar herramientas concretas de Playwright sin apagar el navegador');
   assert.deepEqual(browserTools('none'), []);
-  assert.deepEqual(browserTools('otro'), ['browser_action'], 'Un valor desconocido toma el predeterminado');
+  assert.deepEqual(browserTools('otro'), [], 'Un valor desconocido toma el predeterminado');
 
   // enabledTools también desactiva herramientas sin interruptor en Ajustes (p. ej. RAG o del controlador).
   const ragOff = registry.getActiveDefinitions(config({ list_documents: false })).map(d => d.function.name);

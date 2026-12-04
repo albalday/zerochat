@@ -81,6 +81,11 @@ def playwright_service_cli() -> Path:
     return playwright_service_module() / "cli.js"
 
 
+def playwright_status() -> dict:
+    """Si el Playwright del servicio está instalado ahora, para el latido del cliente."""
+    return {"installed": playwright_service_cli().is_file()}
+
+
 def system_browsers() -> dict[str, bool]:
     """Chrome y Edge en las rutas donde los busca Playwright para --browser=chrome|msedge, Chromium donde lo
     busca chromium_install; Firefox solo se informa."""

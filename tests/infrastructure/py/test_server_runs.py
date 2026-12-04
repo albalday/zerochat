@@ -601,7 +601,7 @@ class ServerRunsInfrastructureTest(unittest.TestCase):
 
         # La evidencia visual que sigue a un resultado de herramienta (M67-D1) no abre un turno nuevo.
         conv("evidencia", "informes.evidencia", updated_at=6000, history=[
-            {"id": "u", "role": "user", "content": "Mira"}, {"id": "t", "role": "tool", "content": "png", "name": "browser_action"},
+            {"id": "u", "role": "user", "content": "Mira"}, {"id": "t", "role": "tool", "content": "png", "name": "read_file"},
             {"id": "e", "role": "user", "content": "[imagen]", "_toolEvidence": True}, {"id": "a", "role": "assistant", "content": "Visto"}])
         self.assertEqual([m["content"] for m in check(conversation_id="evidencia", include_turn=True)["last_turn"]],
                          ["Mira", "png", "[imagen]", "Visto"])

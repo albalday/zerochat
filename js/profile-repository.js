@@ -64,10 +64,6 @@
           settings.apiKey = source[key];
           return;
         }
-        if (Secrets.isOutdatedApiKeySecret(source[key])) {
-          settings.apiKey = null;
-          return;
-        }
         Secrets.validateApiKeySecret(source[key]);
       }
       if (key === 'contextWindow') {
@@ -88,7 +84,7 @@
     const name = String(record.name || '').trim();
     if (!name) throw new Error('The profile name cannot be empty.');
     const general = Boolean(isGeneral);
-    const settings = normalizeSettings(record.settings || record, general);
+    const settings = normalizeSettings(record.settings, general);
     const hasLocalSecret = Boolean(settings.apiKey && (typeof settings.apiKey === 'object' || typeof settings.apiKey === 'string'));
     return {
       id: String(record.id || createId(name)),
@@ -162,11 +158,8 @@
     }
     const name = String(profile.name || '').trim();
     if (!name) throw new Error('The profile name cannot be empty.');
-    const rawApiKey = typeof profile.apiKey === 'string'
-      ? profile.apiKey
-      : (typeof profile.settings?.apiKey === 'string' ? profile.settings.apiKey : '');
-    const sourceSettings = profile.settings || {};
-    const settings = { ...sourceSettings, apiKey: rawApiKey };
+    const rawApiKey = typeof profile.settings?.apiKey === 'string' ? profile.settings.apiKey : '';
+    const settings = { ...profile.settings, apiKey: rawApiKey };
     const record = normalizeRecord({ ...profile, settings }, true);
     sessionProfiles.set(record.id, record);
     if (keyless) keylessSessionProfiles.add(record.id);

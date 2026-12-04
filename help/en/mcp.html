@@ -49,7 +49,7 @@ py zerochat.py</code></pre></div>
       </ol>
       <p>The link zerochat opens the browser with carries the daily token; the page stores it and reconnects by itself on later launches. If disconnected, check that the process is running and review the browser's local network access permissions. For a server on another port, on another computer (through an <a href="remote-android.html">SSH tunnel</a>) or behind a <a href="remote-proxy.html">reverse proxy</a>, use the <strong>Connection</strong> panel (the plug icon next to the settings wheel in the sidebar): turn off <strong>Local connection</strong>, enter its URL and press <strong>Connect</strong>. If the token is missing or has expired (it changes every day), the page asks for the user name and password of the account running zerochat; the password is not stored. Do not share the startup link.</p>
       <div class="alert alert-warning">
-        <strong>Browser compatibility:</strong> ZeroChat <strong>does not support WebKit</strong> (Safari and every browser on iPhone/iPad). On macOS it should work with Firefox or a Chromium-based browser, although it has not been tested. <a href="install.html#browser-compatibility">More details</a>. Tested environments: Linux, Windows (PowerShell) and Android (Termux). Playwright cannot currently be used on Termux, so <code>browser_action</code> and Playwright MCP are not available.
+        <strong>Browser compatibility:</strong> ZeroChat <strong>does not support WebKit</strong> (Safari and every browser on iPhone/iPad). On macOS it should work with Firefox or a Chromium-based browser, although it has not been tested. <a href="install.html#browser-compatibility">More details</a>. Tested environments: Linux, Windows (PowerShell) and Android (Termux). Playwright cannot currently be used on Termux, so Playwright MCP is not available.
       </div>
       <p><a href="architecture.html">Usage modes, local data and updates →</a></p>
     </div>
@@ -66,7 +66,7 @@ py zerochat.py</code></pre></div>
           </ul>
         </li>
         <li><strong>Syntax checks:</strong> <code>get_diagnostics</code> (Python, JS and JSON); it does not replace project tests.</li>
-        <li><strong>Browser:</strong> <code>browser_action</code> (headless Chromium), or Playwright MCP along with <code>browser_fill_secret</code> (safe project secret filling) and <code>browser_session</code> (named persistent sessions). Requires Node.js; see the <a href="browser-action.html">model browser guide</a>. Inside the UI, one conversation holds the browser at a time and releases it after 1 minute idle.</li>
+        <li><strong>Browser:</strong> Playwright MCP along with <code>browser_fill_secret</code> (safe project secret filling) and <code>browser_session</code> (named persistent sessions). Requires Node.js; see the <a href="browser-action.html">model browser guide</a>. Inside the UI, one conversation holds the browser at a time and releases it after 1 minute idle.</li>
       </ul>
       <p>Tool results become part of the conversation and may be sent to the selected model.</p>
     </div>

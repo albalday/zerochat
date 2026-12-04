@@ -741,8 +741,7 @@ class AcpToolServerTest(unittest.TestCase):
     def test_ofrece_solo_lo_que_agy_no_tiene(self):
         names = self.names(self.server())
         self.assertEqual(names[:2], ["render_chart", "ask_user"])
-        self.assertIn("browser_action", names, "El navegador de ZeroChat, si es el del proyecto")
-        self.assertNotIn("browser_fill_secret", names, "browser_action no arrastra las locales de Playwright")
+        self.assertNotIn("browser_fill_secret", names, "Sin navegador en el entorno por defecto del proyecto")
         self.assertFalse({"run_command", "read_file", "write_file", "check_agents"} & set(names))
         self.assertIn("launch_agent", self.names(self.server(controller=True)))
         mcp_tools = [
@@ -769,7 +768,6 @@ class AcpToolServerTest(unittest.TestCase):
         zerochat.save_project_environment(self.ctx.key, {"browser": "none"})
         with unittest.mock.patch.object(zerochat.GLOBAL_MCP_MANAGER, "tools", return_value=mcp_tools[:1]):
             none_names = self.names(self.server())
-        self.assertNotIn("browser_action", none_names)
         self.assertNotIn("browser_fill_secret", none_names)
         self.assertNotIn("playwright_browser_navigate", none_names)
 
@@ -813,8 +811,16 @@ class AcpToolServerTest(unittest.TestCase):
         self.assertEqual((len(clipped_marker["options"][0]["description"]), clipped_marker["options"][0]["description"][-1]), (d_max, "…"))
         self.assertIsNone(zerochat.ask_user_of(json.dumps({"askUser": True})))
 
+    def with_playwright_browser(self):
+        zerochat.save_project_environment(self.ctx.key, {"browser": "playwright"})
+        for name, value in (("start", None), ("tools", [])):
+            patcher = unittest.mock.patch.object(zerochat.GLOBAL_MCP_MANAGER, name, return_value=value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
     def test_lo_que_las_reglas_no_deciden_vuelve_a_la_espera_y_la_llamada_aprobada_pasa_una_vez(self):
-        args = {"action": "open", "url": "https://example.com"}
+        self.with_playwright_browser()
+        args = {"name": "wa"}
 
         def invoke(server, name, arguments):
             out = io.StringIO()
@@ -823,17 +829,17 @@ class AcpToolServerTest(unittest.TestCase):
             server.serve(io.StringIO(json.dumps(req) + "\n"))
             return json.loads(out.getvalue())["result"]
 
-        waiting = zerochat.awaiting_approval_of(invoke(self.server(), "browser_action", args)["content"][0]["text"])
-        self.assertEqual((waiting["toolName"], waiting["arguments"]), ("browser_action", args))
+        waiting = zerochat.awaiting_approval_of(invoke(self.server(), "browser_session", args)["content"][0]["text"])
+        self.assertEqual((waiting["toolName"], waiting["arguments"]), ("browser_session", args))
         approved = self.server(toolSecurity={"tool_decision": {
-            "toolName": "browser_action", "args": args, "decision": "allow_once",
+            "toolName": "browser_session", "args": args, "decision": "allow_once",
         }})
         with unittest.mock.patch.object(zerochat, "execute_tool", return_value=({"content": [{"type": "text", "text": "ok"}], "isError": False}, None, "")):
-            first = invoke(approved, "browser_action", args)
+            first = invoke(approved, "browser_session", args)
             self.assertFalse(first["isError"])
             self.assertEqual(first["content"][0]["text"], "ok")
-        second = zerochat.awaiting_approval_of(invoke(approved, "browser_action", args)["content"][0]["text"])
-        self.assertEqual(second["toolName"], "browser_action", "Solo una vez")
+        second = zerochat.awaiting_approval_of(invoke(approved, "browser_session", args)["content"][0]["text"])
+        self.assertEqual(second["toolName"], "browser_session", "Solo una vez")
         self.assertIsNone(zerochat.awaiting_approval_of("pong"))
         with unittest.mock.patch.object(zerochat.GLOBAL_MCP_MANAGER, "server_of", return_value="mail"):
             self.server(toolSecurity={"tool_decision": {
@@ -842,8 +848,9 @@ class AcpToolServerTest(unittest.TestCase):
         self.assertTrue(zerochat.ACCESS_CONTROLLER.evaluate_authorization("mail_read", {}, self.ctx, server_id="mail").allowed)
 
     def test_allow_all_del_proyecto_se_respeta_salvo_denegacion_explicita(self):
+        self.with_playwright_browser()
         zerochat.ACCESS_CONTROLLER.import_state(
-            {"allowAll": True, "tools": {"browser_action": {"policy": zerochat.POLICY_DENY}}}, self.ctx
+            {"allowAll": True, "tools": {"browser_session": {"policy": zerochat.POLICY_DENY}}}, self.ctx
         )
         out = io.StringIO()
         server = zerochat.AcpToolServer({"project": str(self.ctx.workspace_dir), "browserSession": "wa"}, out=out)
@@ -853,7 +860,7 @@ class AcpToolServerTest(unittest.TestCase):
             zerochat.decide_acp_permission({"kind": "execute", "rawInput": {"CommandLine": "curl http://x"}}, self.ctx),
             zerochat.ACP_ALLOW,
         )
-        req = {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "browser_action", "arguments": {}}}
+        req = {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "browser_session", "arguments": {}}}
         server.serve(io.StringIO(json.dumps(req) + "\n"))
         denied = json.loads(out.getvalue())["result"]
         self.assertTrue(denied["isError"])
@@ -1034,9 +1041,9 @@ def run_turn(msg):
     if mode == "stuck":
         threading.Event().wait(10); return
     if mode in ("zcwait", "zcchart"):
-        tool = "browser_action" if mode == "zcwait" else "render_chart"
-        args = {"action": "open", "url": "https://x"} if mode == "zcwait" else {"type": "pie", "title": "T", "labels": ["a"], "datasets": [{"data": [1]}]}
-        out = json.dumps({"awaitingApproval": True, "toolName": "browser_action", "serverId": "", "arguments": args, "ruleOffer": None, "details": "ask"}) if mode == "zcwait" else json.dumps({"success": True})
+        tool = "browser_session" if mode == "zcwait" else "render_chart"
+        args = {"name": "wa"} if mode == "zcwait" else {"type": "pie", "title": "T", "labels": ["a"], "datasets": [{"data": [1]}]}
+        out = json.dumps({"awaitingApproval": True, "toolName": "browser_session", "serverId": "", "arguments": args, "ruleOffer": None, "details": "ask"}) if mode == "zcwait" else json.dumps({"success": True})
         item = {"type": "mcpToolCall", "id": "m1", "server": "zerochat", "tool": tool, "arguments": args, "status": "inProgress"}
         send({"method": "item/started", "params": {"threadId": tid, "turnId": turn_id, "item": item}})
         send({"method": "item/completed", "params": {"threadId": tid, "turnId": turn_id, "item": {**item, "status": "completed", "result": {"content": [{"type": "text", "text": out}]}}}})
@@ -1202,7 +1209,7 @@ class CodexAdapterTest(unittest.TestCase):
         with unittest.mock.patch.dict(os.environ, {"FAKE_CODEX_MODE": "zcwait"}):
             s_wait = self.session(prompt="Abre", new_id="session_c_wait")
             zerochat.run_acp(s_wait)
-        self.assertEqual((s_wait.status, s_wait.pending), ("needs_input", {"kind": "tool_approval", "text": "browser_action"}))
+        self.assertEqual((s_wait.status, s_wait.pending), ("needs_input", {"kind": "tool_approval", "text": "browser_session"}))
         self.assertIn("turn/interrupt", [i["method"] for i in self.log_items()])
 
         req = zerochat._codex_request_handler(str(self.ctx.workspace_dir), zerochat._CodexCollector(None), None, None)

@@ -127,7 +127,7 @@ class BrowserFillSecretTest(unittest.TestCase):
 
             # Al pasar el navegador a otra conversación, _reset_browser limpia la sesión nombrada y reinicia
             restart_mock.reset_mock()
-            zerochat._reset_browser(zerochat.PLAYWRIGHT_SERVER_ID)
+            zerochat._reset_browser()
             self.assertIsNone(zerochat.active_browser_session())
             restart_mock.assert_called_once_with(zerochat.PLAYWRIGHT_SERVER_ID)
 

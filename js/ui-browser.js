@@ -58,11 +58,10 @@
     return installed ? 'installed' : 'missing';
   }
 
-  /** browser_action y Playwright MCP solo se eligen con Playwright instalado; mientras se consulta se respeta la elección. */
+  /** Playwright MCP solo se elige con Playwright instalado; mientras se consulta se respeta la elección. */
   function selectable(tool) {
     const state = playwrightState();
-    if (tool === 'none' || state === 'loading') return true;
-    return state === 'installed' && (tool !== 'browser_action' || getMCP().browserActionAvailable());
+    return tool === 'none' || state === 'loading' || state === 'installed';
   }
 
   // Si no se puede elegir se muestra «Ninguna», pero se conserva la elección guardada para cuando se pueda.
@@ -217,9 +216,7 @@
     const shown = shownTool();
     const tools = Defaults.BROWSER_TOOLS.map(tool => {
       const unavailable = !selectable(tool);
-      // Con Playwright instalado, browser_action aún necesita un Chromium con el que navegar.
-      const hint = unavailable && tool === 'browser_action' && playwrightState() === 'installed' ? 'browser_tool_browser_action_unavailable' : `browser_tool_${tool}_hint`;
-      return card(shown === tool, choice('browser-tool', tool, shown === tool, t(`browser_tool_${tool}`), t(hint), unavailable));
+      return card(shown === tool, choice('browser-tool', tool, shown === tool, t(`browser_tool_${tool}`), t(`browser_tool_${tool}_hint`), unavailable));
     }).join('');
     const missingKey = { disconnected: 'browser_needs_server', missing: 'browser_playwright_missing' }[playwrightState()];
     const missing = missingKey ? `<div class="browser-notice"><span>${escapeHtml(t(missingKey))}</span>${openMcpButton()}</div>` : '';
@@ -413,12 +410,11 @@
       if (button) handleAction(button);
     });
     // Se repinta al cambiar la conexión o Playwright; los datos de Playwright se piden al quedar instalado.
-    const snapshot = () => `${playwrightState()}|${getMCP().browserActionAvailable()}`;
-    let last = snapshot();
+    let last = playwrightState();
     getState().subscribe('mcp', () => {
-      const next = snapshot();
+      const next = playwrightState();
       if (next === last) return;
-      const installedNow = playwrightState() === 'installed' && !last.startsWith('installed|');
+      const installedNow = next === 'installed';
       last = next;
       render();
       if (installedNow) refreshServerData().catch(showError);

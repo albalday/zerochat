@@ -27,7 +27,7 @@ test('ProfileRepository - inicializa Espejo, no mezcla perfiles del backend y lo
   assert.equal(await repository.load('locked'), null);
 });
 
-test('ProfileRepository - no guarda API keys en texto plano, no reinicializa documentos antiguos y olvida las cifradas con otra versión', async () => {
+test('ProfileRepository - no guarda API keys en texto plano, no reinicializa documentos antiguos', async () => {
   const repository = Profiles;
   assert.throws(() => repository.save({ id: 'unsafe', name: 'Unsafe', settings: { apiKey: 'sk-plain' } }), /encrypted API key/);
   await repository.saveEditable({ id: 'safe', name: 'Safe', settings: { apiKey: 'sk-secret' } });
@@ -38,17 +38,6 @@ test('ProfileRepository - no guarda API keys en texto plano, no reinicializa doc
   Storage.setStorageItem(Profiles.STORAGE_KEY, JSON.stringify({ schemaVersion: 1, profiles: [{ id: 'old', name: 'Old', settings: { apiKey: 'sk-plain' } }] }));
   assert.throws(() => Profiles.list(), /encrypted API key/);
   assert.match(Storage.getStorageItem(Profiles.STORAGE_KEY), /sk-plain/);
-
-  const current = await Secrets.encryptApiKey('sk-current');
-  const outdated = { ...current, version: current.version - 1 };
-  Storage.setStorageItem(Profiles.STORAGE_KEY, JSON.stringify({ schemaVersion: 1, profiles: [
-    { id: 'old', name: 'Old', hasApiKey: true, synced: true, settings: { apiKey: outdated } },
-    { id: 'new', name: 'New', settings: { apiKey: current } }
-  ] }));
-  assert.equal(repository.get('old').settings.apiKey, null);
-  assert.equal(repository.get('old').hasApiKey, true, 'el servidor conserva la clave y la próxima sincronización la vuelve a bajar');
-  assert.equal((await repository.load('old')).settings.apiKey, '');
-  assert.equal((await repository.load('new')).settings.apiKey, 'sk-current');
 });
 
 // --- Cifrado local de API keys ---

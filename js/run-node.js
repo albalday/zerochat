@@ -121,9 +121,6 @@
     const FetchWebPageTool = require('./tools/builtin/fetch-web-page.tool.js');
     globalThis.ChatBuiltinFetchWebPageTool = FetchWebPageTool;
 
-    const DownloadDocTool = require('./tools/builtin/download-doc.tool.js');
-    globalThis.ChatBuiltinDownloadDocTool = DownloadDocTool;
-
     const DownloadImageTool = require('./tools/builtin/download-image.tool.js');
     globalThis.ChatBuiltinDownloadImageTool = DownloadImageTool;
 

@@ -63,7 +63,7 @@ function createHarness(executed) {
 
 test('delegate_task - solo ofrece al subagente herramientas nativas de lectura', async t => {
   const registry = new ToolRegistry();
-  for (const name of ['read_file', 'write_file', 'run_command', 'browser_action']) registry.registerTool(localTool(name));
+  for (const name of ['read_file', 'write_file', 'run_command', 'browser_session']) registry.registerTool(localTool(name));
   registry.registerTool(localTool('remote_read_file', undefined, 'remote_server'));
   const offered = [];
   stubApi(t, async params => {
@@ -78,7 +78,7 @@ test('delegate_task - solo ofrece al subagente herramientas nativas de lectura',
 
   assert.equal(result.success, true);
   assert.deepEqual(offered.sort(), [
-    'download_doc', 'download_image', 'execute_javascript', 'fetch_web_page', 'list_documents',
+    'download_image', 'execute_javascript', 'fetch_web_page', 'list_documents',
     'read_knowledge_chunk', 'read_knowledge_image', 'search_knowledge_base', 'search_web'
   ], 'Fuera quedan las que escriben, ask_user, render_chart, delegate_task y toda MCP, local o externa');
 });

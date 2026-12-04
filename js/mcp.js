@@ -75,13 +75,10 @@
     const session = list.find(item => item.id === activeId);
     return !session || directoryOfProject(session.project) === mcp.serverInfo?.cwd;
   }
-  const BROWSER_ACTION_TOOL = 'browser_action';
   const PLAYWRIGHT_SERVER_ID = 'playwright';
 
   /** Playwright del servicio instalado según el último latido; null mientras no se sabe. */
   const playwrightInstalled = () => getState().get('mcp').playwright?.installed ?? null;
-  /** browser_action se puede usar ahora: Playwright instalado y un Chromium con el que navegar. */
-  const browserActionAvailable = () => getState().get('mcp').playwright?.browserAction?.available === true;
   // Lo que el servidor retiene cada latido sin cambios. La firma `rev` no cuenta lo que cambia sin parar
   // (tiempo y última línea de cada comando), así que esta espera es también cada cuánto se refresca.
   const HEARTBEAT_WAIT_MS = 10000;
@@ -356,8 +353,7 @@
         const isLocalCommand = isProxy && toolName === LOCAL_COMMAND_TOOL;
         // check_command: su tarjeta muestra la espera y abortar el turno corta la espera, no el comando.
         const isLocalWait = isProxy && toolName === LOCAL_WAIT_TOOL;
-        const isBrowserAction = isProxy && toolName === BROWSER_ACTION_TOOL;
-        const usesBrowser = isBrowserAction || (isProxy && getAgentCore().PLAYWRIGHT_LOCAL_TOOLS.has(toolName)) || (external && sourceServer === PLAYWRIGHT_SERVER_ID);
+        const usesBrowser = (isProxy && getAgentCore().PLAYWRIGHT_LOCAL_TOOLS.has(toolName)) || (external && sourceServer === PLAYWRIGHT_SERVER_ID);
         // check_agents, launch_agent…: el servidor las marca; se encienden con «Subagentes», no en Ajustes.
         const isController = isProxy && rt.metadata?.controller === true;
         const namespacedName = publicToolName(isProxy ? null : sourceServer, toolName);
@@ -378,7 +374,7 @@
           category: 'mcp',
           // Una espera tiene que verse sin desplegarla.
           displayMode: isLocalWait ? 'expanded' : undefined,
-          isAvailable: config => (!isProxy || localToolsAvailable()) && (!isBrowserAction || browserActionAvailable())
+          isAvailable: config => (!isProxy || localToolsAvailable())
             && (!isController || config?.subagents === true),
           // Un servicio externo declara en su service.json si la herramienta empieza activada.
           settings: { showInSettings: !isController, defaultEnabled: !external || rt.metadata?.enabledByDefault !== false },
@@ -533,7 +529,7 @@
      * Publica en ChatState el estado vivo que informa el servidor local, en initialize, en el latido o
      * en la respuesta de un control: el directorio del proyecto (que siguen el modo proyecto y la regla de lectura por
      * defecto), los comandos en segundo plano en marcha (los esperados ya se ven en su tarjeta), si el
-     * servidor se detiene al cerrar el navegador, Playwright (instalado y browser_action disponible)
+     * servidor se detiene al cerrar el navegador, si Playwright está instalado
      * y los servicios externos, cuyas herramientas se vuelven a registrar si cambian los que están en
      * marcha. Solo lee los campos presentes y solo escribe los que cambian, no en cada latido.
      */
@@ -603,7 +599,7 @@
       }
       if (typeof payload.exit_on_close === 'boolean' && payload.exit_on_close !== current.exitOnClose) next.exitOnClose = payload.exit_on_close;
       if (typeof payload.playwright?.installed === 'boolean') {
-        const playwright = { installed: payload.playwright.installed, browserAction: { available: payload.playwright.browserAction?.available === true } };
+        const playwright = { installed: payload.playwright.installed };
         if (JSON.stringify(playwright) !== JSON.stringify(current.playwright)) next.playwright = playwright;
       }
       let running = this.liveRunning;
@@ -1203,7 +1199,6 @@
     publicToolName,
     errorReason,
     playwrightInstalled,
-    browserActionAvailable,
     localToolsAvailable,
     manager,
     projectOfDirectory,

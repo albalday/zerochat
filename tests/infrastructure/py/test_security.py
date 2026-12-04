@@ -698,12 +698,11 @@ class ChallengeTest(HandlerTestCase):
     def test_a_browser_is_used_by_one_conversation_until_it_stays_idle(self):
         self.addCleanup(setattr, zerochat, "BROWSER_LEASES", zerochat.BROWSER_LEASES)
         zerochat.BROWSER_LEASES = zerochat.BrowserLease()
-        patcher = unittest.mock.patch.dict(zerochat.LOCAL_TOOL_HANDLERS, {"browser_action": lambda **_: '{"success": true}'})
+        patcher = unittest.mock.patch.dict(zerochat.LOCAL_TOOL_HANDLERS, {"browser_session": lambda **_: '{"success": true}'})
         patcher.start()
         self.addCleanup(patcher.stop)
-        navigate = {"action": "navigate", "url": "https://example.com"}
         call = (lambda conversation: zerochat.dispatch_local(
-            "tools/call", {"name": "browser_action", "arguments": navigate, "_meta": {"zerochatConversationId": conversation}}, cwd())[0])
+            "tools/call", {"name": "browser_session", "arguments": {}, "_meta": {"zerochatConversationId": conversation}}, cwd())[0])
 
         # Pedirlo no lo reserva: lo ocupa la conversación que llega a ejecutar, también tras un reto
         gate_b, gate_a = call("conv-b"), call("conv-a")
@@ -714,22 +713,22 @@ class ChallengeTest(HandlerTestCase):
         self.assertIn("in use by another conversation", busy["content"][0]["text"])
         self.assertTrue(call("conv-b")["isError"])
         self.assertFalse(call("conv-a")["isError"], "La que lo usa sigue usándolo")
-        # Playwright MCP es otro navegador, con su propia reserva
+        # Las herramientas de Playwright MCP comparten la reserva con sus locales
         set_server(self.controller, "playwright", zerochat.POLICY_ALLOW)
         result = {"content": [{"type": "text", "text": "ok"}], "isError": False}
         with unittest.mock.patch.object(zerochat.GLOBAL_MCP_MANAGER, "server_of", return_value="playwright"), \
              unittest.mock.patch.object(zerochat.GLOBAL_MCP_MANAGER, "call", return_value=result):
             external = (lambda conversation: zerochat.dispatch_local(
                 "tools/call", {"name": "playwright__navigate", "arguments": {}, "_meta": {"zerochatConversationId": conversation}}, cwd())[0])
-            self.assertFalse(external("conv-b")["isError"])
-            self.assertTrue(external("conv-a")["isError"])
+            self.assertTrue(external("conv-b")["isError"])
+            self.assertFalse(external("conv-a")["isError"])
         # Sin uso durante el plazo queda libre
         with unittest.mock.patch.object(zerochat, "BROWSER_LEASE_IDLE_SECONDS", 0):
             self.assertFalse(call("conv-b")["isError"])
         # El plazo cuenta desde que la acción termina, no desde que empieza
         clock = [zerochat.time.monotonic()]
         with unittest.mock.patch.object(zerochat.time, "monotonic", lambda: clock[0]), \
-             unittest.mock.patch.dict(zerochat.LOCAL_TOOL_HANDLERS, {"browser_action": lambda **_: clock.__setitem__(0, clock[0] + 50) or "{}"}):
+             unittest.mock.patch.dict(zerochat.LOCAL_TOOL_HANDLERS, {"browser_session": lambda **_: clock.__setitem__(0, clock[0] + 50) or "{}"}):
             self.assertFalse(call("conv-b")["isError"])
             clock[0] += 20
             self.assertTrue(call("conv-a")["isError"], "70 s desde que empezó, 20 desde que acabó")
@@ -1085,9 +1084,9 @@ class SessionLifecycleTest(HandlerTestCase):
 
         self.assertEqual(tool_entry(self.controller, "custom_tool")["policy"], "allow")
         # Ser una ejecución desatendida no autoriza nada por sí solo: las herramientas del navegador piden permiso como en la interfaz.
-        for tool in ("browser_action", "browser_fill_secret", "read_file", "write_file", "edit_file", "run_command", "check_agents"):
+        for tool in ("browser_session", "browser_fill_secret", "read_file", "write_file", "edit_file", "run_command", "check_agents"):
             self.assertIsNone(tool_entry(self.controller, tool), tool)
-        for tool in ("browser_action", "browser_fill_secret"):
+        for tool in ("browser_session", "browser_fill_secret"):
             self.assertEqual(self.evaluate(tool, {}).status, zerochat.POLICY_ASK, tool)
         self.assertEqual(tool_entry(self.controller, "db_tool")["policy"], "deny")
         self.assertFalse(allow_all_of(self.controller))
@@ -1132,7 +1131,7 @@ class SessionLifecycleTest(HandlerTestCase):
         zerochat.reset_session_authorizations()
 
         self.assertTrue(allow_all_of(self.controller))
-        self.assertTrue(self.evaluate("browser_action", {}).allowed)
+        self.assertTrue(self.evaluate("browser_session", {}).allowed)
         self.assertTrue(self.evaluate("write_file", {"path": "/etc/passwd"}).allowed)
         self.assertTrue(self.evaluate("run_command", {"command": "rm -rf /tmp/x"}).allowed)
         self.assertEqual(self.evaluate("db_tool", {}).status, zerochat.POLICY_DENY)

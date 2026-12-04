@@ -52,11 +52,6 @@
     return { format: SECRET_FORMAT, version: VERSION, algorithm: 'AES-GCM', iv: encodeBase64(iv), ciphertext: encodeBase64(new Uint8Array(ciphertext)) };
   }
 
-  /** Cifrada con una versión anterior del formato: ya no se puede abrir y el perfil la olvida. */
-  function isOutdatedApiKeySecret(secret) {
-    return secret?.format === SECRET_FORMAT && secret.version !== VERSION;
-  }
-
   function validateApiKeySecret(secret) {
     if (!secret || typeof secret !== 'object' || Array.isArray(secret) ||
         secret.format !== SECRET_FORMAT || secret.version !== VERSION || secret.algorithm !== 'AES-GCM') {
@@ -81,5 +76,5 @@
     }
   }
 
-  return { encryptApiKey, decryptApiKey, validateApiKeySecret, isOutdatedApiKeySecret };
+  return { encryptApiKey, decryptApiKey, validateApiKeySecret };
 }));

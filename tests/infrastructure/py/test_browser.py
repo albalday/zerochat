@@ -1,12 +1,10 @@
 import os
 import subprocess
 import sys
-import tempfile
 import unittest
-from pathlib import Path
 from unittest.mock import patch
 
-from backend import use_data_dir, zerochat
+from backend import zerochat
 
 URL = "http://127.0.0.1:6388/zerochat.html"
 TERMUX_BIN = "/data/data/com.termux/files/usr/bin/"
@@ -82,103 +80,3 @@ class OpenBrowserTest(unittest.TestCase):
                 zerochat.open_browser(URL)
             self.assertIn("permiso denegado", str(raised.exception))
             self.assertIn("termux_detectado=True", str(raised.exception))
-
-
-class BrowserActionTest(unittest.TestCase):
-    def test_busca_playwright_en_los_datos_y_chromium_en_la_cache_o_en_chrome_y_edge(self):
-        # Sin lanzar Node ni Chromium.
-        data_dir = use_data_dir(self)
-        cache = tempfile.TemporaryDirectory()
-        self.addCleanup(cache.cleanup)
-        engine = Path(cache.name) / "chromium_headless_shell-1200"
-        playwright = data_dir / "services" / "playwright" / "node_modules" / "playwright"
-        no_browsers = {"chrome": False, "msedge": False, "chromium": True, "firefox": True}
-        with patch.dict(os.environ, {"PLAYWRIGHT_BROWSERS_PATH": cache.name}), patch("subprocess.Popen") as popen, \
-                patch("shutil.which", return_value="/usr/bin/node"), patch.object(zerochat, "system_browsers", return_value=no_browsers):
-            self.assertEqual(zerochat.browser_action_availability(), {"available": False, "error": "Playwright is not available."})
-            playwright.mkdir(parents=True)
-            (playwright / "cli.js").touch()
-            # Una descarga a medias, sin INSTALLATION_COMPLETE, y Chromium del sistema, que el runner no lanza, no cuentan.
-            engine.mkdir()
-            self.assertEqual(zerochat.browser_action_availability(), {"available": False, "error": "Playwright Chromium is not installed."})
-            (engine / "INSTALLATION_COMPLETE").touch()
-            self.assertEqual(zerochat.browser_action_availability(), {"available": True})
-            self.assertEqual(zerochat.cached_engine_entries(), {"chromium-headless-shell"})
-            (engine / "INSTALLATION_COMPLETE").unlink()
-            with patch.object(zerochat, "system_browsers", return_value={**no_browsers, "msedge": True}):
-                self.assertEqual(zerochat.browser_action_availability(), {"available": True})
-            popen.assert_not_called()
-
-            # El runner de Node carga el Playwright de la carpeta de datos real.
-            popen.return_value.stdout.readline.return_value = '{"ready": true}'
-            zerochat.PersistentBrowserSession()._ensure_running()
-            self.assertEqual(popen.call_args.kwargs["env"]["ZEROCHAT_PLAYWRIGHT_MODULE"], str(playwright.resolve()))
-
-
-REAL_POPEN = subprocess.Popen
-
-
-class PersistentBrowserSessionTest(unittest.TestCase):
-    """El proceso del navegador se sustituye por uno de Python que contesta o no como el de Node."""
-
-    def session_with(self, script):
-        class FakeNode(REAL_POPEN):
-            # Subclase y no una función: _kill_process_tree comprueba isinstance(proc, subprocess.Popen). Solo sustituye
-            # a node: el taskkill de _kill_process_tree en Windows también pasa por Popen.
-            def __init__(self, cmd, **kwargs):
-                self._is_fake_node = cmd[:1] == ["node"]
-                super().__init__([sys.executable, "-c", script] if self._is_fake_node else cmd, **kwargs)
-
-            def wait(self, timeout=None):
-                if self._is_fake_node and timeout is not None:
-                    timeout = min(timeout, 0.05)
-                return super().wait(timeout=timeout)
-
-        patches = (patch.object(zerochat.shutil, "which", return_value="node"), patch.object(zerochat.subprocess, "Popen", FakeNode))
-        for patcher in patches:
-            patcher.start()
-            self.addCleanup(patcher.stop)
-        session = zerochat.PersistentBrowserSession()
-        self.addCleanup(session.close)
-        return session
-
-    def test_un_navegador_que_no_contesta_se_termina_y_uno_que_se_cierra_no_bloquea_la_sesion(self):
-        hung = self.session_with('import sys, time; print(\'{"ready": true}\', flush=True); sys.stdin.readline(); time.sleep(60)')
-        hung._ensure_running()
-        with patch.object(zerochat, "BROWSER_ACTION_TIMEOUT_SECONDS", 0.05):
-            result = hung.execute({"action": "navigate", "url": "https://example.com"})
-        self.assertIs(result["success"], False)
-        self.assertIn("did not answer", result["error"])
-        self.assertIsNone(hung._process)
-
-        # Antes, cerrar dentro de execute volvía a tomar el cerrojo y la sesión se quedaba bloqueada para siempre.
-        dying = self.session_with('import sys; print(\'{"ready": true}\', flush=True); sys.stdin.readline()')
-        self.assertEqual(dying.execute({"action": "navigate"})["error"], "Browser process closed unexpectedly.")
-        self.assertEqual(dying.execute({"action": "navigate"})["error"], "Browser process closed unexpectedly.")
-
-        broken = self.session_with('import sys; sys.stderr.write("motivo del fallo\\n" * 5000); sys.exit(1)')
-        failed = broken.execute({"action": "navigate"})
-        self.assertIn("motivo del fallo", failed["error"])
-
-
-class BrowserActionUrlTest(unittest.TestCase):
-    def test_solo_abre_http_y_https_admite_localhost_y_nunca_metadatos_ni_enlace_local(self):
-        public = [(None, None, None, "", ("93.184.216.34", 0))]
-        metadata = [(None, None, None, "", ("169.254.169.254", 0))]
-        self.assertIsNotNone(zerochat.browser_url_error("http://169.254.169.254\\@example.com"))
-        with patch.object(zerochat.socket, "getaddrinfo", return_value=public):
-            for url in ("http://localhost:5173/", "http://127.0.0.1:8000/app", "http://192.168.1.10/", "https://example.com/"):
-                with self.subTest(url=url):
-                    self.assertIsNone(zerochat.browser_url_error(url))
-            for url in ("file:///etc/passwd", "data:text/html,<b>x</b>", "javascript:alert(1)", "chrome://settings",
-                        "http://169.254.169.254/latest/", "http://metadata.google.internal./", "http://[fe80::1]/",
-                        "http://[::ffff:169.254.169.254]/", "http://2852039166/", "http:///sin-host"):
-                with self.subTest(url=url):
-                    self.assertIsNotNone(zerochat.browser_url_error(url))
-        # Un nombre que resuelve a los metadatos tampoco pasa.
-        with patch.object(zerochat.socket, "getaddrinfo", return_value=metadata):
-            self.assertIsNotNone(zerochat.browser_url_error("http://trampa.example/"))
-        with patch.object(zerochat, "_BROWSER_SESSION") as session:
-            result = zerochat.browser_action("navigate", url="file:///etc/passwd")
-        session.execute.assert_not_called()
-        self.assertIn("error", result)

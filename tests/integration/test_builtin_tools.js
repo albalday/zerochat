@@ -47,15 +47,15 @@ test('Builtin Tools - execute_javascript limpia las marcas de código y formatea
   assert.ok(!`${tool.description} ${tool.getPromptGuide()}`.toLowerCase().includes('sandbox'), 'El modelo no lee la palabra sandbox');
 });
 
-test('Builtin Tools - fetch_web_page y download_doc aceptan los nombres de URL que usan los modelos', async () => {
+test('Builtin Tools - fetch_web_page acepta los nombres de URL que usan los modelos', async () => {
   const urls = [];
   const webBrowser = { fetchPage: async url => { urls.push(url); return { success: true, content: 'Página' }; } };
   const page = await getTool('fetch_web_page').execute({ href: 'https://example.com/article' }, { services: { webBrowser } });
-  await getTool('download_doc').execute({ URL: 'https://example.com/document.pdf' }, { services: { webBrowser } });
+  await getTool('fetch_web_page').execute({ URL: 'https://example.com/document.pdf' }, { services: { webBrowser } });
 
   assert.deepEqual(urls, ['https://example.com/article', 'https://example.com/document.pdf']);
   assert.equal(getTool('fetch_web_page').toModel({}, page), JSON.stringify(page));
-  assert.match(getTool('download_doc').toMarkdown({ url: 'https://example.com/document.pdf' }, page), /download_doc[\s\S]*document\.pdf/);
+  assert.match(getTool('fetch_web_page').toMarkdown({ url: 'https://example.com/document.pdf' }, page), /fetch_web_page[\s\S]*document\.pdf/);
 });
 
 test('Builtin Tools - las herramientas de conocimiento usan las ramas activas del contexto', async () => {

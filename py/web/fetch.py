@@ -108,25 +108,6 @@ def is_dangerous_host(hostname: str) -> bool:
         return any(not _is_public_ip(address) for address in _resolved_addresses(clean_host))
 
 
-def _is_metadata_ip(address: str) -> bool:
-    ip = ipaddress.ip_address(address.split("%", 1)[0])
-    if ip.version == 6 and ip.ipv4_mapped:
-        ip = ip.ipv4_mapped
-    return ip.is_link_local or str(ip) in METADATA_HOSTS
-
-
-def is_metadata_host(hostname: str) -> bool:
-    """Metadatos cloud o enlace local (169.254.0.0/16, fe80::/10), también tras resolver el nombre: lo que ni
-    browser_action alcanza, aunque admita localhost y la red privada para probar webs en desarrollo."""
-    clean_host = _canonical_host(hostname)
-    if not clean_host or clean_host in METADATA_HOSTS:
-        return True
-    try:
-        return _is_metadata_ip(clean_host)
-    except ValueError:
-        return any(_is_metadata_ip(address) for address in _resolved_addresses(clean_host))
-
-
 def _validate_web_url(url: str) -> str:
     """Valida esquema y host de una URL de descarga (también de cada redirección)."""
     parsed = urllib.parse.urlparse(url)

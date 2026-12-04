@@ -157,8 +157,8 @@ test('MCP - Cancelación con AbortSignal, truncado de salida y capturas Base64 c
 
     global.fetch = async (url, options) => {
       const body = JSON.parse(options.body || '{}');
-      const text = body.params?.name === 'browser_action'
-        ? JSON.stringify({ success: true, action: 'screenshot', mime_type: 'image/png', image_base64: screenshotBase64 })
+      const text = body.params?.name === 'read_file'
+        ? JSON.stringify({ success: true, path: '/repo/shot.png', mime_type: 'image/png', image_base64: screenshotBase64 })
         : 'X'.repeat(70000);
       return {
         ok: true,
@@ -176,7 +176,7 @@ test('MCP - Cancelación con AbortSignal, truncado de salida y capturas Base64 c
     assert.ok(hugeRes.content.length <= 60100);
     assert.ok(hugeRes.content.includes('[... MCP content truncated due to size limit ...]') || hugeRes.content.includes('[... Contenido MCP truncado por límite de tamaño ...]'));
 
-    const response = await client.callTool('browser_action', { action: 'screenshot' });
+    const response = await client.callTool('read_file', { path: 'shot.png' });
     assert.equal(response.image_base64, screenshotBase64);
     assert.equal(response.mime_type, 'image/png');
     assert.ok(response.content.includes('attached as visual evidence'));
@@ -808,10 +808,7 @@ test('MCP - applyLiveState publica el estado vivo del servidor y solo escribe lo
   const manager = new MCP.McpManager();
   try {
     ChatState.set('mcp', { ...previousState, status: 'connected', serverInfo: { name: 'ZeroChat', cwd: '/repo' }, commandJobs: [], exitOnClose: false, playwright: null });
-    const provider = new MCP.McpToolProvider({ id: 'mcp_proxy', name: 'ZeroChat', initialize: async () => ({ success: true }), listTools: async () => [{ name: 'browser_action' }] });
-    const [browserAction] = await provider.discoverTools();
-    assert.equal(browserAction.isAvailable(), false, 'Sin latido no se sabe si hay Playwright');
-    assert.equal(MCP.playwrightInstalled(), null);
+    assert.equal(MCP.playwrightInstalled(), null, 'Sin latido no se sabe si hay Playwright');
 
     const writes = [];
     const unsubscribe = ChatState.subscribe('mcp', value => writes.push(value));
@@ -827,7 +824,7 @@ test('MCP - applyLiveState publica el estado vivo del servidor y solo escribe lo
       policies: { directoryRules: ['RWX:/otro/**'] },
       jobs,
       exit_on_close: true,
-      playwright: { installed: true, browserAction: { available: true, extra: 1 } }
+      playwright: { installed: true, extra: 1 }
     };
     assert.equal(await manager.applyLiveState(heartbeat), true);
     assert.equal(writes.length, 1, 'Un latido es una sola escritura');
@@ -837,8 +834,7 @@ test('MCP - applyLiveState publica el estado vivo del servidor y solo escribe lo
     assert.equal(mcp.exitOnClose, true);
     assert.equal(mcp.serverInfo.cwd, '/otro');
     assert.deepEqual(Security.manager.getDirectoryRules(), ['RWX:/otro/**']);
-    assert.deepEqual(mcp.playwright, { installed: true, browserAction: { available: true } });
-    assert.equal(browserAction.isAvailable(), true);
+    assert.deepEqual(mcp.playwright, { installed: true });
     // El mismo estado con otro tiempo transcurrido no vuelve a escribir.
     assert.equal(await manager.applyLiveState({ ...heartbeat, jobs: [{ ...jobs[0], elapsed_s: 13 }] }), false);
     assert.equal(writes.length, 1);
@@ -855,12 +851,10 @@ test('MCP - applyLiveState publica el estado vivo del servidor y solo escribe lo
     assert.deepEqual(requests, ['zerochat/jobs/list']);
     assert.deepEqual(ChatState.get('mcp').commandJobs, []);
     assert.equal(ChatState.get('mcp').exitOnClose, true);
-    // Sin Chromium, o con el servicio quitado durante la sesión, browser_action deja de estar disponible.
-    assert.equal(await manager.applyLiveState({ playwright: { installed: true, browserAction: { available: false, error: 'Playwright Chromium is not installed.' } } }), true);
-    assert.equal(browserAction.isAvailable(), false);
-    assert.equal(await manager.applyLiveState({ playwright: { installed: false, browserAction: { available: false } } }), true);
+    // Con el servicio quitado durante la sesión, Playwright deja de estar instalado.
+    assert.equal(await manager.applyLiveState({ playwright: { installed: false } }), true);
     assert.equal(MCP.playwrightInstalled(), false);
-    assert.equal(await manager.applyLiveState({ playwright: { browserAction: { available: true } } }), false, 'Playwright sin installed no se publica');
+    assert.equal(await manager.applyLiveState({ playwright: {} }), false, 'Playwright sin installed no se publica');
 
     // Los servicios externos: solo se escriben si cambia lo que informa el servidor, y sus
     // herramientas se vuelven a registrar solo si cambian los que están en marcha.
@@ -1068,7 +1062,7 @@ test('MCP - setProjectDirectory aplica projectEnvironment guardado y concilia ar
       browser: 'playwright',
       updatedAt: 100
     },
-    '/proj/b': { saved: false, systemDataPrompt: null, enabledTools: {}, mcpServers: [], browser: 'browser_action', updatedAt: 0 }
+    '/proj/b': { saved: false, systemDataPrompt: null, enabledTools: {}, mcpServers: [], browser: 'none', updatedAt: 0 }
   };
   const serverStates = { memory: 'stopped', playwright: 'stopped' };
   const listServers = () => [
@@ -1118,7 +1112,7 @@ test('MCP - setProjectDirectory aplica projectEnvironment guardado y concilia ar
   await manager.setProjectDirectory('/proj/b');
   assert.equal(ChatConfig.getActive().systemDataPrompt, ChatConfig.DEFAULT_SYSTEM_DATA_PROMPT);
   assert.deepEqual(ChatConfig.getActive().mcpServers, []);
-  assert.equal(ChatConfig.getActive().browser, 'browser_action');
+  assert.equal(ChatConfig.getActive().browser, 'none');
   assert.deepEqual(envEvents, ['stop:memory', 'stop:playwright']);
 });
 
@@ -1164,6 +1158,6 @@ test('MCP - servicios lazy registran herramientas cacheadas sin arrancarse en re
   assert.ok(AgentCore.registry.getTool('brave_brave_web_search'));
   assert.deepEqual(ChatState.get('mcp').externalTools.map(tool => tool.name), ['brave_brave_web_search']);
 
-  await manager.reconcileProjectServers({ mcpServers: ['brave', 'memory'], browser: 'browser_action' });
+  await manager.reconcileProjectServers({ mcpServers: ['brave', 'memory'], browser: 'none' });
   assert.deepEqual(started, ['memory']);
 });

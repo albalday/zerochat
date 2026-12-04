@@ -136,8 +136,8 @@ test('ContextManager - buildOptimizedContext preserva pares atómicos, poda tool
   const hugeMessages = [
     { role: 'system', content: 'Sistema' },
     { role: 'user', content: 'Descarga un PDF' },
-    { role: 'assistant', content: null, tool_calls: [{ id: 'call_pdf', function: { name: 'download_doc', arguments: '{"url":"..."}' } }] },
-    { role: 'tool', tool_call_id: 'call_pdf', name: 'download_doc', content: 'A'.repeat(50000) },
+    { role: 'assistant', content: null, tool_calls: [{ id: 'call_pdf', function: { name: 'fetch_web_page', arguments: '{"url":"..."}' } }] },
+    { role: 'tool', tool_call_id: 'call_pdf', name: 'fetch_web_page', content: 'A'.repeat(50000) },
     { role: 'assistant', content: 'El PDF trata de X temas.' },
     { role: 'user', content: '¿Qué más dice?' }
   ];
@@ -380,12 +380,12 @@ test('ContextManager - recorta evidencia visual (image_url) de turnos cerrados y
   // 1. Turno cerrado con captura + turno activo con captura: solo sobrevive la imagen del turno activo.
   const twoTurns = [
     { role: 'user', content: 'Mira la página 1' },
-    { role: 'assistant', content: null, tool_calls: [{ id: 's1', function: { name: 'browser_action', arguments: '{}' } }] },
-    { role: 'tool', tool_call_id: 's1', name: 'browser_action', content: 'Captura 1', images: [img('OLD')] },
+    { role: 'assistant', content: null, tool_calls: [{ id: 's1', function: { name: 'playwright_browser_take_screenshot', arguments: '{}' } }] },
+    { role: 'tool', tool_call_id: 's1', name: 'playwright_browser_take_screenshot', content: 'Captura 1', images: [img('OLD')] },
     { role: 'assistant', content: 'Vista la página 1.' },
     { role: 'user', content: 'Mira la página 2' },
-    { role: 'assistant', content: null, tool_calls: [{ id: 's2', function: { name: 'browser_action', arguments: '{}' } }] },
-    { role: 'tool', tool_call_id: 's2', name: 'browser_action', content: 'Captura 2', images: [img('NEW')] }
+    { role: 'assistant', content: null, tool_calls: [{ id: 's2', function: { name: 'playwright_browser_take_screenshot', arguments: '{}' } }] },
+    { role: 'tool', tool_call_id: 's2', name: 'playwright_browser_take_screenshot', content: 'Captura 2', images: [img('NEW')] }
   ];
   const preparedTwo = ChatEngine.buildEffectiveMessages(twoTurns, ConfigStore.normalize({}), { totalContextLimit: 150000 });
   const imageMessagesTwo = preparedTwo.filter(hasImagePart);
@@ -396,12 +396,12 @@ test('ContextManager - recorta evidencia visual (image_url) de turnos cerrados y
   //    y el paso reciente intacto la conserva.
   const longVisualTurn = [
     { id: 'u_visual_prune', role: 'user', content: 'Inspecciona tres pantallas.' },
-    { role: 'assistant', content: null, tool_calls: [{ id: 'v1', function: { name: 'browser_action', arguments: '{"p":1}' } }] },
-    { role: 'tool', tool_call_id: 'v1', name: 'browser_action', content: 'A'.repeat(12000), images: [img('STEP1')] },
-    { role: 'assistant', content: null, tool_calls: [{ id: 'v2', function: { name: 'browser_action', arguments: '{"p":2}' } }] },
-    { role: 'tool', tool_call_id: 'v2', name: 'browser_action', content: 'B'.repeat(12000), images: [img('STEP2')] },
-    { role: 'assistant', content: null, tool_calls: [{ id: 'v3', function: { name: 'browser_action', arguments: '{"p":3}' } }] },
-    { role: 'tool', tool_call_id: 'v3', name: 'browser_action', content: 'C'.repeat(4000), images: [img('STEP3')] }
+    { role: 'assistant', content: null, tool_calls: [{ id: 'v1', function: { name: 'playwright_browser_take_screenshot', arguments: '{"p":1}' } }] },
+    { role: 'tool', tool_call_id: 'v1', name: 'playwright_browser_take_screenshot', content: 'A'.repeat(12000), images: [img('STEP1')] },
+    { role: 'assistant', content: null, tool_calls: [{ id: 'v2', function: { name: 'playwright_browser_take_screenshot', arguments: '{"p":2}' } }] },
+    { role: 'tool', tool_call_id: 'v2', name: 'playwright_browser_take_screenshot', content: 'B'.repeat(12000), images: [img('STEP2')] },
+    { role: 'assistant', content: null, tool_calls: [{ id: 'v3', function: { name: 'playwright_browser_take_screenshot', arguments: '{"p":3}' } }] },
+    { role: 'tool', tool_call_id: 'v3', name: 'playwright_browser_take_screenshot', content: 'C'.repeat(4000), images: [img('STEP3')] }
   ];
   const preparedLong = ChatEngine.buildEffectiveMessages(longVisualTurn, ConfigStore.normalize({}), { totalContextLimit: limitForBudget(6000) });
   const imageUrls = preparedLong.filter(hasImagePart)

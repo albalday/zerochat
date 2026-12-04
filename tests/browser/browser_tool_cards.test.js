@@ -173,17 +173,17 @@ describe('Browser UI - tarjetas y contenido interactivo', { concurrency: 2 }, ()
     });
   });
 
-  test('Browser UI - la tarjeta de browser_action solo muestra capturas Base64 válidas de imagen', async () => {
+  test('Browser UI - la tarjeta de read_file solo muestra capturas Base64 válidas de imagen', async () => {
     await withTestApp(async page => {
       const shots = await page.evaluate(async () => {
         const { McpToolProvider } = window.ChatMCP;
         const registry = window.ChatAgentCore.registry;
-        const provider = new McpToolProvider({ id: 'mcp_proxy', name: 'ZeroChat', initialize: async () => ({ success: true }), listTools: async () => [{ name: 'browser_action' }] }, { id: 'mcp_prov_screenshot_test' });
+        const provider = new McpToolProvider({ id: 'mcp_proxy', name: 'ZeroChat', initialize: async () => ({ success: true }), listTools: async () => [{ name: 'read_file' }] }, { id: 'mcp_prov_screenshot_test' });
         await provider.discoverTools();
         registry.registerProvider(provider);
         const screenshot = result => {
-          const card = window.ChatToolCards.createLiveToolCard('browser_action', {});
-          window.ChatToolCards.updateLiveToolCard(card, 'browser_action', {}, { success: true, content: 'ok', ...result }, 1);
+          const card = window.ChatToolCards.createLiveToolCard('read_file', {});
+          window.ChatToolCards.updateLiveToolCard(card, 'read_file', {}, { success: true, content: 'ok', ...result }, 1);
           return card.querySelector('.mcp-screenshot-image')?.getAttribute('src') || null;
         };
         const out = [

@@ -96,4 +96,11 @@ Done when: Un chat de servidor, un `--run-file` y `launch_agent` pueden usar un 
 - [x] M103-T64 Analizador de comandos: analizador léxico POSIX único (palabras con contexto de comillas) que sustituya _quote_states, _literal_heredocs y las regex sobre texto crudo (WORKSPACE_TRUST_OUTSIDE_REFERENCE, _COMMAND_INTERNAL_OUTSIDE_REF, _PATH_REFERENCE, rebinds_path_variables), apoyado en test_security.py (2026-12-04)
 - [x] M103-T65 Adaptadores CLI: CliTurnRequest (dataclass) para run_turn sin parámetros descartados (del/lambdas, project_rules por defecto en codex, ModelResolver), normalizar rawOutput.content de Copilot en _step_output en lugar de _parse_marker (2026-12-04)
 - [x] M103-T66 Perfil y razonamiento por conversación: guardar profileId (solo id) y reasoningEffort en sesiones (py/storage/db.py, js/storage.js, js/conversation-service.js), restaurarlos al cambiar/ramificar chat con aviso si falta el perfil, persistir cambios manuales y limpiar búsqueda por nombre en resolveServerRunTarget (2026-12-04)
+- [x] M103-T67 Borrar compatibilidad hacia atrás ya aplicada a la única base: esquema SQLite unificado como versión 14 (sin migraciones de datos ni soporte de migraciones con código), sin respaldo nodeMajor en instaladores MCP ni delete activeProfileName en config-store (2026-12-04)
+- [x] M103-T68 Remove backward-compatibility leftovers from frontend storage (2026-12-04)
+- [x] M103-T69 Unificar download_doc en fetch_web_page (misma ejecución): alias, interruptor, i18n y estilos huérfanos (2026-12-04)
+- [x] M103-T70 Retirar browser_action: Playwright MCP como única herramienta de navegación (selector sí/no), BrowserLease y aviso de arranque (2026-12-04)
+- [x] M103-T71 User-Agent del navegador propio solo automático: retirar modos rotate y custom (dropped: user decision: the user's saved Playwright config uses a custom desktop User-Agent and the last captured one is a mobile Android UA, so auto-only would switch the model browser to mobile pages)
+- [x] M103-T72 Motores del navegador propio: solo Chromium de Playwright y navegadores del sistema (retirar Firefox y WebKit) (dropped: user decision)
+- [x] M103-T73 Retirar la autocomprobación --test de la CLI (2026-12-04)
 

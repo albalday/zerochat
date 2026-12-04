@@ -155,8 +155,8 @@
   }
 
   /**
-   * Vista de las herramientas que descargan una URL (fetch_web_page, download_doc): la misma
-   * tarjeta con el icono, los textos y la etiqueta de estado de cada una.
+   * Vista de las herramientas que descargan una URL (fetch_web_page): la tarjeta con su icono,
+   * sus textos y su etiqueta de estado.
    */
   function createWebRequestView({ icon, className, titleKey, badgeKey, loadingKey, statusLabel }) {
     const iconSvg = Icons.get(icon, { size: 14 });
