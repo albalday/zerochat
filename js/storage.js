@@ -252,7 +252,7 @@
   const CONVERSATION_NOT_DOWNLOADED = 'CONVERSATION_NOT_DOWNLOADED';
 
   function toConversationHeader(record) {
-    const { id, title, createdAt, updatedAt, messageCount, profileId, serverRun, project, agent, messagesPending } = record;
+    const { id, title, createdAt, updatedAt, messageCount, profileId, reasoningEffort, serverRun, project, agent, messagesPending } = record;
     return {
       id,
       title,
@@ -260,6 +260,7 @@
       updatedAt,
       messageCount,
       ...(profileId ? { profileId } : {}),
+      ...(reasoningEffort ? { reasoningEffort } : {}),
       ...(serverRun !== undefined ? { serverRun } : {}),
       ...(project ? { project } : {}),
       ...(agent ? { agent } : {}),
@@ -279,6 +280,7 @@
       updatedAt: sessionMeta.updatedAt || now,
       messageCount,
       ...(sessionMeta.profileId ? { profileId: sessionMeta.profileId } : {}),
+      ...(sessionMeta.reasoningEffort ? { reasoningEffort: sessionMeta.reasoningEffort } : {}),
       ...(sessionMeta.serverRun !== undefined ? { serverRun: Boolean(sessionMeta.serverRun) } : {}),
       ...(sessionMeta.project ? { project: sessionMeta.project } : {}),
       ...(sessionMeta.agent ? { agent: sessionMeta.agent } : {}),

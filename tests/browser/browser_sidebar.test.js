@@ -682,4 +682,72 @@ test('Browser UI - el botón de sincronizar y conversationsRev muestran conversa
   });
 });
 
+test('Browser UI - cambiar de chat restaura perfil y razonamiento propios y avisa si el perfil ya no existe', async () => {
+  await withTestApp(async page => {
+    await page.evaluate(async () => {
+      const Profiles = window.ChatProfileRepository;
+      Profiles.save({ id: 'prof_alpha', name: 'Alpha', settings: { apiType: 'openai', apiUrl: 'http://localhost:11434/v1', model: 'm-alpha', reasoningEffort: 'medium' } });
+      Profiles.save({ id: 'prof_beta', name: 'Beta', settings: { apiType: 'openai', apiUrl: 'http://localhost:11434/v1', model: 'm-beta', reasoningEffort: 'low' } });
+      await window.ChatStorage.saveConversation(
+        { id: 'chat_alpha', title: 'Chat Alpha', createdAt: 100, updatedAt: 300, profileId: 'prof_alpha', reasoningEffort: 'high' },
+        [{ id: 'u1', role: 'user', content: 'Hola Alpha' }]
+      );
+      await window.ChatStorage.saveConversation(
+        { id: 'chat_beta', title: 'Chat Beta', createdAt: 100, updatedAt: 200, profileId: 'prof_beta', reasoningEffort: 'none' },
+        [{ id: 'u2', role: 'user', content: 'Hola Beta' }]
+      );
+      await window.ChatStorage.saveConversation(
+        { id: 'chat_ghost', title: 'Chat Fantasma', createdAt: 100, updatedAt: 100, profileId: 'prof_deleted', reasoningEffort: 'xhigh' },
+        [{ id: 'u3', role: 'user', content: 'Hola Fantasma' }]
+      );
+    });
+    await page.reload();
+    await page.waitForSelector('.sidebar-chat-item[data-session-id="chat_alpha"]');
+
+    await page.locator('.sidebar-chat-item[data-session-id="chat_alpha"]').click();
+    await page.waitForSelector('.sidebar-chat-item[data-session-id="chat_alpha"].active');
+    const alphaState = await page.evaluate(() => ({
+      profileId: window.ChatConfig.getActive().activeProfile?.id,
+      reasoning: window.ChatConfig.getActive().reasoningEffort
+    }));
+    assert.deepEqual(alphaState, { profileId: 'prof_alpha', reasoning: 'high' });
+
+    await page.locator('.sidebar-chat-item[data-session-id="chat_beta"]').click();
+    await page.waitForSelector('.sidebar-chat-item[data-session-id="chat_beta"].active');
+    const betaState = await page.evaluate(() => ({
+      profileId: window.ChatConfig.getActive().activeProfile?.id,
+      reasoning: window.ChatConfig.getActive().reasoningEffort
+    }));
+    assert.deepEqual(betaState, { profileId: 'prof_beta', reasoning: 'none' });
+
+    // Cambiar el razonamiento manualmente en chat_beta lo persiste para ese chat.
+    await page.click('#btn-reasoning');
+    await page.locator('#reasoning-intensity').fill('3');
+    await page.click('#btn-close-reasoning');
+    await page.waitForFunction(async () => (await window.ChatStorage.getConversation('chat_beta'))?.reasoningEffort === 'high');
+
+    // Cambiar a un chat cuyo perfil ya no existe mantiene el perfil activo y muestra aviso.
+    await page.locator('.sidebar-chat-item[data-session-id="chat_ghost"]').click();
+    await page.waitForSelector('#notice-dialog[open]');
+    const ghostState = await page.evaluate(() => ({
+      profileId: window.ChatConfig.getActive().activeProfile?.id,
+      reasoning: window.ChatConfig.getActive().reasoningEffort,
+      noticeText: document.getElementById('notice-message').textContent
+    }));
+    assert.equal(ghostState.profileId, 'prof_beta');
+    assert.equal(ghostState.reasoning, 'xhigh');
+    assert.ok(ghostState.noticeText.length > 0);
+    await page.click('#notice-accept');
+
+    // Al volver a chat_beta, conserva el razonamiento 'high' que se cambió manualmente.
+    await page.locator('.sidebar-chat-item[data-session-id="chat_beta"]').click();
+    await page.waitForSelector('.sidebar-chat-item[data-session-id="chat_beta"].active');
+    const betaAgain = await page.evaluate(() => ({
+      profileId: window.ChatConfig.getActive().activeProfile?.id,
+      reasoning: window.ChatConfig.getActive().reasoningEffort
+    }));
+    assert.deepEqual(betaAgain, { profileId: 'prof_beta', reasoning: 'high' });
+  });
+});
+
 });

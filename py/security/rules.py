@@ -7,6 +7,7 @@ import functools
 import itertools
 import re
 import shlex
+from pathlib import Path
 
 from core.environment import DETECTED_OS
 from security.context import normalize_directory_path
@@ -46,10 +47,8 @@ _REDIRECTION_END = r"(?=[\s;&|)]|$)"
 SAFE_REDIRECTION_PATTERN = re.compile(rf"(?:&>\s*/dev/null|\d?>>?\s*/dev/null|\d?>&\d){_REDIRECTION_END}")
 # En PowerShell /dev/null es un fichero más: lo que se descarta va a $null.
 POWERSHELL_SAFE_REDIRECTION_PATTERN = re.compile(rf"(?:[\d*]?>>?\s*\$null|\d?>&\d){_REDIRECTION_END}")
-# Lo que impide validar un comando por partes: sustitución de comandos o de procesos, y en PowerShell además
-# los bloques de script ({ }), que ejecutan lo que llevan dentro. Los saltos de línea fuera de comillas se
-# rechazan en split_command; dentro de comillas son parte de un argumento literal (p. ej. python3 -c '...\n...').
-SHELL_SPLIT_UNSUPPORTED = re.compile(r"`|\$\(|[<>]\(")
+# Lo que impide validar un comando de PowerShell por partes: sustitución de comandos o de procesos y bloques de
+# script ({ }), que ejecutan lo que llevan dentro. En sh lo detecta _lex_posix según las comillas.
 POWERSHELL_SPLIT_UNSUPPORTED = re.compile(r"[`{}]|\$\(|[<>]\(")
 # "$(cat <<'X'\n…\nX\n)" con el delimitador entre comillas: sh no expande el cuerpo y cat lo devuelve tal cual, así
 # que es un argumento literal (el mensaje de commit de los agentes CLI). Otra forma sigue siendo una sustitución.
@@ -81,9 +80,49 @@ POWERSHELL_GLOBAL_COMMANDS = WORKSPACE_TRUST_GLOBAL_COMMANDS | frozenset([
 ])
 # Lo que separa palabras dentro de un argumento que otra shell volvería a interpretar (sh -c '...').
 _NESTED_WORD_SEPARATORS = re.compile(r"[\s;&|()<>`'\"]+")
-WORKSPACE_TRUST_OUTSIDE_REFERENCE = re.compile(r"(?:^|[\s=:'\"])(?:[\\/~]|[A-Za-z]:[\\/])|\$|(?:^|[\s=:'\"\\/])\.\.(?=[\s\\/'\"]|$)")
-_COMMAND_PATH_START = re.compile(r"^(?:[/\\]|(?:\.\.(?:$|[/\\]))|[A-Za-z]:[\\/])")
-_COMMAND_INTERNAL_OUTSIDE_REF = re.compile(r"[\s:'\"](?:[\\/~]|[A-Za-z]:[\\/]|\.\.(?:$|[\s\\/]))")
+# Contexto de cada carácter de una palabra (ShellWord.quoting): sin comillas, entre comillas dobles, y literal
+# (entre comillas simples o escapado). En PowerShell todo lo entrecomillado cuenta como comillas dobles.
+_UNQUOTED, _DOUBLE, _SINGLE, _ESCAPED = " ", '"', "'", "\\"
+# Marca, en el texto que se analiza, el sitio de una palabra donde cambian las comillas (-f"/etc/passwd").
+_QUOTE_JOIN = "\0"
+# Referencias fuera del proyecto en el texto de una palabra: al empezar o tras '=', ':', un espacio o una comilla
+# (texto que otro intérprete vuelve a leer: python3 -c "open('/etc/x')") o un cambio de comillas, una ruta absoluta,
+# '~', un '$' literal o un segmento '..' (este también tras '/'). PowerShell suma '\' y las unidades ('C:\').
+_WORD_REFERENCE = {
+    "posix": re.compile(r"(?:^|(?<=[\s=:'\"\0]))(?:[/~$]|\.\.(?=[\s/'\"\0]|$))|(?<=/)\.\.(?=[\s/'\"\0]|$)"),
+    "powershell": re.compile(r"(?:^|(?<=[\s=:'\"\0]))(?:[\\/~$]|[A-Za-z]:[\\/]|\.\.(?=[\s\\/'\"\0]|$))"
+                             r"|(?<=[\\/])\.\.(?=[\s\\/'\"\0]|$)"),
+}
+# Una palabra (o lo que sigue a su primer '=') que es una ruta validable, y otra referencia dentro de esa ruta.
+_PATH_START = {"posix": re.compile(r"/|\.\.(?:/|$)"), "powershell": re.compile(r"[/\\]|\.\.(?:[/\\]|$)|[A-Za-z]:[/\\]")}
+_INTERNAL_REFERENCE = {"posix": re.compile(r"[\s:'\"](?:[/~$]|\.\.(?:$|[\s/]))"),
+                       "powershell": re.compile(r"[\s:'\"](?:[\\/~$]|[A-Za-z]:[\\/]|\.\.(?:$|[\s\\/]))")}
+# Variables de ruta que _expand_path_words sustituye por su valor: la carpeta personal y la de trabajo.
+_PATH_VARIABLE_REF = re.compile(r"\$(?:\{(HOME|PWD)\}|(HOME|PWD)(?![A-Za-z0-9_]))")
+_PATH_VARIABLE_NAME = re.compile(r"HOME|PWD")
+# Un valor que sh no parte en varias palabras ni expande como patrón al sustituirlo.
+_SHELL_LITERAL_VALUE = re.compile(r"[\w./@+,%-]+")
+
+
+@dataclasses.dataclass(frozen=True)
+class ShellWord:
+    """Una palabra tal como la recibe el programa (`text`) y, por carácter, el contexto en que la leyó la shell
+    (`quoting`: _UNQUOTED, _DOUBLE, _SINGLE o _ESCAPED)."""
+    text: str
+    quoting: str
+
+    def expands(self, index: int) -> bool:
+        """Si la shell expande lo que hay en esa posición ($, `): fuera de comillas o entre comillas dobles."""
+        return self.quoting[index] in (_UNQUOTED, _DOUBLE)
+
+    def masked(self) -> str:
+        """El texto con lo literal que fuera de comillas expandiría la shell ($, `, llaves, <, >) tapado por '_'."""
+        return "".join(ch if self.expands(i) else ch.translate(_SINGLE_QUOTED_LITERAL) for i, ch in enumerate(self.text))
+
+    def scan_text(self) -> str:
+        """El texto con _QUOTE_JOIN donde cambian las comillas, para buscar referencias que las comillas pegan."""
+        return "".join(f"{_QUOTE_JOIN}{ch}" if i and self.quoting[i] != self.quoting[i - 1] else ch
+                       for i, ch in enumerate(self.text))
 
 
 def parse_directory_rule(raw_rule: str) -> dict | None:
@@ -130,7 +169,7 @@ def unwrap_shell_command(command: str) -> str:
     if COMMAND_SHELL == "powershell" or not isinstance(command, str):
         return command
     try:
-        argv = shlex.split(command)
+        argv = split_words(command)
     except ValueError:
         return command
     if (len(argv) == 3 and argv[0].rsplit("/", 1)[-1] in WRAPPER_SHELLS and argv[1] in ("-c", "-lc")
@@ -148,34 +187,32 @@ def split_command(cmd: str) -> list[tuple[str, str]] | None:
     plano, subshells, redirecciones a ficheros (salvo las de SAFE_REDIRECTION_PATTERN), palabras
     reservadas de la shell, comillas sin cerrar, un subcomando vacío o un cd que no sea 'cd <dir>'. Un subcomando
     envuelto en `bash -lc '…'` se sustituye por las partes de lo que lleva dentro (unwrap_shell_command), y un
-    heredoc literal, por su cuerpo entre comillas simples (_literal_heredocs).
+    heredoc literal, por su cuerpo entre comillas simples (_lex_posix).
     """
-    powershell = COMMAND_SHELL == "powershell"
     if not isinstance(cmd, str):
         return None
-    cmd = cmd.translate(_POWERSHELL_QUOTES) if powershell else _literal_heredocs(cmd)
-    if (POWERSHELL_SPLIT_UNSUPPORTED if powershell else SHELL_SPLIT_UNSUPPORTED).search(_mask_single_quoted(cmd)):
+    if COMMAND_SHELL == "powershell":
+        segments = _split_powershell(cmd)
+    else:
+        lexed = _lex_posix(cmd)
+        segments = None if lexed is None else [(operator, text) for operator, text, _ in lexed]
+    if segments is None or not all(_is_plain_segment(segment) for _, segment in segments):
         return None
-    text = (POWERSHELL_SAFE_REDIRECTION_PATTERN if powershell else SAFE_REDIRECTION_PATTERN).sub(" ", cmd)
+    return _expand_shell_wrappers(segments)
+
+
+def _split_powershell(cmd: str) -> list[tuple[str, str]] | None:
+    """Los subcomandos de PowerShell (split_command), donde la \\ no escapa y dentro de comillas la comilla se repite."""
+    cmd = cmd.translate(_POWERSHELL_QUOTES)
+    if POWERSHELL_SPLIT_UNSUPPORTED.search(cmd):
+        return None
+    text = POWERSHELL_SAFE_REDIRECTION_PATTERN.sub(" ", cmd)
     segments, current, operator, quote, i = [], "", "", "", 0
     while i < len(text):
         ch = text[i]
         two = text[i:i + 2]
-        # Continuación de línea: sh borra '\' + salto fuera de comillas simples; se analiza lo que ejecutará.
-        if two == "\\\n" and quote != "'" and not powershell:
-            i += 2
-            continue
         if quote:
-            # En PowerShell la \ no escapa: "C:\" cierra la comilla.
-            if ch == "\\" and quote == '"' and not powershell:
-                current += two
-                i += 2
-                continue
             quote = "" if ch == quote else quote
-        elif ch == "\\" and not powershell and two != "\\\r":
-            current += two
-            i += 2
-            continue
         elif ch in "'\"":
             quote = ch
         elif two in ("&&", "||") or ch in ";|":
@@ -189,9 +226,138 @@ def split_command(cmd: str) -> list[tuple[str, str]] | None:
         current += ch
         i += 1
     segments.append((operator, current.strip()))
-    if quote or not all(_is_plain_segment(segment) for _, segment in segments):
-        return None
-    return _expand_shell_wrappers(segments)
+    return None if quote else segments
+
+
+def _lex_posix(command: str) -> list[tuple[str, str, tuple[ShellWord, ...]]] | None:
+    """
+    Analizador léxico de sh: [(operador anterior, texto del subcomando, palabras)] partiendo por &&, ||, ; y | fuera
+    de comillas. Cada palabra lleva el contexto de comillas de cada carácter (ShellWord). El texto del subcomando
+    queda sin las continuaciones '\\' + salto (como hace sh, salvo entre comillas simples), sin las redirecciones de
+    SAFE_REDIRECTION_PATTERN y con cada heredoc literal (_LITERAL_HEREDOC que abre comillas fuera de comillas, sin una
+    línea igual al delimitador en el cuerpo, donde sh lo cerraría) como su cuerpo entre comillas simples: el mismo
+    argumento, con sus rutas a la vista. None si hay algo que no se puede validar por partes: comillas sin cerrar,
+    sustitución de comandos ($( o ` fuera de comillas simples), saltos de línea, '&', subshells o redirecciones.
+    """
+    return None if _QUOTE_JOIN in command else _PosixLexer(command).run()
+
+
+class _PosixLexer:
+    """Estado de _lex_posix: cada paso lee lo que toca según las comillas abiertas y dice si se puede seguir."""
+
+    def __init__(self, command: str):
+        self.command, self.i, self.quote, self.operator, self.in_word = command, 0, "", "", False
+        self.segments: list[tuple[str, str, tuple[ShellWord, ...]]] = []
+        self.source: list[str] = []
+        self.words: list[ShellWord] = []
+        self.chars: list[str] = []
+        self.contexts: list[str] = []
+
+    def run(self) -> list[tuple[str, str, tuple[ShellWord, ...]]] | None:
+        steps = {_SINGLE: self._single_quoted, _DOUBLE: self._double_quoted}
+        while self.i < len(self.command):
+            if self.quote != _SINGLE and self.command.startswith("\\\n", self.i):
+                self.i += 2
+            elif not steps.get(self.quote, self._unquoted)():
+                return None
+        if self.quote:
+            return None
+        self._end_segment()
+        return self.segments
+
+    def _add(self, text: str, context: str, raw: str | None = None) -> None:
+        self.source.append(text if raw is None else raw)
+        self.chars.append(text)
+        self.contexts.append(context * len(text))
+        self.in_word = True
+
+    def _end_word(self) -> None:
+        if self.in_word:
+            self.words.append(ShellWord("".join(self.chars), "".join(self.contexts)))
+        self.chars, self.contexts, self.in_word = [], [], False
+
+    def _end_segment(self) -> None:
+        self._end_word()
+        self.segments.append((self.operator, "".join(self.source).strip(), tuple(self.words)))
+        self.source, self.words = [], []
+
+    def _single_quoted(self) -> bool:
+        ch = self.command[self.i]
+        if ch == _SINGLE:
+            self.quote = ""
+            self.source.append(ch)
+        else:
+            self._add(ch, _SINGLE)
+        self.i += 1
+        return True
+
+    def _double_quoted(self) -> bool:
+        ch, two = self.command[self.i], self.command[self.i:self.i + 2]
+        if ch == "\\" and two[1:] in ("$", "`", '"', "\\"):
+            self._add(two[1], _ESCAPED, two)
+            self.i += 2
+            return True
+        if ch == "`" or two == "$(":
+            return False
+        if ch == _DOUBLE:
+            self.quote = ""
+            self.source.append(ch)
+        else:
+            self._add(ch, _DOUBLE)
+        self.i += 1
+        return True
+
+    def _unquoted(self) -> bool:
+        ch, two = self.command[self.i], self.command[self.i:self.i + 2]
+        if ch == "\\":
+            if len(two) < 2:
+                return False
+            self._add(two[1], _ESCAPED, two)
+            self.i += 2
+        elif ch in (_SINGLE, _DOUBLE):
+            self._open_quote(ch)
+        elif self._skip_safe_redirection():
+            pass
+        elif two in ("&&", "||") or ch in ";|":
+            self._end_segment()
+            self.operator = two if two in ("&&", "||") else ch
+            self.i += len(self.operator)
+        elif ch in "&<>()\n\r`" or two == "$(":
+            return False
+        else:
+            if ch in " \t":
+                self._end_word()
+                self.source.append(ch)
+            else:
+                self._add(ch, _UNQUOTED)
+            self.i += 1
+        return True
+
+    def _open_quote(self, quote: str) -> None:
+        """Abre comillas, salvo un heredoc literal, que pasa a ser su cuerpo entre comillas simples."""
+        match = _LITERAL_HEREDOC.match(self.command, self.i) if quote == _DOUBLE else None
+        if match and match.group(2) not in match.group(3).split("\n"):
+            # La sustitución quita los saltos de línea finales de lo que devuelve cat.
+            body = match.group(3).rstrip("\n")
+            self._add(body, _SINGLE, shlex.quote(body))
+            self.i = match.end()
+            return
+        self.quote, self.in_word = quote, True
+        self.source.append(quote)
+        self.i += 1
+
+    def _skip_safe_redirection(self) -> bool:
+        """Salta una redirección de SAFE_REDIRECTION_PATTERN (también '2>' al empezar palabra), que termina la palabra."""
+        ch = self.command[self.i]
+        if not (ch in "&>" or (ch.isdigit() and not self.in_word)):
+            return False
+        redirection = SAFE_REDIRECTION_PATTERN.match(self.command, self.i)
+        if not redirection:
+            return False
+        self._end_word()
+        self.source.append(" ")
+        self.i = redirection.end()
+        return True
 
 
 def _expand_shell_wrappers(segments: list[tuple[str, str]]) -> list[tuple[str, str]] | None:
@@ -210,62 +376,45 @@ def _expand_shell_wrappers(segments: list[tuple[str, str]]) -> list[tuple[str, s
     return expanded
 
 
-def _literal_heredocs(cmd: str) -> str:
+def _expand_path_words(words: list[ShellWord], cwd: str) -> list[ShellWord]:
     """
-    El comando con cada _LITERAL_HEREDOC que abre comillas fuera de comillas sustituido por su cuerpo entre comillas
-    simples: el mismo argumento, con sus rutas a la vista de las comprobaciones. Solo fuera de comillas, para no
-    desalinear las del resto ('"$(…)"' dentro de comillas simples es texto); un cuerpo con una línea igual al
-    delimitador se queda como está, porque sh cerraría ahí el heredoc y ejecutaría lo que sigue.
-    """
-    out, quote, i = [], "", 0
-    while i < len(cmd):
-        ch = cmd[i]
-        if not quote and ch == '"':
-            match = _LITERAL_HEREDOC.match(cmd, i)
-            if match and match.group(2) not in match.group(3).split("\n"):
-                # La sustitución quita los saltos de línea finales de lo que devuelve cat.
-                out.append(shlex.quote(match.group(3).rstrip("\n")))
-                i = match.end()
-                continue
-        if ch == "\\" and quote != "'":
-            out.append(cmd[i:i + 2])
-            i += 2
-            continue
-        if quote:
-            quote = "" if ch == quote else quote
-        elif ch in "'\"":
-            quote = ch
-        out.append(ch)
-        i += 1
-    return "".join(out)
-
-
-def _mask_single_quoted(text: str) -> str:
-    """
-    El texto con lo que sh no expande entre comillas simples ($, `, llaves, <( y >() tapado por '_', en las mismas
-    posiciones y con las mismas palabras: así '\\$(' en un grep no es una sustitución de comando. Entre comillas
-    dobles y fuera de comillas queda tal cual. En PowerShell no cambia nada.
+    Las palabras con lo que sh expande a una carpeta conocida ya sustituido, para validarlo como ruta: '~' y '~/' al
+    empezar palabra fuera de comillas por la carpeta personal, y $HOME, ${HOME}, $PWD y ${PWD} fuera de comillas
+    simples por la personal y por `cwd`. Lo demás ('~user', '~' tras '=' o entre comillas, otras variables) y un valor
+    que sh partiría o expandiría (espacios, comodines) quedan sin expandir y piden permiso. En PowerShell no cambia.
     """
     if COMMAND_SHELL == "powershell":
-        return text
-    out, quote, i = [], "", 0
-    while i < len(text):
-        ch = text[i]
-        if quote == "'":
-            # Entre comillas simples la \ no escapa: solo otra comilla simple las cierra.
-            quote = "" if ch == "'" else quote
-            ch = ch.translate(_SINGLE_QUOTED_LITERAL)
-        elif ch == "\\":
-            out.append(text[i:i + 2])
-            i += 2
-            continue
-        elif quote:
-            quote = "" if ch == quote else quote
-        elif ch in "'\"":
-            quote = ch
-        out.append(ch)
-        i += 1
-    return "".join(out)
+        return words
+    values = {name: value for name, value in (("HOME", str(Path.home())), ("PWD", cwd))
+              if _SHELL_LITERAL_VALUE.fullmatch(value)}
+    expanded = []
+    for word in words:
+        text, quoting = word.text, word.quoting
+        if ("HOME" in values and text[:1] == "~" and quoting[0] == _UNQUOTED
+                and (len(text) == 1 or (text[1] == "/" and quoting[1] == _UNQUOTED))):
+            word = ShellWord(values["HOME"] + text[1:], _UNQUOTED * len(values["HOME"]) + quoting[1:])
+        parts, end = [], 0
+        for match in _PATH_VARIABLE_REF.finditer(word.text):
+            start, stop = match.span()
+            name = match.group(1) or match.group(2)
+            # Toda la referencia en el mismo contexto que su $, y ese contexto expande ($H"OME" no es $HOME).
+            if name in values and word.expands(start) and len(set(word.quoting[start:stop])) == 1:
+                parts += [(word.text[end:start], word.quoting[end:start]), (values[name], word.quoting[start] * len(values[name]))]
+                end = stop
+        if parts:
+            parts.append((word.text[end:], word.quoting[end:]))
+            word = ShellWord("".join(text for text, _ in parts), "".join(quoting for _, quoting in parts))
+        expanded.append(word)
+    return expanded
+
+
+def rebinds_path_variables(segments: list[str]) -> bool:
+    """
+    Si algún subcomando nombra HOME o PWD fuera de $HOME, ${HOME}, $PWD y ${PWD} (HOME=x, export, read, printf -v,
+    también partidos por comillas o escapes): entonces la shell puede darles otro valor y _expand_path_words no vale.
+    """
+    return any(_PATH_VARIABLE_NAME.search(_PATH_VARIABLE_REF.sub("", word.text))
+               for segment in segments for word in shell_words(segment))
 
 
 def _is_plain_segment(segment: str) -> bool:
@@ -293,34 +442,46 @@ def _is_cd(word: str) -> bool:
 
 def split_words(segment: str) -> list[str]:
     """Palabras de un subcomando tal como las verá la shell de run_command, sin comillas; ValueError si queda una sin cerrar."""
+    return [word.text for word in shell_words(segment)]
+
+
+def shell_words(segment: str) -> list[ShellWord]:
+    """
+    Palabras de un subcomando con el contexto de comillas de cada carácter (ShellWord); ValueError si no es un
+    subcomando simple (comillas sin cerrar o algo que _lex_posix no parte). En PowerShell lo entrecomillado cuenta
+    como comillas dobles: su $ también se trata como expandible.
+    """
     if COMMAND_SHELL != "powershell":
-        return shlex.split(segment)
+        lexed = _lex_posix(segment)
+        if lexed is None or len(lexed) != 1:
+            raise ValueError("No es un subcomando simple.")
+        return list(lexed[0][2])
     text = segment.translate(_POWERSHELL_QUOTES)
-    words, current, quote, in_word, i = [], "", "", False, 0
+    words, chars, contexts, quote, in_word, i = [], "", "", "", False, 0
     while i < len(text):
         ch = text[i]
         if quote:
             if ch == quote and text[i + 1:i + 2] == quote:
-                current += ch
+                chars, contexts = chars + ch, contexts + _DOUBLE
                 i += 2
                 continue
             if ch == quote:
                 quote = ""
             else:
-                current += ch
+                chars, contexts = chars + ch, contexts + _DOUBLE
         elif ch in "'\"":
             quote, in_word = ch, True
         elif ch.isspace():
             if in_word:
-                words.append(current)
-            current, in_word = "", False
+                words.append(ShellWord(chars, contexts))
+            chars, contexts, in_word = "", "", False
         else:
-            current, in_word = current + ch, True
+            chars, contexts, in_word = chars + ch, contexts + _UNQUOTED, True
         i += 1
     if quote:
         raise ValueError("Comillas sin cerrar.")
     if in_word:
-        words.append(current)
+        words.append(ShellWord(chars, contexts))
     return words
 
 
@@ -374,38 +535,50 @@ def invokes_global_command(segment: str) -> bool:
     return False
 
 
-def is_workspace_local_command(segment: str) -> bool:
-    """Filtro de Workspace Trust para un subcomando: sin órdenes globales ni referencias fuera del proyecto."""
-    return not invokes_global_command(segment) and not WORKSPACE_TRUST_OUTSIDE_REFERENCE.search(segment)
-
-
-def command_outside_references(segment: str) -> list[str] | None:
+def command_outside_references(segment: str, cwd: str | None) -> list[tuple[str, bool]] | None:
     """
-    Rutas externas o con '..' que aparecen como argumentos del subcomando para validarlas frente a
-    directoryRules; [] si es local al proyecto, o None si lleva órdenes globales, $, ~, texto con
-    rutas incrustadas no validables como argumento de ruta, o si el texto sale del proyecto pero sus
-    palabras no dejan ninguna ruta que validar (grep -f"/etc/passwd" . queda en -f/etc/passwd).
+    Rutas externas o con '..' que aparecen como palabras del subcomando, para validarlas frente a directoryRules, con
+    la marca de si es el programa que se ejecuta (la primera palabra tras las asignaciones de variables: vale con X o
+    con RW; el resto, con RW); [] si es local al proyecto, o None si lleva órdenes globales o alguna palabra referencia
+    algo que no se puede validar como ruta (_outside_path). Con `cwd`, ~, $HOME y $PWD se validan como la carpeta
+    personal y `cwd` (_expand_path_words); sin él (el comando puede cambiarlas), piden permiso.
     """
-    if is_workspace_local_command(segment):
-        return []
-    if invokes_global_command(segment) or "$" in segment or "~" in segment:
-        return None
     try:
-        tokens = split_words(segment)
+        words = shell_words(segment)
     except ValueError:
         return None
-    if not tokens:
+    if not words or invokes_global_command(segment):
         return None
+    if cwd is not None:
+        words = _expand_path_words(words, cwd)
+    program = next((i for i, word in enumerate(words) if not ENV_ASSIGNMENT.fullmatch(word.text)), None)
     refs = []
-    for token in tokens:
-        if not WORKSPACE_TRUST_OUTSIDE_REFERENCE.search(token):
-            continue
-        candidate = token.split("=", 1)[1] if ("=" in token and not _COMMAND_PATH_START.match(token)) else token
-        tail = candidate[2:] if re.match(r"^[A-Za-z]:[\\/]", candidate) else candidate[1:]
-        if not _COMMAND_PATH_START.match(candidate) or _COMMAND_INTERNAL_OUTSIDE_REF.search(tail):
+    for index, word in enumerate(words):
+        path = _outside_path(word)
+        if path is None:
             return None
-        refs.append(candidate)
-    return refs or None
+        if path:
+            refs.append((path, index == program))
+    return refs
+
+
+def _outside_path(word: ShellWord) -> str | None:
+    """
+    '' si la palabra no sale del proyecto; la ruta que hay que validar (la palabra o lo que sigue a su primer '=') si
+    es una ruta absoluta o con '..'; None si referencia algo que no se puede validar como ruta: un $ que expande la
+    shell, '~' o un '$' literal donde empieza una ruta (_WORD_REFERENCE), una ruta incrustada en otra o una que las
+    comillas pegan a una opción (grep -f"/etc/passwd" . queda en -f/etc/passwd).
+    """
+    if any(ch == "$" and word.expands(i) for i, ch in enumerate(word.text)):
+        return None
+    if not _WORD_REFERENCE[COMMAND_SHELL].search(word.scan_text()):
+        return ""
+    text, path_start = word.text, _PATH_START[COMMAND_SHELL]
+    candidate = text.split("=", 1)[1] if "=" in text and not path_start.match(text) else text
+    tail = candidate[2:] if re.match(r"[A-Za-z]:[\\/]", candidate) else candidate[1:]
+    if not path_start.match(candidate) or _INTERNAL_REFERENCE[COMMAND_SHELL].search(tail):
+        return None
+    return candidate
 
 
 @functools.lru_cache(maxsize=512)
@@ -433,14 +606,14 @@ def matches_command_pattern(command: str, pattern: str) -> bool:
     segments = split_command(command)
     if not segments or len(segments) != 1 or cd_target(segments[0][1]) is not None:
         return False
-    command = segments[0][1]
     words, rest = compile_command_pattern(str(pattern))
     try:
-        args = split_words(command)
-        # Las mismas palabras con lo literal entre comillas simples tapado: lo que de verdad expande la shell.
-        expanded = split_words(_mask_single_quoted(command))
+        shell_args = shell_words(segments[0][1])
     except ValueError:
         return False
+    args = [word.text for word in shell_args]
+    # Las mismas palabras con lo literal (comillas simples, escapes) tapado: lo que de verdad expande la shell.
+    expanded = [word.masked() for word in shell_args]
     if not words or len(args) < len(words) or (len(args) > len(words) and not rest):
         return False
     first = next((args[0][len(d):] for d in SYSTEM_BIN_DIRS if args[0].startswith(d)), args[0])
@@ -504,11 +677,19 @@ def command_rule_offer(commands: list[str]) -> dict | None:
     comando exacto si es uno solo y no referencia rutas externas (un literal con ruta absoluta o '~' sería
     de un solo uso y ensuciaría los patrones guardados). Sin oferta si no hay uno común.
     """
-    exact = commands if len(commands) == 1 and not WORKSPACE_TRUST_OUTSIDE_REFERENCE.search(commands[0]) else []
+    exact = commands if len(commands) == 1 and not _references_outside(commands[0]) else []
     candidates = [*dict.fromkeys(f"{suggest_command_prefix(c)} *" for c in commands), *exact]
     pattern = next((p for p in candidates
                     if _is_valid_pattern(p) and all(matches_command_pattern(c, p) for c in commands)), None)
     return {"type": "command", "command": pattern} if pattern else None
+
+
+def _references_outside(segment: str) -> bool:
+    """Si alguna palabra del subcomando sale del proyecto o referencia algo que no se puede validar (_outside_path)."""
+    try:
+        return any(_outside_path(word) != "" for word in shell_words(segment))
+    except ValueError:
+        return True
 
 
 def directory_rule_offer(tool_name: str, access: str, path: str) -> dict | None:

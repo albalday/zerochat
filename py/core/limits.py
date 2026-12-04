@@ -17,3 +17,5 @@ LONG_POLL_MAX_WAIT_MS = 30000
 TOOL_WAIT_MAX_SECONDS = 240
 # Tope de cada contador de consumo de una ejecución (zerochat/run/usage y ACP).
 RUN_USAGE_MAX = 10 ** 12
+# Niveles de razonamiento válidos en perfiles, conversaciones y ejecuciones.
+RUN_REASONING_LEVELS = ("none", "low", "medium", "high", "xhigh")

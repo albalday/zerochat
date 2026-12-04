@@ -17,7 +17,7 @@ import uuid
 from pathlib import Path
 
 from core.environment import DETECTED_OS, get_data_dir
-from core.limits import MAX_PATH_LENGTH
+from core.limits import MAX_PATH_LENGTH, RUN_REASONING_LEVELS
 from core.live_events import notify_live_change
 from storage.obfuscation import OBFUSCATION_PREFIX, obfuscate_secret, reveal_secret
 
@@ -37,11 +37,15 @@ CODEX_EXECUTABLE = "codex"
 CLAUDE_CLI_TYPE = "claude-cli"
 CLAUDE_CLI_URL = "claude-cli://local"
 CLAUDE_EXECUTABLE = "claude"
+COPILOT_CLI_TYPE = "copilot-cli"
+COPILOT_CLI_URL = "copilot-cli://local"
+COPILOT_EXECUTABLE = "copilot"
 CLI_MODEL_PATTERN = re.compile(r"[a-z0-9][a-z0-9._-]{0,63}")
 CLI_PROFILE_SPECS = {
     AGY_CLI_TYPE: {"url": AGY_CLI_URL, "executable": ACP_AGY_EXECUTABLE},
     CODEX_CLI_TYPE: {"url": CODEX_CLI_URL, "executable": CODEX_EXECUTABLE},
     CLAUDE_CLI_TYPE: {"url": CLAUDE_CLI_URL, "executable": CLAUDE_EXECUTABLE},
+    COPILOT_CLI_TYPE: {"url": COPILOT_CLI_URL, "executable": COPILOT_EXECUTABLE},
 }
 MIRROR_PROFILE_NAME = "Espejo"
 MAX_PROFILE_NAME_LENGTH = 128
@@ -531,6 +535,8 @@ def _row_to_conversation_header(row: sqlite3.Row) -> dict:
     extra = json.loads(row["extra_json"]) if row["extra_json"] else {}
     if "profile_id" in extra:
         header["profileId"] = extra["profile_id"]
+    if extra.get("reasoning_effort"):
+        header["reasoningEffort"] = extra["reasoning_effort"]
     if "server_run" in extra:
         header["serverRun"] = bool(extra["server_run"])
     if extra.get("project"):
@@ -621,6 +627,15 @@ def _conversation_extra(session_meta: dict) -> dict:
     profile_id = session_meta.get("profileId")
     if profile_id and isinstance(profile_id, str) and profile_id.strip():
         extra["profile_id"] = profile_id.strip()
+    reasoning_effort = session_meta.get("reasoningEffort")
+    if reasoning_effort is not None:
+        if not isinstance(reasoning_effort, str):
+            raise ValueError(f"reasoningEffort debe ser uno de: {', '.join(RUN_REASONING_LEVELS)}")
+        clean_effort = reasoning_effort.strip()
+        if clean_effort:
+            if clean_effort not in RUN_REASONING_LEVELS:
+                raise ValueError(f"reasoningEffort debe ser uno de: {', '.join(RUN_REASONING_LEVELS)}")
+            extra["reasoning_effort"] = clean_effort
     if session_meta.get("serverRun") is not None:
         extra["server_run"] = bool(session_meta.get("serverRun"))
     project = session_meta.get("project")
@@ -930,11 +945,14 @@ def _patch_conversation_extra(session_id: str, patch: dict) -> bool:
     return True
 
 
-def mark_conversation_server_run(session_id: str, profile_name: str | None = None) -> bool:
-    """Marca la conversación en SQLite como ejecutada en servidor asociándole el perfil."""
+def mark_conversation_server_run(session_id: str, profile_name: str | None = None,
+                                 reasoning_effort: str | None = None) -> bool:
+    """Marca la conversación en SQLite como ejecutada en servidor asociándole el perfil y, si se indica, el razonamiento."""
     patch: dict = {"server_run": True}
     if profile_name:
         patch["profile_id"] = str(profile_name).strip()
+    if reasoning_effort and reasoning_effort in RUN_REASONING_LEVELS:
+        patch["reasoning_effort"] = reasoning_effort
     return _patch_conversation_extra(session_id, patch)
 
 

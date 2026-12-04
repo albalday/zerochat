@@ -11,7 +11,8 @@ from pathlib import Path
 from backend import ZEROCHAT_PY, use_data_dir, use_project, zerochat
 
 # Un agente ACP de mentira: guarda en FAKE_ACP_LOG lo que recibe y, según FAKE_ACP_MODE, pide permiso para un comando,
-# se queda esperando una cancelación o rechaza session/load.
+# se queda esperando una cancelación o rechaza session/load. Los modos cp* imitan a Copilot: no nombra las herramientas
+# MCP (título del permiso <herramienta>; el del tool_call, la descripción del modelo) y da su salida en rawOutput.content.
 FAKE_AGENT = r'''
 import io
 import json, os, sys, threading
@@ -33,22 +34,42 @@ def prompt(msg):
         send({"jsonrpc": "2.0", "id": msg["id"], "result": {"stopReason": "cancelled"}}); return
     if mode == "stuck":
         threading.Event().wait(10); return
-    if mode in ("zcwait", "zcchart"):
+    if mode in ("zcwait", "zcchart", "zcask", "cpchart", "cpask"):
         # Una herramienta del servidor MCP de ZeroChat: agy la llama mcp_zerochat_<herramienta> y da su salida en rawOutput.
-        name, raw, output = ("mcp_zerochat_run_command", {"command": "curl http://x", "toolSummary": "c"},
-                             json.dumps({"awaitingApproval": True, "toolName": "run_command", "serverId": "", "arguments": {"command": "curl http://x"},
-                                         "ruleOffer": None, "details": "fuera"})) if mode == "zcwait" else (
-                             "mcp_zerochat_render_chart", {"type": "pie", "title": "T", "labels": ["a"], "datasets": [{"data": [1]}], "toolSummary": "g"},
-                             json.dumps({"success": True, "type": "pie", "title": "T"}))
+        copilot = mode.startswith("cp")
+        if mode == "zcwait":
+            name, raw, output = (
+                "mcp_zerochat_run_command", {"command": "curl http://x", "toolSummary": "c"},
+                json.dumps({"awaitingApproval": True, "toolName": "run_command", "serverId": "", "arguments": {"command": "curl http://x"},
+                            "ruleOffer": None, "details": "fuera"}),
+            )
+        elif mode in ("zcask", "cpask"):
+            name, raw, output = (
+                "mcp_zerochat_ask_user", {"question": "¿Qué plan?", "options": [{"label": "A"}, {"label": "B"}]},
+                json.dumps({"askUser": True, "status": "shown_to_user", "question": "¿Qué plan?",
+                            "options": [{"label": "A"}, {"label": "B"}],
+                            "note": "The user's answer will arrive as the next user message. Do not answer for them."}),
+            )
+        else:
+            name, raw, output = (
+                "mcp_zerochat_render_chart", {"type": "pie", "title": "T", "labels": ["a"], "datasets": [{"data": [1]}], "toolSummary": "g"},
+                json.dumps({"success": True, "type": "pie", "title": "T"}),
+            )
         call = {"sessionUpdate": "tool_call", "toolCallId": "z1", "name": name, "kind": "other", "title": "Run " + name, "status": "pending", "rawInput": raw}
+        asked = call
+        if copilot:
+            call = {key: value for key, value in call.items() if key != "name"} | {"title": "Lo que describe el modelo"}
+            asked = call | {"title": name.removeprefix("mcp_zerochat_")}
+            output = {"content": output}
         update(session, call)
-        send({"jsonrpc": "2.0", "id": "perm", "method": "session/request_permission", "params": {"sessionId": session, "toolCall": call,
+        send({"jsonrpc": "2.0", "id": "perm", "method": "session/request_permission", "params": {"sessionId": session, "toolCall": asked,
               "options": [{"optionId": "allow", "name": "Allow", "kind": "allow_once"}, {"optionId": "deny", "name": "Deny", "kind": "reject_once"}]}})
         answers.setdefault("perm", threading.Event()).wait(10)
         if answers.get("perm_value", {}).get("outcome", {}).get("optionId") == "allow":
             update(session, {"sessionUpdate": "tool_call_update", "toolCallId": "z1", "status": "completed", "rawOutput": output})
-        cancelled.wait(1 if mode == "zcwait" else 0)
-        update(session, {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "listo"}})
+        cancelled.wait(1 if mode in ("zcwait", "zcask", "cpask") else 0)
+        if mode not in ("zcask", "cpask"):
+            update(session, {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "listo"}})
         send({"jsonrpc": "2.0", "id": msg["id"], "result": {"stopReason": "cancelled" if cancelled.is_set() else "end_turn"}}); return
     command = os.environ.get("FAKE_ACP_CMD", "ls")
     call = {"sessionUpdate": "tool_call", "toolCallId": "t1", "name": "run_command", "kind": "execute", "title": command,
@@ -67,14 +88,19 @@ def prompt(msg):
           "usage": {"inputTokens": 10, "outputTokens": 4, "cachedReadTokens": 90, "cachedWriteTokens": 7, "thoughtTokens": 2, "totalTokens": 106}}})
 for line in sys.stdin:
     msg = json.loads(line)
-    log.write(json.dumps({"method": msg.get("method"), "params": msg.get("params"), "env": [k for k in os.environ if k.startswith(("SSH_", "ZEROCHAT_"))]}) + "\n"); log.flush()
+    home = os.environ.get("COPILOT_HOME")
+    copilot_config = open(os.path.join(home, "config.json")).read() if home and os.path.exists(os.path.join(home, "config.json")) else None
+    log.write(json.dumps({"method": msg.get("method"), "params": msg.get("params"), "argv": sys.argv[1:], "copilotConfig": copilot_config,
+                          "env": [k for k in os.environ if k.startswith(("SSH_", "ZEROCHAT_"))]}) + "\n"); log.flush()
     method = msg.get("method")
     if method is None and msg.get("id") == "perm":
         answers["perm_value"] = msg.get("result") or {}; answers.setdefault("perm", threading.Event()).set()
     elif method == "initialize":
         send({"jsonrpc": "2.0", "id": msg["id"], "result": {"protocolVersion": 1, "agentCapabilities": {"loadSession": True}}})
     elif method == "session/new":
-        send({"jsonrpc": "2.0", "id": msg["id"], "result": {"sessionId": "sess-new"}})
+        models = {"models": {"availableModels": [{"modelId": "auto", "name": "Auto"}, {"modelId": "auto", "name": "Auto"},
+                                                 {"modelId": "gpt-6", "name": "GPT-6"}], "currentModelId": "auto"}} if mode == "models" else {}
+        send({"jsonrpc": "2.0", "id": msg["id"], "result": {"sessionId": "sess-new", **models}})
     elif method == "session/load":
         if mode == "noload":
             send({"jsonrpc": "2.0", "id": msg["id"], "error": {"code": -32602, "message": "unknown session"}})
@@ -88,6 +114,17 @@ for line in sys.stdin:
     elif method == "session/cancel":
         cancelled.set()
 '''
+
+
+def agy_turn(command, task, **fields):
+    """Un turno de run_acp_turn como lo hace agy (su entorno y su forma de resolver el modelo), con lo que la prueba no
+    fija sin valor: sin modelo, sesión, preámbulo, plazo ni manejadores."""
+    request = zerochat.CliTurnRequest(**{
+        "task": task, "cwd": "", "model": None, "reasoning": None, "reasoning_explicit": False, "session_id": None,
+        "preamble": None, "instructions": "", "project_rules": False, "timeout": None, "cancel": None,
+        "on_permission": None, "on_step": None, "mcp_servers": [], **fields})
+    return zerochat.run_acp_turn(command, request, env=zerochat.acp_environment(),
+                                 resolve_model=zerochat.resolve_agy_turn_model)
 
 
 class AcpClientTest(unittest.TestCase):
@@ -112,7 +149,7 @@ class AcpClientTest(unittest.TestCase):
             asked.append(tool_call["rawInput"]["CommandLine"])
             return "allow"
 
-        turn = zerochat.run_acp_turn(self.command, "Haz ls", cwd=str(self.dir), model="claude-sonnet-5-5-low",
+        turn = agy_turn(self.command, "Haz ls", cwd=str(self.dir), model="claude-sonnet-5-5-low",
                                      on_permission=permission, on_step=steps.append)
         self.assertEqual((turn.text, turn.stop_reason, turn.session_id), ("hecho fin", "end_turn", "sess-new"))
         self.assertEqual(turn.steps, [{"id": "t1", "name": "run_command", "kind": "execute", "title": "ls",
@@ -131,27 +168,27 @@ class AcpClientTest(unittest.TestCase):
         self.assertEqual(self.received()[3]["params"]["prompt"], [{"type": "text", "text": "Haz ls"}])
 
     def test_sin_manejador_o_con_un_fallo_al_decidir_el_permiso_se_deniega(self):
-        denied = zerochat.run_acp_turn(self.command, "x", cwd=str(self.dir))
+        denied = agy_turn(self.command, "x", cwd=str(self.dir))
         self.assertEqual(denied.text, "denegado fin")
 
         def broken(tool_call):
             raise RuntimeError("boom")
 
-        failed = zerochat.run_acp_turn(self.command, "x", cwd=str(self.dir), on_permission=broken)
+        failed = agy_turn(self.command, "x", cwd=str(self.dir), on_permission=broken)
         self.assertEqual(failed.text, "denegado fin")
 
     def prompts(self):
         return [item["params"]["prompt"][0]["text"] for item in self.received() if item["method"] == "session/prompt"]
 
     def test_continuar_recarga_la_sesion_sin_su_historial_ni_el_manual_y_si_no_existe_abre_otra_con_el(self):
-        resumed = zerochat.run_acp_turn(self.command, "x", cwd=str(self.dir), session_id="sess-old",
+        resumed = agy_turn(self.command, "x", cwd=str(self.dir), session_id="sess-old",
                                         preamble=lambda loaded: "" if loaded else "Manual", on_permission=lambda call: "allow")
         self.assertEqual((resumed.session_id, resumed.text), ("sess-old", "hecho fin"))
         self.assertIn("session/load", [item["method"] for item in self.received()])
         self.assertEqual(self.prompts(), ["x"], "Una sesión recargada ya tiene el manual")
         self.log.write_text("")
         with unittest.mock.patch.dict(os.environ, {"FAKE_ACP_MODE": "noload"}):
-            fallback = zerochat.run_acp_turn(self.command, "x", cwd=str(self.dir), session_id="sess-old",
+            fallback = agy_turn(self.command, "x", cwd=str(self.dir), session_id="sess-old",
                                              preamble=lambda loaded: "" if loaded else "Manual", on_permission=lambda call: "allow")
         self.assertEqual(fallback.session_id, "sess-new")
         self.assertIn("session/new", [item["method"] for item in self.received()])
@@ -159,17 +196,17 @@ class AcpClientTest(unittest.TestCase):
 
     def test_el_plazo_o_la_cancelacion_envian_session_cancel_y_devuelven_cancelled(self):
         with unittest.mock.patch.dict(os.environ, {"FAKE_ACP_MODE": "hang"}):
-            timed_out = zerochat.run_acp_turn(self.command, "x", cwd=str(self.dir), timeout=0.5)
+            timed_out = agy_turn(self.command, "x", cwd=str(self.dir), timeout=0.5)
         self.assertEqual(timed_out.stop_reason, "cancelled")
         self.assertIn("session/cancel", [item["method"] for item in self.received()])
         stop = threading.Event()
         threading.Timer(0.5, stop.set).start()
         with unittest.mock.patch.dict(os.environ, {"FAKE_ACP_MODE": "hang"}):
-            cancelled = zerochat.run_acp_turn(self.command, "x", cwd=str(self.dir), cancel=stop)
+            cancelled = agy_turn(self.command, "x", cwd=str(self.dir), cancel=stop)
         self.assertEqual(cancelled.stop_reason, "cancelled")
         with unittest.mock.patch.dict(os.environ, {"FAKE_ACP_MODE": "stuck"}), \
                 unittest.mock.patch.object(zerochat, "ACP_CANCEL_GRACE_SECONDS", 0.05):
-            stuck = zerochat.run_acp_turn(self.command, "x", cwd=str(self.dir), timeout=0.05)
+            stuck = agy_turn(self.command, "x", cwd=str(self.dir), timeout=0.05)
         self.assertEqual(stuck.stop_reason, "cancelled")
 
     def test_una_parada_mata_a_los_agentes_en_marcha_aunque_vivan_en_su_propia_sesion(self):
@@ -181,15 +218,15 @@ class AcpClientTest(unittest.TestCase):
 
     def test_un_ejecutable_inexistente_es_un_error_del_agente(self):
         with self.assertRaises(zerochat.AcpError):
-            zerochat.run_acp_turn([str(self.dir / "no-existe")], "x", cwd=str(self.dir))
+            agy_turn([str(self.dir / "no-existe")], "x", cwd=str(self.dir))
         n = zerochat.ACP_STDERR_MAX_CHARS
         script = "import sys; sys.stderr.write(sys.argv[1]); sys.exit(1)"
         with self.assertRaises(zerochat.AcpError) as exact:
-            zerochat.run_acp_turn([sys.executable, "-c", script, "e" * n], "x", cwd=str(self.dir))
+            agy_turn([sys.executable, "-c", script, "e" * n], "x", cwd=str(self.dir))
         self.assertIn("e" * n, str(exact.exception))
         self.assertNotIn("[…]", str(exact.exception))
         with self.assertRaises(zerochat.AcpError) as over:
-            zerochat.run_acp_turn([sys.executable, "-c", script, "e" * (n + 1)], "x", cwd=str(self.dir))
+            agy_turn([sys.executable, "-c", script, "e" * (n + 1)], "x", cwd=str(self.dir))
         self.assertIn("e" * n + " […]", str(over.exception))
 
     def test_el_entorno_del_agente_no_hereda_ssh_ni_zerochat(self):
@@ -197,7 +234,7 @@ class AcpClientTest(unittest.TestCase):
                                                   "ZEROCHAT_RUN_ID": "z", "HOME": "/h"}, clear=True):
             self.assertEqual(zerochat.acp_environment(), {"PATH": "/bin", "HOME": "/h"})
         with unittest.mock.patch.dict(os.environ, {"SSH_CONNECTION": "1", "ZEROCHAT_RUN_ID": "2"}):
-            zerochat.run_acp_turn(self.command, "x", cwd=str(self.dir))
+            agy_turn(self.command, "x", cwd=str(self.dir))
         self.assertEqual(self.received()[0]["env"], [])
 
     def test_los_ajustes_propios_de_agy_piden_permiso_y_el_comando_los_usa(self):
@@ -469,6 +506,32 @@ class AcpRunTest(unittest.TestCase):
         self.assertEqual((call["function"]["name"], json.loads(call["function"]["arguments"])),
                          ("render_chart", {"type": "pie", "title": "T", "labels": ["a"], "datasets": [{"data": [1]}]}))
 
+    def test_ask_user_de_zerochat_pausa_en_needs_input_y_se_reanuda_con_la_respuesta(self):
+        with unittest.mock.patch.dict(os.environ, {"FAKE_ACP_MODE": "zcask"}):
+            paused = self.session(prompt="Elige plan")
+            zerochat.run_acp(paused)
+        self.assertEqual((paused.status, paused.pending), ("needs_input", {"kind": "ask_user", "text": "¿Qué plan?"}))
+        self.assertIn("session/cancel", [item["method"] for item in self.log_items()])
+        acp_state = zerochat.get_conversation_acp("session_acp_1")
+        self.assertNotIn("pending", acp_state)
+        self.assertEqual(acp_state["seen"], 3)
+        history = zerochat.get_conversation("session_acp_1")["history"]
+        self.assertEqual([m["role"] for m in history], ["user", "assistant", "tool"])
+        self.assertEqual(history[1]["tool_calls"][0]["function"]["name"], "ask_user")
+        self.assertEqual(json.loads(history[1]["tool_calls"][0]["function"]["arguments"]),
+                         {"question": "¿Qué plan?", "options": [{"label": "A"}, {"label": "B"}]})
+        self.assertEqual((history[2]["name"], json.loads(history[2]["content"])["status"]), ("ask_user", "shown_to_user"))
+
+        # La interfaz guarda la opción pulsada como mensaje user y reanuda sin prompt explícito.
+        zerochat.save_conversation({"id": "session_acp_1", "title": "Elige plan"},
+                                   [*history, {"id": "u_ans", "role": "user", "content": "A"}])
+        with unittest.mock.patch.dict(os.environ, {"FAKE_ACP_CMD": "ls"}):
+            resumed = self.session(conversation_id="session_acp_1")
+            zerochat.run_acp(resumed)
+        self.assertEqual((resumed.status, resumed.result), ("completed", {"text": "hecho fin"}))
+        self.assertEqual(self.prompts()[-1], "A")
+        self.assertEqual(zerochat.get_conversation_acp("session_acp_1")["seen"], 5)
+
     def test_el_resumen_lleva_solo_mensajes_y_respuestas_finales_los_mas_recientes_con_tope(self):
         messages = [{"role": "system", "content": "formato"}, {"role": "user", "content": "Hola"},
                     {"role": "assistant", "content": "", "tool_calls": [{"id": "c"}]}, {"role": "tool", "content": "{...}"},
@@ -677,7 +740,7 @@ class AcpToolServerTest(unittest.TestCase):
 
     def test_ofrece_solo_lo_que_agy_no_tiene(self):
         names = self.names(self.server())
-        self.assertEqual(names[0], "render_chart")
+        self.assertEqual(names[:2], ["render_chart", "ask_user"])
         self.assertIn("browser_action", names, "El navegador de ZeroChat, si es el del proyecto")
         self.assertNotIn("browser_fill_secret", names, "browser_action no arrastra las locales de Playwright")
         self.assertFalse({"run_command", "read_file", "write_file", "check_agents"} & set(names))
@@ -695,13 +758,14 @@ class AcpToolServerTest(unittest.TestCase):
         zerochat.save_project_environment(self.ctx.key, {
             "browser": "playwright",
             "mcpServers": ["mail"],
-            "enabledTools": {"render_chart": False, "mail_send": True, "browser_session": False},
+            "enabledTools": {"render_chart": False, "ask_user": False, "mail_send": True, "browser_session": False},
         })
         with unittest.mock.patch.object(zerochat.GLOBAL_MCP_MANAGER, "start") as start_mock, \
                 unittest.mock.patch.object(zerochat.GLOBAL_MCP_MANAGER, "tools", return_value=mcp_tools):
             pw_names = self.names(self.server())
         self.assertEqual([c.args[0] for c in start_mock.call_args_list], ["mail", "playwright"])
         self.assertEqual(pw_names, ["browser_fill_secret", "playwright_browser_navigate", "mail_read", "mail_send"])
+        self.assertTrue(self.server().call("ask_user", {"question": "¿?", "options": ["A", "B"]})["isError"])
         zerochat.save_project_environment(self.ctx.key, {"browser": "none"})
         with unittest.mock.patch.object(zerochat.GLOBAL_MCP_MANAGER, "tools", return_value=mcp_tools[:1]):
             none_names = self.names(self.server())
@@ -715,6 +779,39 @@ class AcpToolServerTest(unittest.TestCase):
         self.assertEqual((ok["isError"], json.loads(ok["content"][0]["text"])["success"]), (False, True))
         self.assertTrue(server.call("render_chart", {"type": "radar", "labels": [], "datasets": []})["isError"])
         self.assertIn("not offered", server.call("run_command", {"command": "ls"})["content"][0]["text"])
+
+    def test_ask_user_valida_opciones_y_limites_y_devuelve_marcador(self):
+        server = self.server()
+        self.assertTrue(server.call("ask_user", {"question": "  ", "options": ["A", "B"]})["isError"])
+        self.assertTrue(server.call("ask_user", {"question": "¿?", "options": ["A"]})["isError"])
+        self.assertTrue(server.call("ask_user", {"question": "¿?", "options": ["A", "a"]})["isError"])
+        self.assertTrue(server.call("ask_user", {"question": "¿?", "options": ["A", "B", "C", "D", "E"]})["isError"])
+
+        q_max, l_max, d_max = zerochat.ASK_USER_MAX_QUESTION_CHARS, zerochat.ASK_USER_MAX_LABEL_CHARS, zerochat.ASK_USER_MAX_DESCRIPTION_CHARS
+        exact = server.call("ask_user", {
+            "question": "q" * q_max,
+            "options": [
+                {"label": "l" * l_max, "description": "d" * d_max},
+                {"label": "Opción 2"},
+                {"label": "Opción 3"},
+                {"label": "Opción 4"},
+            ],
+        })
+        self.assertFalse(exact["isError"])
+        exact_marker = zerochat.ask_user_of(exact["content"][0]["text"])
+        self.assertEqual((len(exact_marker["question"]), len(exact_marker["options"])), (q_max, 4))
+        self.assertEqual(exact_marker["question"], "q" * q_max)
+        self.assertEqual((exact_marker["options"][0]["label"], exact_marker["options"][0]["description"]), ("l" * l_max, "d" * d_max))
+
+        clipped = server.call("ask_user", {
+            "question": "q" * (q_max + 1),
+            "options": [{"label": "l" * (l_max + 1), "description": "d" * (d_max + 1)}, "B"],
+        })
+        clipped_marker = zerochat.ask_user_of(clipped["content"][0]["text"])
+        self.assertEqual((len(clipped_marker["question"]), clipped_marker["question"][-1]), (q_max, "…"))
+        self.assertEqual((len(clipped_marker["options"][0]["label"]), clipped_marker["options"][0]["label"][-1]), (l_max, "…"))
+        self.assertEqual((len(clipped_marker["options"][0]["description"]), clipped_marker["options"][0]["description"][-1]), (d_max, "…"))
+        self.assertIsNone(zerochat.ask_user_of(json.dumps({"askUser": True})))
 
     def test_lo_que_las_reglas_no_deciden_vuelve_a_la_espera_y_la_llamada_aprobada_pasa_una_vez(self):
         args = {"action": "open", "url": "https://example.com"}
@@ -1019,8 +1116,9 @@ class CodexAdapterTest(unittest.TestCase):
         patcher = unittest.mock.patch.dict(os.environ, {"FAKE_CODEX_LOG": str(self.log), "FAKE_CODEX_CMD": "/bin/bash -lc 'ls -la'"})
         patcher.start()
         self.addCleanup(patcher.stop)
+        self.real_codex_command = zerochat.codex_command
         cmd_patch = unittest.mock.patch.object(zerochat, "codex_command", return_value=[sys.executable, str(self.dir / "codex.py")])
-        cmd_patch.start()
+        self.codex_command = cmd_patch.start()
         self.addCleanup(cmd_patch.stop)
 
     def session(self, conversation_id=None, new_id="session_codex_1", **options):
@@ -1054,6 +1152,16 @@ class CodexAdapterTest(unittest.TestCase):
         self.assertIn("does not support", warning_nr)
         with self.assertRaises(zerochat.AcpError):
             zerochat.resolve_codex_model("inexistente", "low", True, raw)
+
+    def test_en_modo_proyecto_codex_no_lee_por_su_cuenta_el_agents_md_que_ya_recibe(self):
+        (self.ctx.workspace_dir / ".zerochat").mkdir()
+        (self.ctx.workspace_dir / ".zerochat" / "task.py").write_text("# ok\n", encoding="utf-8")
+        (self.ctx.workspace_dir / "AGENTS.md").write_text("# Reglas\n", encoding="utf-8")
+        zerochat.run_acp(self.session(prompt="Con proyecto", new_id="session_codex_on"))
+        zerochat.run_acp(self.session(prompt="Sin proyecto", new_id="session_codex_off", project_mode=False))
+        self.assertEqual([call.kwargs["repo_instructions"] for call in self.codex_command.call_args_list], [False, True])
+        self.assertEqual(self.real_codex_command([], repo_instructions=False)[-2:], ["-c", "project_doc_max_bytes=0"])
+        self.assertNotIn("project_doc_max_bytes=0", self.real_codex_command([]))
 
     def test_turno_codex_con_pasos_developer_instructions_y_telemetria(self):
         session = self.session(prompt="Haz ls", system_data_prompt="Manual codex", agent="ops.codex",
@@ -1096,6 +1204,14 @@ class CodexAdapterTest(unittest.TestCase):
             zerochat.run_acp(s_wait)
         self.assertEqual((s_wait.status, s_wait.pending), ("needs_input", {"kind": "tool_approval", "text": "browser_action"}))
         self.assertIn("turn/interrupt", [i["method"] for i in self.log_items()])
+
+        req = zerochat._codex_request_handler(str(self.ctx.workspace_dir), zerochat._CodexCollector(None), None, None)
+        self.assertEqual(req("mcpServer/elicitation/request", {"serverName": "zerochat", "_meta": {"codex_approval_kind": "mcp_tool_call"}}),
+                         {"action": "accept", "content": {}})
+        self.assertEqual(req("mcpServer/elicitation/request", {"serverName": "other", "_meta": {"codex_approval_kind": "mcp_tool_call"}}),
+                         {"action": "decline"})
+        self.assertEqual(req("mcpServer/elicitation/request", {"serverName": "zerochat", "_meta": {}}),
+                         {"action": "decline"})
 
         with unittest.mock.patch.dict(os.environ, {"FAKE_CODEX_MODE": "fail"}):
             s_fail = self.session(prompt="Falla", new_id="session_c_fail")
@@ -1444,3 +1560,89 @@ class ClaudeAdapterTest(unittest.TestCase):
         self.assertEqual(session.status, "completed")
         self.assertEqual([("--effort" in argv) for argv in self.argvs()], [True, False])
         self.assertTrue(any("does not support" in warning for warning in session.warnings))
+
+
+class CopilotAdapterTest(unittest.TestCase):
+    """copilot-cli: el agente falso en el papel de `copilot --acp`, con la carpeta de Copilot del usuario simulada."""
+
+    def setUp(self):
+        self.data_dir = use_data_dir(self)
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.dir = Path(folder.name)
+        fake = self.dir / "copilot"
+        fake.write_text(f"#!{sys.executable}\n" + FAKE_AGENT, encoding="utf-8")
+        fake.chmod(0o755)
+        self.log = self.dir / "log.jsonl"
+        (self.dir / "proj").mkdir()
+        self.ctx = use_project(self, self.dir / "proj")
+        self.user_home = self.dir / "user-copilot"
+        self.user_home.mkdir()
+        self.login = {"loggedInUsers": [{"host": "https://github.com", "login": "u", "kind": "githubDotCom"}],
+                      "lastLoggedInUser": {"host": "https://github.com", "login": "u"}}
+        (self.user_home / "config.json").write_text(
+            "// This file is managed automatically.\n" + json.dumps({"trustedFolders": [str(self.ctx.workspace_dir)], **self.login}),
+            encoding="utf-8")
+        (self.user_home / "permissions-config.json").write_text(json.dumps({"locations": {"x": {}}}), encoding="utf-8")
+        for patcher in (unittest.mock.patch.dict(os.environ, {"FAKE_ACP_LOG": str(self.log), "COPILOT_HOME": str(self.user_home)}),
+                        unittest.mock.patch.object(zerochat, "COPILOT_EXECUTABLE", str(fake))):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def session(self, new_id="session_cp_1", **options):
+        data = {"settings": {"apiType": "copilot-cli", "apiUrl": "copilot-cli://local", "model": "auto"}}
+        return zerochat.RunSession(profile="Copilot", profile_data=data, new_conversation_id=new_id, **options)
+
+    def log_items(self):
+        return [json.loads(line) for line in self.log.read_text().splitlines()]
+
+    def test_su_carpeta_propia_solo_toma_la_cuenta_del_usuario(self):
+        home = Path(zerochat.copilot_home())
+        self.assertEqual(home, self.data_dir / "copilot")
+        self.assertEqual(json.loads((home / "config.json").read_text()), self.login,
+                         "Ni carpetas de confianza ni nada más del config.json del usuario")
+        self.assertEqual(sorted(path.name for path in home.iterdir()), ["config.json"], "Tampoco sus aprobaciones guardadas")
+        # Copilot guarda su propio estado en ese config.json: se conserva al actualizar la cuenta.
+        (home / "config.json").write_text(json.dumps({"firstLaunchAt": "t", "loggedInUsers": []}), encoding="utf-8")
+        zerochat.copilot_home()
+        self.assertEqual(json.loads((home / "config.json").read_text()), {"firstLaunchAt": "t", **self.login})
+        self.assertEqual(zerochat.copilot_environment(str(home))["COPILOT_HOME"], str(home))
+
+    def test_modelos_sin_repetidos_de_session_new_con_la_cuenta_y_sin_modelos_un_error(self):
+        with unittest.mock.patch.dict(os.environ, {"FAKE_ACP_MODE": "models"}):
+            self.assertEqual(zerochat.list_cli_models("copilot-cli"), [{"id": "auto", "name": "Auto"}, {"id": "gpt-6", "name": "GPT-6"}])
+        new = next(item for item in self.log_items() if item["method"] == "session/new")
+        self.assertEqual(json.loads(new["copilotConfig"]), self.login, "La consulta usa una carpeta temporal con la cuenta")
+        self.assertFalse((self.data_dir / "copilot").exists(), "Consultar modelos no deja sesiones en la carpeta de ZeroChat")
+        with self.assertRaises(zerochat.AcpError):
+            zerochat.list_copilot_models()
+
+    def test_la_orden_lleva_el_aislamiento_y_omite_las_instrucciones_del_repo_solo_en_modo_proyecto(self):
+        (self.ctx.workspace_dir / ".zerochat").mkdir()
+        (self.ctx.workspace_dir / ".zerochat" / "task.py").write_text("# ok\n", encoding="utf-8")
+        (self.ctx.workspace_dir / "AGENTS.md").write_text("# Reglas\n", encoding="utf-8")
+        with unittest.mock.patch.dict(os.environ, {"FAKE_ACP_CMD": "ls"}):
+            zerochat.run_acp(self.session(prompt="Con proyecto", new_id="session_cp_on", reasoning="ultra", reasoning_explicit=True))
+            zerochat.run_acp(self.session(prompt="Sin proyecto", new_id="session_cp_off", project_mode=False))
+        argv_on, argv_off = [item["argv"] for item in self.log_items() if item["method"] == "initialize"]
+        isolation = ["--acp", "--no-auto-update", "--disable-builtin-mcps", "--no-ask-user", "--disallow-temp-dir"]
+        self.assertEqual(argv_on, [*isolation, "--no-custom-instructions", "--reasoning-effort", "max"])
+        self.assertEqual(argv_off, isolation, "Sin el bloque de proyecto, Copilot lee AGENTS.md por su cuenta")
+        self.assertEqual([item["params"]["modelId"] for item in self.log_items() if item["method"] == "session/set_model"], ["auto", "auto"])
+
+    def test_sus_herramientas_mcp_sin_nombre_se_reconocen_por_el_permiso_y_solo_las_de_tipo_other(self):
+        with unittest.mock.patch.dict(os.environ, {"FAKE_ACP_MODE": "cpchart"}):
+            chart = self.session(prompt="Haz un gráfico")
+            zerochat.run_acp(chart)
+        self.assertEqual(chart.status, "completed")
+        call = zerochat.get_conversation("session_cp_1")["history"][1]["tool_calls"][0]
+        self.assertEqual(call["function"]["name"], "render_chart")
+        with unittest.mock.patch.dict(os.environ, {"FAKE_ACP_MODE": "cpask"}):
+            asked = self.session(prompt="Elige plan", new_id="session_cp_ask")
+            zerochat.run_acp(asked)
+        self.assertEqual((asked.status, asked.pending), ("needs_input", {"kind": "ask_user", "text": "¿Qué plan?"}))
+        name = zerochat.copilot_tool_name
+        self.assertEqual((name({"kind": "other", "title": "zerochat-ask_user"}), name({"kind": "other", "title": "ask_user"})),
+                         ("mcp_zerochat_ask_user", "mcp_zerochat_ask_user"))
+        self.assertIsNone(name({"kind": "other", "title": "Lo que describe el modelo"}))
+        self.assertIsNone(name({"kind": "execute", "title": "zerochat-run_command"}), "Un comando nunca pasa por herramienta de ZeroChat")

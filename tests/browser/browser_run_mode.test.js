@@ -140,7 +140,7 @@ describe('Browser UI - ejecución en servidor', { concurrency: 2 }, () => {
     const activeConvId = await page.evaluate(() => window.ChatState.get('sessions').activeId);
     assert.equal(startCalls.length, 1);
     assert.equal(startCalls[0].conversation_id, activeConvId);
-    assert.equal(startCalls[0].profile, 'server');
+    assert.equal(startCalls[0].profile, 'profile:server');
     assert.equal(startCalls[0].subagents, true);
 
     // Un paso que la ejecución graba llega con el siguiente latido: la página recarga la conversación grabada

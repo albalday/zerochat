@@ -13,11 +13,20 @@ import uuid
 from collections.abc import Callable
 from dataclasses import dataclass
 
-from run_mode.acp import AcpError, AcpTurn, agy_command, agy_work_dir, list_agy_models, run_acp_turn
+from core.limits import RUN_REASONING_LEVELS
+from run_mode.acp import AcpError, AcpTurn, CliTurnRequest, agy_work_dir, list_agy_models, run_agy_turn
 from run_mode.acp_permissions import ACP_ALLOW, ACP_DENY, allow_acp_work_dir, decide_acp_permission
-from run_mode.acp_tools import CHART_TOOL, acp_tool_name, acp_tools_server, awaiting_approval_of
+from run_mode.acp_tools import (
+    ASK_USER_TOOL,
+    CHART_TOOL,
+    acp_tool_name,
+    acp_tools_server,
+    ask_user_of,
+    awaiting_approval_of,
+)
 from run_mode.claude import list_claude_models, run_claude_turn
 from run_mode.codex import list_codex_models, run_codex_turn
+from run_mode.copilot import list_copilot_models, run_copilot_turn
 from run_mode.state import RUN_PROGRESS_TEXT_MAX, RunSession, run_conversation_meta
 from security.context import conversation_project, project_context
 from security.rules import POLICY_DENY, POLICY_ASK
@@ -26,6 +35,7 @@ from storage.db import (
     AGY_CLI_TYPE,
     CLAUDE_CLI_TYPE,
     CODEX_CLI_TYPE,
+    COPILOT_CLI_TYPE,
     MAX_CONVERSATION_TITLE_LENGTH,
     get_conversation,
     get_conversation_acp,
@@ -60,42 +70,41 @@ class CliAdapter:
     requires_project_write: bool
     work_dir: Callable[[], str] | None
     list_models: Callable[[], list[dict]]
-    run_turn: Callable[..., AcpTurn]
+    run_turn: Callable[[CliTurnRequest], AcpTurn]
     uses_developer_instructions: bool = False
 
 
-def _run_agy_turn(task: str, *, cwd: str, model: str | None, reasoning: str | None, reasoning_explicit: bool,
-                  session_id: str | None, preamble, instructions: str, timeout: float | None,
-                  cancel: threading.Event, on_permission, on_step, mcp_servers: list[dict]) -> AcpTurn:
-    del instructions
-    return run_acp_turn(
-        agy_command(), task, cwd=cwd, model=model, reasoning=reasoning, reasoning_explicit=reasoning_explicit,
-        session_id=session_id, preamble=preamble, timeout=timeout, cancel=cancel,
-        on_permission=on_permission, on_step=on_step, mcp_servers=mcp_servers,
-    )
-
-
 CLI_ADAPTERS: dict[str, CliAdapter] = {
+    # agy carga siempre AGENTS.md y GEMINI.md del proyecto como reglas del workspace (no tiene forma de evitarlo): en
+    # modo proyecto recibe las normas dos veces.
     AGY_CLI_TYPE: CliAdapter(
         requires_project_write=True,
         work_dir=lambda: agy_work_dir(),
         list_models=lambda: list_agy_models(),
-        run_turn=_run_agy_turn,
+        run_turn=run_agy_turn,
     ),
     CODEX_CLI_TYPE: CliAdapter(
         requires_project_write=False,
         work_dir=None,
         list_models=lambda: list_codex_models(),
-        run_turn=lambda task, **options: run_codex_turn(task, **options),
+        run_turn=run_codex_turn,
         uses_developer_instructions=True,
     ),
     # Claude Code pide permiso también para editar dentro del proyecto y recibe el manual con --append-system-prompt.
+    # Con --setting-sources "" no carga CLAUDE.md ni AGENTS.md del repositorio, haya o no modo proyecto.
     CLAUDE_CLI_TYPE: CliAdapter(
         requires_project_write=False,
         work_dir=None,
         list_models=lambda: list_claude_models(),
-        run_turn=lambda task, **options: run_claude_turn(task, **options),
+        run_turn=run_claude_turn,
         uses_developer_instructions=True,
+    ),
+    # Copilot pide permiso también para editar dentro del proyecto; el manual va en el preámbulo, como con agy.
+    COPILOT_CLI_TYPE: CliAdapter(
+        requires_project_write=False,
+        work_dir=None,
+        list_models=lambda: list_copilot_models(),
+        run_turn=run_copilot_turn,
     ),
 }
 
@@ -200,12 +209,12 @@ def _project_context_block(session: RunSession, ctx) -> str:
     )
 
 
-def _system_instructions(session: RunSession, ctx) -> str:
-    """Manual del agente (`systemDataPrompt`) más el bloque de modo proyecto si está activo."""
+def _system_instructions(session: RunSession, ctx) -> tuple[str, bool]:
+    """(manual del agente, `systemDataPrompt`, más el bloque de modo proyecto si está activo; si lleva ese bloque)."""
     env_prompt = get_project_environment(ctx.key).get("systemDataPrompt")
     system_prompt = session.system_data_prompt if session.system_data_prompt is not None else env_prompt
     project_block = _project_context_block(session, ctx)
-    return "\n\n---\n\n".join(part for part in (system_prompt, project_block) if part)
+    return "\n\n---\n\n".join(part for part in (system_prompt, project_block) if part), bool(project_block)
 
 
 def _preamble(history: list[dict], from_history: bool, state: dict,
@@ -269,9 +278,13 @@ def _save(session: RunSession, stored: dict | None, history: list[dict]) -> str:
         project = conversation_project(ctx)
     first_user = next((m["content"] for m in history if m.get("role") == "user" and isinstance(m.get("content"), str)), "")
     title = (stored or {}).get("title") or next((line for line in first_user.splitlines() if line.strip()), "").strip()
+    profile_id = session.used_profile if session.agent else ((session.profile_data or {}).get("id") or session.used_profile)
+    valid_reasoning = session.reasoning if session.reasoning in RUN_REASONING_LEVELS else None
+    reasoning_effort = None if session.agent else (valid_reasoning or (stored or {}).get("reasoningEffort"))
     meta = run_conversation_meta({
         "id": conversation_id, "title": title[:MAX_CONVERSATION_TITLE_LENGTH], "project": project,
-        "serverRun": True, "profileId": session.used_profile,
+        "serverRun": True, "profileId": profile_id,
+        **({"reasoningEffort": reasoning_effort} if reasoning_effort else {}),
     }, session)
     save_conversation(meta, history)
     return conversation_id
@@ -359,12 +372,21 @@ def _cli_handlers(session: RunSession, ctx, cancel: threading.Event, blocked: di
                 progress.add_text(content["text"])
             return
         # Una herramienta de ZeroChat que las reglas no deciden vuelve a la espera de la persona: se pausa como las del
-        # agente, con su nombre, sus argumentos y la regla que se ofrece.
-        waiting = awaiting_approval_of(update.get("rawOutput"))
+        # agente, con su nombre, sus argumentos y la regla que se ofrece; ask_user cede el turno con la pregunta.
+        raw_output = update.get("rawOutput")
+        waiting = awaiting_approval_of(raw_output)
         if waiting and not blocked:
-            blocked.update(id=update.get("toolCallId"), tool=str(waiting.get("toolName") or ""),
+            blocked.update(id=update.get("toolCallId"), kind="tool_approval",
+                           tool=str(waiting.get("toolName") or ""),
                            args=waiting.get("arguments") if isinstance(waiting.get("arguments"), dict) else {},
                            payload=waiting)
+            cancel.set()
+            return
+        asked = ask_user_of(raw_output)
+        if asked and not blocked:
+            blocked.update(id=update.get("toolCallId"), kind="ask_user", tool=ASK_USER_TOOL,
+                           args={"question": asked["question"], "options": asked["options"]},
+                           payload={"status": "shown_to_user", "note": str(asked.get("note") or "")})
             cancel.set()
 
     return on_permission, on_step
@@ -438,7 +460,7 @@ def run_acp(session: RunSession) -> None:
         return
     if adapter.work_dir is not None:
         allow_acp_work_dir(adapter.work_dir(), ctx)
-    instructions = _system_instructions(session, ctx)
+    instructions, project_rules = _system_instructions(session, ctx)
     preamble = _preamble(history, from_history, state,
                          instructions=instructions, include_instructions=not adapter.uses_developer_instructions)
     if is_new_message:
@@ -449,14 +471,15 @@ def run_acp(session: RunSession) -> None:
     on_permission, on_step = _cli_handlers(session, ctx, cancel, blocked)
     remaining = None if session.timeout_seconds is None else max(1.0, session.started_monotonic + session.timeout_seconds - time.monotonic())
     try:
-        turn = adapter.run_turn(
-            task, cwd=str(ctx.workspace_dir), model=cli_profile_model(session), reasoning=session.reasoning,
+        turn = adapter.run_turn(CliTurnRequest(
+            task=task, cwd=str(ctx.workspace_dir), model=cli_profile_model(session), reasoning=session.reasoning,
             reasoning_explicit=session.reasoning_explicit, session_id=agent_session, preamble=preamble,
-            instructions=instructions, timeout=remaining, cancel=cancel, on_permission=on_permission, on_step=on_step,
+            instructions=instructions, project_rules=project_rules, timeout=remaining, cancel=cancel,
+            on_permission=on_permission, on_step=on_step,
             mcp_servers=[acp_tools_server(str(ctx.workspace_dir), controller=session.controller,
                                           own_id=conversation_id,
                                           tool_security=session.tool_security,
-                                          browser_session=session.browser_session)])
+                                          browser_session=session.browser_session)]))
     except AcpError as exc:
         saved_id = _save(session, stored, history)
         if project_write:
@@ -494,12 +517,18 @@ def _record_turn(session: RunSession, stored: dict | None, history: list[dict], 
     turn_start = len(history)
     history.extend(_step_messages([step for step in turn.steps if step["id"] != blocked.get("id")]))
     pending = None
+    pause_info = None
     if blocked:
-        payload = blocked.get("payload") or awaiting_approval_payload(
-            blocked["tool"], blocked["args"], "mcp-proxy", "", blocked["decision"]
-        )
-        history.extend(_pending_messages(turn.text, blocked["tool"], blocked["args"], payload))
-        pending = {"tool": blocked["tool"], "args": blocked["args"]}
+        if blocked.get("kind") == "ask_user":
+            history.extend(_pending_messages(turn.text, ASK_USER_TOOL, blocked["args"], blocked["payload"]))
+            pause_info = {"kind": "ask_user", "text": blocked["args"]["question"]}
+        else:
+            payload = blocked.get("payload") or awaiting_approval_payload(
+                blocked["tool"], blocked["args"], "mcp-proxy", "", blocked["decision"]
+            )
+            history.extend(_pending_messages(turn.text, blocked["tool"], blocked["args"], payload))
+            pending = {"tool": blocked["tool"], "args": blocked["args"]}
+            pause_info = {"kind": "tool_approval", "text": pending["tool"]}
     elif turn.text:
         history.append(_message("assistant", turn.text))
     # Las estadísticas van en el último mensaje del asistente de este turno (la respuesta o la llamada que espera).
@@ -514,8 +543,8 @@ def _record_turn(session: RunSession, stored: dict | None, history: list[dict], 
         **({"pending": pending} if pending else {}),
         **({"projectWrite": True} if project_write else {}),
     })
-    if pending:
-        session.pause({"kind": "tool_approval", "text": pending["tool"]})
+    if pause_info:
+        session.pause(pause_info)
     elif turn.stop_reason == "cancelled":
         if session.timeout_seconds is not None and time.monotonic() >= session.started_monotonic + session.timeout_seconds:
             session.reach_limit(f"Límite de {session.timeout_seconds} s alcanzado.")

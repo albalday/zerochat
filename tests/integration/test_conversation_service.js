@@ -85,12 +85,12 @@ test('ConversationService - sin diálogo de resumen la rama clona en el mismo pr
   // Con modo servidor y perfil activo, la rama los conserva
   const Config = require('../../js/config-store.js');
   const Profiles = require('../../js/profile-repository.js');
-  Profiles.save({ id: 'profile:deepseek-coder', name: 'deepseek-coder', settings: { model: 'deepseek' } });
+  Profiles.save({ id: 'profile:deepseek-coder', name: 'deepseek-coder', settings: { model: 'deepseek', reasoningEffort: 'high' } });
   Config.activateProfile('profile:deepseek-coder');
   t.after(() => Config.activateFallbackProfile());
   State.replaceConversation({
     sessionId: 'parent_sess_1',
-    sessions: [{ id: 'parent_sess_1', title: 'Parent Server Chat' }],
+    sessions: [{ id: 'parent_sess_1', title: 'Parent Server Chat', profileId: 'profile:deepseek-coder', reasoningEffort: 'low' }],
     messages: structuredClone(shortHistory)
   });
   let switchedConversation = null;
@@ -99,10 +99,12 @@ test('ConversationService - sin diálogo de resumen la rama clona en el mismo pr
     onSessionSwitched: conv => { switchedConversation = conv; }
   })), true);
   assert.equal(switchedConversation.serverRun, true);
-  assert.equal(switchedConversation.profileId, 'deepseek-coder');
+  assert.equal(switchedConversation.profileId, 'profile:deepseek-coder');
+  assert.equal(switchedConversation.reasoningEffort, 'low');
   const srvStored = await Storage.getConversation(State.get('sessions').activeId);
   assert.equal(srvStored.serverRun, true);
-  assert.equal(srvStored.profileId, 'deepseek-coder');
+  assert.equal(srvStored.profileId, 'profile:deepseek-coder');
+  assert.equal(srvStored.reasoningEffort, 'low');
   assert.equal(srvStored.project, undefined);
 });
 
@@ -305,7 +307,8 @@ test('ConversationService - saveCurrentSession persiste profileId, proyecto inic
   await clearConversations(Storage);
   const Config = require('../../js/config-store.js');
   const Profiles = require('../../js/profile-repository.js');
-  Profiles.save({ id: 'prof_deepseek', name: 'deepseek', general: true, settings: { apiType: 'openai' } });
+  Profiles.save({ id: 'prof_deepseek', name: 'deepseek', general: true, settings: { apiType: 'openai', reasoningEffort: 'high' } });
+  Profiles.save({ id: 'prof_other', name: 'other', general: true, settings: { apiType: 'openai', reasoningEffort: 'low' } });
   t.after(() => Config.activateFallbackProfile());
 
   State.replaceConversation({
@@ -315,11 +318,25 @@ test('ConversationService - saveCurrentSession persiste profileId, proyecto inic
   });
   Config.activateProfile('prof_deepseek');
   await ConversationService.saveCurrentSession(appOptions({ getProject: () => '/repo/a' }));
-  assert.equal((await Storage.getConversation('sess_profile_test')).profileId, 'deepseek');
-  assert.equal((await Storage.getConversation('sess_profile_test')).project, '/repo/a');
+  const firstSaved = await Storage.getConversation('sess_profile_test');
+  assert.equal(firstSaved.profileId, 'prof_deepseek');
+  assert.equal(firstSaved.reasoningEffort, 'high');
+  assert.equal(firstSaved.project, '/repo/a');
 
+  // Un cambio global de perfil/razonamiento en la pestaña no pisa la sesión ya guardada salvo override explícito.
+  Config.activateProfile('prof_other');
+  State.appendMessage({ id: 'a1', role: 'assistant', content: 'ok' });
   await ConversationService.saveCurrentSession(appOptions({ getProject: () => '/repo/b' }));
-  assert.equal((await Storage.getConversation('sess_profile_test')).project, '/repo/a');
+  const preserved = await Storage.getConversation('sess_profile_test');
+  assert.equal(preserved.profileId, 'prof_deepseek');
+  assert.equal(preserved.reasoningEffort, 'high');
+  assert.equal(preserved.project, '/repo/a');
+
+  // Con override explícito (cambio manual en el chat) sí se actualiza.
+  await ConversationService.saveCurrentSession(appOptions(), { profileId: 'prof_other', reasoningEffort: 'low' });
+  const updated = await Storage.getConversation('sess_profile_test');
+  assert.equal(updated.profileId, 'prof_other');
+  assert.equal(updated.reasoningEffort, 'low');
   Config.activateFallbackProfile();
 
   await clearConversations(Storage);

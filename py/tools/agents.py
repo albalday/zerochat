@@ -19,7 +19,7 @@ import time
 import uuid
 from pathlib import Path
 
-from core.limits import TOOL_WAIT_MAX_SECONDS
+from core.limits import RUN_REASONING_LEVELS, TOOL_WAIT_MAX_SECONDS
 from core.live_events import live_change_seq, wait_live_change
 from core.process import _kill_process_tree
 from run_mode.state import (
@@ -29,7 +29,6 @@ from run_mode.state import (
     RUN_FILE_MAX_BYTES,
     RUN_INTERRUPTED_ERROR,
     RUN_LAUNCH_KEYS,
-    RUN_REASONING_LEVELS,
     INTERFACE_CONTROLLER,
     ControllerState,
     check_no_active_run,

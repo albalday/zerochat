@@ -17,8 +17,8 @@ from run_mode.acp import (
     AcpClient,
     AcpError,
     AcpTurn,
+    CliTurnRequest,
     PermissionHandler,
-    Preamble,
     StepHandler,
     acp_environment,
     apply_preamble,
@@ -27,7 +27,7 @@ from run_mode.acp import (
     safe_permission,
     start_turn_cancel_watch,
 )
-from run_mode.acp_tools import format_mcp_step_name, mcp_servers_map
+from run_mode.acp_tools import ACP_TOOLS_SERVER, format_mcp_step_name, mcp_servers_map
 from storage.db import CODEX_EXECUTABLE
 
 CODEX_SANDBOX_MODE = "workspace-write"
@@ -64,9 +64,11 @@ def _codex_mcp_override(mcp_servers: list[dict] | None) -> str:
     return _toml_value(mcp_servers_map(mcp_servers))
 
 
-def codex_command(mcp_servers: list[dict] | None = None) -> list[str]:
-    """Comando de `codex app-server --stdio` aislado de los MCPs personales del usuario."""
-    return [CODEX_EXECUTABLE, "app-server", "--stdio", "-c", f"mcp_servers={_codex_mcp_override(mcp_servers)}"]
+def codex_command(mcp_servers: list[dict] | None = None, *, repo_instructions: bool = True) -> list[str]:
+    """Comando de `codex app-server --stdio` aislado de los MCPs personales del usuario; sin el AGENTS.md del
+    repositorio (`project_doc_max_bytes=0`) cuando ZeroChat ya le pasa las normas en el bloque de modo proyecto."""
+    command = [CODEX_EXECUTABLE, "app-server", "--stdio", "-c", f"mcp_servers={_codex_mcp_override(mcp_servers)}"]
+    return command if repo_instructions else [*command, "-c", "project_doc_max_bytes=0"]
 
 
 def parse_codex_models(data: list) -> list[dict]:
@@ -525,6 +527,10 @@ def _codex_request_handler(cwd: str, collector: _CodexCollector, on_permission: 
         if method == "item/permissions/requestApproval":
             return {"permissions": {}, "scope": "turn"}
         if method == "mcpServer/elicitation/request":
+            # Codex pide aprobación por elicitation antes de llamar a una herramienta MCP; las de ZeroChat las autoriza acp_tools.
+            meta = params.get("_meta") if isinstance(params.get("_meta"), dict) else {}
+            if params.get("serverName") == ACP_TOOLS_SERVER and meta.get("codex_approval_kind") == "mcp_tool_call":
+                return {"action": "accept", "content": {}}
             return {"action": "decline"}
         if method == "item/tool/requestUserInput":
             return {"answers": {}}
@@ -532,17 +538,14 @@ def _codex_request_handler(cwd: str, collector: _CodexCollector, on_permission: 
     return handle_request
 
 
-def run_codex_turn(prompt: str, *, cwd: str, model: str | None = None,
-                   reasoning: str | None = None, reasoning_explicit: bool = False,
-                   session_id: str | None = None, preamble: Preamble | None = None,
-                   instructions: str = "", timeout: float | None = None,
-                   on_permission: PermissionHandler | None = None, on_step: StepHandler | None = None,
-                   cancel: threading.Event | None = None, mcp_servers: list[dict] | None = None) -> AcpTurn:
-    """Ejecuta un turno completo de Codex (`app-server --stdio`) y devuelve AcpTurn."""
-    collector = _CodexCollector(on_step)
+def run_codex_turn(request: CliTurnRequest) -> AcpTurn:
+    """Ejecuta un turno completo de Codex (`app-server --stdio`) y devuelve AcpTurn: el manual va como
+    developerInstructions y, con el bloque del modo proyecto, Codex no lee además el AGENTS.md del repositorio."""
+    cwd, cancel = request.cwd, request.cancel
+    collector = _CodexCollector(request.on_step)
     client = AcpClient(
-        codex_command(mcp_servers), cwd, acp_environment(),
-        on_request=_codex_request_handler(cwd, collector, on_permission, cancel),
+        codex_command(request.mcp_servers, repo_instructions=not request.project_rules), cwd, acp_environment(),
+        on_request=_codex_request_handler(cwd, collector, request.on_permission, cancel),
         on_notification=collector.on_notification,
         on_close=collector.turn_done.set,
     )
@@ -554,14 +557,15 @@ def run_codex_turn(prompt: str, *, cwd: str, model: str | None = None,
             raw_models = _fetch_raw_codex_models(client)
         except AcpError:
             raw_models = []
-        resolved_model, effort, warning = resolve_codex_model(model, reasoning, reasoning_explicit, raw_models)
+        resolved_model, effort, warning = resolve_codex_model(request.model, request.reasoning,
+                                                              request.reasoning_explicit, raw_models)
         if warning:
             warnings.append(warning)
-        thread_id, loaded = _open_codex_thread(client, cwd, resolved_model, session_id, instructions)
-        prompt = apply_preamble(prompt, preamble, loaded)
+        thread_id, loaded = _open_codex_thread(client, cwd, resolved_model, request.session_id, request.instructions)
+        prompt = apply_preamble(request.task, request.preamble, loaded)
         collector.set_active(True, loaded=loaded)
         started = time.monotonic()
-        turn = _codex_turn_wait(client, collector, thread_id, prompt, effort, timeout, cancel)
+        turn = _codex_turn_wait(client, collector, thread_id, prompt, effort, request.timeout, cancel)
         seconds = time.monotonic() - started
     finally:
         client.close()

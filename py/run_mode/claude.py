@@ -4,6 +4,7 @@ AcpClient (M103-T21): NDJSON propio, permisos por `control_request` `can_use_too
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import tempfile
 import threading
@@ -18,8 +19,8 @@ from run_mode.acp import (
     AcpClient,
     AcpError,
     AcpTurn,
+    CliTurnRequest,
     PermissionHandler,
-    Preamble,
     StepHandler,
     acp_environment,
     apply_preamble,
@@ -373,25 +374,24 @@ class _ClaudeResumeMissing(Exception):
     """Claude ya no tiene la sesión guardada: termina antes de responder a initialize."""
 
 
-def _claude_attempt(prompt: str, *, cwd: str, model: str | None, reasoning: str | None, reasoning_explicit: bool,
-          session_id: str | None, preamble: Preamble | None, instructions: str, timeout: float | None,
-          on_permission: PermissionHandler | None, on_step: StepHandler | None, cancel: threading.Event | None,
-          mcp_servers: list[dict] | None, warnings: list[str]) -> tuple[_ClaudeCollector, ClaudeClient, bool]:
+def _claude_attempt(request: CliTurnRequest, warnings: list[str]) -> tuple[_ClaudeCollector, ClaudeClient, bool]:
     """Un intento de turno en un proceso propio. Devuelve (colector, cliente, si se interrumpió)."""
-    collector = _ClaudeCollector(on_step)
+    cwd, model, reasoning, session_id, cancel = request.cwd, request.model, request.reasoning, request.session_id, request.cancel
+    collector = _ClaudeCollector(request.on_step)
     current: list[ClaudeClient] = []
 
     def launch(effort: str | None) -> ClaudeClient:
-        command = claude_command(mcp_servers, model=model, effort=effort, session_id=session_id, instructions=instructions)
+        command = claude_command(request.mcp_servers, model=model, effort=effort, session_id=session_id,
+                                 instructions=request.instructions)
         client = ClaudeClient(command, cwd, on_message=collector.on_message,
-                              on_control=_claude_permission_handler(cwd, on_permission, cancel),
+                              on_control=_claude_permission_handler(cwd, request.on_permission, cancel),
                               # Solo el cierre del proceso en uso termina el turno (no el de uno relanzado).
                               on_close=lambda: collector.done.set() if current and current[-1] is client else None)
         current.append(client)
         client.start()
         return client
 
-    wanted = ("low" if reasoning == "none" else reasoning) if reasoning_explicit and reasoning else None
+    wanted = ("low" if reasoning == "none" else reasoning) if request.reasoning_explicit and reasoning else None
     client = launch(wanted)
     try:
         try:
@@ -400,7 +400,7 @@ def _claude_attempt(prompt: str, *, cwd: str, model: str | None, reasoning: str 
             if session_id and CLAUDE_RESUME_MISSING in f"{exc} {collector.error()}":
                 raise _ClaudeResumeMissing() from exc
             raise
-        effort, warning = resolve_claude_effort(model, reasoning, reasoning_explicit, raw_models)
+        effort, warning = resolve_claude_effort(model, reasoning, request.reasoning_explicit, raw_models)
         if effort != wanted:
             # --effort se fija al arrancar: con otro nivel, el proceso se relanza antes de enviar nada (el viejo deja de
             # ser el proceso en uso antes de cerrarlo, para que su cierre no termine el turno).
@@ -413,9 +413,9 @@ def _claude_attempt(prompt: str, *, cwd: str, model: str | None, reasoning: str 
     except (AcpError, _ClaudeResumeMissing):
         client.close()
         raise
-    text = apply_preamble(prompt, preamble, bool(session_id))
+    text = apply_preamble(request.task, request.preamble, bool(session_id))
     stop, interrupted = start_turn_cancel_watch(
-        collector.done, timeout, cancel,
+        collector.done, request.timeout, cancel,
         lambda: client.control({"subtype": "interrupt"}, timeout=ACP_CANCEL_GRACE_SECONDS), client.close,
     )
     try:
@@ -427,22 +427,16 @@ def _claude_attempt(prompt: str, *, cwd: str, model: str | None, reasoning: str 
     return collector, client, interrupted.is_set() or (cancel is not None and cancel.is_set())
 
 
-def run_claude_turn(prompt: str, *, cwd: str, model: str | None = None, reasoning: str | None = None,
-                    reasoning_explicit: bool = False, session_id: str | None = None, preamble: Preamble | None = None,
-                    instructions: str = "", timeout: float | None = None,
-                    on_permission: PermissionHandler | None = None, on_step: StepHandler | None = None,
-                    cancel: threading.Event | None = None, mcp_servers: list[dict] | None = None) -> AcpTurn:
+def run_claude_turn(request: CliTurnRequest) -> AcpTurn:
     """Ejecuta un turno completo de Claude Code y devuelve AcpTurn. Una sesión guardada que Claude ya no tiene se
-    sustituye por una nueva (con el preámbulo de sesión nueva)."""
+    sustituye por una nueva (con el preámbulo de sesión nueva). El manual va por --append-system-prompt y, con
+    --setting-sources "", Claude no carga CLAUDE.md ni AGENTS.md del repositorio, así que `project_rules` no cambia nada."""
     warnings: list[str] = []
     started = time.monotonic()
-    options = dict(cwd=cwd, model=model, reasoning=reasoning, reasoning_explicit=reasoning_explicit,
-                   preamble=preamble, instructions=instructions, on_permission=on_permission, on_step=on_step,
-                   cancel=cancel, mcp_servers=mcp_servers, warnings=warnings, timeout=timeout)
     try:
-        collector, client, interrupted = _claude_attempt(prompt, session_id=session_id, **options)
+        collector, client, interrupted = _claude_attempt(request, warnings)
     except _ClaudeResumeMissing:
-        collector, client, interrupted = _claude_attempt(prompt, session_id=None, **options)
+        collector, client, interrupted = _claude_attempt(dataclasses.replace(request, session_id=None), warnings)
     try:
         result = collector.result
         if result is None and not interrupted:
@@ -455,7 +449,7 @@ def run_claude_turn(prompt: str, *, cwd: str, model: str | None = None, reasonin
     return AcpTurn(
         text=collector.text(),
         stop_reason="cancelled" if interrupted else "end_turn",
-        session_id=collector.session_id or session_id or "",
+        session_id=collector.session_id or request.session_id or "",
         usage=usage,
         steps=collector.finished_steps(),
         context_used=context[0],

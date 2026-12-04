@@ -26,13 +26,14 @@
 
     <div class="card">
       <h2>1. Command-line agents: your existing plan, no API key</h2>
-      <p>If you already use <strong>Antigravity</strong> (<code>agy</code>), <strong>OpenAI Codex</strong> (<code>codex</code>) or <strong>Claude Code</strong> (<code>claude</code>), an <strong>Agy CLI</strong>, <strong>Codex CLI</strong> or <strong>Claude CLI</strong> profile is the most direct way to start: it needs no API key because it uses the account you signed into the CLI with. If that account is your subscription, usage goes to the plan you already have with the provider rather than separate per-token billing.</p>
+      <p>If you already use <strong>Antigravity</strong> (<code>agy</code>), <strong>OpenAI Codex</strong> (<code>codex</code>), <strong>Claude Code</strong> (<code>claude</code>) or <strong>GitHub Copilot CLI</strong> (<code>copilot</code>), an <strong>Agy CLI</strong>, <strong>Codex CLI</strong>, <strong>Claude CLI</strong> or <strong>Copilot CLI</strong> profile is the most direct way to start: it needs no API key because it uses the account you signed into the CLI with. If that account is your subscription, usage goes to the plan you already have with the provider rather than separate per-token billing.</p>
       <p><strong>ZeroChat does not install or configure any CLI.</strong> It only needs a working one: the command installed on the local server machine, reachable in the <code>PATH</code> of the process that starts the server and already signed in. If the CLI answers on its own in a terminal on that machine, ZeroChat can use it; otherwise, the error shows when querying models or on run.</p>
       <div class="table-responsive"><table><thead><tr><th>Profile</th><th>Command</th><th>How ZeroChat runs it</th></tr></thead>
       <tbody><tr><td>Agy CLI</td><td><code>agy</code></td><td><code>agy acp --stdio</code>, ACP protocol</td></tr>
       <tr><td>Codex CLI</td><td><code>codex</code></td><td><code>codex app-server --stdio</code></td></tr>
-      <tr><td>Claude CLI</td><td><code>claude</code></td><td><code>claude -p</code> with <code>stream-json</code> input and output</td></tr></tbody></table></div>
-      <h3>Common to all three</h3>
+      <tr><td>Claude CLI</td><td><code>claude</code></td><td><code>claude -p</code> with <code>stream-json</code> input and output</td></tr>
+      <tr><td>Copilot CLI</td><td><code>copilot</code></td><td><code>copilot --acp</code>, ACP protocol</td></tr></tbody></table></div>
+      <h3>Common to all</h3>
       <p>The profile does not connect to a model: it hands the turn to the agent, which works with its own loop and its own tools. The local server starts it and talks to it over standard input/output.</p>
       <ul>
         <li><strong>Server only.</strong> The browser cannot run it: the profile only shows in the list with the <strong>Background execution</strong> switch on. If you create it without it, ZeroChat saves it and tells you where it will be. It also works for <code>--run-file</code> and for <code>launch_agent</code> subagents.</li>
@@ -44,10 +45,12 @@
       </ul>
       <h3>Differences between them</h3>
       <ul>
-        <li><strong>Reasoning.</strong> In <code>agy</code> the level is part of the model name (<code>-low</code>, <code>-medium</code>, <code>-high</code>); in <code>codex</code> and <code>claude</code> it is sent as <code>effort</code> when changed or set by a run-file.</li>
-        <li><strong>In-project edits.</strong> <code>codex</code> and <code>claude</code> ask permission for each edit. <code>agy</code> edits inside the project without asking: if the rules forbid writing in its folder it does not run and, if they do not decide, it asks for an approval before starting (approving launches the task; denying cancels it); writes in its working folder (<code>~/.gemini/antigravity-cli/brain</code>) are granted for the session.</li>
+        <li><strong>Reasoning.</strong> In <code>agy</code> the level is part of the model name (<code>-low</code>, <code>-medium</code>, <code>-high</code>); in <code>codex</code>, <code>claude</code> and <code>copilot</code> it is sent as <code>effort</code> when changed or set by a run-file.</li>
+        <li><strong>In-project edits.</strong> <code>codex</code>, <code>claude</code> and <code>copilot</code> ask permission for each edit. <code>agy</code> edits inside the project without asking: if the rules forbid writing in its folder it does not run and, if they do not decide, it asks for an approval before starting (approving launches the task; denying cancels it); what it writes and runs in its working folder (<code>~/.gemini/antigravity-cli/brain</code>) is granted for the session.</li>
         <li><strong>Claude Code.</strong> Runs reads and the commands it considers read-only without asking, and only gets its working tools (commands, files, web search and subagents), not the ones that wait for a person; it does not use your personal settings, hooks or MCP services.</li>
-        <li><strong>Agy over SSH.</strong> If you start the server from an SSH session, <code>agy</code> may not find its session (it looks for its token in the desktop keyring); the error shows in the run.</li>
+        <li><strong>Copilot CLI.</strong> Runs the commands it considers read-only without asking. ZeroChat gives it its own configuration folder (<code>~/zerochat/copilot</code>), so it does not apply the approvals you saved in your <code>~/.copilot</code>, nor your personal MCP services or instructions; from there it only takes the account you signed in with. It does not get the built-in GitHub MCP server either, nor load the repository's MCP services (<code>.mcp.json</code>).</li>
+      <li><strong>Repository instructions.</strong> In project mode ZeroChat passes the agent <code>AGENTS.md</code> and the project state. Outside it, <code>codex</code> and <code>copilot</code> read the repository's <code>AGENTS.md</code> by themselves (<code>copilot</code> also <code>CLAUDE.md</code>, <code>GEMINI.md</code> and <code>.github/instructions</code>), and in project mode they do not, so they do not get them twice. <code>agy</code> always reads <code>AGENTS.md</code> and <code>GEMINI.md</code>, in project mode too, because it cannot be turned off. <code>claude</code> never reads <code>CLAUDE.md</code> or <code>AGENTS.md</code>: it loads nothing from the project's configuration.</li>
+      <li><strong>Agy over SSH.</strong> If you start the server from an SSH session, <code>agy</code> may not find its session (it looks for its token in the desktop keyring); the error shows in the run.</li>
       </ul>
     </div>
 
@@ -62,7 +65,7 @@
     <div class="card">
       <h2>3. Providers and protocols</h2>
       <div class="table-responsive"><table><thead><tr><th>Provider</th><th>Connection</th><th>Requirement</th></tr></thead>
-      <tbody><tr><td>Agy CLI, Codex CLI and Claude CLI</td><td><code>agy-cli://local</code>, <code>codex-cli://local</code>, <code>claude-cli://local</code>: the command-line agent, over its stdio protocol</td><td>The CLI installed and signed in on the local server machine, no API key; background execution only (see section 1)</td></tr>
+      <tbody><tr><td>Agy CLI, Codex CLI, Claude CLI and Copilot CLI</td><td><code>agy-cli://local</code>, <code>codex-cli://local</code>, <code>claude-cli://local</code>, <code>copilot-cli://local</code>: the command-line agent, over its stdio protocol</td><td>The CLI installed and signed in on the local server machine, no API key; background execution only (see section 1)</td></tr>
       <tr><td>OpenAI and compatible servers</td><td>Compatible chat API; for example LM Studio, LocalAI or vLLM</td><td>Server URL, model and key if required</td></tr>
       <tr><td>Ollama</td><td><code>http://localhost:11434</code></td><td>Running service and allowed origin</td></tr>
       <tr><td>OpenRouter</td><td><code>https://openrouter.ai/api/v1</code></td><td>API key; <a href="openrouter-free.html">how to obtain one</a></td></tr>

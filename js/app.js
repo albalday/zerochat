@@ -10,7 +10,7 @@
   const {
     ChatStorage: Storage, ChatI18n: I18n, ChatDebug: Debug, ChatState: State,
     ChatEngine: Engine, ChatDialogs: Dialogs, ChatConfig: Config,
-    ChatProviders: Providers, ChatMCP: MCP,
+    ChatProfileRepository: ProfileRepo, ChatProviders: Providers, ChatMCP: MCP,
     ChatUIProject: UIProject, ChatUIFolderPicker: UIFolderPicker, ChatMessageTurns: MessageTurns,
     ChatConversationService: ConversationService, ChatGenerationController: GenerationController,
     ChatUIReasoning: UIReasoning, ChatUIInspector: UIInspector,
@@ -310,10 +310,11 @@
         Debug.togglePanel(false);
         resetTelemetryDisplay({ syncState: false });
       },
-      onSessionSwitched: conversation => {
+      onSessionSwitched: async conversation => {
         // Una conversación de agente se supervisa sin cambiar el proyecto, el perfil ni el modo servidor de la pestaña.
         if (ConversationService.isAgentConversation(conversation)) return undefined;
         applySessionServerMode(conversation);
+        await applySessionProfileAndReasoning(conversation);
         return UIProject.followConversationProject(conversation).catch(error => console.warn('[App] Could not open the conversation project:', error));
       },
       isServerMode: () => isServerRunEnabled(),
@@ -338,12 +339,41 @@
 
   const renderSidebarChats = () => UISidebar.renderSidebarChats(elements, State.get('sessions').list, getCurrentSessionId(), State.get('mcp').serverRuns, MCP.currentProject());
 
-  const getActiveProfileName = () => getRuntimeConfig().activeProfile?.name || getRuntimeConfig().activeProfile?.id || '';
+  const getActiveProfileId = () => getRuntimeConfig().activeProfile?.id || '';
 
-  // Solo el modo servidor sigue a la conversación: el perfil activo lo gobierna el selector de la pestaña.
+  function persistActiveSessionSettings(overrides) {
+    const activeId = getCurrentSessionId();
+    const existing = State.get('sessions')?.list?.find(s => s.id === activeId);
+    if (!existing || ConversationService.isAgentConversation(existing)) return;
+    const changed = Object.entries(overrides).some(([key, value]) => existing[key] !== value);
+    if (changed) saveCurrentSession(overrides);
+  }
+
   function applySessionServerMode(conversation) {
     if (!conversation || ConversationService.isAgentConversation(conversation)) return;
     UIProfiles.setServerMode(ServerRun.isServerConversation(conversation) && ServerRun.isAvailable());
+  }
+
+  async function applySessionProfileAndReasoning(conversation) {
+    if (!conversation || ConversationService.isAgentConversation(conversation)) return;
+    let missingProfile = false;
+    const savedProfileId = conversation.profileId;
+    if (savedProfileId) {
+      if (ProfileRepo.get(savedProfileId)) {
+        if (getRuntimeConfig().activeProfile?.id !== savedProfileId) {
+          UIProfiles.activateConnectionProfile(savedProfileId);
+        }
+      } else {
+        missingProfile = true;
+      }
+    }
+    if (conversation.reasoningEffort && getRuntimeConfig().reasoningEffort !== conversation.reasoningEffort) {
+      Config.updateRuntime({ reasoningEffort: conversation.reasoningEffort });
+    }
+    UIProfiles.syncActiveProfileTrigger();
+    if (missingProfile) {
+      await Dialogs.alert(t('chat_profile_unavailable'), { type: 'warning' });
+    }
   }
 
   const isServerRunEnabled = () => ServerRun.isAvailable() && UIProfiles.isServerMode();
@@ -474,7 +504,7 @@
       serverProfile: agent?.profileId || '',
       startServerRun: ({ conversationId, profile, allowProjectWrite }) => ServerRun.start({
         conversationId,
-        profile: profile || getActiveProfileName(),
+        profile: profile || getActiveProfileId(),
         toolDecision: sendOptions.toolDecision,
         allowProjectWrite,
         ...(!agent ? { reasoning: getRuntimeConfig().reasoningEffort } : {}),
@@ -761,7 +791,10 @@
 
     // Razonamiento (Thinking)
     UIReasoning.mount(elements, {
-      onSelectLevel: level => Config.updateRuntime({ reasoningEffort: level }),
+      onSelectLevel: level => {
+        Config.updateRuntime({ reasoningEffort: level });
+        persistActiveSessionSettings({ reasoningEffort: level });
+      },
       onToggleSubagents: enabled => Config.updateRuntime({ subagents: enabled }),
       handlers: UIProject.createPanelHandlers({
         elements,
@@ -826,11 +859,14 @@
       updateUIFromConfig,
       inspectProfile,
       onServerModeChanged: active => {
-        const activeId = getCurrentSessionId();
-        const existing = State.get('sessions')?.list?.find(s => s.id === activeId);
-        if (existing) {
-          saveCurrentSession({ serverRun: active, profileId: getActiveProfileName() });
-        }
+        persistActiveSessionSettings({
+          serverRun: active,
+          profileId: getActiveProfileId(),
+          reasoningEffort: getRuntimeConfig().reasoningEffort
+        });
+      },
+      onProfileChanged: (profileId, serverRun, reasoningEffort) => {
+        persistActiveSessionSettings({ serverRun, profileId, reasoningEffort });
       },
       closeSettingsModal: () => UISettings.closeSettingsModal(elements)
     });

@@ -39,6 +39,7 @@ from security.rules import (
     matches_directory_pattern,
     normalize_command_pattern,
     parse_directory_rule,
+    rebinds_path_variables,
     split_command,
 )
 from storage.db import get_security_policy_data, update_security_policy_data
@@ -695,23 +696,13 @@ class AccessController:
     def _command_target(cwd: Path, raw_path: str) -> str:
         return raw_path if re.match(r"^(/|[A-Za-z]:[\\/])", raw_path) else str(cwd / raw_path)
 
-    def _is_allowed_trust_segment(self, segment: str, cwd: Path, directory_rules: list[str], ctx: SecurityContext) -> bool:
-        """Subcomando permitido por las reglas del proyecto: local o con rutas dentro de reglas RW."""
-        refs = command_outside_references(segment)
-        if refs is None:
-            return False
-        return all(
-            self.evaluate_directory_rule("RW", self._command_target(cwd, ref), directory_rules, ctx)["allowed"]
-            for ref in refs
-        )
-
     def _evaluate_command(self, raw_command: str, view: dict, ctx: SecurityContext) -> tuple[str, str, str, dict | None]:
         """
         Valida cada subcomando por separado: con RWX:/** el proyecto queda sin restricción de comandos.
         En otro caso, la carpeta donde se ejecuta (inicial y tras cada cd) requiere permiso X en directoryRules;
         cada cd debe llevar a una carpeta cubierta por las reglas de directorio, y el resto tiene que estar
-        cubierto por un patrón o quedarse en el proyecto o en reglas RW del proyecto (tras una tubería, solo
-        un filtro).
+        cubierto por un patrón o quedarse en el proyecto o en reglas RW del proyecto (el programa también vale con
+        X; tras una tubería, solo un filtro).
         """
         if self._has_full_directory_access(view["directoryRules"]):
             return POLICY_ALLOW, "directory_rule_allow", "", None
@@ -726,6 +717,7 @@ class AccessController:
         cwd, by_rule, uncovered = ctx.workspace_dir, False, []
         # Rutas que dejan sin cubrir un subcomando; None si alguno pide permiso por otra causa ($, ~, órdenes globales).
         outside: list[str] | None = []
+        expand_paths = not rebinds_path_variables([segment for _, segment in segments])
         for operator, segment in segments:
             directory = cd_target(segment)
             if directory is not None:
@@ -739,17 +731,18 @@ class AccessController:
                             f"La carpeta no tiene permiso de ejecución (X): {cwd}", None)
             elif any(matches_command_pattern(segment, p) for p in patterns):
                 continue
-            elif self._is_allowed_trust_segment(segment, cwd, view["directoryRules"], ctx) and (
-                    operator != "|" or segment.split()[0] in WORKSPACE_TRUST_PIPE_FILTERS):
-                by_rule = True
             else:
+                # Local o con rutas dentro de reglas RW del proyecto (el programa, también X), con ~, $HOME y $PWD ya expandidos.
+                refs = command_outside_references(segment, str(cwd) if expand_paths else None)
+                missing = None if refs is None else [
+                    target for target, program in ((self._command_target(cwd, ref), program) for ref, program in refs)
+                    if not any(self.evaluate_directory_rule(access, target, view["directoryRules"], ctx)["allowed"]
+                               for access in (("RW", "X") if program else ("RW",)))]
+                if missing == [] and (operator != "|" or segment.split()[0] in WORKSPACE_TRUST_PIPE_FILTERS):
+                    by_rule = True
+                    continue
                 uncovered.append(segment)
-                refs = command_outside_references(segment)
-                if refs is None or outside is None:
-                    outside = None
-                else:
-                    outside += [target for target in (self._command_target(cwd, ref) for ref in refs)
-                                if not self.evaluate_directory_rule("RW", target, view["directoryRules"], ctx)["allowed"]]
+                outside = None if missing is None or outside is None else outside + missing
         if not uncovered:
             return POLICY_ALLOW, "directory_rule_allow" if by_rule else "command_pattern_allow", "", None
         reason, details = (

@@ -89,6 +89,8 @@ LONG_POLL_MAX_WAIT_MS = 30000
 TOOL_WAIT_MAX_SECONDS = 240
 # Tope de cada contador de consumo de una ejecución (zerochat/run/usage y ACP).
 RUN_USAGE_MAX = 10 ** 12
+# Niveles de razonamiento válidos en perfiles, conversaciones y ejecuciones.
+RUN_REASONING_LEVELS = ("none", "low", "medium", "high", "xhigh")
 
 # --- core.live_events ---
 """Avisos de cambio del estado vivo que sigue el latido: cada dominio avisa y server/state despierta a quien espera."""
@@ -1258,7 +1260,7 @@ def parse_nonneg_int(value, label: str, default: int = 0) -> int:
 
 
 
-SOURCE_BACKEND_VERSION = "11.14.0"
+SOURCE_BACKEND_VERSION = "11.15.0"
 
 
 def _read_source_version(filename: str) -> str | None:
@@ -2179,10 +2181,8 @@ _REDIRECTION_END = r"(?=[\s;&|)]|$)"
 SAFE_REDIRECTION_PATTERN = re.compile(rf"(?:&>\s*/dev/null|\d?>>?\s*/dev/null|\d?>&\d){_REDIRECTION_END}")
 # En PowerShell /dev/null es un fichero más: lo que se descarta va a $null.
 POWERSHELL_SAFE_REDIRECTION_PATTERN = re.compile(rf"(?:[\d*]?>>?\s*\$null|\d?>&\d){_REDIRECTION_END}")
-# Lo que impide validar un comando por partes: sustitución de comandos o de procesos, y en PowerShell además
-# los bloques de script ({ }), que ejecutan lo que llevan dentro. Los saltos de línea fuera de comillas se
-# rechazan en split_command; dentro de comillas son parte de un argumento literal (p. ej. python3 -c '...\n...').
-SHELL_SPLIT_UNSUPPORTED = re.compile(r"`|\$\(|[<>]\(")
+# Lo que impide validar un comando de PowerShell por partes: sustitución de comandos o de procesos y bloques de
+# script ({ }), que ejecutan lo que llevan dentro. En sh lo detecta _lex_posix según las comillas.
 POWERSHELL_SPLIT_UNSUPPORTED = re.compile(r"[`{}]|\$\(|[<>]\(")
 # "$(cat <<'X'\n…\nX\n)" con el delimitador entre comillas: sh no expande el cuerpo y cat lo devuelve tal cual, así
 # que es un argumento literal (el mensaje de commit de los agentes CLI). Otra forma sigue siendo una sustitución.
@@ -2214,9 +2214,49 @@ POWERSHELL_GLOBAL_COMMANDS = WORKSPACE_TRUST_GLOBAL_COMMANDS | frozenset([
 ])
 # Lo que separa palabras dentro de un argumento que otra shell volvería a interpretar (sh -c '...').
 _NESTED_WORD_SEPARATORS = re.compile(r"[\s;&|()<>`'\"]+")
-WORKSPACE_TRUST_OUTSIDE_REFERENCE = re.compile(r"(?:^|[\s=:'\"])(?:[\\/~]|[A-Za-z]:[\\/])|\$|(?:^|[\s=:'\"\\/])\.\.(?=[\s\\/'\"]|$)")
-_COMMAND_PATH_START = re.compile(r"^(?:[/\\]|(?:\.\.(?:$|[/\\]))|[A-Za-z]:[\\/])")
-_COMMAND_INTERNAL_OUTSIDE_REF = re.compile(r"[\s:'\"](?:[\\/~]|[A-Za-z]:[\\/]|\.\.(?:$|[\s\\/]))")
+# Contexto de cada carácter de una palabra (ShellWord.quoting): sin comillas, entre comillas dobles, y literal
+# (entre comillas simples o escapado). En PowerShell todo lo entrecomillado cuenta como comillas dobles.
+_UNQUOTED, _DOUBLE, _SINGLE, _ESCAPED = " ", '"', "'", "\\"
+# Marca, en el texto que se analiza, el sitio de una palabra donde cambian las comillas (-f"/etc/passwd").
+_QUOTE_JOIN = "\0"
+# Referencias fuera del proyecto en el texto de una palabra: al empezar o tras '=', ':', un espacio o una comilla
+# (texto que otro intérprete vuelve a leer: python3 -c "open('/etc/x')") o un cambio de comillas, una ruta absoluta,
+# '~', un '$' literal o un segmento '..' (este también tras '/'). PowerShell suma '\' y las unidades ('C:\').
+_WORD_REFERENCE = {
+    "posix": re.compile(r"(?:^|(?<=[\s=:'\"\0]))(?:[/~$]|\.\.(?=[\s/'\"\0]|$))|(?<=/)\.\.(?=[\s/'\"\0]|$)"),
+    "powershell": re.compile(r"(?:^|(?<=[\s=:'\"\0]))(?:[\\/~$]|[A-Za-z]:[\\/]|\.\.(?=[\s\\/'\"\0]|$))"
+                             r"|(?<=[\\/])\.\.(?=[\s\\/'\"\0]|$)"),
+}
+# Una palabra (o lo que sigue a su primer '=') que es una ruta validable, y otra referencia dentro de esa ruta.
+_PATH_START = {"posix": re.compile(r"/|\.\.(?:/|$)"), "powershell": re.compile(r"[/\\]|\.\.(?:[/\\]|$)|[A-Za-z]:[/\\]")}
+_INTERNAL_REFERENCE = {"posix": re.compile(r"[\s:'\"](?:[/~$]|\.\.(?:$|[\s/]))"),
+                       "powershell": re.compile(r"[\s:'\"](?:[\\/~$]|[A-Za-z]:[\\/]|\.\.(?:$|[\s\\/]))")}
+# Variables de ruta que _expand_path_words sustituye por su valor: la carpeta personal y la de trabajo.
+_PATH_VARIABLE_REF = re.compile(r"\$(?:\{(HOME|PWD)\}|(HOME|PWD)(?![A-Za-z0-9_]))")
+_PATH_VARIABLE_NAME = re.compile(r"HOME|PWD")
+# Un valor que sh no parte en varias palabras ni expande como patrón al sustituirlo.
+_SHELL_LITERAL_VALUE = re.compile(r"[\w./@+,%-]+")
+
+
+@dataclasses.dataclass(frozen=True)
+class ShellWord:
+    """Una palabra tal como la recibe el programa (`text`) y, por carácter, el contexto en que la leyó la shell
+    (`quoting`: _UNQUOTED, _DOUBLE, _SINGLE o _ESCAPED)."""
+    text: str
+    quoting: str
+
+    def expands(self, index: int) -> bool:
+        """Si la shell expande lo que hay en esa posición ($, `): fuera de comillas o entre comillas dobles."""
+        return self.quoting[index] in (_UNQUOTED, _DOUBLE)
+
+    def masked(self) -> str:
+        """El texto con lo literal que fuera de comillas expandiría la shell ($, `, llaves, <, >) tapado por '_'."""
+        return "".join(ch if self.expands(i) else ch.translate(_SINGLE_QUOTED_LITERAL) for i, ch in enumerate(self.text))
+
+    def scan_text(self) -> str:
+        """El texto con _QUOTE_JOIN donde cambian las comillas, para buscar referencias que las comillas pegan."""
+        return "".join(f"{_QUOTE_JOIN}{ch}" if i and self.quoting[i] != self.quoting[i - 1] else ch
+                       for i, ch in enumerate(self.text))
 
 
 def parse_directory_rule(raw_rule: str) -> dict | None:
@@ -2263,7 +2303,7 @@ def unwrap_shell_command(command: str) -> str:
     if COMMAND_SHELL == "powershell" or not isinstance(command, str):
         return command
     try:
-        argv = shlex.split(command)
+        argv = split_words(command)
     except ValueError:
         return command
     if (len(argv) == 3 and argv[0].rsplit("/", 1)[-1] in WRAPPER_SHELLS and argv[1] in ("-c", "-lc")
@@ -2281,34 +2321,32 @@ def split_command(cmd: str) -> list[tuple[str, str]] | None:
     plano, subshells, redirecciones a ficheros (salvo las de SAFE_REDIRECTION_PATTERN), palabras
     reservadas de la shell, comillas sin cerrar, un subcomando vacío o un cd que no sea 'cd <dir>'. Un subcomando
     envuelto en `bash -lc '…'` se sustituye por las partes de lo que lleva dentro (unwrap_shell_command), y un
-    heredoc literal, por su cuerpo entre comillas simples (_literal_heredocs).
+    heredoc literal, por su cuerpo entre comillas simples (_lex_posix).
     """
-    powershell = COMMAND_SHELL == "powershell"
     if not isinstance(cmd, str):
         return None
-    cmd = cmd.translate(_POWERSHELL_QUOTES) if powershell else _literal_heredocs(cmd)
-    if (POWERSHELL_SPLIT_UNSUPPORTED if powershell else SHELL_SPLIT_UNSUPPORTED).search(_mask_single_quoted(cmd)):
+    if COMMAND_SHELL == "powershell":
+        segments = _split_powershell(cmd)
+    else:
+        lexed = _lex_posix(cmd)
+        segments = None if lexed is None else [(operator, text) for operator, text, _ in lexed]
+    if segments is None or not all(_is_plain_segment(segment) for _, segment in segments):
         return None
-    text = (POWERSHELL_SAFE_REDIRECTION_PATTERN if powershell else SAFE_REDIRECTION_PATTERN).sub(" ", cmd)
+    return _expand_shell_wrappers(segments)
+
+
+def _split_powershell(cmd: str) -> list[tuple[str, str]] | None:
+    """Los subcomandos de PowerShell (split_command), donde la \\ no escapa y dentro de comillas la comilla se repite."""
+    cmd = cmd.translate(_POWERSHELL_QUOTES)
+    if POWERSHELL_SPLIT_UNSUPPORTED.search(cmd):
+        return None
+    text = POWERSHELL_SAFE_REDIRECTION_PATTERN.sub(" ", cmd)
     segments, current, operator, quote, i = [], "", "", "", 0
     while i < len(text):
         ch = text[i]
         two = text[i:i + 2]
-        # Continuación de línea: sh borra '\' + salto fuera de comillas simples; se analiza lo que ejecutará.
-        if two == "\\\n" and quote != "'" and not powershell:
-            i += 2
-            continue
         if quote:
-            # En PowerShell la \ no escapa: "C:\" cierra la comilla.
-            if ch == "\\" and quote == '"' and not powershell:
-                current += two
-                i += 2
-                continue
             quote = "" if ch == quote else quote
-        elif ch == "\\" and not powershell and two != "\\\r":
-            current += two
-            i += 2
-            continue
         elif ch in "'\"":
             quote = ch
         elif two in ("&&", "||") or ch in ";|":
@@ -2322,9 +2360,138 @@ def split_command(cmd: str) -> list[tuple[str, str]] | None:
         current += ch
         i += 1
     segments.append((operator, current.strip()))
-    if quote or not all(_is_plain_segment(segment) for _, segment in segments):
-        return None
-    return _expand_shell_wrappers(segments)
+    return None if quote else segments
+
+
+def _lex_posix(command: str) -> list[tuple[str, str, tuple[ShellWord, ...]]] | None:
+    """
+    Analizador léxico de sh: [(operador anterior, texto del subcomando, palabras)] partiendo por &&, ||, ; y | fuera
+    de comillas. Cada palabra lleva el contexto de comillas de cada carácter (ShellWord). El texto del subcomando
+    queda sin las continuaciones '\\' + salto (como hace sh, salvo entre comillas simples), sin las redirecciones de
+    SAFE_REDIRECTION_PATTERN y con cada heredoc literal (_LITERAL_HEREDOC que abre comillas fuera de comillas, sin una
+    línea igual al delimitador en el cuerpo, donde sh lo cerraría) como su cuerpo entre comillas simples: el mismo
+    argumento, con sus rutas a la vista. None si hay algo que no se puede validar por partes: comillas sin cerrar,
+    sustitución de comandos ($( o ` fuera de comillas simples), saltos de línea, '&', subshells o redirecciones.
+    """
+    return None if _QUOTE_JOIN in command else _PosixLexer(command).run()
+
+
+class _PosixLexer:
+    """Estado de _lex_posix: cada paso lee lo que toca según las comillas abiertas y dice si se puede seguir."""
+
+    def __init__(self, command: str):
+        self.command, self.i, self.quote, self.operator, self.in_word = command, 0, "", "", False
+        self.segments: list[tuple[str, str, tuple[ShellWord, ...]]] = []
+        self.source: list[str] = []
+        self.words: list[ShellWord] = []
+        self.chars: list[str] = []
+        self.contexts: list[str] = []
+
+    def run(self) -> list[tuple[str, str, tuple[ShellWord, ...]]] | None:
+        steps = {_SINGLE: self._single_quoted, _DOUBLE: self._double_quoted}
+        while self.i < len(self.command):
+            if self.quote != _SINGLE and self.command.startswith("\\\n", self.i):
+                self.i += 2
+            elif not steps.get(self.quote, self._unquoted)():
+                return None
+        if self.quote:
+            return None
+        self._end_segment()
+        return self.segments
+
+    def _add(self, text: str, context: str, raw: str | None = None) -> None:
+        self.source.append(text if raw is None else raw)
+        self.chars.append(text)
+        self.contexts.append(context * len(text))
+        self.in_word = True
+
+    def _end_word(self) -> None:
+        if self.in_word:
+            self.words.append(ShellWord("".join(self.chars), "".join(self.contexts)))
+        self.chars, self.contexts, self.in_word = [], [], False
+
+    def _end_segment(self) -> None:
+        self._end_word()
+        self.segments.append((self.operator, "".join(self.source).strip(), tuple(self.words)))
+        self.source, self.words = [], []
+
+    def _single_quoted(self) -> bool:
+        ch = self.command[self.i]
+        if ch == _SINGLE:
+            self.quote = ""
+            self.source.append(ch)
+        else:
+            self._add(ch, _SINGLE)
+        self.i += 1
+        return True
+
+    def _double_quoted(self) -> bool:
+        ch, two = self.command[self.i], self.command[self.i:self.i + 2]
+        if ch == "\\" and two[1:] in ("$", "`", '"', "\\"):
+            self._add(two[1], _ESCAPED, two)
+            self.i += 2
+            return True
+        if ch == "`" or two == "$(":
+            return False
+        if ch == _DOUBLE:
+            self.quote = ""
+            self.source.append(ch)
+        else:
+            self._add(ch, _DOUBLE)
+        self.i += 1
+        return True
+
+    def _unquoted(self) -> bool:
+        ch, two = self.command[self.i], self.command[self.i:self.i + 2]
+        if ch == "\\":
+            if len(two) < 2:
+                return False
+            self._add(two[1], _ESCAPED, two)
+            self.i += 2
+        elif ch in (_SINGLE, _DOUBLE):
+            self._open_quote(ch)
+        elif self._skip_safe_redirection():
+            pass
+        elif two in ("&&", "||") or ch in ";|":
+            self._end_segment()
+            self.operator = two if two in ("&&", "||") else ch
+            self.i += len(self.operator)
+        elif ch in "&<>()\n\r`" or two == "$(":
+            return False
+        else:
+            if ch in " \t":
+                self._end_word()
+                self.source.append(ch)
+            else:
+                self._add(ch, _UNQUOTED)
+            self.i += 1
+        return True
+
+    def _open_quote(self, quote: str) -> None:
+        """Abre comillas, salvo un heredoc literal, que pasa a ser su cuerpo entre comillas simples."""
+        match = _LITERAL_HEREDOC.match(self.command, self.i) if quote == _DOUBLE else None
+        if match and match.group(2) not in match.group(3).split("\n"):
+            # La sustitución quita los saltos de línea finales de lo que devuelve cat.
+            body = match.group(3).rstrip("\n")
+            self._add(body, _SINGLE, shlex.quote(body))
+            self.i = match.end()
+            return
+        self.quote, self.in_word = quote, True
+        self.source.append(quote)
+        self.i += 1
+
+    def _skip_safe_redirection(self) -> bool:
+        """Salta una redirección de SAFE_REDIRECTION_PATTERN (también '2>' al empezar palabra), que termina la palabra."""
+        ch = self.command[self.i]
+        if not (ch in "&>" or (ch.isdigit() and not self.in_word)):
+            return False
+        redirection = SAFE_REDIRECTION_PATTERN.match(self.command, self.i)
+        if not redirection:
+            return False
+        self._end_word()
+        self.source.append(" ")
+        self.i = redirection.end()
+        return True
 
 
 def _expand_shell_wrappers(segments: list[tuple[str, str]]) -> list[tuple[str, str]] | None:
@@ -2343,62 +2510,45 @@ def _expand_shell_wrappers(segments: list[tuple[str, str]]) -> list[tuple[str, s
     return expanded
 
 
-def _literal_heredocs(cmd: str) -> str:
+def _expand_path_words(words: list[ShellWord], cwd: str) -> list[ShellWord]:
     """
-    El comando con cada _LITERAL_HEREDOC que abre comillas fuera de comillas sustituido por su cuerpo entre comillas
-    simples: el mismo argumento, con sus rutas a la vista de las comprobaciones. Solo fuera de comillas, para no
-    desalinear las del resto ('"$(…)"' dentro de comillas simples es texto); un cuerpo con una línea igual al
-    delimitador se queda como está, porque sh cerraría ahí el heredoc y ejecutaría lo que sigue.
-    """
-    out, quote, i = [], "", 0
-    while i < len(cmd):
-        ch = cmd[i]
-        if not quote and ch == '"':
-            match = _LITERAL_HEREDOC.match(cmd, i)
-            if match and match.group(2) not in match.group(3).split("\n"):
-                # La sustitución quita los saltos de línea finales de lo que devuelve cat.
-                out.append(shlex.quote(match.group(3).rstrip("\n")))
-                i = match.end()
-                continue
-        if ch == "\\" and quote != "'":
-            out.append(cmd[i:i + 2])
-            i += 2
-            continue
-        if quote:
-            quote = "" if ch == quote else quote
-        elif ch in "'\"":
-            quote = ch
-        out.append(ch)
-        i += 1
-    return "".join(out)
-
-
-def _mask_single_quoted(text: str) -> str:
-    """
-    El texto con lo que sh no expande entre comillas simples ($, `, llaves, <( y >() tapado por '_', en las mismas
-    posiciones y con las mismas palabras: así '\\$(' en un grep no es una sustitución de comando. Entre comillas
-    dobles y fuera de comillas queda tal cual. En PowerShell no cambia nada.
+    Las palabras con lo que sh expande a una carpeta conocida ya sustituido, para validarlo como ruta: '~' y '~/' al
+    empezar palabra fuera de comillas por la carpeta personal, y $HOME, ${HOME}, $PWD y ${PWD} fuera de comillas
+    simples por la personal y por `cwd`. Lo demás ('~user', '~' tras '=' o entre comillas, otras variables) y un valor
+    que sh partiría o expandiría (espacios, comodines) quedan sin expandir y piden permiso. En PowerShell no cambia.
     """
     if COMMAND_SHELL == "powershell":
-        return text
-    out, quote, i = [], "", 0
-    while i < len(text):
-        ch = text[i]
-        if quote == "'":
-            # Entre comillas simples la \ no escapa: solo otra comilla simple las cierra.
-            quote = "" if ch == "'" else quote
-            ch = ch.translate(_SINGLE_QUOTED_LITERAL)
-        elif ch == "\\":
-            out.append(text[i:i + 2])
-            i += 2
-            continue
-        elif quote:
-            quote = "" if ch == quote else quote
-        elif ch in "'\"":
-            quote = ch
-        out.append(ch)
-        i += 1
-    return "".join(out)
+        return words
+    values = {name: value for name, value in (("HOME", str(Path.home())), ("PWD", cwd))
+              if _SHELL_LITERAL_VALUE.fullmatch(value)}
+    expanded = []
+    for word in words:
+        text, quoting = word.text, word.quoting
+        if ("HOME" in values and text[:1] == "~" and quoting[0] == _UNQUOTED
+                and (len(text) == 1 or (text[1] == "/" and quoting[1] == _UNQUOTED))):
+            word = ShellWord(values["HOME"] + text[1:], _UNQUOTED * len(values["HOME"]) + quoting[1:])
+        parts, end = [], 0
+        for match in _PATH_VARIABLE_REF.finditer(word.text):
+            start, stop = match.span()
+            name = match.group(1) or match.group(2)
+            # Toda la referencia en el mismo contexto que su $, y ese contexto expande ($H"OME" no es $HOME).
+            if name in values and word.expands(start) and len(set(word.quoting[start:stop])) == 1:
+                parts += [(word.text[end:start], word.quoting[end:start]), (values[name], word.quoting[start] * len(values[name]))]
+                end = stop
+        if parts:
+            parts.append((word.text[end:], word.quoting[end:]))
+            word = ShellWord("".join(text for text, _ in parts), "".join(quoting for _, quoting in parts))
+        expanded.append(word)
+    return expanded
+
+
+def rebinds_path_variables(segments: list[str]) -> bool:
+    """
+    Si algún subcomando nombra HOME o PWD fuera de $HOME, ${HOME}, $PWD y ${PWD} (HOME=x, export, read, printf -v,
+    también partidos por comillas o escapes): entonces la shell puede darles otro valor y _expand_path_words no vale.
+    """
+    return any(_PATH_VARIABLE_NAME.search(_PATH_VARIABLE_REF.sub("", word.text))
+               for segment in segments for word in shell_words(segment))
 
 
 def _is_plain_segment(segment: str) -> bool:
@@ -2426,34 +2576,46 @@ def _is_cd(word: str) -> bool:
 
 def split_words(segment: str) -> list[str]:
     """Palabras de un subcomando tal como las verá la shell de run_command, sin comillas; ValueError si queda una sin cerrar."""
+    return [word.text for word in shell_words(segment)]
+
+
+def shell_words(segment: str) -> list[ShellWord]:
+    """
+    Palabras de un subcomando con el contexto de comillas de cada carácter (ShellWord); ValueError si no es un
+    subcomando simple (comillas sin cerrar o algo que _lex_posix no parte). En PowerShell lo entrecomillado cuenta
+    como comillas dobles: su $ también se trata como expandible.
+    """
     if COMMAND_SHELL != "powershell":
-        return shlex.split(segment)
+        lexed = _lex_posix(segment)
+        if lexed is None or len(lexed) != 1:
+            raise ValueError("No es un subcomando simple.")
+        return list(lexed[0][2])
     text = segment.translate(_POWERSHELL_QUOTES)
-    words, current, quote, in_word, i = [], "", "", False, 0
+    words, chars, contexts, quote, in_word, i = [], "", "", "", False, 0
     while i < len(text):
         ch = text[i]
         if quote:
             if ch == quote and text[i + 1:i + 2] == quote:
-                current += ch
+                chars, contexts = chars + ch, contexts + _DOUBLE
                 i += 2
                 continue
             if ch == quote:
                 quote = ""
             else:
-                current += ch
+                chars, contexts = chars + ch, contexts + _DOUBLE
         elif ch in "'\"":
             quote, in_word = ch, True
         elif ch.isspace():
             if in_word:
-                words.append(current)
-            current, in_word = "", False
+                words.append(ShellWord(chars, contexts))
+            chars, contexts, in_word = "", "", False
         else:
-            current, in_word = current + ch, True
+            chars, contexts, in_word = chars + ch, contexts + _UNQUOTED, True
         i += 1
     if quote:
         raise ValueError("Comillas sin cerrar.")
     if in_word:
-        words.append(current)
+        words.append(ShellWord(chars, contexts))
     return words
 
 
@@ -2507,38 +2669,50 @@ def invokes_global_command(segment: str) -> bool:
     return False
 
 
-def is_workspace_local_command(segment: str) -> bool:
-    """Filtro de Workspace Trust para un subcomando: sin órdenes globales ni referencias fuera del proyecto."""
-    return not invokes_global_command(segment) and not WORKSPACE_TRUST_OUTSIDE_REFERENCE.search(segment)
-
-
-def command_outside_references(segment: str) -> list[str] | None:
+def command_outside_references(segment: str, cwd: str | None) -> list[tuple[str, bool]] | None:
     """
-    Rutas externas o con '..' que aparecen como argumentos del subcomando para validarlas frente a
-    directoryRules; [] si es local al proyecto, o None si lleva órdenes globales, $, ~, texto con
-    rutas incrustadas no validables como argumento de ruta, o si el texto sale del proyecto pero sus
-    palabras no dejan ninguna ruta que validar (grep -f"/etc/passwd" . queda en -f/etc/passwd).
+    Rutas externas o con '..' que aparecen como palabras del subcomando, para validarlas frente a directoryRules, con
+    la marca de si es el programa que se ejecuta (la primera palabra tras las asignaciones de variables: vale con X o
+    con RW; el resto, con RW); [] si es local al proyecto, o None si lleva órdenes globales o alguna palabra referencia
+    algo que no se puede validar como ruta (_outside_path). Con `cwd`, ~, $HOME y $PWD se validan como la carpeta
+    personal y `cwd` (_expand_path_words); sin él (el comando puede cambiarlas), piden permiso.
     """
-    if is_workspace_local_command(segment):
-        return []
-    if invokes_global_command(segment) or "$" in segment or "~" in segment:
-        return None
     try:
-        tokens = split_words(segment)
+        words = shell_words(segment)
     except ValueError:
         return None
-    if not tokens:
+    if not words or invokes_global_command(segment):
         return None
+    if cwd is not None:
+        words = _expand_path_words(words, cwd)
+    program = next((i for i, word in enumerate(words) if not ENV_ASSIGNMENT.fullmatch(word.text)), None)
     refs = []
-    for token in tokens:
-        if not WORKSPACE_TRUST_OUTSIDE_REFERENCE.search(token):
-            continue
-        candidate = token.split("=", 1)[1] if ("=" in token and not _COMMAND_PATH_START.match(token)) else token
-        tail = candidate[2:] if re.match(r"^[A-Za-z]:[\\/]", candidate) else candidate[1:]
-        if not _COMMAND_PATH_START.match(candidate) or _COMMAND_INTERNAL_OUTSIDE_REF.search(tail):
+    for index, word in enumerate(words):
+        path = _outside_path(word)
+        if path is None:
             return None
-        refs.append(candidate)
-    return refs or None
+        if path:
+            refs.append((path, index == program))
+    return refs
+
+
+def _outside_path(word: ShellWord) -> str | None:
+    """
+    '' si la palabra no sale del proyecto; la ruta que hay que validar (la palabra o lo que sigue a su primer '=') si
+    es una ruta absoluta o con '..'; None si referencia algo que no se puede validar como ruta: un $ que expande la
+    shell, '~' o un '$' literal donde empieza una ruta (_WORD_REFERENCE), una ruta incrustada en otra o una que las
+    comillas pegan a una opción (grep -f"/etc/passwd" . queda en -f/etc/passwd).
+    """
+    if any(ch == "$" and word.expands(i) for i, ch in enumerate(word.text)):
+        return None
+    if not _WORD_REFERENCE[COMMAND_SHELL].search(word.scan_text()):
+        return ""
+    text, path_start = word.text, _PATH_START[COMMAND_SHELL]
+    candidate = text.split("=", 1)[1] if "=" in text and not path_start.match(text) else text
+    tail = candidate[2:] if re.match(r"[A-Za-z]:[\\/]", candidate) else candidate[1:]
+    if not path_start.match(candidate) or _INTERNAL_REFERENCE[COMMAND_SHELL].search(tail):
+        return None
+    return candidate
 
 
 @functools.lru_cache(maxsize=512)
@@ -2566,14 +2740,14 @@ def matches_command_pattern(command: str, pattern: str) -> bool:
     segments = split_command(command)
     if not segments or len(segments) != 1 or cd_target(segments[0][1]) is not None:
         return False
-    command = segments[0][1]
     words, rest = compile_command_pattern(str(pattern))
     try:
-        args = split_words(command)
-        # Las mismas palabras con lo literal entre comillas simples tapado: lo que de verdad expande la shell.
-        expanded = split_words(_mask_single_quoted(command))
+        shell_args = shell_words(segments[0][1])
     except ValueError:
         return False
+    args = [word.text for word in shell_args]
+    # Las mismas palabras con lo literal (comillas simples, escapes) tapado: lo que de verdad expande la shell.
+    expanded = [word.masked() for word in shell_args]
     if not words or len(args) < len(words) or (len(args) > len(words) and not rest):
         return False
     first = next((args[0][len(d):] for d in SYSTEM_BIN_DIRS if args[0].startswith(d)), args[0])
@@ -2637,11 +2811,19 @@ def command_rule_offer(commands: list[str]) -> dict | None:
     comando exacto si es uno solo y no referencia rutas externas (un literal con ruta absoluta o '~' sería
     de un solo uso y ensuciaría los patrones guardados). Sin oferta si no hay uno común.
     """
-    exact = commands if len(commands) == 1 and not WORKSPACE_TRUST_OUTSIDE_REFERENCE.search(commands[0]) else []
+    exact = commands if len(commands) == 1 and not _references_outside(commands[0]) else []
     candidates = [*dict.fromkeys(f"{suggest_command_prefix(c)} *" for c in commands), *exact]
     pattern = next((p for p in candidates
                     if _is_valid_pattern(p) and all(matches_command_pattern(c, p) for c in commands)), None)
     return {"type": "command", "command": pattern} if pattern else None
+
+
+def _references_outside(segment: str) -> bool:
+    """Si alguna palabra del subcomando sale del proyecto o referencia algo que no se puede validar (_outside_path)."""
+    try:
+        return any(_outside_path(word) != "" for word in shell_words(segment))
+    except ValueError:
+        return True
 
 
 def directory_rule_offer(tool_name: str, access: str, path: str) -> dict | None:
@@ -2739,11 +2921,15 @@ CODEX_EXECUTABLE = "codex"
 CLAUDE_CLI_TYPE = "claude-cli"
 CLAUDE_CLI_URL = "claude-cli://local"
 CLAUDE_EXECUTABLE = "claude"
+COPILOT_CLI_TYPE = "copilot-cli"
+COPILOT_CLI_URL = "copilot-cli://local"
+COPILOT_EXECUTABLE = "copilot"
 CLI_MODEL_PATTERN = re.compile(r"[a-z0-9][a-z0-9._-]{0,63}")
 CLI_PROFILE_SPECS = {
     AGY_CLI_TYPE: {"url": AGY_CLI_URL, "executable": ACP_AGY_EXECUTABLE},
     CODEX_CLI_TYPE: {"url": CODEX_CLI_URL, "executable": CODEX_EXECUTABLE},
     CLAUDE_CLI_TYPE: {"url": CLAUDE_CLI_URL, "executable": CLAUDE_EXECUTABLE},
+    COPILOT_CLI_TYPE: {"url": COPILOT_CLI_URL, "executable": COPILOT_EXECUTABLE},
 }
 MIRROR_PROFILE_NAME = "Espejo"
 MAX_PROFILE_NAME_LENGTH = 128
@@ -3233,6 +3419,8 @@ def _row_to_conversation_header(row: sqlite3.Row) -> dict:
     extra = json.loads(row["extra_json"]) if row["extra_json"] else {}
     if "profile_id" in extra:
         header["profileId"] = extra["profile_id"]
+    if extra.get("reasoning_effort"):
+        header["reasoningEffort"] = extra["reasoning_effort"]
     if "server_run" in extra:
         header["serverRun"] = bool(extra["server_run"])
     if extra.get("project"):
@@ -3323,6 +3511,15 @@ def _conversation_extra(session_meta: dict) -> dict:
     profile_id = session_meta.get("profileId")
     if profile_id and isinstance(profile_id, str) and profile_id.strip():
         extra["profile_id"] = profile_id.strip()
+    reasoning_effort = session_meta.get("reasoningEffort")
+    if reasoning_effort is not None:
+        if not isinstance(reasoning_effort, str):
+            raise ValueError(f"reasoningEffort debe ser uno de: {', '.join(RUN_REASONING_LEVELS)}")
+        clean_effort = reasoning_effort.strip()
+        if clean_effort:
+            if clean_effort not in RUN_REASONING_LEVELS:
+                raise ValueError(f"reasoningEffort debe ser uno de: {', '.join(RUN_REASONING_LEVELS)}")
+            extra["reasoning_effort"] = clean_effort
     if session_meta.get("serverRun") is not None:
         extra["server_run"] = bool(session_meta.get("serverRun"))
     project = session_meta.get("project")
@@ -3632,11 +3829,14 @@ def _patch_conversation_extra(session_id: str, patch: dict) -> bool:
     return True
 
 
-def mark_conversation_server_run(session_id: str, profile_name: str | None = None) -> bool:
-    """Marca la conversación en SQLite como ejecutada en servidor asociándole el perfil."""
+def mark_conversation_server_run(session_id: str, profile_name: str | None = None,
+                                 reasoning_effort: str | None = None) -> bool:
+    """Marca la conversación en SQLite como ejecutada en servidor asociándole el perfil y, si se indica, el razonamiento."""
     patch: dict = {"server_run": True}
     if profile_name:
         patch["profile_id"] = str(profile_name).strip()
+    if reasoning_effort and reasoning_effort in RUN_REASONING_LEVELS:
+        patch["reasoning_effort"] = reasoning_effort
     return _patch_conversation_extra(session_id, patch)
 
 
@@ -5949,10 +6149,38 @@ PermissionHandler = Callable[[dict], str]
 Preamble = Callable[[bool], str]
 StepHandler = Callable[[dict], None]
 NotificationHandler = Callable[[str, dict], None]
+# resolve(request, available_models) -> (modelId para session/set_model o None, aviso).
+ModelResolver = Callable[["CliTurnRequest", list[str]], tuple[str | None, str | None]]
+# tool_name(tool_call) -> nombre de la herramienta cuando el agente no lo da (Copilot solo da un título).
+ToolNamer = Callable[[dict], str | None]
 
 
 class AcpError(RuntimeError):
     """El agente no pudo atender una petición: no arrancó, murió, respondió con error o no contestó a tiempo."""
+
+
+@dataclass(frozen=True)
+class CliTurnRequest:
+    """Lo que una ejecución pide a un adaptador CLI para un turno; cada adaptador usa lo que su agente admite.
+    `preamble(loaded)` da lo que va delante del prompt según la sesión se haya recargado o sea nueva, `instructions` es
+    el manual para los agentes que lo reciben aparte (codex, claude) y `project_rules`, si el preámbulo o el manual
+    llevan ya el bloque del modo proyecto (el agente no debe cargar AGENTS.md por su cuenta). `on_permission(tool_call)`
+    devuelve 'allow', 'deny' o 'ask' (sin él se deniega todo), `on_step(update)` recibe cada paso y fragmento de texto,
+    y `cancel` o el plazo (`timeout`, en segundos) cancelan el turno."""
+    task: str
+    cwd: str
+    model: str | None
+    reasoning: str | None
+    reasoning_explicit: bool
+    session_id: str | None
+    preamble: Preamble | None
+    instructions: str
+    project_rules: bool
+    timeout: float | None
+    cancel: threading.Event | None
+    on_permission: PermissionHandler | None
+    on_step: StepHandler | None
+    mcp_servers: list[dict]
 
 
 @dataclass
@@ -6277,12 +6505,20 @@ def _usage(raw) -> dict:
             "cached_tokens": cached, "reasoning_tokens": cap_usage_count(raw, "thoughtTokens"), "estimated": False}
 
 
+def _raw_output_text(raw) -> str | None:
+    """La salida que el agente informa de un paso como texto: tal cual, en `output` (la de un comando de agy) o en
+    `content` (Copilot, la de una herramienta MCP); None si no la trae como texto."""
+    if isinstance(raw, str):
+        return raw
+    if isinstance(raw, dict):
+        return next((raw[key] for key in ("output", "content") if isinstance(raw.get(key), str)), None)
+    return None
+
+
 def _step_output(update: dict) -> str:
     """El resultado legible de un paso: la salida del comando o el texto o diff de su contenido."""
-    raw = update.get("rawOutput")
-    if isinstance(raw, dict) and isinstance(raw.get("output"), str):
-        return raw["output"][:ACP_STEP_OUTPUT_MAX]
-    if isinstance(raw, str) and raw:
+    raw = _raw_output_text(update.get("rawOutput"))
+    if raw:
         return raw[:ACP_STEP_OUTPUT_MAX]
     parts = []
     for item in update.get("content") or []:
@@ -6300,8 +6536,9 @@ class _TurnCollector:
     """Reúne la respuesta y los pasos de un turno a partir de las notificaciones; ignora las de antes (la reproducción
     del historial al cargar una sesión). `on_step` recibe las llamadas a herramienta, sus cambios y el texto en vivo."""
 
-    def __init__(self, on_step: StepHandler | None):
+    def __init__(self, on_step: StepHandler | None, tool_name: ToolNamer | None = None):
         self.on_step = on_step
+        self.tool_name = tool_name
         self._lock = threading.Lock()
         self.active = False
         self.text: list[str] = []
@@ -6332,12 +6569,35 @@ class _TurnCollector:
                 for key in ("name", "kind", "title", "rawInput", "status"):
                     if update.get(key) is not None:
                         step[key] = update[key]
+                self._name(step, update)
                 output = _step_output(update)
                 if output:
                     step["output"] = output
+                # on_step recibe la salida como texto, como la dan los demás adaptadores (codex, claude).
+                raw_text = _raw_output_text(update.get("rawOutput"))
+                if raw_text is not None:
+                    update = {**update, "rawOutput": raw_text}
                 emit = True
         if emit and self.on_step is not None:
             self.on_step(update)
+
+    def _name(self, step: dict, call: dict) -> str | None:
+        """Nombra con `tool_name` el paso que el agente no nombró, a partir de su `tool_call` o de su petición de permiso."""
+        if "name" not in step and self.tool_name is not None:
+            named = self.tool_name(call)
+            if named:
+                step["name"] = named
+        return step.get("name")
+
+    def with_name(self, tool_call: dict) -> dict:
+        """La petición de permiso con el nombre de su herramienta, si ella no lo trae; el paso queda también nombrado."""
+        if tool_call.get("name") or self.tool_name is None:
+            return tool_call
+        with self._lock:
+            call_id = tool_call.get("toolCallId")
+            step = self.steps.setdefault(call_id, {"id": call_id}) if isinstance(call_id, str) else {}
+            name = self._name(step, tool_call)
+        return {**tool_call, "name": name} if name else tool_call
 
     def snapshot(self) -> tuple[str, list[dict], tuple[int, int]]:
         with self._lock:
@@ -6447,42 +6707,39 @@ def resolve_agy_model(model: str | None, reasoning: str | None = None, reasoning
     return f"{base}-{chosen}", warning
 
 
-def run_acp_turn(command: list[str], prompt: str, *, cwd: str, model: str | None = None, reasoning: str | None = None,
-                 reasoning_explicit: bool = False, session_id: str | None = None, preamble: Preamble | None = None,
-                 mcp_servers: list[dict] | None = None, timeout: float | None = None,
-                 on_permission: PermissionHandler | None = None, on_step: StepHandler | None = None,
-                 cancel: threading.Event | None = None) -> AcpTurn:
-    """Un turno completo: arranca el agente, abre (o recarga con `session_id`) su sesión, fija el modelo y envía el
-    prompt hasta su fin. `preamble(loaded)` da lo que va delante del prompt según la sesión se haya recargado o sea
-    nueva (también si la de `session_id` ya no existe): el agente no tiene manual de sistema ni el historial previo. `mcp_servers` son los servidores MCP que el agente arranca para
-    la sesión (los de session/new). `on_permission(tool_call)` devuelve 'allow' o 'deny' para cada
-    petición de permiso (sin él se deniegan todas); `on_step(update)` recibe cada llamada a herramienta, cada cambio
-    de su estado y los fragmentos de texto del agente; `cancel` o el
-    plazo (`timeout`, en segundos) cancelan el turno con `session/cancel` y devuelven stop_reason 'cancelled'. AcpError
-    si el agente falla."""
-    collector = _TurnCollector(on_step)
+def run_acp_turn(command: list[str], request: CliTurnRequest, *, env: dict[str, str], resolve_model: ModelResolver,
+                 tool_name: ToolNamer | None = None) -> AcpTurn:
+    """Un turno completo de un agente ACP (`command`, con el entorno `env`): lo arranca, abre (o recarga con
+    `request.session_id`) su sesión, fija el modelo que da `resolve_model` y envía el prompt hasta su fin, con el
+    preámbulo de `request` según la sesión se haya recargado o sea nueva (también si la guardada ya no existe): el
+    agente no tiene manual de sistema ni el historial previo. `request.mcp_servers` son los servidores MCP que el agente
+    arranca para la sesión (los de session/new); la cancelación o el plazo envían `session/cancel` y devuelven
+    stop_reason 'cancelled'. `tool_name` nombra las llamadas que el agente no nombra (también en sus peticiones de
+    permiso). AcpError si el agente falla."""
+    collector = _TurnCollector(request.on_step, tool_name)
 
     def handle_request(method: str, params: dict) -> dict | None:
         if method == "session/request_permission":
-            return _permission_reply(params, on_permission)
+            tool_call = params.get("toolCall") if isinstance(params.get("toolCall"), dict) else {}
+            return _permission_reply({**params, "toolCall": collector.with_name(tool_call)}, request.on_permission)
         return None
 
-    client = AcpClient(command, cwd, acp_environment(), collector, handle_request)
+    client = AcpClient(command, request.cwd, env, collector, handle_request)
     client.start()
     warnings: list[str] = []
     try:
         client.request("initialize", {"protocolVersion": ACP_PROTOCOL_VERSION, "clientCapabilities": {},
                                       "clientInfo": {"name": "zerochat", "version": "1"}})
-        session, loaded, available_models = _open_session(client, cwd, session_id, mcp_servers or [])
-        resolved_model, warning = resolve_agy_model(model, reasoning, reasoning_explicit, available_models)
+        session, loaded, available_models = _open_session(client, request.cwd, request.session_id, request.mcp_servers)
+        resolved_model, warning = resolve_model(request, available_models)
         if warning:
             warnings.append(warning)
         if resolved_model:
             client.request("session/set_model", {"sessionId": session, "modelId": resolved_model})
-        prompt = apply_preamble(prompt, preamble, loaded)
+        prompt = apply_preamble(request.task, request.preamble, loaded)
         collector.set_active(True)
         started = time.monotonic()
-        result = _prompt(client, session, prompt, timeout, cancel)
+        result = _prompt(client, session, prompt, request.timeout, request.cancel)
         seconds = time.monotonic() - started
     finally:
         client.close()
@@ -6493,6 +6750,17 @@ def run_acp_turn(command: list[str], prompt: str, *, cwd: str, model: str | None
                    context_used=context[0], context_size=context[1], seconds=seconds,
                    cache_write_tokens=cap_usage_count(raw_usage, "cachedWriteTokens"),
                    warnings=warnings)
+
+
+def resolve_agy_turn_model(request: CliTurnRequest, available_models: list[str]) -> tuple[str | None, str | None]:
+    """El ModelResolver de agy: el nivel de razonamiento va como sufijo del modelo (resolve_agy_model)."""
+    return resolve_agy_model(request.model, request.reasoning, request.reasoning_explicit, available_models)
+
+
+def run_agy_turn(request: CliTurnRequest) -> AcpTurn:
+    """Un turno de agy: el manual y lo previo van en el preámbulo (agy carga además AGENTS.md y GEMINI.md por su cuenta,
+    sin forma de evitarlo, así que `project_rules` no cambia nada)."""
+    return run_acp_turn(agy_command(), request, env=acp_environment(), resolve_model=resolve_agy_turn_model)
 
 
 def _open_session(client: AcpClient, cwd: str, session_id: str | None, mcp_servers: list[dict]) -> tuple[str, bool, list[str]]:
@@ -6589,7 +6857,6 @@ _MARKDOWN_FENCE_CLOSE = re.compile(r"[ ]{0,3}(`{3,}|~{3,})[ \t]*")
 # fallbackProfile, cada continuación vuelve a probar primero el principal.
 RUN_LAUNCH_KEYS = ("fallbackProfile", "systemDataPrompt", "projectMode", "controller", "reasoning", "browserSession") + tuple(RUN_FILE_LIMIT_KEYS)
 # Niveles de razonamiento de --run-file (los del selector de la interfaz) y el que usa si no indica ninguno.
-RUN_REASONING_LEVELS = ("none", "low", "medium", "high", "xhigh")
 DEFAULT_RUN_REASONING = "medium"
 # El prompt acaba en la conversación, que se guarda por HTTP: no cabe uno mayor que el cuerpo admitido.
 RUN_FILE_MAX_BYTES = MAX_HTTP_BODY_BYTES
@@ -6957,7 +7224,7 @@ def _conversation_updated_at(conversation_id: str) -> int | None:
         return None
 
 
-def _run_target(params: dict) -> tuple[str, dict, str]:
+def _run_target(params: dict) -> tuple[str, dict, str, str]:
     """La conversación de la ejecución y el nombre de su perfil: el pedido o, si no, el de la conversación."""
     conv_id = params.get("conversation_id")
     if not isinstance(conv_id, str) or not conv_id.strip():
@@ -6977,7 +7244,7 @@ def _run_target(params: dict) -> tuple[str, dict, str]:
     profile_entry = get_general_profile(profile) or get_general_profile_by_name(profile)
     if not profile_entry:
         raise ValueError(f"Perfil del servidor '{profile}' no encontrado.")
-    return clean_conv_id, conv, profile_entry.get("name", profile.strip())
+    return clean_conv_id, conv, profile_entry.get("name", profile.strip()), profile_entry.get("id", profile.strip())
 
 
 def cli_profile_spec(profile_name: str | None) -> dict | None:
@@ -7080,7 +7347,7 @@ def start_server_run(params: dict) -> dict:
     """Inicia una ejecución en segundo plano para una conversación, en su proyecto o, si no tiene, en la carpeta general."""
     if not isinstance(params, dict):
         raise ValueError("Parámetros no válidos.")
-    clean_conv_id, conv, profile_name = _run_target(params)
+    clean_conv_id, conv, profile_name, profile_id = _run_target(params)
     check_no_active_run(clean_conv_id)
     check_run_capacity()
 
@@ -7122,7 +7389,7 @@ def start_server_run(params: dict) -> dict:
     _set_run_flag(env, ZEROCHAT_RUN_PROJECT_WRITE_ENV, "1" if allow_project_write else None)
 
     now = int(time.time() * 1000)
-    mark_conversation_server_run(clean_conv_id, profile_name)
+    mark_conversation_server_run(clean_conv_id, profile_id if is_chat else profile_name, reasoning if reasoning and is_chat else None)
 
     proc = subprocess.Popen(
         cmd,
@@ -10262,23 +10529,13 @@ class AccessController:
     def _command_target(cwd: Path, raw_path: str) -> str:
         return raw_path if re.match(r"^(/|[A-Za-z]:[\\/])", raw_path) else str(cwd / raw_path)
 
-    def _is_allowed_trust_segment(self, segment: str, cwd: Path, directory_rules: list[str], ctx: SecurityContext) -> bool:
-        """Subcomando permitido por las reglas del proyecto: local o con rutas dentro de reglas RW."""
-        refs = command_outside_references(segment)
-        if refs is None:
-            return False
-        return all(
-            self.evaluate_directory_rule("RW", self._command_target(cwd, ref), directory_rules, ctx)["allowed"]
-            for ref in refs
-        )
-
     def _evaluate_command(self, raw_command: str, view: dict, ctx: SecurityContext) -> tuple[str, str, str, dict | None]:
         """
         Valida cada subcomando por separado: con RWX:/** el proyecto queda sin restricción de comandos.
         En otro caso, la carpeta donde se ejecuta (inicial y tras cada cd) requiere permiso X en directoryRules;
         cada cd debe llevar a una carpeta cubierta por las reglas de directorio, y el resto tiene que estar
-        cubierto por un patrón o quedarse en el proyecto o en reglas RW del proyecto (tras una tubería, solo
-        un filtro).
+        cubierto por un patrón o quedarse en el proyecto o en reglas RW del proyecto (el programa también vale con
+        X; tras una tubería, solo un filtro).
         """
         if self._has_full_directory_access(view["directoryRules"]):
             return POLICY_ALLOW, "directory_rule_allow", "", None
@@ -10293,6 +10550,7 @@ class AccessController:
         cwd, by_rule, uncovered = ctx.workspace_dir, False, []
         # Rutas que dejan sin cubrir un subcomando; None si alguno pide permiso por otra causa ($, ~, órdenes globales).
         outside: list[str] | None = []
+        expand_paths = not rebinds_path_variables([segment for _, segment in segments])
         for operator, segment in segments:
             directory = cd_target(segment)
             if directory is not None:
@@ -10306,17 +10564,18 @@ class AccessController:
                             f"La carpeta no tiene permiso de ejecución (X): {cwd}", None)
             elif any(matches_command_pattern(segment, p) for p in patterns):
                 continue
-            elif self._is_allowed_trust_segment(segment, cwd, view["directoryRules"], ctx) and (
-                    operator != "|" or segment.split()[0] in WORKSPACE_TRUST_PIPE_FILTERS):
-                by_rule = True
             else:
+                # Local o con rutas dentro de reglas RW del proyecto (el programa, también X), con ~, $HOME y $PWD ya expandidos.
+                refs = command_outside_references(segment, str(cwd) if expand_paths else None)
+                missing = None if refs is None else [
+                    target for target, program in ((self._command_target(cwd, ref), program) for ref, program in refs)
+                    if not any(self.evaluate_directory_rule(access, target, view["directoryRules"], ctx)["allowed"]
+                               for access in (("RW", "X") if program else ("RW",)))]
+                if missing == [] and (operator != "|" or segment.split()[0] in WORKSPACE_TRUST_PIPE_FILTERS):
+                    by_rule = True
+                    continue
                 uncovered.append(segment)
-                refs = command_outside_references(segment)
-                if refs is None or outside is None:
-                    outside = None
-                else:
-                    outside += [target for target in (self._command_target(cwd, ref) for ref in refs)
-                                if not self.evaluate_directory_rule("RW", target, view["directoryRules"], ctx)["allowed"]]
+                outside = None if missing is None or outside is None else outside + missing
         if not uncovered:
             return POLICY_ALLOW, "directory_rule_allow" if by_rule else "command_pattern_allow", "", None
         reason, details = (
@@ -13755,6 +14014,12 @@ ACP_TOOLS_SERVER = "zerochat"
 ACP_TOOLS_PREFIX = f"mcp_{ACP_TOOLS_SERVER}_"
 CHART_TOOL = "render_chart"
 CHART_TYPES = ("bar", "line", "pie", "doughnut")
+ASK_USER_TOOL = "ask_user"
+ASK_USER_MIN_OPTIONS = 2
+ASK_USER_MAX_OPTIONS = 4
+ASK_USER_MAX_QUESTION_CHARS = 500
+ASK_USER_MAX_LABEL_CHARS = 120
+ASK_USER_MAX_DESCRIPTION_CHARS = 300
 # La misma definición que js/tools/builtin/render-chart.tool.js: la tarjeta de la interfaz la dibuja con estos argumentos.
 CHART_TOOL_DEFINITION = {
     "name": CHART_TOOL,
@@ -13770,6 +14035,36 @@ CHART_TOOL_DEFINITION = {
                 "label": {"type": "string"}, "data": {"type": "array", "items": {"type": "number"}}, "color": {"type": "string"}}}},
         },
         "required": ["type", "title", "labels", "datasets"],
+    },
+}
+# La misma definición que js/tools/builtin/ask-user.tool.js: la tarjeta de la conversación dibuja los botones y cede el turno.
+ASK_USER_TOOL_DEFINITION = {
+    "name": ASK_USER_TOOL,
+    "description": (
+        "Ask a multiple-choice question and end your turn; the pick arrives as the next user message. "
+        "Use only when blocked on a decision that is the user's (approve a plan, pick between incompatible options). "
+        "Not for permission to go on, answers you can find, or open questions."
+    ),
+    "inputSchema": {
+        "type": "object",
+        "properties": {
+            "question": {"type": "string", "description": "Clear, specific question ending in ?"},
+            "options": {
+                "type": "array",
+                "minItems": ASK_USER_MIN_OPTIONS,
+                "maxItems": ASK_USER_MAX_OPTIONS,
+                "description": f"{ASK_USER_MIN_OPTIONS}-{ASK_USER_MAX_OPTIONS} exclusive choices; the user may type another answer.",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "label": {"type": "string", "description": "1-6 words; sent as the reply."},
+                        "description": {"type": "string", "description": "Optional one-line consequence."},
+                    },
+                    "required": ["label"],
+                },
+            },
+        },
+        "required": ["question", "options"],
     },
 }
 
@@ -13814,13 +14109,26 @@ def format_mcp_step_name(server: str, tool: str) -> str:
     return f"{server}_{tool}" if server else tool
 
 
-def awaiting_approval_of(output) -> dict | None:
-    """La llamada a la espera de la persona que devolvió este servidor, a partir de la salida que agy informa."""
+def _parse_marker(output, key: str) -> dict | None:
+    """El marcador JSON `key` de la salida de un paso, que todos los adaptadores dan como texto en rawOutput."""
     try:
         data = json.loads(output) if isinstance(output, str) else None
     except ValueError:
         return None
-    return data if isinstance(data, dict) and data.get("awaitingApproval") is True else None
+    return data if isinstance(data, dict) and data.get(key) is True else None
+
+
+def awaiting_approval_of(output) -> dict | None:
+    """La llamada a la espera de la persona que devolvió este servidor, a partir de la salida que el agente informa."""
+    return _parse_marker(output, "awaitingApproval")
+
+
+def ask_user_of(output) -> dict | None:
+    """La pregunta ask_user que devolvió este servidor para ceder el turno a la persona."""
+    data = _parse_marker(output, "askUser")
+    if data is None or not isinstance(data.get("question"), str) or not isinstance(data.get("options"), list):
+        return None
+    return data
 
 
 class AcpToolServer:
@@ -13867,6 +14175,8 @@ class AcpToolServer:
         enabled = self.environment.get("enabledTools") or {}
         browser = self.environment.get("browser")
         tools = [CHART_TOOL_DEFINITION] if _is_tool_enabled(enabled, CHART_TOOL) else []
+        if _is_tool_enabled(enabled, ASK_USER_TOOL):
+            tools.append(ASK_USER_TOOL_DEFINITION)
         if browser == "browser_action" and _is_tool_enabled(enabled, "browser_action"):
             tools += [_mcp_definition(item) for item in LOCAL_TOOLS_DEFINITIONS if item["name"] == "browser_action"]
         elif browser == PLAYWRIGHT_SERVER_ID:
@@ -13885,6 +14195,8 @@ class AcpToolServer:
             return _text_result(f"Tool '{name}' is not offered to this agent.", error=True)
         if name == CHART_TOOL:
             return _chart_result(args)
+        if name == ASK_USER_TOOL:
+            return _ask_user_result(args)
         result, error, _ = call_tool(
             {"name": name, "arguments": args, "_meta": {"zerochatConversationId": self.own_id}},
             self.ctx,
@@ -13978,6 +14290,46 @@ def _chart_result(args: dict) -> dict:
     return _text_result(json.dumps({"success": True, "type": args["type"], "title": args.get("title") or "Chart"}))
 
 
+def _clip_text(value, limit: int) -> str:
+    text = value.strip() if isinstance(value, str) else ""
+    return f"{text[:limit - 1]}…" if len(text) > limit else text
+
+
+def _ask_user_result(args: dict) -> dict:
+    """Valida la pregunta y sus opciones y devuelve el marcador para pausar el turno del agente en needs_input."""
+    question = _clip_text(args.get("question"), ASK_USER_MAX_QUESTION_CHARS)
+    if not question:
+        return _text_result(json.dumps({"success": False, "error": "question must be a non-empty string."}), error=True)
+    raw_options = args.get("options") if isinstance(args.get("options"), list) else []
+    seen: set[str] = set()
+    options: list[dict] = []
+    for item in raw_options:
+        raw_label = item if isinstance(item, str) else item.get("label") if isinstance(item, dict) else None
+        label = _clip_text(raw_label, ASK_USER_MAX_LABEL_CHARS)
+        if not label:
+            continue
+        key = label.lower()
+        if key in seen:
+            continue
+        seen.add(key)
+        raw_desc = item.get("description") if isinstance(item, dict) else None
+        desc = _clip_text(raw_desc, ASK_USER_MAX_DESCRIPTION_CHARS)
+        options.append({"label": label, **({"description": desc} if desc else {})})
+    if not (ASK_USER_MIN_OPTIONS <= len(options) <= ASK_USER_MAX_OPTIONS):
+        return _text_result(
+            json.dumps({"success": False, "error": f"options must contain {ASK_USER_MIN_OPTIONS} to {ASK_USER_MAX_OPTIONS} distinct choices with a non-empty label."}),
+            error=True,
+        )
+    payload = {
+        "askUser": True,
+        "status": "shown_to_user",
+        "question": question,
+        "options": options,
+        "note": "The user's answer will arrive as the next user message. Do not answer for them.",
+    }
+    return _text_result(json.dumps(payload, ensure_ascii=False))
+
+
 def serve_acp_tools() -> None:
     """Punto de entrada del hijo que arranca agy: lee ZEROCHAT_ACP_TOOLS y sirve hasta que agy cierra."""
     out = sys.stdout
@@ -14028,12 +14380,13 @@ def acp_tool(tool_call: dict) -> tuple[str, dict]:
 
 
 def allow_acp_work_dir(work_dir: str, ctx: SecurityContext) -> None:
-    """Concede en la capa de sesión lectura y escritura sobre la carpeta de trabajo propia del agente (`work_dir`,
-    donde deja sus salidas truncadas y scripts de `scratch/`), sin guardarla en las reglas permanentes del proyecto."""
+    """Concede en la capa de sesión lectura, escritura y ejecución sobre la carpeta de trabajo propia del agente
+    (`work_dir`, donde deja sus salidas truncadas y los scripts de `scratch/` que luego ejecuta), sin guardarla en las
+    reglas permanentes del proyecto."""
     folder = normalize_directory_path(work_dir).rstrip("/")
     if not folder:
         return
-    rule = f"RW:{folder}/**"
+    rule = f"RWX:{folder}/**"
     current = ACCESS_CONTROLLER.export_state(ctx)["directoryRules"]
     if rule not in current:
         ACCESS_CONTROLLER.apply_session_overlay({"directoryRules": [*current, rule]}, ctx)
@@ -14408,25 +14761,24 @@ class _ClaudeResumeMissing(Exception):
     """Claude ya no tiene la sesión guardada: termina antes de responder a initialize."""
 
 
-def _claude_attempt(prompt: str, *, cwd: str, model: str | None, reasoning: str | None, reasoning_explicit: bool,
-          session_id: str | None, preamble: Preamble | None, instructions: str, timeout: float | None,
-          on_permission: PermissionHandler | None, on_step: StepHandler | None, cancel: threading.Event | None,
-          mcp_servers: list[dict] | None, warnings: list[str]) -> tuple[_ClaudeCollector, ClaudeClient, bool]:
+def _claude_attempt(request: CliTurnRequest, warnings: list[str]) -> tuple[_ClaudeCollector, ClaudeClient, bool]:
     """Un intento de turno en un proceso propio. Devuelve (colector, cliente, si se interrumpió)."""
-    collector = _ClaudeCollector(on_step)
+    cwd, model, reasoning, session_id, cancel = request.cwd, request.model, request.reasoning, request.session_id, request.cancel
+    collector = _ClaudeCollector(request.on_step)
     current: list[ClaudeClient] = []
 
     def launch(effort: str | None) -> ClaudeClient:
-        command = claude_command(mcp_servers, model=model, effort=effort, session_id=session_id, instructions=instructions)
+        command = claude_command(request.mcp_servers, model=model, effort=effort, session_id=session_id,
+                                 instructions=request.instructions)
         client = ClaudeClient(command, cwd, on_message=collector.on_message,
-                              on_control=_claude_permission_handler(cwd, on_permission, cancel),
+                              on_control=_claude_permission_handler(cwd, request.on_permission, cancel),
                               # Solo el cierre del proceso en uso termina el turno (no el de uno relanzado).
                               on_close=lambda: collector.done.set() if current and current[-1] is client else None)
         current.append(client)
         client.start()
         return client
 
-    wanted = ("low" if reasoning == "none" else reasoning) if reasoning_explicit and reasoning else None
+    wanted = ("low" if reasoning == "none" else reasoning) if request.reasoning_explicit and reasoning else None
     client = launch(wanted)
     try:
         try:
@@ -14435,7 +14787,7 @@ def _claude_attempt(prompt: str, *, cwd: str, model: str | None, reasoning: str 
             if session_id and CLAUDE_RESUME_MISSING in f"{exc} {collector.error()}":
                 raise _ClaudeResumeMissing() from exc
             raise
-        effort, warning = resolve_claude_effort(model, reasoning, reasoning_explicit, raw_models)
+        effort, warning = resolve_claude_effort(model, reasoning, request.reasoning_explicit, raw_models)
         if effort != wanted:
             # --effort se fija al arrancar: con otro nivel, el proceso se relanza antes de enviar nada (el viejo deja de
             # ser el proceso en uso antes de cerrarlo, para que su cierre no termine el turno).
@@ -14448,9 +14800,9 @@ def _claude_attempt(prompt: str, *, cwd: str, model: str | None, reasoning: str 
     except (AcpError, _ClaudeResumeMissing):
         client.close()
         raise
-    text = apply_preamble(prompt, preamble, bool(session_id))
+    text = apply_preamble(request.task, request.preamble, bool(session_id))
     stop, interrupted = start_turn_cancel_watch(
-        collector.done, timeout, cancel,
+        collector.done, request.timeout, cancel,
         lambda: client.control({"subtype": "interrupt"}, timeout=ACP_CANCEL_GRACE_SECONDS), client.close,
     )
     try:
@@ -14462,22 +14814,16 @@ def _claude_attempt(prompt: str, *, cwd: str, model: str | None, reasoning: str 
     return collector, client, interrupted.is_set() or (cancel is not None and cancel.is_set())
 
 
-def run_claude_turn(prompt: str, *, cwd: str, model: str | None = None, reasoning: str | None = None,
-                    reasoning_explicit: bool = False, session_id: str | None = None, preamble: Preamble | None = None,
-                    instructions: str = "", timeout: float | None = None,
-                    on_permission: PermissionHandler | None = None, on_step: StepHandler | None = None,
-                    cancel: threading.Event | None = None, mcp_servers: list[dict] | None = None) -> AcpTurn:
+def run_claude_turn(request: CliTurnRequest) -> AcpTurn:
     """Ejecuta un turno completo de Claude Code y devuelve AcpTurn. Una sesión guardada que Claude ya no tiene se
-    sustituye por una nueva (con el preámbulo de sesión nueva)."""
+    sustituye por una nueva (con el preámbulo de sesión nueva). El manual va por --append-system-prompt y, con
+    --setting-sources "", Claude no carga CLAUDE.md ni AGENTS.md del repositorio, así que `project_rules` no cambia nada."""
     warnings: list[str] = []
     started = time.monotonic()
-    options = dict(cwd=cwd, model=model, reasoning=reasoning, reasoning_explicit=reasoning_explicit,
-                   preamble=preamble, instructions=instructions, on_permission=on_permission, on_step=on_step,
-                   cancel=cancel, mcp_servers=mcp_servers, warnings=warnings, timeout=timeout)
     try:
-        collector, client, interrupted = _claude_attempt(prompt, session_id=session_id, **options)
+        collector, client, interrupted = _claude_attempt(request, warnings)
     except _ClaudeResumeMissing:
-        collector, client, interrupted = _claude_attempt(prompt, session_id=None, **options)
+        collector, client, interrupted = _claude_attempt(dataclasses.replace(request, session_id=None), warnings)
     try:
         result = collector.result
         if result is None and not interrupted:
@@ -14490,7 +14836,7 @@ def run_claude_turn(prompt: str, *, cwd: str, model: str | None = None, reasonin
     return AcpTurn(
         text=collector.text(),
         stop_reason="cancelled" if interrupted else "end_turn",
-        session_id=collector.session_id or session_id or "",
+        session_id=collector.session_id or request.session_id or "",
         usage=usage,
         steps=collector.finished_steps(),
         context_used=context[0],
@@ -14540,9 +14886,11 @@ def _codex_mcp_override(mcp_servers: list[dict] | None) -> str:
     return _toml_value(mcp_servers_map(mcp_servers))
 
 
-def codex_command(mcp_servers: list[dict] | None = None) -> list[str]:
-    """Comando de `codex app-server --stdio` aislado de los MCPs personales del usuario."""
-    return [CODEX_EXECUTABLE, "app-server", "--stdio", "-c", f"mcp_servers={_codex_mcp_override(mcp_servers)}"]
+def codex_command(mcp_servers: list[dict] | None = None, *, repo_instructions: bool = True) -> list[str]:
+    """Comando de `codex app-server --stdio` aislado de los MCPs personales del usuario; sin el AGENTS.md del
+    repositorio (`project_doc_max_bytes=0`) cuando ZeroChat ya le pasa las normas en el bloque de modo proyecto."""
+    command = [CODEX_EXECUTABLE, "app-server", "--stdio", "-c", f"mcp_servers={_codex_mcp_override(mcp_servers)}"]
+    return command if repo_instructions else [*command, "-c", "project_doc_max_bytes=0"]
 
 
 def parse_codex_models(data: list) -> list[dict]:
@@ -15001,6 +15349,10 @@ def _codex_request_handler(cwd: str, collector: _CodexCollector, on_permission: 
         if method == "item/permissions/requestApproval":
             return {"permissions": {}, "scope": "turn"}
         if method == "mcpServer/elicitation/request":
+            # Codex pide aprobación por elicitation antes de llamar a una herramienta MCP; las de ZeroChat las autoriza acp_tools.
+            meta = params.get("_meta") if isinstance(params.get("_meta"), dict) else {}
+            if params.get("serverName") == ACP_TOOLS_SERVER and meta.get("codex_approval_kind") == "mcp_tool_call":
+                return {"action": "accept", "content": {}}
             return {"action": "decline"}
         if method == "item/tool/requestUserInput":
             return {"answers": {}}
@@ -15008,17 +15360,14 @@ def _codex_request_handler(cwd: str, collector: _CodexCollector, on_permission: 
     return handle_request
 
 
-def run_codex_turn(prompt: str, *, cwd: str, model: str | None = None,
-                   reasoning: str | None = None, reasoning_explicit: bool = False,
-                   session_id: str | None = None, preamble: Preamble | None = None,
-                   instructions: str = "", timeout: float | None = None,
-                   on_permission: PermissionHandler | None = None, on_step: StepHandler | None = None,
-                   cancel: threading.Event | None = None, mcp_servers: list[dict] | None = None) -> AcpTurn:
-    """Ejecuta un turno completo de Codex (`app-server --stdio`) y devuelve AcpTurn."""
-    collector = _CodexCollector(on_step)
+def run_codex_turn(request: CliTurnRequest) -> AcpTurn:
+    """Ejecuta un turno completo de Codex (`app-server --stdio`) y devuelve AcpTurn: el manual va como
+    developerInstructions y, con el bloque del modo proyecto, Codex no lee además el AGENTS.md del repositorio."""
+    cwd, cancel = request.cwd, request.cancel
+    collector = _CodexCollector(request.on_step)
     client = AcpClient(
-        codex_command(mcp_servers), cwd, acp_environment(),
-        on_request=_codex_request_handler(cwd, collector, on_permission, cancel),
+        codex_command(request.mcp_servers, repo_instructions=not request.project_rules), cwd, acp_environment(),
+        on_request=_codex_request_handler(cwd, collector, request.on_permission, cancel),
         on_notification=collector.on_notification,
         on_close=collector.turn_done.set,
     )
@@ -15030,14 +15379,15 @@ def run_codex_turn(prompt: str, *, cwd: str, model: str | None = None,
             raw_models = _fetch_raw_codex_models(client)
         except AcpError:
             raw_models = []
-        resolved_model, effort, warning = resolve_codex_model(model, reasoning, reasoning_explicit, raw_models)
+        resolved_model, effort, warning = resolve_codex_model(request.model, request.reasoning,
+                                                              request.reasoning_explicit, raw_models)
         if warning:
             warnings.append(warning)
-        thread_id, loaded = _open_codex_thread(client, cwd, resolved_model, session_id, instructions)
-        prompt = apply_preamble(prompt, preamble, loaded)
+        thread_id, loaded = _open_codex_thread(client, cwd, resolved_model, request.session_id, request.instructions)
+        prompt = apply_preamble(request.task, request.preamble, loaded)
         collector.set_active(True, loaded=loaded)
         started = time.monotonic()
-        turn = _codex_turn_wait(client, collector, thread_id, prompt, effort, timeout, cancel)
+        turn = _codex_turn_wait(client, collector, thread_id, prompt, effort, request.timeout, cancel)
         seconds = time.monotonic() - started
     finally:
         client.close()
@@ -15060,6 +15410,149 @@ def run_codex_turn(prompt: str, *, cwd: str, model: str | None = None,
         seconds=seconds,
         warnings=warnings,
     )
+
+# --- run_mode.copilot ---
+"""Adaptador de GitHub Copilot CLI para los perfiles copilot-cli (M103): `copilot --acp` habla ACP estándar, así que el
+turno es `run_acp_turn` con su orden, su entorno y su forma de elegir modelo y nivel de razonamiento.
+
+Copilot aplica por ACP las aprobaciones que el usuario guardó en su `~/.copilot` (permissions-config.json, allowedUrls,
+MCP e instrucciones personales): ZeroChat lo arranca con su propio `COPILOT_HOME`, vacío de todo eso, para que cada
+comando, escritura y ruta fuera del proyecto llegue como `session/request_permission` a las reglas de ZeroChat. El
+token de `copilot login` está en el llavero; a esa carpeta solo se copia qué cuenta inició sesión (sin ella Copilot no
+sabe con qué cuenta hablar ni lista modelos).
+"""
+
+
+
+
+# Carpeta propia de Copilot bajo los datos de ZeroChat (su COPILOT_HOME): sesiones reanudables y nada del usuario.
+COPILOT_HOME_DIR = "copilot"
+# Lo único que se copia del config.json del usuario: qué cuenta inició sesión (el token sigue en el llavero).
+COPILOT_LOGIN_KEYS = ("loggedInUsers", "lastLoggedInUser")
+# Sin actualizaciones, sin los MCP integrados (GitHub con la cuenta del usuario, fuera de las reglas del proyecto), sin
+# su formulario de preguntas (usa ask_user de ZeroChat) y sin acceso libre a la carpeta temporal del sistema.
+COPILOT_ISOLATION_FLAGS = ("--no-auto-update", "--disable-builtin-mcps", "--no-ask-user", "--disallow-temp-dir")
+# Los niveles que acepta `--reasoning-effort` (cuáles admite cada modelo no lo informa Copilot).
+COPILOT_REASONING_LEVELS = ("none", "minimal", "low", "medium", "high", "xhigh", "max")
+_COPILOT_TOOL_NAME = re.compile(r"[A-Za-z0-9_.-]+")
+
+
+def _read_copilot_config(path: Path) -> dict:
+    """El config.json de Copilot (JSON con líneas de comentario `//` al principio), o {} si no existe o no se entiende."""
+    try:
+        text = path.read_text(encoding="utf-8")
+        data = json.loads("\n".join(line for line in text.splitlines() if not line.lstrip().startswith("//")))
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def prepare_copilot_home(home: Path) -> None:
+    """Copia a `home` la cuenta con la que el usuario inició sesión en su Copilot, sin tocar el resto del estado."""
+    user_home = Path(os.environ.get("COPILOT_HOME") or Path.home() / ".copilot")
+    login = {key: value for key, value in _read_copilot_config(user_home / "config.json").items() if key in COPILOT_LOGIN_KEYS}
+    path = home / "config.json"
+    current = _read_copilot_config(path)
+    if not login or all(current.get(key) == value for key, value in login.items()):
+        return
+    home.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({**current, **login}, indent=2) + "\n", encoding="utf-8")
+
+
+def copilot_home() -> str:
+    folder = get_data_dir() / COPILOT_HOME_DIR
+    folder.mkdir(parents=True, exist_ok=True)
+    prepare_copilot_home(folder)
+    return str(folder)
+
+
+def copilot_environment(home: str) -> dict[str, str]:
+    return {**acp_environment(), "COPILOT_HOME": home}
+
+
+def copilot_command(*, effort: str | None = None, repo_instructions: bool = True) -> list[str]:
+    """`copilot --acp` aislado; sin las instrucciones del repositorio (AGENTS.md y afines) cuando ZeroChat ya le pasa
+    las normas del proyecto en el bloque de modo proyecto, para no dárselas dos veces."""
+    command = [COPILOT_EXECUTABLE, "--acp", *COPILOT_ISOLATION_FLAGS]
+    if not repo_instructions:
+        command.append("--no-custom-instructions")
+    if effort:
+        command += ["--reasoning-effort", effort]
+    return command
+
+
+def copilot_effort(model: str | None, reasoning: str | None, reasoning_explicit: bool) -> tuple[str | None, str | None]:
+    """(nivel para `--reasoning-effort` o None, aviso): solo con reasoning explícito, ajustado a los niveles de Copilot."""
+    if not reasoning_explicit or not reasoning:
+        return None, None
+    return resolve_cli_effort(reasoning, list(COPILOT_REASONING_LEVELS), model or "auto")
+
+
+def resolve_copilot_model(request: CliTurnRequest, available_models: list[str]) -> tuple[str | None, str | None]:
+    """El modelId de `session/set_model`: el del perfil tal cual (el nivel va en la orden). Uno que la sesión no
+    ofrece es un error del perfil."""
+    model = request.model
+    if not model:
+        return None, None
+    if available_models and model not in available_models:
+        raise AcpError(f"Model '{model}' is not available in copilot; check the profile configuration.")
+    return model, None
+
+
+def copilot_tool_name(tool_call: dict) -> str | None:
+    """El nombre de ZeroChat (`mcp_zerochat_<herramienta>`) de una llamada MCP de Copilot, que no las nombra: su petición
+    de permiso la titula `<herramienta>` y su `tool_call`, `zerochat-<herramienta>` o la descripción que le dio el modelo.
+    Copilot solo pide permiso con `kind: other` para herramientas MCP y, con su COPILOT_HOME propio, sin MCP integrados y
+    sin confiar en la carpeta (no carga `.mcp.json` del proyecto), el único servidor MCP que tiene es el de ZeroChat, cuyo
+    `call_tool` decide cada llamada con las reglas del proyecto."""
+    title = tool_call.get("title")
+    if tool_call.get("kind") != "other" or not isinstance(title, str):
+        return None
+    tool = title.removeprefix(f"{ACP_TOOLS_SERVER}-")
+    return format_mcp_step_name(ACP_TOOLS_SERVER, tool) if _COPILOT_TOOL_NAME.fullmatch(tool) else None
+
+
+def parse_copilot_models(result: dict) -> list[dict]:
+    """Los modelos de la respuesta a `session/new` en el formato del editor de perfiles, sin repetidos."""
+    models = result.get("models")
+    raw = models.get("availableModels") if isinstance(models, dict) else None
+    parsed: dict[str, dict] = {}
+    for entry in raw if isinstance(raw, list) else []:
+        model_id = entry.get("modelId") if isinstance(entry, dict) else None
+        if not isinstance(model_id, str) or not model_id.strip() or model_id.strip() in parsed:
+            continue
+        parsed[model_id.strip()] = {"id": model_id.strip(), "name": str(entry.get("name") or model_id).strip()}
+    return list(parsed.values())
+
+
+def list_copilot_models() -> list[dict]:
+    """Los modelos que ofrece Copilot a este usuario, de `session/new` sin enviar ningún mensaje. Usa un COPILOT_HOME
+    temporal (con la cuenta del usuario) para no dejar una sesión vacía por cada consulta."""
+    with tempfile.TemporaryDirectory(prefix="zerochat-copilot-") as home:
+        prepare_copilot_home(Path(home))
+        client = AcpClient(copilot_command(), home, copilot_environment(home))
+        client.start()
+        try:
+            client.request("initialize", {"protocolVersion": ACP_PROTOCOL_VERSION, "clientCapabilities": {},
+                                          "clientInfo": {"name": "zerochat", "version": "1"}})
+            models = parse_copilot_models(client.request("session/new", {"cwd": home, "mcpServers": []}))
+        finally:
+            client.close()
+    if not models:
+        raise AcpError("copilot returned no models: sign in with `copilot login`.")
+    return models
+
+
+def run_copilot_turn(request: CliTurnRequest) -> AcpTurn:
+    """Un turno de Copilot: el manual y lo previo van en el preámbulo, como con agy (Copilot no tiene otra vía)."""
+    effort, warning = copilot_effort(request.model, request.reasoning, request.reasoning_explicit)
+    turn = run_acp_turn(
+        copilot_command(effort=effort, repo_instructions=not request.project_rules), request,
+        env=copilot_environment(copilot_home()), resolve_model=resolve_copilot_model, tool_name=copilot_tool_name,
+    )
+    if warning:
+        turn.warnings.insert(0, warning)
+    return turn
 
 # --- run_mode.acp_run ---
 """Ejecución desatendida con un perfil CLI (M103): el turno lo hace el agente por su protocolo stdio en lugar del runner
@@ -15095,42 +15588,41 @@ class CliAdapter:
     requires_project_write: bool
     work_dir: Callable[[], str] | None
     list_models: Callable[[], list[dict]]
-    run_turn: Callable[..., AcpTurn]
+    run_turn: Callable[[CliTurnRequest], AcpTurn]
     uses_developer_instructions: bool = False
 
 
-def _run_agy_turn(task: str, *, cwd: str, model: str | None, reasoning: str | None, reasoning_explicit: bool,
-                  session_id: str | None, preamble, instructions: str, timeout: float | None,
-                  cancel: threading.Event, on_permission, on_step, mcp_servers: list[dict]) -> AcpTurn:
-    del instructions
-    return run_acp_turn(
-        agy_command(), task, cwd=cwd, model=model, reasoning=reasoning, reasoning_explicit=reasoning_explicit,
-        session_id=session_id, preamble=preamble, timeout=timeout, cancel=cancel,
-        on_permission=on_permission, on_step=on_step, mcp_servers=mcp_servers,
-    )
-
-
 CLI_ADAPTERS: dict[str, CliAdapter] = {
+    # agy carga siempre AGENTS.md y GEMINI.md del proyecto como reglas del workspace (no tiene forma de evitarlo): en
+    # modo proyecto recibe las normas dos veces.
     AGY_CLI_TYPE: CliAdapter(
         requires_project_write=True,
         work_dir=lambda: agy_work_dir(),
         list_models=lambda: list_agy_models(),
-        run_turn=_run_agy_turn,
+        run_turn=run_agy_turn,
     ),
     CODEX_CLI_TYPE: CliAdapter(
         requires_project_write=False,
         work_dir=None,
         list_models=lambda: list_codex_models(),
-        run_turn=lambda task, **options: run_codex_turn(task, **options),
+        run_turn=run_codex_turn,
         uses_developer_instructions=True,
     ),
     # Claude Code pide permiso también para editar dentro del proyecto y recibe el manual con --append-system-prompt.
+    # Con --setting-sources "" no carga CLAUDE.md ni AGENTS.md del repositorio, haya o no modo proyecto.
     CLAUDE_CLI_TYPE: CliAdapter(
         requires_project_write=False,
         work_dir=None,
         list_models=lambda: list_claude_models(),
-        run_turn=lambda task, **options: run_claude_turn(task, **options),
+        run_turn=run_claude_turn,
         uses_developer_instructions=True,
+    ),
+    # Copilot pide permiso también para editar dentro del proyecto; el manual va en el preámbulo, como con agy.
+    COPILOT_CLI_TYPE: CliAdapter(
+        requires_project_write=False,
+        work_dir=None,
+        list_models=lambda: list_copilot_models(),
+        run_turn=run_copilot_turn,
     ),
 }
 
@@ -15235,12 +15727,12 @@ def _project_context_block(session: RunSession, ctx) -> str:
     )
 
 
-def _system_instructions(session: RunSession, ctx) -> str:
-    """Manual del agente (`systemDataPrompt`) más el bloque de modo proyecto si está activo."""
+def _system_instructions(session: RunSession, ctx) -> tuple[str, bool]:
+    """(manual del agente, `systemDataPrompt`, más el bloque de modo proyecto si está activo; si lleva ese bloque)."""
     env_prompt = get_project_environment(ctx.key).get("systemDataPrompt")
     system_prompt = session.system_data_prompt if session.system_data_prompt is not None else env_prompt
     project_block = _project_context_block(session, ctx)
-    return "\n\n---\n\n".join(part for part in (system_prompt, project_block) if part)
+    return "\n\n---\n\n".join(part for part in (system_prompt, project_block) if part), bool(project_block)
 
 
 def _preamble(history: list[dict], from_history: bool, state: dict,
@@ -15304,9 +15796,13 @@ def _save(session: RunSession, stored: dict | None, history: list[dict]) -> str:
         project = conversation_project(ctx)
     first_user = next((m["content"] for m in history if m.get("role") == "user" and isinstance(m.get("content"), str)), "")
     title = (stored or {}).get("title") or next((line for line in first_user.splitlines() if line.strip()), "").strip()
+    profile_id = session.used_profile if session.agent else ((session.profile_data or {}).get("id") or session.used_profile)
+    valid_reasoning = session.reasoning if session.reasoning in RUN_REASONING_LEVELS else None
+    reasoning_effort = None if session.agent else (valid_reasoning or (stored or {}).get("reasoningEffort"))
     meta = run_conversation_meta({
         "id": conversation_id, "title": title[:MAX_CONVERSATION_TITLE_LENGTH], "project": project,
-        "serverRun": True, "profileId": session.used_profile,
+        "serverRun": True, "profileId": profile_id,
+        **({"reasoningEffort": reasoning_effort} if reasoning_effort else {}),
     }, session)
     save_conversation(meta, history)
     return conversation_id
@@ -15394,12 +15890,21 @@ def _cli_handlers(session: RunSession, ctx, cancel: threading.Event, blocked: di
                 progress.add_text(content["text"])
             return
         # Una herramienta de ZeroChat que las reglas no deciden vuelve a la espera de la persona: se pausa como las del
-        # agente, con su nombre, sus argumentos y la regla que se ofrece.
-        waiting = awaiting_approval_of(update.get("rawOutput"))
+        # agente, con su nombre, sus argumentos y la regla que se ofrece; ask_user cede el turno con la pregunta.
+        raw_output = update.get("rawOutput")
+        waiting = awaiting_approval_of(raw_output)
         if waiting and not blocked:
-            blocked.update(id=update.get("toolCallId"), tool=str(waiting.get("toolName") or ""),
+            blocked.update(id=update.get("toolCallId"), kind="tool_approval",
+                           tool=str(waiting.get("toolName") or ""),
                            args=waiting.get("arguments") if isinstance(waiting.get("arguments"), dict) else {},
                            payload=waiting)
+            cancel.set()
+            return
+        asked = ask_user_of(raw_output)
+        if asked and not blocked:
+            blocked.update(id=update.get("toolCallId"), kind="ask_user", tool=ASK_USER_TOOL,
+                           args={"question": asked["question"], "options": asked["options"]},
+                           payload={"status": "shown_to_user", "note": str(asked.get("note") or "")})
             cancel.set()
 
     return on_permission, on_step
@@ -15473,7 +15978,7 @@ def run_acp(session: RunSession) -> None:
         return
     if adapter.work_dir is not None:
         allow_acp_work_dir(adapter.work_dir(), ctx)
-    instructions = _system_instructions(session, ctx)
+    instructions, project_rules = _system_instructions(session, ctx)
     preamble = _preamble(history, from_history, state,
                          instructions=instructions, include_instructions=not adapter.uses_developer_instructions)
     if is_new_message:
@@ -15484,14 +15989,15 @@ def run_acp(session: RunSession) -> None:
     on_permission, on_step = _cli_handlers(session, ctx, cancel, blocked)
     remaining = None if session.timeout_seconds is None else max(1.0, session.started_monotonic + session.timeout_seconds - time.monotonic())
     try:
-        turn = adapter.run_turn(
-            task, cwd=str(ctx.workspace_dir), model=cli_profile_model(session), reasoning=session.reasoning,
+        turn = adapter.run_turn(CliTurnRequest(
+            task=task, cwd=str(ctx.workspace_dir), model=cli_profile_model(session), reasoning=session.reasoning,
             reasoning_explicit=session.reasoning_explicit, session_id=agent_session, preamble=preamble,
-            instructions=instructions, timeout=remaining, cancel=cancel, on_permission=on_permission, on_step=on_step,
+            instructions=instructions, project_rules=project_rules, timeout=remaining, cancel=cancel,
+            on_permission=on_permission, on_step=on_step,
             mcp_servers=[acp_tools_server(str(ctx.workspace_dir), controller=session.controller,
                                           own_id=conversation_id,
                                           tool_security=session.tool_security,
-                                          browser_session=session.browser_session)])
+                                          browser_session=session.browser_session)]))
     except AcpError as exc:
         saved_id = _save(session, stored, history)
         if project_write:
@@ -15529,12 +16035,18 @@ def _record_turn(session: RunSession, stored: dict | None, history: list[dict], 
     turn_start = len(history)
     history.extend(_step_messages([step for step in turn.steps if step["id"] != blocked.get("id")]))
     pending = None
+    pause_info = None
     if blocked:
-        payload = blocked.get("payload") or awaiting_approval_payload(
-            blocked["tool"], blocked["args"], "mcp-proxy", "", blocked["decision"]
-        )
-        history.extend(_pending_messages(turn.text, blocked["tool"], blocked["args"], payload))
-        pending = {"tool": blocked["tool"], "args": blocked["args"]}
+        if blocked.get("kind") == "ask_user":
+            history.extend(_pending_messages(turn.text, ASK_USER_TOOL, blocked["args"], blocked["payload"]))
+            pause_info = {"kind": "ask_user", "text": blocked["args"]["question"]}
+        else:
+            payload = blocked.get("payload") or awaiting_approval_payload(
+                blocked["tool"], blocked["args"], "mcp-proxy", "", blocked["decision"]
+            )
+            history.extend(_pending_messages(turn.text, blocked["tool"], blocked["args"], payload))
+            pending = {"tool": blocked["tool"], "args": blocked["args"]}
+            pause_info = {"kind": "tool_approval", "text": pending["tool"]}
     elif turn.text:
         history.append(_message("assistant", turn.text))
     # Las estadísticas van en el último mensaje del asistente de este turno (la respuesta o la llamada que espera).
@@ -15549,8 +16061,8 @@ def _record_turn(session: RunSession, stored: dict | None, history: list[dict], 
         **({"pending": pending} if pending else {}),
         **({"projectWrite": True} if project_write else {}),
     })
-    if pending:
-        session.pause({"kind": "tool_approval", "text": pending["tool"]})
+    if pause_info:
+        session.pause(pause_info)
     elif turn.stop_reason == "cancelled":
         if session.timeout_seconds is not None and time.monotonic() >= session.started_monotonic + session.timeout_seconds:
             session.reach_limit(f"Límite de {session.timeout_seconds} s alcanzado.")
