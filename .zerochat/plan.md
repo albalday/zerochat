@@ -84,4 +84,8 @@ Done when: Un chat de servidor, un `--run-file` y `launch_agent` pueden usar un 
 - [x] M103-T52 Always show the command inspect button on authorization cards (2026-12-03)
 - [x] M103-T53 Treat backslash-newline as sh line continuation when splitting run_command (2026-12-03)
 - [x] M103-T54 Soportar ask_user en perfiles CLI (acp_tools.py, pausa needs_input ask_user en acp_run.py, verificación en agy/codex/claude y pruebas) (2026-12-03)
+- [x] M103-T55 Sonda copilot-cli (copilot --acp): permisos, edición en proyecto, consumo, aprobaciones guardadas y COPILOT_HOME (2026-12-04)
+- [ ] M103-T56 Adaptador copilot-cli en Python: copilot --acp con COPILOT_HOME propio, flags de aislamiento, modelos desde session/new, --reasoning-effort y entrada en CLI_PROFILE_SPECS/CLI_ADAPTERS
+- [ ] M103-T57 Perfil copilot-cli en el frontend (CliProviderAdapter, editor de perfiles, ES/EN) y ayuda
+- [ ] M103-T58 Pruebas de copilot-cli y validación contra el agente real (permisos, MCP stdio de ZeroChat, ask_user, reanudación, telemetría); py/README y docs/architecture
 
