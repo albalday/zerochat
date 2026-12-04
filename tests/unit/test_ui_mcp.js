@@ -85,7 +85,7 @@ test('ChatUIMcp - concilia servicios del proyecto en silencio, detiene los sobra
     { id: 'playwright', status: 'running', displayName: { es: 'Playwright' } }
   ];
   setup(t, { status: 'connected', externalServers: switched });
-  ChatConfig.updateRuntime({ mcpServers: ['memory'], browser: 'browser_action' });
+  ChatConfig.updateRuntime({ mcpServers: ['memory'], browser: 'none' });
   assert.deepEqual(await ChatUIMcp.reconcileProjectServices(switched), ['memory']);
   assert.deepEqual(stopped, ['playwright']);
   assert.deepEqual(started, ['memory']);

@@ -10,9 +10,7 @@ const plan = (changes, status) => UIBrowser.getSavePlan({ tool: 'playwright', co
 
 test('UIBrowser.getSavePlan - decide validación, envío y reinicio según herramienta, cambios y estado', () => {
   const invalid = { ...SAVED, userAgentMode: 'custom', userAgent: '' };
-  for (const tool of ['browser_action', 'none']) {
-    assert.deepEqual(plan({ tool, config: invalid }, 'stopped'), NOTHING, tool);
-  }
+  assert.deepEqual(plan({ tool: 'none', config: invalid }, 'stopped'), NOTHING);
 
   const changed = { ...SAVED, headless: false };
   assert.deepEqual(plan({ config: changed }, 'running'), { ...NOTHING, setConfig: true, offerRestart: true });

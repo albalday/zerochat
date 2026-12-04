@@ -19,7 +19,6 @@ from security.rules import COMMAND_TOOL, JOB_CONTROL_TOOL, POLICY_ALLOW, POLICY_
 from server.state import BROWSER_LEASES, BROWSER_LEASE_IDLE_SECONDS
 from storage.db import get_conversation_acp
 from tools.agents import CONTROLLER_TOOLS
-from tools.browser_action import close_browser_session
 from tools.browser_secret import PLAYWRIGHT_LOCAL_TOOLS
 from tools.common import _tool_error
 from tools.registry import LOCAL_TOOL_HANDLERS
@@ -41,15 +40,10 @@ def execute_tool(origin: str, tool_name: str, args: dict, ctx: SecurityContext,
     ejecutar, para la conversación que lo usa: pedirlo sin llegar a ejecutar no lo ocupa.
     """
     if origin == "local":
-        if tool_name == "browser_action":
-            browser = tool_name
-        elif tool_name in PLAYWRIGHT_LOCAL_TOOLS:
-            browser = PLAYWRIGHT_SERVER_ID
-        else:
-            browser = None
+        browser = PLAYWRIGHT_SERVER_ID if tool_name in PLAYWRIGHT_LOCAL_TOOLS else None
     else:
         browser = PLAYWRIGHT_SERVER_ID if GLOBAL_MCP_MANAGER.server_of(tool_name) == PLAYWRIGHT_SERVER_ID else None
-    if browser and not BROWSER_LEASES.acquire(browser, conversation_id, reset=lambda: _reset_browser(browser)):
+    if browser and not BROWSER_LEASES.acquire(browser, conversation_id, reset=_reset_browser):
         message = (f"The browser is in use by another conversation. It is released {int(BROWSER_LEASE_IDLE_SECONDS)} "
                    "seconds after its last action; tell the user or try again later. To use a browser at the same "
                    "time as that conversation, run this one on the server: it gets a browser of its own.")
@@ -62,13 +56,11 @@ def execute_tool(origin: str, tool_name: str, args: dict, ctx: SecurityContext,
             BROWSER_LEASES.release(browser, conversation_id)
 
 
-def _reset_browser(browser: str) -> None:
+def _reset_browser() -> None:
     """Deja en blanco el navegador que pasa a otra conversación (M98-D17): sin cookies, sesiones ni páginas de la
     anterior. Playwright con «Tu navegador» es el del usuario y no se toca."""
     try:
-        if browser == "browser_action":
-            close_browser_session()
-        elif load_browser_config()["mode"] == "own":
+        if load_browser_config()["mode"] == "own":
             if active_browser_session() is not None:
                 # La conversación anterior usaba una sesión nombrada: volver a --isolated para no heredarla.
                 set_active_browser_session(None, None)
@@ -79,7 +71,7 @@ def _reset_browser(browser: str) -> None:
     except ValueError:
         pass  # Playwright MCP detenido: no queda nada de la conversación anterior.
     except Exception as exc:  # noqa: BLE001 - la conversación nueva sigue; queda en el registro
-        log_event(f"[Browser] Could not reset the {browser} browser for another conversation: {exc}", level="warning")
+        log_event(f"[Browser] Could not reset the Playwright browser for another conversation: {exc}", level="warning")
 
 
 def run_tool(origin: str, tool_name: str, args: dict, ctx: SecurityContext) -> tuple[dict | None, dict | None, str]:

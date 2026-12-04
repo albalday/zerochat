@@ -166,7 +166,7 @@ test('ChatConfig - el respaldo offline de entornos por proyecto normaliza, separ
     systemDataPrompt: 'General prompt',
     enabledTools: { search_web: false },
     mcpServers: ['memory', 'brave'],
-    browser: 'browser_action',
+    browser: 'none',
     activeRagBranchIds: ['b1', 'b2'],
     updatedAt: 100
   });
@@ -203,7 +203,7 @@ test('ChatConfig - applyProjectEnvironment aplica valores del proyecto, preserva
   assert.equal(appliedB.systemDataPrompt, ChatConfig.DEFAULT_SYSTEM_DATA_PROMPT);
   assert.deepEqual(appliedB.enabledTools, {});
   assert.deepEqual(appliedB.mcpServers, []);
-  assert.equal(appliedB.browser, 'browser_action');
+  assert.equal(appliedB.browser, 'none');
   assert.deepEqual(appliedB.activeRagBranchIds, []);
 
   // Sin servidor (offline) recupera el respaldo local guardado previamente.

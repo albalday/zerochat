@@ -166,11 +166,17 @@ STORAGE_MIGRATIONS: list[tuple[int, str, str]] = [
             usage_json TEXT
         );
     """),
+    # browser_action se retira: los proyectos que la tenían como navegador pasan a Playwright MCP.
+    (15, "015_browser_action_to_playwright", """
+        UPDATE project_environments
+        SET config_json = json_set(config_json, '$.browser', 'playwright')
+        WHERE json_extract(config_json, '$.browser') = 'browser_action';
+    """),
 ]
 # Tope de un secreto guardado (una API key cabe de sobra).
 MAX_SECRET_LENGTH = 4096
 # Herramienta de navegación de cada proyecto (sección Navegador de Ajustes).
-BROWSER_TOOLS = ("none", "browser_action", "playwright")
+BROWSER_TOOLS = ("none", "playwright")
 PROJECT_ENVIRONMENT_FIELDS = ("systemDataPrompt", "enabledTools", "mcpServers", "browser", "activeRagBranchIds")
 PROJECT_ENVIRONMENT_KEYS = frozenset(PROJECT_ENVIRONMENT_FIELDS)
 MAX_PROJECT_PROMPT_LENGTH = 32768
@@ -1422,7 +1428,7 @@ def _empty_project_environment() -> dict:
         "systemDataPrompt": None,
         "enabledTools": {},
         "mcpServers": [],
-        "browser": "browser_action",
+        "browser": "none",
         "activeRagBranchIds": [],
         "saved": False,
         "updatedAt": 0,

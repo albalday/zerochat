@@ -198,9 +198,7 @@ class AcpToolServer:
         tools = [CHART_TOOL_DEFINITION] if _is_tool_enabled(enabled, CHART_TOOL) else []
         if _is_tool_enabled(enabled, ASK_USER_TOOL):
             tools.append(ASK_USER_TOOL_DEFINITION)
-        if browser == "browser_action" and _is_tool_enabled(enabled, "browser_action"):
-            tools += [_mcp_definition(item) for item in LOCAL_TOOLS_DEFINITIONS if item["name"] == "browser_action"]
-        elif browser == PLAYWRIGHT_SERVER_ID:
+        if browser == PLAYWRIGHT_SERVER_ID:
             tools += [_mcp_definition(item) for item in LOCAL_TOOLS_DEFINITIONS
                       if item["name"] in PLAYWRIGHT_LOCAL_TOOLS and _is_tool_enabled(enabled, item["name"])]
         if self.controller:

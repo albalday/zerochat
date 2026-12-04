@@ -22,7 +22,6 @@ from tools.agents import (
     prune_agents,
     stop_agent,
 )
-from tools.browser_action import BROWSER_ACTIONS, browser_action
 from tools.browser_secret import browser_fill_secret, browser_session
 from tools.filesystem import READ_FILE_DEFAULT_MAX_BYTES, edit_file, get_diagnostics, list_directory, read_file, search_files, write_file
 from tools.jobs import (
@@ -189,25 +188,6 @@ LOCAL_TOOLS_DEFINITIONS = [
         }
     },
     {
-        "name": "browser_action",
-        "description": "Control a headless browser (Playwright) for web navigation, UI testing, and visual inspection via screenshots.",
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "action": {
-                    "type": "string",
-                    "enum": list(BROWSER_ACTIONS),
-                    "maxLength": 32,
-                    "description": "Action to perform in the browser"
-                },
-                "url": {"type": "string", "maxLength": 4096, "description": "Target URL for navigate or screenshot"},
-                "selector": {"type": "string", "maxLength": 1024, "description": "CSS selector for click or fill actions"},
-                "value": {"type": "string", "maxLength": MAX_TOOL_TEXT_ARG_LENGTH, "description": "Text value to type for fill action"}
-            },
-            "required": ["action"]
-        }
-    },
-    {
         "name": "browser_fill_secret",
         "description": (
             "Fill a saved project secret into a text/password input in Playwright MCP via browser_type "
@@ -345,7 +325,6 @@ LOCAL_TOOL_HANDLERS = {
     "check_command": check_command,
     "search_files": search_files,
     "get_diagnostics": get_diagnostics,
-    "browser_action": browser_action,
     "browser_fill_secret": browser_fill_secret,
     "browser_session": browser_session,
     AGENTS_TOOL: check_agents,
@@ -390,9 +369,5 @@ def validate_local_tool_arguments(tool_name: str, arguments: dict) -> str | None
     for name in schema.get("required", ()):
         if name not in arguments:
             return f"Falta el argumento obligatorio: {name}"
-
-    if tool_name == "browser_action":
-        if arguments.get("action") not in BROWSER_ACTIONS:
-            return f"Acción de navegador no permitida: {arguments.get('action')}"
 
     return None

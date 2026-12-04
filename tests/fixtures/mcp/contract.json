@@ -1,7 +1,6 @@
 {
   "browserTools": [
     "none",
-    "browser_action",
     "playwright"
   ],
   "playwrightEngines": [

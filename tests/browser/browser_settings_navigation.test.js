@@ -154,7 +154,7 @@ describe('Browser UI - Navegación de Configuración Móvil y Sidebar', { concur
             return {};
           }
         });
-        window.ChatState.set('mcp', { status: 'connected', serverInfo: { name: 'ZeroChat', cwd: '/p' }, playwright: { installed: true, browserAction: { available: true } } });
+        window.ChatState.set('mcp', { status: 'connected', serverInfo: { name: 'ZeroChat', cwd: '/p' }, playwright: { installed: true } });
       });
       await openSettings(page, 'browser');
       await page.locator('input[name="browser-tool"][value="playwright"]').check();
@@ -209,7 +209,7 @@ describe('Browser UI - Navegación de Configuración Móvil y Sidebar', { concur
         window.ChatState.set('mcp', {
           status: 'connected',
           serverInfo: { name: 'ZeroChat', cwd: '/p' },
-          playwright: { installed: true, browserAction: { available: true } },
+          playwright: { installed: true },
           tools: [{ name: 'mcp_demo_read', description: 'Lee', defaultEnabled: true, inputSchema: { type: 'object', properties: {} }, metadata: { mcpServerName: 'demo', originalName: 'read' } }]
         });
         window.ChatToolSecurity.manager.applyPolicies({ allowAll: false, directoryRules: ['RWX:/p/**'] });

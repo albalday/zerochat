@@ -48,7 +48,7 @@ describe('Servidor local zerochat.py', () => {
   const heartbeat = async () => (await rpc('zerochat/heartbeat')).result;
 
   before(async () => {
-    // browser_action usa solo el Playwright del servicio: se enlaza el de las pruebas en su lugar.
+    // El latido informa del Playwright del servicio: se enlaza el de las pruebas en su lugar.
     const servicePlaywright = path.join(dataDir, 'services', 'playwright', 'node_modules', 'playwright');
     fs.mkdirSync(path.dirname(servicePlaywright), { recursive: true });
     fs.symlinkSync(path.join(repoRoot, 'node_modules', 'playwright'), servicePlaywright, 'junction');
@@ -163,7 +163,7 @@ describe('Servidor local zerochat.py', () => {
   test('tools/list publica las herramientas core con sus esquemas estrictos y tools/call valida argumentos y control de acceso', async () => {
     const tools = (await rpc('tools/list')).result?.tools || [];
     const toolNames = tools.map(tool => tool.name);
-    for (const name of ['list_directory', 'read_file', 'write_file', 'edit_file', 'run_command', 'check_command', 'search_files', 'get_diagnostics', 'browser_action']) {
+    for (const name of ['list_directory', 'read_file', 'write_file', 'edit_file', 'run_command', 'check_command', 'search_files', 'get_diagnostics']) {
       assert.ok(toolNames.includes(name), name);
     }
     const runTool = tools.find(tool => tool.name === 'run_command');
@@ -223,7 +223,7 @@ describe('Servidor local zerochat.py', () => {
       fs.mkdirSync(path.join(projects[0], 'sub'));
       assert.deepEqual((await rpc('zerochat/project/browse', { path: projects[0] })).result?.directories, ['sub']);
       assert.equal((await rpc('zerochat/project/create_directory', { parent: projects[0], name: '../x' })).error?.code, -32602);
-      assert.deepEqual((await heartbeat()).playwright, { installed: true, browserAction: { available: true } });
+      assert.deepEqual((await heartbeat()).playwright, { installed: true });
 
       for (const dir of projects) {
         assert.equal((await callTool('run_command', { command: 'pwd' }, null, header(dir))).parsed.output, `${dir}\n`);
@@ -274,18 +274,6 @@ describe('Servidor local zerochat.py', () => {
       ['zerochat/jobs/report', { ids: 'x' }], ['zerochat/jobs/report', { ids: [true] }]]) {
       assert.equal((await rpc(method, params)).error?.code, -32602, `${method} ${JSON.stringify(params)}`);
     }
-  });
-
-  test('browser_action navega y hace una captura', async () => {
-    // localhost se admite (webs en desarrollo); otros esquemas no llegan al navegador.
-    const navigated = (await callTool('browser_action', { action: 'navigate', url: `${baseUrl}/` })).parsed;
-    assert.equal(navigated.success, true);
-    assert.ok((await callTool('browser_action', { action: 'navigate', url: 'file:///etc/passwd' })).parsed.error);
-    assert.equal(navigated.action, 'navigate');
-    const screenshot = (await callTool('browser_action', { action: 'screenshot' })).parsed;
-    assert.equal(screenshot.success, true);
-    assert.equal(screenshot.action, 'screenshot');
-    assert.ok(typeof screenshot.image_base64 === 'string' && screenshot.image_base64.length > 50);
   });
 
   test('los servicios MCP integrados se publican en el latido y se arrancan, usan y detienen uno a uno', async () => {

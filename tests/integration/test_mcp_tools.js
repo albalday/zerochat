@@ -176,7 +176,7 @@ test('MCP Tools - run_command del servidor local envÃ­a la clave de la invocaciÃ
         return reply({ tools: [
           { name: 'run_command', description: 'Run a command', inputSchema: { type: 'object', required: ['command'] } },
           { name: 'read_file', description: 'Read a file', inputSchema: { type: 'object', required: ['path'] } },
-          { name: 'browser_action', description: 'Browser', inputSchema: { type: 'object', required: ['action'] } }
+          { name: 'browser_session', description: 'Browser session', inputSchema: { type: 'object' } }
         ] });
       }
       if (body.method === 'tools/call' && body.params.name === 'run_command') {
@@ -216,7 +216,7 @@ test('MCP Tools - run_command del servidor local envÃ­a la clave de la invocaciÃ
     const previousSessions = ChatState.get('sessions');
     ChatState.set('sessions', { ...previousSessions, activeId: 'conv-navegador' });
     calls.length = 0;
-    await tools.find(t => t.name === 'browser_action').execute({ action: 'screenshot' }, { invocationId: 'inv-nav-12345', signal: new AbortController().signal });
+    await tools.find(t => t.name === 'browser_session').execute({ name: 'wa' }, { invocationId: 'inv-nav-12345', signal: new AbortController().signal });
     ChatState.set('sessions', previousSessions);
     assert.deepEqual(calls.find(call => call.method === 'tools/call').params._meta, { zerochatConversationId: 'conv-navegador' });
   } finally {

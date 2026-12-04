@@ -83,11 +83,10 @@
   const PLAYWRIGHT_LOCAL_TOOLS = new Set(['browser_fill_secret', 'browser_session']);
 
   /**
-   * Navegador al que pertenece una herramienta: browser_action del servidor local o las de
-   * Playwright MCP. Ajustes › Navegador elige uno solo; null para el resto de herramientas.
+   * Navegador al que pertenece una herramienta: 'playwright' para las de Playwright MCP y sus locales
+   * (Ajustes › Navegador lo enciende o lo apaga); null para el resto de herramientas.
    */
   function browserOfTool(tool) {
-    if (tool.name === 'browser_action') return 'browser_action';
     if (PLAYWRIGHT_LOCAL_TOOLS.has(tool.name) || tool.metadata.mcpServerId === 'playwright') return 'playwright';
     return null;
   }

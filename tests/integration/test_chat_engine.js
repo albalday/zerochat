@@ -77,11 +77,11 @@ test('ChatEngine - buildEffectiveMessages reenvía la firma del razonamiento, ag
     { role: 'assistant', content: null, tool_calls: [
       { id: 'call_image', type: 'function', function: { name: 'read_knowledge_image', arguments: '{}' } },
       { id: 'call_text', type: 'function', function: { name: 'search_web', arguments: '{}' } },
-      { id: 'call_shot', type: 'function', function: { name: 'browser_action', arguments: '{}' } }
+      { id: 'call_shot', type: 'function', function: { name: 'playwright_browser_take_screenshot', arguments: '{}' } }
     ] },
     { role: 'tool', tool_call_id: 'call_image', name: 'read_knowledge_image', content: 'Imagen recuperada.', images: [{ dataUrl: 'data:image/png;base64,AA==', imageRef: 'rag-image://doc_1:img_1', documentTitle: 'diagrama.md', page: 2 }] },
     { role: 'tool', tool_call_id: 'call_text', name: 'search_web', content: longResult },
-    { role: 'tool', tool_call_id: 'call_shot', name: 'browser_action', content: '{}', images: [{ dataUrl: 'data:image/png;base64,BB==', url: 'https://example.com/' }] }
+    { role: 'tool', tool_call_id: 'call_shot', name: 'playwright_browser_take_screenshot', content: '{}', images: [{ dataUrl: 'data:image/png;base64,BB==', url: 'https://example.com/' }] }
   ], {}, { enableTools: false });
 
   const tail = messages.slice(messages.findIndex(message => message.role === 'assistant'));
@@ -92,7 +92,7 @@ test('ChatEngine - buildEffectiveMessages reenvía la firma del razonamiento, ag
     content: [
       { type: 'text', text: 'Visual evidence returned by read_knowledge_image: rag-image://doc_1:img_1 · diagrama.md · page 2' },
       { type: 'image_url', image_url: { url: 'data:image/png;base64,AA==' } },
-      { type: 'text', text: 'Visual evidence returned by browser_action: https://example.com/' },
+      { type: 'text', text: 'Visual evidence returned by playwright_browser_take_screenshot: https://example.com/' },
       { type: 'image_url', image_url: { url: 'data:image/png;base64,BB==' } }
     ]
   });

@@ -49,7 +49,7 @@ py zerochat.py</code></pre></div>
       </ol>
       <p>El enlace con que zerochat abre el navegador lleva el token del día; la página lo guarda y vuelve a conectar sola en los siguientes arranques. Si aparece desconectado, comprueba que el proceso siga en ejecución y revisa los permisos de red local del navegador. Para un servidor en otro puerto, en otro equipo (por un <a href="remote-android.html">túnel SSH</a>) o detrás de un <a href="remote-proxy.html">proxy inverso</a>, usa el panel de <strong>Conexión</strong> (el icono del enchufe, junto a la rueda de configuración de la barra lateral): desactiva <strong>Conexión local</strong>, escribe su URL y pulsa <strong>Conectar</strong>. Si falta el token o ha caducado (cambia cada día), la página pide el usuario y la contraseña de la cuenta que ejecuta zerochat; la contraseña no se guarda. No compartas el enlace de arranque.</p>
       <div class="alert alert-warning">
-        <strong>Compatibilidad de navegador:</strong> ZeroChat <strong>no es compatible con WebKit</strong> (Safari y todos los navegadores de iPhone/iPad). En macOS debería funcionar con Firefox o un navegador basado en Chromium, aunque no se ha probado. <a href="install.html#browser-compatibility">Más detalles</a>. Entornos probados: Linux, Windows (PowerShell) y Android (Termux). En Termux no es posible usar Playwright actualmente, así que <code>browser_action</code> y Playwright MCP no están disponibles.
+        <strong>Compatibilidad de navegador:</strong> ZeroChat <strong>no es compatible con WebKit</strong> (Safari y todos los navegadores de iPhone/iPad). En macOS debería funcionar con Firefox o un navegador basado en Chromium, aunque no se ha probado. <a href="install.html#browser-compatibility">Más detalles</a>. Entornos probados: Linux, Windows (PowerShell) y Android (Termux). En Termux no es posible usar Playwright actualmente, así que Playwright MCP no está disponible.
       </div>
       <p><a href="architecture.html">Modos de uso, datos locales y actualizaciones →</a></p>
     </div>
@@ -66,7 +66,7 @@ py zerochat.py</code></pre></div>
           </ul>
         </li>
         <li><strong>Comprobaciones de sintaxis:</strong> <code>get_diagnostics</code> (Python, JS y JSON); no sustituye las pruebas del proyecto.</li>
-        <li><strong>Navegador:</strong> <code>browser_action</code> (Chromium sin ventana), o bien Playwright MCP junto con <code>browser_fill_secret</code> (relleno seguro de secretos del proyecto) y <code>browser_session</code> (sesiones persistentes con nombre). Requiere Node.js; consulta la <a href="browser-action.html">guía del navegador</a>. Dentro de la interfaz, el navegador lo usa una conversación cada vez y queda libre tras 1 minuto sin uso.</li>
+        <li><strong>Navegador:</strong> Playwright MCP junto con <code>browser_fill_secret</code> (relleno seguro de secretos del proyecto) y <code>browser_session</code> (sesiones persistentes con nombre). Requiere Node.js; consulta la <a href="browser-action.html">guía del navegador</a>. Dentro de la interfaz, el navegador lo usa una conversación cada vez y queda libre tras 1 minuto sin uso.</li>
       </ul>
       <p>Los resultados de herramientas forman parte de la conversación y pueden enviarse al modelo seleccionado.</p>
     </div>

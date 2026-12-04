@@ -151,7 +151,7 @@
   }
 
   /**
-   * Lista de herramientas MCP con su interruptor; las de navegador (browser_action y Playwright MCP)
+   * Lista de herramientas MCP con su interruptor; las de navegador (Playwright MCP)
    * no tienen interruptor propio porque se eligen en Ajustes › Navegador.
    */
   function renderToolsList(container, tools, appConfig) {

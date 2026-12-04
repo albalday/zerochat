@@ -9,7 +9,7 @@ import time
 import typing
 from http.server import ThreadingHTTPServer
 
-from browser.engines import BROWSER_ENGINES
+from browser.engines import BROWSER_ENGINES, playwright_status
 from core.limits import LONG_POLL_MAX_WAIT_MS
 from core.live_events import on_live_change
 from core.process import pid_exit_waitable
@@ -18,7 +18,6 @@ from mcp.manager import GLOBAL_MCP_MANAGER
 from run_mode.state import list_server_runs
 from security.context import SecurityContext
 from storage.db import conversations_revision, get_server_id
-from tools.browser_action import close_browser_session, playwright_status
 from tools.jobs import JOBS
 
 DEFAULT_HEARTBEAT_TIMEOUT = 60.0
@@ -72,7 +71,7 @@ BROWSER_LEASE_IDLE_SECONDS = 60.0
 
 class BrowserLease:
     """
-    Reserva de los navegadores (browser_action y Playwright MCP) entre las conversaciones de este proceso: solo el
+    Reserva del navegador de Playwright MCP entre las conversaciones de este proceso: solo el
     servidor de la interfaz tiene varias, porque cada ejecución y cada agente es un proceso con su navegador (M98-D17).
     La conversación que lo usa lo conserva mientras tenga una llamada en curso y hasta BROWSER_LEASE_IDLE_SECONDS
     después de la última; otra recibe un error claro. Sin cola: compartir la página haría que una conversación
@@ -230,7 +229,6 @@ def stop_zerochat_server(server: ThreadingHTTPServer):
     JOBS.stop_all("shutdown")
     GLOBAL_MCP_MANAGER.close()
     BROWSER_ENGINES.close()
-    close_browser_session()
     threading.Thread(target=server.shutdown, daemon=True).start()
 
 

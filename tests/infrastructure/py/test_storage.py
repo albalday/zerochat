@@ -1,3 +1,4 @@
+import json
 import os
 import stat
 import unittest
@@ -12,13 +13,13 @@ class StorageEngineTest(unittest.TestCase):
         self.db_path = self.storage_dir / "zerochat.db"
 
     def test_inicializacion_esquema_y_permisos(self):
-        # Una base nueva recibe el esquema completo como versión 14, con permisos 0700/0600.
+        # Una base nueva recibe el esquema completo como versión 14 y las migraciones posteriores, con permisos 0700/0600.
         with zerochat.open_storage() as conn:
             tables = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table';").fetchall()}
             migrations = {row["version"] for row in conn.execute("SELECT version FROM schema_migrations;").fetchall()}
         for expected_table in ("schema_migrations", "profiles", "conversations", "messages", "blobs", "conversation_blobs", "security_policies", "secrets", "project_environments", "settings", "runs"):
             self.assertIn(expected_table, tables)
-        self.assertEqual(migrations, {14})
+        self.assertEqual(migrations, {14, 15})
         if os.name != "nt":
             self.assertEqual(stat.S_IMODE(self.storage_dir.stat().st_mode), 0o700)
             self.assertEqual(stat.S_IMODE(self.db_path.stat().st_mode), 0o600)
@@ -744,6 +745,18 @@ class StorageEngineTest(unittest.TestCase):
             })
             self.assertEqual(err["code"], -32602)
 
+    def test_migracion_15_pasa_browser_action_a_playwright(self):
+        with zerochat.open_storage() as conn:
+            conn.execute("DELETE FROM schema_migrations WHERE version = 15;")
+            for key, browser in (("/a", "browser_action"), ("/b", "none")):
+                conn.execute("INSERT INTO project_environments (project_key, config_json, updated_at) VALUES (?, ?, 1);",
+                             (key, json.dumps({"browser": browser, "mcpServers": ["memory"]})))
+            conn.commit()
+        zerochat._INITIALIZED_DB = None
+        self.assertEqual(zerochat.get_project_environment("/a")["browser"], "playwright")
+        self.assertEqual(zerochat.get_project_environment("/a")["mcpServers"], ["memory"])
+        self.assertEqual(zerochat.get_project_environment("/b")["browser"], "none")
+
     def test_entorno_por_proyecto_sqlite_y_rpc(self):
         project_a = self.data_dir / "proj_a"
         project_b = self.data_dir / "proj_b"
@@ -757,7 +770,7 @@ class StorageEngineTest(unittest.TestCase):
         initial_a, err, _ = zerochat.dispatch_local("initialize", {}, ctx_a)
         self.assertIsNone(err)
         self.assertEqual(initial_a["projectEnvironment"]["saved"], False)
-        self.assertEqual(initial_a["projectEnvironment"]["browser"], "browser_action")
+        self.assertEqual(initial_a["projectEnvironment"]["browser"], "none")
         self.assertEqual(initial_a["projectEnvironment"]["mcpServers"], [])
         self.assertEqual(initial_a["projectEnvironment"]["activeRagBranchIds"], [])
 

@@ -406,7 +406,7 @@ test('Browser UI - los cambios de Agente y Permisos avisan antes de cerrar ajust
     const before = await savedState();
     await page.click('[data-section="tools"]');
     await page.waitForFunction(() => document.getElementById('settings-dialog')?.open);
-    const toolCheckbox = page.locator('#settings-tools .agent-tool-checkbox:not([data-tool-id="browser_action"])').first();
+    const toolCheckbox = page.locator('#settings-tools .agent-tool-checkbox').first();
     const toolChecked = await toolCheckbox.isChecked();
     await toolCheckbox.locator('..').click();
     assert.equal(await page.$eval('#settings-dialog', dialog => dialog.dataset.settingsDirty), 'true');

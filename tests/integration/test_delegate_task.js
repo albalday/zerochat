@@ -63,7 +63,7 @@ function createHarness(executed) {
 
 test('delegate_task - solo ofrece al subagente herramientas nativas de lectura', async t => {
   const registry = new ToolRegistry();
-  for (const name of ['read_file', 'write_file', 'run_command', 'browser_action']) registry.registerTool(localTool(name));
+  for (const name of ['read_file', 'write_file', 'run_command', 'browser_session']) registry.registerTool(localTool(name));
   registry.registerTool(localTool('remote_read_file', undefined, 'remote_server'));
   const offered = [];
   stubApi(t, async params => {

@@ -87,7 +87,6 @@ from storage.db import (
     list_general_profiles,
     mark_conversation_server_run,
 )
-from tools.browser_action import browser_action_availability
 from tools.filesystem import list_directory, read_file, write_file
 from tools.jobs import cleanup_orphan_jobs, run_command
 
@@ -373,11 +372,6 @@ def prepare_environment(args, is_dev: bool):
     # Entorno MCP aislado en ambos modos de distribución.
     if not args.no_venv:
         ensure_virtual_environment()
-    if not browser_action_availability().get("available"):
-        add_notice(
-            "browser_action desactivada: para usarla, inicia el servicio 'playwright' en Ajustes → MCP "
-            "(se instala solo). Requiere Node.js y disponer de Chrome o Edge en el sistema."
-        )
     # Versión remota en segundo plano, solo fuera del entorno de desarrollo local.
     if not is_dev:
         threading.Thread(target=check_version, daemon=True).start()

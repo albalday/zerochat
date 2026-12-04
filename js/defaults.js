@@ -35,8 +35,8 @@
   const DEFAULT_THEME = 'dark';
   const DEFAULT_SYSTEM_DATA_PROMPT = '[Format: Always use standard Markdown and plain text. For documents, reports and structured content, use standard Markdown elements (headings #/##/###, lists, quotes, and Markdown tables). Embed images using standard Markdown ![caption](url). Never output raw HTML tags (e.g. <div>, <table>, <p>, <img>) or HTML code blocks unless the user explicitly requests HTML web development code. For tabular data, always format it as a valid Markdown table with headers. Use direct Unicode symbols (→, ≤, ≥, ≈, ≠, ×, ÷, ±, ²) for mathematics and logic; never output LaTeX commands (\\rightarrow, \\le, \\frac) or delimiters ($ or $$).]';
 
-  /** Herramientas de navegación de Ajustes › Navegador: ninguna, browser_action o Playwright MCP. */
-  const BROWSER_TOOLS = Object.freeze(['none', 'browser_action', 'playwright']);
+  /** Herramientas de navegación de Ajustes › Navegador: ninguna o Playwright MCP. */
+  const BROWSER_TOOLS = Object.freeze(['none', 'playwright']);
   /** Navegadores del usuario que maneja la extensión de Playwright. */
   const USER_BROWSERS = Object.freeze(['chrome', 'msedge', 'chromium']);
   /** Canales del sistema que también pueden usarse en modo propio headless de Playwright. */
@@ -59,7 +59,7 @@
     theme: DEFAULT_THEME, language: getBrowserLanguage(), enableDebugMessages: false,
     activeRagBranchIds: Object.freeze([]),
     mcpServers: Object.freeze([]),
-    browser: 'browser_action',
+    browser: 'none',
     // Conexión: el servidor local por defecto o uno remoto (su URL y, tras un proxy inverso, la clave del proxy).
     localBackend: true, backendUrl: '', useProxy: false, proxyKey: '',
     projectMode: true,
