@@ -108,4 +108,5 @@ Done when: Un chat de servidor, un `--run-file` y `launch_agent` pueden usar un 
 - [ ] M103-T76 maxSteps con un perfil de agente CLI: ignorarlo con un aviso (warning en la ejecución y en launch_agent) en lugar de rechazar la ejecución (CLI_UNSUPPORTED_OPTIONS en validate_run_profile_options)
 - [ ] M103-T77 Respaldo por error real en Python: con fallbackProfile y error model_unavailable, reanudar la misma conversación con el perfil de respaldo por su motor (Node o CLI, las cuatro combinaciones, un solo salto); validar el ejecutable del respaldo, admitir CLI como respaldo y retirar el cambio de js/run-mode.js y zerochat/run/fallback
 - [ ] M103-T78 Selector de perfil (opción A): comprobar al activar o cambiar de perfil y a mano; el resultado real de cada turno pone el punto verde o rojo; quitar las repeticiones al volver a la pestaña y al terminar un turno; en el runner el listado queda solo para el límite de contexto
+- [ ] M103-T79 Investigar por qué aparece tan a menudo el aviso 'El perfil guardado de esta conversación ya no existe. Se mantiene el perfil activo de la pestaña.'
 
