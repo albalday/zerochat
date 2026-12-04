@@ -37,11 +37,15 @@ CODEX_EXECUTABLE = "codex"
 CLAUDE_CLI_TYPE = "claude-cli"
 CLAUDE_CLI_URL = "claude-cli://local"
 CLAUDE_EXECUTABLE = "claude"
+COPILOT_CLI_TYPE = "copilot-cli"
+COPILOT_CLI_URL = "copilot-cli://local"
+COPILOT_EXECUTABLE = "copilot"
 CLI_MODEL_PATTERN = re.compile(r"[a-z0-9][a-z0-9._-]{0,63}")
 CLI_PROFILE_SPECS = {
     AGY_CLI_TYPE: {"url": AGY_CLI_URL, "executable": ACP_AGY_EXECUTABLE},
     CODEX_CLI_TYPE: {"url": CODEX_CLI_URL, "executable": CODEX_EXECUTABLE},
     CLAUDE_CLI_TYPE: {"url": CLAUDE_CLI_URL, "executable": CLAUDE_EXECUTABLE},
+    COPILOT_CLI_TYPE: {"url": COPILOT_CLI_URL, "executable": COPILOT_EXECUTABLE},
 }
 MIRROR_PROFILE_NAME = "Espejo"
 MAX_PROFILE_NAME_LENGTH = 128

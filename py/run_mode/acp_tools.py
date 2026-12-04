@@ -131,6 +131,9 @@ def format_mcp_step_name(server: str, tool: str) -> str:
 
 
 def _parse_marker(output, key: str) -> dict | None:
+    # Copilot informa la salida de una herramienta MCP como objeto con su texto en `content`.
+    if isinstance(output, dict):
+        output = output.get("content")
     try:
         data = json.loads(output) if isinstance(output, str) else None
     except ValueError:

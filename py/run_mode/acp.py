@@ -50,6 +50,10 @@ PermissionHandler = Callable[[dict], str]
 Preamble = Callable[[bool], str]
 StepHandler = Callable[[dict], None]
 NotificationHandler = Callable[[str, dict], None]
+# resolve(model, reasoning, reasoning_explicit, available_models) -> (modelId para session/set_model o None, aviso).
+ModelResolver = Callable[[str | None, str | None, bool, list[str]], tuple[str | None, str | None]]
+# tool_name(tool_call) -> nombre de la herramienta cuando el agente no lo da (Copilot solo da un título).
+ToolNamer = Callable[[dict], str | None]
 
 
 class AcpError(RuntimeError):
@@ -401,8 +405,9 @@ class _TurnCollector:
     """Reúne la respuesta y los pasos de un turno a partir de las notificaciones; ignora las de antes (la reproducción
     del historial al cargar una sesión). `on_step` recibe las llamadas a herramienta, sus cambios y el texto en vivo."""
 
-    def __init__(self, on_step: StepHandler | None):
+    def __init__(self, on_step: StepHandler | None, tool_name: ToolNamer | None = None):
         self.on_step = on_step
+        self.tool_name = tool_name
         self._lock = threading.Lock()
         self.active = False
         self.text: list[str] = []
@@ -433,12 +438,31 @@ class _TurnCollector:
                 for key in ("name", "kind", "title", "rawInput", "status"):
                     if update.get(key) is not None:
                         step[key] = update[key]
+                self._name(step, update)
                 output = _step_output(update)
                 if output:
                     step["output"] = output
                 emit = True
         if emit and self.on_step is not None:
             self.on_step(update)
+
+    def _name(self, step: dict, call: dict) -> str | None:
+        """Nombra con `tool_name` el paso que el agente no nombró, a partir de su `tool_call` o de su petición de permiso."""
+        if "name" not in step and self.tool_name is not None:
+            named = self.tool_name(call)
+            if named:
+                step["name"] = named
+        return step.get("name")
+
+    def with_name(self, tool_call: dict) -> dict:
+        """La petición de permiso con el nombre de su herramienta, si ella no lo trae; el paso queda también nombrado."""
+        if tool_call.get("name") or self.tool_name is None:
+            return tool_call
+        with self._lock:
+            call_id = tool_call.get("toolCallId")
+            step = self.steps.setdefault(call_id, {"id": call_id}) if isinstance(call_id, str) else {}
+            name = self._name(step, tool_call)
+        return {**tool_call, "name": name} if name else tool_call
 
     def snapshot(self) -> tuple[str, list[dict], tuple[int, int]]:
         with self._lock:
@@ -552,30 +576,34 @@ def run_acp_turn(command: list[str], prompt: str, *, cwd: str, model: str | None
                  reasoning_explicit: bool = False, session_id: str | None = None, preamble: Preamble | None = None,
                  mcp_servers: list[dict] | None = None, timeout: float | None = None,
                  on_permission: PermissionHandler | None = None, on_step: StepHandler | None = None,
-                 cancel: threading.Event | None = None) -> AcpTurn:
+                 cancel: threading.Event | None = None, env: dict[str, str] | None = None,
+                 resolve_model: ModelResolver | None = None, tool_name: ToolNamer | None = None) -> AcpTurn:
     """Un turno completo: arranca el agente, abre (o recarga con `session_id`) su sesión, fija el modelo y envía el
     prompt hasta su fin. `preamble(loaded)` da lo que va delante del prompt según la sesión se haya recargado o sea
     nueva (también si la de `session_id` ya no existe): el agente no tiene manual de sistema ni el historial previo. `mcp_servers` son los servidores MCP que el agente arranca para
     la sesión (los de session/new). `on_permission(tool_call)` devuelve 'allow' o 'deny' para cada
     petición de permiso (sin él se deniegan todas); `on_step(update)` recibe cada llamada a herramienta, cada cambio
     de su estado y los fragmentos de texto del agente; `cancel` o el
-    plazo (`timeout`, en segundos) cancelan el turno con `session/cancel` y devuelven stop_reason 'cancelled'. AcpError
-    si el agente falla."""
-    collector = _TurnCollector(on_step)
+    plazo (`timeout`, en segundos) cancelan el turno con `session/cancel` y devuelven stop_reason 'cancelled'. `env`
+    (por defecto `acp_environment()`) es el entorno del agente y `resolve_model` (por defecto el de agy, con sufijos de
+    nivel) traduce el modelo del perfil al modelId de `session/set_model`; `tool_name` nombra las llamadas que el agente
+    no nombra (también en sus peticiones de permiso). AcpError si el agente falla."""
+    collector = _TurnCollector(on_step, tool_name)
 
     def handle_request(method: str, params: dict) -> dict | None:
         if method == "session/request_permission":
-            return _permission_reply(params, on_permission)
+            tool_call = params.get("toolCall") if isinstance(params.get("toolCall"), dict) else {}
+            return _permission_reply({**params, "toolCall": collector.with_name(tool_call)}, on_permission)
         return None
 
-    client = AcpClient(command, cwd, acp_environment(), collector, handle_request)
+    client = AcpClient(command, cwd, env if env is not None else acp_environment(), collector, handle_request)
     client.start()
     warnings: list[str] = []
     try:
         client.request("initialize", {"protocolVersion": ACP_PROTOCOL_VERSION, "clientCapabilities": {},
                                       "clientInfo": {"name": "zerochat", "version": "1"}})
         session, loaded, available_models = _open_session(client, cwd, session_id, mcp_servers or [])
-        resolved_model, warning = resolve_agy_model(model, reasoning, reasoning_explicit, available_models)
+        resolved_model, warning = (resolve_model or resolve_agy_model)(model, reasoning, reasoning_explicit, available_models)
         if warning:
             warnings.append(warning)
         if resolved_model:

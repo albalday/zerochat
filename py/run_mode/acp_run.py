@@ -25,6 +25,7 @@ from run_mode.acp_tools import (
 )
 from run_mode.claude import list_claude_models, run_claude_turn
 from run_mode.codex import list_codex_models, run_codex_turn
+from run_mode.copilot import list_copilot_models, run_copilot_turn
 from run_mode.state import RUN_PROGRESS_TEXT_MAX, RunSession, run_conversation_meta
 from security.context import conversation_project, project_context
 from security.rules import POLICY_DENY, POLICY_ASK
@@ -33,6 +34,7 @@ from storage.db import (
     AGY_CLI_TYPE,
     CLAUDE_CLI_TYPE,
     CODEX_CLI_TYPE,
+    COPILOT_CLI_TYPE,
     MAX_CONVERSATION_TITLE_LENGTH,
     get_conversation,
     get_conversation_acp,
@@ -72,9 +74,9 @@ class CliAdapter:
 
 
 def _run_agy_turn(task: str, *, cwd: str, model: str | None, reasoning: str | None, reasoning_explicit: bool,
-                  session_id: str | None, preamble, instructions: str, timeout: float | None,
+                  session_id: str | None, preamble, instructions: str, project_rules: bool, timeout: float | None,
                   cancel: threading.Event, on_permission, on_step, mcp_servers: list[dict]) -> AcpTurn:
-    del instructions
+    del instructions, project_rules
     return run_acp_turn(
         agy_command(), task, cwd=cwd, model=model, reasoning=reasoning, reasoning_explicit=reasoning_explicit,
         session_id=session_id, preamble=preamble, timeout=timeout, cancel=cancel,
@@ -93,7 +95,7 @@ CLI_ADAPTERS: dict[str, CliAdapter] = {
         requires_project_write=False,
         work_dir=None,
         list_models=lambda: list_codex_models(),
-        run_turn=lambda task, **options: run_codex_turn(task, **options),
+        run_turn=lambda task, project_rules, **options: run_codex_turn(task, **options),
         uses_developer_instructions=True,
     ),
     # Claude Code pide permiso también para editar dentro del proyecto y recibe el manual con --append-system-prompt.
@@ -101,8 +103,15 @@ CLI_ADAPTERS: dict[str, CliAdapter] = {
         requires_project_write=False,
         work_dir=None,
         list_models=lambda: list_claude_models(),
-        run_turn=lambda task, **options: run_claude_turn(task, **options),
+        run_turn=lambda task, project_rules, **options: run_claude_turn(task, **options),
         uses_developer_instructions=True,
+    ),
+    # Copilot pide permiso también para editar dentro del proyecto; el manual va en el preámbulo, como con agy.
+    COPILOT_CLI_TYPE: CliAdapter(
+        requires_project_write=False,
+        work_dir=None,
+        list_models=lambda: list_copilot_models(),
+        run_turn=run_copilot_turn,
     ),
 }
 
@@ -207,12 +216,12 @@ def _project_context_block(session: RunSession, ctx) -> str:
     )
 
 
-def _system_instructions(session: RunSession, ctx) -> str:
-    """Manual del agente (`systemDataPrompt`) más el bloque de modo proyecto si está activo."""
+def _system_instructions(session: RunSession, ctx) -> tuple[str, bool]:
+    """(manual del agente, `systemDataPrompt`, más el bloque de modo proyecto si está activo; si lleva ese bloque)."""
     env_prompt = get_project_environment(ctx.key).get("systemDataPrompt")
     system_prompt = session.system_data_prompt if session.system_data_prompt is not None else env_prompt
     project_block = _project_context_block(session, ctx)
-    return "\n\n---\n\n".join(part for part in (system_prompt, project_block) if part)
+    return "\n\n---\n\n".join(part for part in (system_prompt, project_block) if part), bool(project_block)
 
 
 def _preamble(history: list[dict], from_history: bool, state: dict,
@@ -454,7 +463,7 @@ def run_acp(session: RunSession) -> None:
         return
     if adapter.work_dir is not None:
         allow_acp_work_dir(adapter.work_dir(), ctx)
-    instructions = _system_instructions(session, ctx)
+    instructions, project_rules = _system_instructions(session, ctx)
     preamble = _preamble(history, from_history, state,
                          instructions=instructions, include_instructions=not adapter.uses_developer_instructions)
     if is_new_message:
@@ -468,7 +477,7 @@ def run_acp(session: RunSession) -> None:
         turn = adapter.run_turn(
             task, cwd=str(ctx.workspace_dir), model=cli_profile_model(session), reasoning=session.reasoning,
             reasoning_explicit=session.reasoning_explicit, session_id=agent_session, preamble=preamble,
-            instructions=instructions, timeout=remaining, cancel=cancel, on_permission=on_permission, on_step=on_step,
+            instructions=instructions, project_rules=project_rules, timeout=remaining, cancel=cancel, on_permission=on_permission, on_step=on_step,
             mcp_servers=[acp_tools_server(str(ctx.workspace_dir), controller=session.controller,
                                           own_id=conversation_id,
                                           tool_security=session.tool_security,
