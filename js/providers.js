@@ -1351,7 +1351,8 @@
       for (const [id, label, requiresProjectWrite] of [
         ['agy-cli', 'Agy CLI', true],
         ['codex-cli', 'Codex CLI', false],
-        ['claude-cli', 'Claude CLI', false]
+        ['claude-cli', 'Claude CLI', false],
+        ['copilot-cli', 'Copilot CLI', false]
       ]) {
         this.register(new CliProviderAdapter({ id, label, requiresProjectWrite }));
       }
