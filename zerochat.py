@@ -2217,6 +2217,12 @@ _NESTED_WORD_SEPARATORS = re.compile(r"[\s;&|()<>`'\"]+")
 WORKSPACE_TRUST_OUTSIDE_REFERENCE = re.compile(r"(?:^|[\s=:'\"])(?:[\\/~]|[A-Za-z]:[\\/])|\$|(?:^|[\s=:'\"\\/])\.\.(?=[\s\\/'\"]|$)")
 _COMMAND_PATH_START = re.compile(r"^(?:[/\\]|(?:\.\.(?:$|[/\\]))|[A-Za-z]:[\\/])")
 _COMMAND_INTERNAL_OUTSIDE_REF = re.compile(r"[\s:'\"](?:[\\/~]|[A-Za-z]:[\\/]|\.\.(?:$|[\s\\/]))")
+# Variables de ruta que expand_path_references sustituye por su valor: la carpeta personal y la de trabajo.
+_PATH_VARIABLE_REF = re.compile(r"\$(?:\{(HOME|PWD)\}|(HOME|PWD)(?![A-Za-z0-9_]))")
+_PATH_VARIABLE_NAME = re.compile(r"HOME|PWD")
+_PATH_REFERENCE = re.compile(rf"(?:^|(?<=\s))~(?=/|\s|$)|{_PATH_VARIABLE_REF.pattern}")
+# Un valor que se puede pegar en el comando sin comillas ni escapes y sh lo lee igual dentro y fuera de comillas dobles.
+_SHELL_LITERAL_VALUE = re.compile(r"[\w./@+,%-]+")
 
 
 def parse_directory_rule(raw_rule: str) -> dict | None:
@@ -2381,24 +2387,65 @@ def _mask_single_quoted(text: str) -> str:
     """
     if COMMAND_SHELL == "powershell":
         return text
-    out, quote, i = [], "", 0
+    return "".join(ch.translate(_SINGLE_QUOTED_LITERAL) if state == "'" else ch for ch, state in zip(text, _quote_states(text), strict=True))
+
+
+def _quote_states(text: str) -> list[str]:
+    """
+    Contexto de cada carácter como lo lee sh: "'" o '"' dentro de esas comillas (ellas incluidas), '\\' en una \\ de
+    escape y el carácter que escapa, y '' fuera de comillas.
+    """
+    states, quote, i = [], "", 0
     while i < len(text):
         ch = text[i]
         if quote == "'":
             # Entre comillas simples la \ no escapa: solo otra comilla simple las cierra.
+            states.append(quote)
             quote = "" if ch == "'" else quote
-            ch = ch.translate(_SINGLE_QUOTED_LITERAL)
         elif ch == "\\":
-            out.append(text[i:i + 2])
+            states += ["\\"] * len(text[i:i + 2])
             i += 2
             continue
         elif quote:
+            states.append(quote)
             quote = "" if ch == quote else quote
-        elif ch in "'\"":
-            quote = ch
-        out.append(ch)
+        else:
+            quote = ch if ch in "'\"" else ""
+            states.append(quote)
         i += 1
-    return "".join(out)
+    return states
+
+
+def expand_path_references(segment: str, cwd: str) -> str:
+    """
+    El subcomando con lo que sh expande a una carpeta conocida ya sustituido, para validarlo como ruta: '~' y '~/' al
+    empezar palabra fuera de comillas por la carpeta personal, y $HOME, ${HOME}, $PWD y ${PWD} fuera de comillas
+    simples por la personal y por `cwd`. Lo demás ('~user', '~' tras '=' o entre comillas, otras variables) y un valor
+    que no se puede pegar tal cual (espacios, comillas) quedan sin expandir y piden permiso. En PowerShell no cambia.
+    """
+    if COMMAND_SHELL == "powershell":
+        return segment
+    states = _quote_states(segment)
+    values = {"HOME": str(Path.home()), "PWD": cwd}
+
+    def replace(match: re.Match) -> str:
+        start = match.start()
+        if match.group(0) == "~":
+            expands = states[start] == "" and (start == 0 or states[start - 1] == "")
+        else:
+            expands = states[start] in ("", '"')
+        value = values[match.group(1) or match.group(2) or "HOME"]
+        return value if expands and _SHELL_LITERAL_VALUE.fullmatch(value) else match.group(0)
+
+    return _PATH_REFERENCE.sub(replace, segment)
+
+
+def rebinds_path_variables(command: str) -> bool:
+    """
+    Si el comando nombra HOME o PWD fuera de $HOME, ${HOME}, $PWD y ${PWD} (HOME=x, export, read, printf -v, también
+    partidos por comillas o escapes): entonces la shell puede darles otro valor y expand_path_references no vale.
+    """
+    return bool(_PATH_VARIABLE_NAME.search(re.sub(r"[\\'\"]", "", _PATH_VARIABLE_REF.sub("", command))))
 
 
 def _is_plain_segment(segment: str) -> bool:
@@ -2516,7 +2563,8 @@ def command_outside_references(segment: str) -> list[str] | None:
     """
     Rutas externas o con '..' que aparecen como argumentos del subcomando para validarlas frente a
     directoryRules; [] si es local al proyecto, o None si lleva órdenes globales, $ que expanda la shell (no
-    el literal entre comillas simples), ~, texto con rutas incrustadas no validables como argumento de ruta,
+    el literal entre comillas simples) o ~ que no haya sustituido antes expand_path_references, texto con rutas
+    incrustadas no validables como argumento de ruta,
     o si el texto sale del proyecto pero sus palabras no dejan ninguna ruta que validar
     (grep -f"/etc/passwd" . queda en -f/etc/passwd).
     """
@@ -10295,16 +10343,6 @@ class AccessController:
     def _command_target(cwd: Path, raw_path: str) -> str:
         return raw_path if re.match(r"^(/|[A-Za-z]:[\\/])", raw_path) else str(cwd / raw_path)
 
-    def _is_allowed_trust_segment(self, segment: str, cwd: Path, directory_rules: list[str], ctx: SecurityContext) -> bool:
-        """Subcomando permitido por las reglas del proyecto: local o con rutas dentro de reglas RW."""
-        refs = command_outside_references(segment)
-        if refs is None:
-            return False
-        return all(
-            self.evaluate_directory_rule("RW", self._command_target(cwd, ref), directory_rules, ctx)["allowed"]
-            for ref in refs
-        )
-
     def _evaluate_command(self, raw_command: str, view: dict, ctx: SecurityContext) -> tuple[str, str, str, dict | None]:
         """
         Valida cada subcomando por separado: con RWX:/** el proyecto queda sin restricción de comandos.
@@ -10326,6 +10364,7 @@ class AccessController:
         cwd, by_rule, uncovered = ctx.workspace_dir, False, []
         # Rutas que dejan sin cubrir un subcomando; None si alguno pide permiso por otra causa ($, ~, órdenes globales).
         outside: list[str] | None = []
+        expand_paths = not rebinds_path_variables(raw_command)
         for operator, segment in segments:
             directory = cd_target(segment)
             if directory is not None:
@@ -10339,17 +10378,17 @@ class AccessController:
                             f"La carpeta no tiene permiso de ejecución (X): {cwd}", None)
             elif any(matches_command_pattern(segment, p) for p in patterns):
                 continue
-            elif self._is_allowed_trust_segment(segment, cwd, view["directoryRules"], ctx) and (
-                    operator != "|" or segment.split()[0] in WORKSPACE_TRUST_PIPE_FILTERS):
-                by_rule = True
             else:
+                # Local o con rutas dentro de reglas RW del proyecto, con ~, $HOME y $PWD ya expandidos.
+                refs = command_outside_references(expand_path_references(segment, str(cwd)) if expand_paths else segment)
+                missing = None if refs is None else [
+                    target for target in (self._command_target(cwd, ref) for ref in refs)
+                    if not self.evaluate_directory_rule("RW", target, view["directoryRules"], ctx)["allowed"]]
+                if missing == [] and (operator != "|" or segment.split()[0] in WORKSPACE_TRUST_PIPE_FILTERS):
+                    by_rule = True
+                    continue
                 uncovered.append(segment)
-                refs = command_outside_references(segment)
-                if refs is None or outside is None:
-                    outside = None
-                else:
-                    outside += [target for target in (self._command_target(cwd, ref) for ref in refs)
-                                if not self.evaluate_directory_rule("RW", target, view["directoryRules"], ctx)["allowed"]]
+                outside = None if missing is None or outside is None else outside + missing
         if not uncovered:
             return POLICY_ALLOW, "directory_rule_allow" if by_rule else "command_pattern_allow", "", None
         reason, details = (

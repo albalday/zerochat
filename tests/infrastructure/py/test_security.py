@@ -349,7 +349,7 @@ class PolicyEvaluationTest(ControllerTestCase):
             dec = self.evaluate("run_command", {"command": command})
             self.assertEqual((dec.reason, dec.rule_offer["command"]), ("command_outside_allowed_patterns", offer), command)
         # Un literal con ruta externa o '~' no se ofrece como patrón de comando (sería de un solo uso y ensuciaría global)
-        for command in ("git status && cat /etc/passwd", "ls -la ~/zerochat/logs"):
+        for command in ("git status && cat /etc/passwd", "ls -la ~root/logs"):
             dec = self.evaluate("run_command", {"command": command})
             self.assertEqual((dec.reason, dec.rule_offer), ("command_outside_allowed_patterns", None), command)
         # Un salto de línea dentro de comillas no se salta la comprobación de rutas externas
@@ -452,6 +452,30 @@ class PolicyEvaluationTest(ControllerTestCase):
                             f"sudo ls {norm_out}", f"cp {norm_out}/a ~/b"):
                 offer = self.evaluate("run_command", {"command": command}).rule_offer
                 self.assertNotEqual((offer or {}).get("type"), "directory", command)
+
+    @unittest.skipIf(os.name == "nt", "~, $HOME y $PWD son de sh")
+    def test_home_and_working_folder_expand_to_paths_checked_against_directory_rules(self):
+        home = self.base_dir.resolve()
+        for folder in (home / "notes", home / "outbox", self.workspace / "a dir"):
+            folder.mkdir()
+        norm_notes = zerochat.normalize_directory_path(str(home / "notes"))
+        set_rules(self.controller, [f"RWX:{self.norm_ws}/**", f"RWX:{norm_notes}/**"], self.ctx)
+        with unittest.mock.patch.object(zerochat, "COMMAND_SHELL", "posix"), unittest.mock.patch.object(Path, "home", return_value=home):
+            # ~ al empezar palabra fuera de comillas y $HOME/$PWD fuera de comillas simples son rutas como las demás;
+            # $PWD sigue a los cd del comando.
+            for command in ("ls ~/notes ~/notes/", 'cat "$HOME/notes/a b.txt"', "cat ${HOME}/notes/a", "ls $PWD",
+                            "cat src/$HOME", f"cd {norm_notes} && cat $PWD/a"):
+                self.assertTrue(self.evaluate("run_command", {"command": command}).allowed, command)
+            # Fuera de las reglas, lo que sh no expande (comillas, escape, ~user, tras '=', otra variable), un valor
+            # que no se puede pegar tal cual o una orden que puede cambiar HOME o PWD piden permiso.
+            for command in ("ls ~", "cat ~/secret", f"cd {norm_notes} && cat $PWD/../secret", "cat '$HOME/notes/a'",
+                            'cat "~/notes/a"', "cat \\~/notes/a", "cat ~root/notes", "grep --file=~/notes/a .",
+                            "cat $HOMEDIR/notes", 'cd "a dir" && ls $PWD', "HOME=src && ls ~/notes",
+                            'export H""OME=src; cat $HOME/notes/a', "read PWD; ls $PWD"):
+                self.assertEqual(self.evaluate("run_command", {"command": command}).status, "ask", command)
+            offer = self.evaluate("run_command", {"command": "cp informes/r.html ~/outbox/"}).rule_offer
+            self.assertEqual(offer, {"type": "directory", "access": "RW",
+                                     "directoryRule": f"RW:{zerochat.normalize_directory_path(str(home / 'outbox'))}/**"})
 
 
 class PolicyStateTest(ControllerTestCase):
