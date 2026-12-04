@@ -194,7 +194,17 @@ test('RunMode.start - ciclo completo: nueva conversación, límites, needs_input
   assert.deepEqual(resume.calls.find(c => c.method === 'zerochat/run/result')?.params, {
     run_id: 'run_test_id_123456', needs_input: { kind: 'tool_approval', text: 'run_command' }
   });
-  assert.equal(closedCount, 4);
+
+  // 5. El fallo que no llegó al modelo viaja con su tipo, para que el servidor pase al perfil de respaldo.
+  const down = await runScenario({
+    promptPayload: { prompt: 'Hola', new_conversation_id: 'session_down' },
+    submitResult: { error: 'fetch failed', errorKind: 'model_unavailable' },
+    afterSubmitMessages: [{ role: 'user', content: 'Hola' }]
+  });
+  assert.deepEqual(down.calls.find(c => c.method === 'zerochat/run/result')?.params, {
+    run_id: 'run_test_id_123456', error: 'fetch failed', error_kind: 'model_unavailable'
+  });
+  assert.equal(closedCount, 5);
 });
 
 test('RunMode.start - pasa al perfil de respaldo solo si el modelo del principal no está listo y aplica después el razonamiento', async t => {

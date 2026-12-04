@@ -228,7 +228,7 @@
       // La conversación queda guardada con la pausa, nueva o no: se reanuda por su id.
       let result;
       if (generated?.error) {
-        result = { error: generated.error };
+        result = { error: generated.error, errorKind: generated.errorKind };
       } else if (generated?.limit) {
         result = { limit: generated.limit };
       } else if (question) {
@@ -253,7 +253,7 @@
       } else if (result.limit) {
         await send('zerochat/run/result', { limit: result.limit });
       } else if (result.error) {
-        await send('zerochat/run/result', { error: result.error });
+        await send('zerochat/run/result', { error: result.error, ...(result.errorKind ? { error_kind: result.errorKind } : {}) });
       } else {
         await send('zerochat/run/result', { text: result.text });
       }

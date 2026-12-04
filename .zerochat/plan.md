@@ -103,7 +103,9 @@ Done when: Un chat de servidor, un `--run-file` y `launch_agent` pueden usar un 
 - [x] M103-T71 User-Agent del navegador propio solo automático: retirar modos rotate y custom (dropped: user decision: the user's saved Playwright config uses a custom desktop User-Agent and the last captured one is a mobile Android UA, so auto-only would switch the model browser to mobile pages)
 - [x] M103-T72 Motores del navegador propio: solo Chromium de Playwright y navegadores del sistema (retirar Firefox y WebKit) (dropped: user decision)
 - [x] M103-T73 Retirar la autocomprobación --test de la CLI (2026-12-04)
-- [ ] M103-T74 Permitir un perfil CLI como perfil de respaldo de un agente: comprobar en Python si el perfil principal está listo antes de lanzar y, si no lo está y el respaldo es CLI, ir a run_acp (hoy el cambio vive en js/run-mode.js y validate_run_profile_options lo rechaza)
+- [x] M103-T74 Clasificar el fallo de conexión con el modelo (errorKind model_unavailable: red, 401/403/404/408/429/5xx en Node y AcpError sin ningún paso en los CLI, solo si el turno no completó ningún paso) y entregarlo en zerochat/run/result y RunSession (2026-12-05)
 - [ ] M103-T75 Pasar las opciones de Ajustes › Navegador a la pantalla MCP (configuración del servicio Playwright) y retirar la sección Navegador
 - [ ] M103-T76 maxSteps con un perfil de agente CLI: ignorarlo con un aviso (warning en la ejecución y en launch_agent) en lugar de rechazar la ejecución (CLI_UNSUPPORTED_OPTIONS en validate_run_profile_options)
+- [ ] M103-T77 Respaldo por error real en Python: con fallbackProfile y error model_unavailable, reanudar la misma conversación con el perfil de respaldo por su motor (Node o CLI, las cuatro combinaciones, un solo salto); validar el ejecutable del respaldo, admitir CLI como respaldo y retirar el cambio de js/run-mode.js y zerochat/run/fallback
+- [ ] M103-T78 Selector de perfil (opción A): comprobar al activar o cambiar de perfil y a mano; el resultado real de cada turno pone el punto verde o rojo; quitar las repeticiones al volver a la pestaña y al terminar un turno; en el runner el listado queda solo para el límite de contexto
 

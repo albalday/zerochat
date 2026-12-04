@@ -185,10 +185,15 @@ class ServerRunsInfrastructureTest(unittest.TestCase):
         # Nueva sesión con resultado error actualiza el estado en SQLite
         session_err = zerochat.RunSession(conversation_id=conv_id)
         zerochat.RUN_SESSION = session_err
+        for invalid in ({"error_kind": "model_unavailable"}, {"error": "x", "error_kind": "otro"}):
+            _, err, _ = dispatch_run("zerochat/run/result", {"run_id": session_err.run_id, **invalid})
+            self.assertEqual(err["code"], zerochat.INVALID_PARAMS)
         dispatch_run("zerochat/run/result", {
             "run_id": session_err.run_id,
-            "error": "Modelo no disponible"
+            "error": "Modelo no disponible",
+            "error_kind": "model_unavailable"
         })
+        self.assertEqual(session_err.error_kind, "model_unavailable")
         data_err = zerochat.get_run_state(conv_id)
         self.assertIsNone(data_err["usage"], "Cada ejecución cuenta lo suyo")
         self.assertEqual(data_err["status"], "error")

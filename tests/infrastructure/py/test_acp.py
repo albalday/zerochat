@@ -34,6 +34,9 @@ def prompt(msg):
         send({"jsonrpc": "2.0", "id": msg["id"], "result": {"stopReason": "cancelled"}}); return
     if mode == "stuck":
         threading.Event().wait(10); return
+    if mode == "crash":
+        update(session, {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "a medias"}})
+        os._exit(1)
     if mode in ("zcwait", "zcchart", "zcask", "cpchart", "cpask"):
         # Una herramienta del servidor MCP de ZeroChat: agy la llama mcp_zerochat_<herramienta> y da su salida en rawOutput.
         copilot = mode.startswith("cp")
@@ -384,8 +387,14 @@ class AcpRunTest(unittest.TestCase):
         with unittest.mock.patch.object(zerochat, "agy_command", return_value=[str(self.dir / "no-existe")]):
             failed = self.session(prompt="x", new_id="session_acp_2")
             zerochat.run_acp(failed)
-        self.assertEqual(failed.status, "error")
+        self.assertEqual((failed.status, failed.error_kind), ("error", "model_unavailable"))
         self.assertIn("could not start", failed.error)
+        self.assertIsNone(empty.error_kind, "Sin tarea no es un fallo del modelo")
+        # El agente que cae tras hacer algo no se repite con otro perfil.
+        with unittest.mock.patch.dict(os.environ, {"FAKE_ACP_MODE": "crash"}):
+            crashed = self.session(prompt="x", new_id="session_acp_3")
+            zerochat.run_acp(crashed)
+        self.assertEqual((crashed.status, crashed.error_kind), ("error", None))
         self.assertEqual([m["role"] for m in zerochat.get_conversation("session_acp_2")["history"]], ["user"])
 
     def test_si_las_reglas_prohiben_escribir_en_el_proyecto_no_se_lanza_agy_que_edita_sin_preguntar(self):

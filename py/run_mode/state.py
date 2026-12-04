@@ -58,6 +58,9 @@ RUN_EXIT_ARGS = 4
 # Pausada a la espera del usuario (ask_user o una herramienta por aprobar): se reanuda con la conversación.
 RUN_EXIT_NEEDS_INPUT = 5
 RUN_NEEDS_INPUT_KINDS = ("ask_user", "tool_approval")
+# Fallo de un turno que no llegó al modelo (red, clave, modelo, límite o caída del proveedor; o el agente CLI que no
+# arrancó) sin ningún paso hecho: con perfil de respaldo, la ejecución repite el turno con él.
+RUN_ERROR_MODEL_UNAVAILABLE = "model_unavailable"
 # Alcanzó maxSteps o timeout de --run-file: lo hecho queda grabado y se continúa con la conversación.
 RUN_EXIT_LIMIT = 6
 # Contadores de zerochat/run/usage (la suma de todas las llamadas al modelo de la ejecución) y su tope.
@@ -876,6 +879,8 @@ class RunSession(ControllerState):
         self.step_text = ""
         self.pending: dict | None = None
         self.error: str | None = None
+        # Tipo del fallo (RUN_ERROR_MODEL_UNAVAILABLE) o None: decide si se pasa al perfil de respaldo.
+        self.error_kind: str | None = None
         self.result_text: str | None = None
         self.warnings: list[str] = []
         self.warnings_omitted = 0
@@ -932,8 +937,8 @@ class RunSession(ControllerState):
     def complete(self, text: str) -> bool:
         return self._finish({"text": text}, "completed", result_text=text)
 
-    def fail(self, error: str) -> bool:
-        return self._finish({"error": error}, "error", error=error)
+    def fail(self, error: str, kind: str | None = None) -> bool:
+        return self._finish({"error": error}, "error", error=error, error_kind=kind)
 
     def pause(self, needs_input: dict) -> bool:
         """Termina la ejecución a la espera de la persona (ask_user o tool_approval)."""
@@ -1140,6 +1145,9 @@ def _rpc_export(params: dict, session: RunSession) -> RpcOutcome:
 def _rpc_result(params: dict, session: RunSession) -> RpcOutcome:
     text = params.get("text")
     error = params.get("error")
+    error_kind = params.get("error_kind")
+    if error_kind is not None and (error_kind != RUN_ERROR_MODEL_UNAVAILABLE or error is None):
+        return rpc_error(INVALID_PARAMS, f"error_kind solo puede ser {RUN_ERROR_MODEL_UNAVAILABLE}, junto a error.")
     needs_input = params.get("needs_input")
     is_text = isinstance(text, str) and error is None and needs_input is None
     is_error = isinstance(error, str) and bool(error) and text is None and needs_input is None
@@ -1156,7 +1164,7 @@ def _rpc_result(params: dict, session: RunSession) -> RpcOutcome:
         return rpc_result({"ok": True})
     if not (is_text or is_error or is_needs_input):
         return rpc_error(INVALID_PARAMS, "El resultado lleva text, error, needs_input con kind y text, o limit.")
-    recorded = session.complete(text) if is_text else session.pause(needs_input) if is_needs_input else session.fail(error)
+    recorded = session.complete(text) if is_text else session.pause(needs_input) if is_needs_input else session.fail(error, error_kind)
     if not recorded:
         return rpc_error(INVALID_PARAMS, "El resultado ya se recibió.")
     return rpc_result({"ok": True})

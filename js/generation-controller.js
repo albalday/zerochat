@@ -431,7 +431,9 @@
         } else {
           UIConversation.renderConnectionError(parts, message, config.apiUrl);
         }
-        return { error: message };
+        // Sin conexión con el modelo y sin ningún paso hecho: la ejecución puede repetir el turno con su perfil de respaldo.
+        const modelUnavailable = loopResult.error.modelUnavailable === true && loopResult.stepsCount === 0;
+        return modelUnavailable ? { error: message, errorKind: resolveDep('ChatAPI', './api.js').MODEL_UNAVAILABLE } : { error: message };
       } else {
         Debug.setStatus('done', t('debug_status_done'));
       }

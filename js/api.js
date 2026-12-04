@@ -217,6 +217,28 @@
     }
   }
 
+  // Respuestas HTTP con las que el modelo no está disponible: clave rechazada, modelo o URL que no existe, plazo,
+  // límite de peticiones y, aparte, cualquier 5xx del proveedor. Un 400 (petición rechazada) no cuenta: con otro
+  // modelo fallaría igual.
+  const MODEL_UNAVAILABLE_HTTP_STATUSES = new Set([401, 403, 404, 408, 429]);
+  // Tipo de error que el runner entrega con zerochat/run/result (error_kind) para un turno que no llegó al modelo.
+  const MODEL_UNAVAILABLE = 'model_unavailable';
+
+  /** Marca el error como un fallo de conexión con el modelo (error.modelUnavailable), que permite pasar al perfil de respaldo. */
+  function markModelUnavailable(error) {
+    error.modelUnavailable = true;
+    return error;
+  }
+
+  /** POST de la petición: un fallo de red (no una cancelación) es un fallo de conexión con el modelo. */
+  async function postStream(endpoint, headers, payload, signal) {
+    try {
+      return await fetch(endpoint, { method: 'POST', headers, body: JSON.stringify(payload), signal });
+    } catch (error) {
+      throw error?.name === 'AbortError' ? error : markModelUnavailable(error);
+    }
+  }
+
   /**
    * Envía la petición de streaming. Si el servidor rechaza un parámetro, el adaptador lo retira del
    * payload y se repite una vez; devuelve { response, recoveredReason } o lanza el error HTTP.
@@ -224,7 +246,7 @@
   async function fetchStreamResponse({ adapter, endpoint, headers, payload, signal, onProgress, onLog }) {
     let response = adapter.createStreamResponse
       ? await adapter.createStreamResponse({ payload, signal, onProgress })
-      : await fetch(endpoint, { method: 'POST', headers, body: JSON.stringify(payload), signal });
+      : await postStream(endpoint, headers, payload, signal);
     let recoveredReason = '';
 
     if (!response.ok) {
@@ -239,7 +261,7 @@
             text: `HTTP 400: the server rejected a parameter (${recovery.reason || 'incompatible parameter'}). Retrying without it...`
           });
         }
-        response = await fetch(endpoint, { method: 'POST', headers, body: JSON.stringify(payload), signal });
+        response = await postStream(endpoint, headers, payload, signal);
       }
 
       if (!response.ok) {
@@ -255,7 +277,8 @@
           onLog({ type: 'error', text: errorMessage });
           onLog({ type: 'raw', subtype: 'incoming', text: `<<< INCOMING HTTP ${response.status} ${response.statusText}\n${finalErrorMsg || errorMessage}` });
         }
-        throw new Error(errorMessage);
+        const error = new Error(errorMessage);
+        throw MODEL_UNAVAILABLE_HTTP_STATUSES.has(response.status) || response.status >= 500 ? markModelUnavailable(error) : error;
       }
     }
 
@@ -782,6 +805,7 @@
     createReasoningTagSplitter,
     getProviderCapabilities,
     inspectProvider,
+    MODEL_UNAVAILABLE,
     registry
   };
 });

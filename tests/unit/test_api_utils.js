@@ -121,6 +121,22 @@ test('Api - corta en límite de salida, ignora chunks ilegibles, reintenta pará
     await Api.streamChatCompletion({ apiUrl: 'http://localhost:1234/v1', apiType: 'openai', model: 'test', messages: [], reasoningEffort: 'xhigh', onError: err => { retryError = err; } });
     assert.equal(retryError.message, 'Model not loaded');
 
+    // Fallos que no llegaron al modelo (red, 401/403/404/408/429, 5xx) se marcan; un 400 o una cancelación no.
+    const failure = async (fetchImpl, signal) => {
+      let error = null;
+      global.fetch = fetchImpl;
+      await Api.streamChatCompletion({ apiUrl: 'http://localhost:1234/v1', apiType: 'openai', model: 'test', messages: [], signal, onError: err => { error = err; } }).catch(err => { error = err; });
+      return error;
+    };
+    for (const status of [401, 403, 404, 408, 429, 500, 503]) {
+      assert.equal((await failure(async () => new Response('{}', { status }))).modelUnavailable, true, `HTTP ${status}`);
+    }
+    assert.equal((await failure(async () => { throw new TypeError('fetch failed'); })).modelUnavailable, true);
+    assert.equal((await failure(async () => new Response('{}', { status: 400 }))).modelUnavailable, undefined);
+    const abort = new AbortController();
+    abort.abort();
+    assert.equal((await failure(async () => { throw new DOMException('aborted', 'AbortError'); }, abort.signal))?.modelUnavailable, undefined);
+
     // 4. Error dentro del stream va a onError
     logs.length = 0;
     global.fetch = async () => new Response('data: {"choices":[{"delta":{"content":"Medio"}}]}\n\ndata: {"error":{"message":"Upstream timeout"}}\n\ndata: {"choices":[{"delta":{"content":" no llega"}}]}\n\n');
