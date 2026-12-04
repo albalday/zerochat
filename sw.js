@@ -62,7 +62,6 @@ const PRECACHE_ASSETS = [
   './js/tools/builtin/execute-javascript.tool.js',
   './js/tools/builtin/search-web.tool.js',
   './js/tools/builtin/fetch-web-page.tool.js',
-  './js/tools/builtin/download-doc.tool.js',
   './js/tools/builtin/download-image.tool.js',
   './js/tools/builtin/render-chart.tool.js',
   './js/tools/builtin/list-documents.tool.js',

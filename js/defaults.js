@@ -53,7 +53,7 @@
     apiUrl: 'http://localhost:1234/v1', apiType: 'openai', model: '', modelContextLimit: null, contextWindow: null,
     systemPrompt: '', systemDataPrompt: DEFAULT_SYSTEM_DATA_PROMPT, temperature: '0.7', reasoningEffort: 'medium',
     modelReasoningConfig: null,
-    enabledTools: Object.freeze({ execute_javascript: true, search_web: true, fetch_web_page: true, download_doc: true, render_chart: true }),
+    enabledTools: Object.freeze({ execute_javascript: true, search_web: true, fetch_web_page: true, render_chart: true }),
     enableRawLogs: false, enableContextCache: true,
     apiKeyLocked: false,
     theme: DEFAULT_THEME, language: getBrowserLanguage(), enableDebugMessages: false,

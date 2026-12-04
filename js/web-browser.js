@@ -13,7 +13,7 @@
  *        b) Sin backend, para leer (search_web, fetch_web_page): Jina Reader (r.jina.ai) con
  *           X-Return-Format: html, que devuelve el HTML de la página. No devuelve los bytes
  *           originales de un fichero, así que no sirve para descargar.
- *        c) Sin backend, para descargar (download_doc, download_image): petición directa del
+ *        c) Sin backend, para descargar (documentos de fetch_web_page y download_image): petición directa del
  *           navegador, que solo funciona con las webs que permiten CORS. Solo lleva la cabecera
  *           Accept, CORS-safelisted: otra (como User-Agent) forzaría un preflight que muchos
  *           servidores rechazan.

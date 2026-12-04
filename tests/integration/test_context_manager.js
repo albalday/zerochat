@@ -136,8 +136,8 @@ test('ContextManager - buildOptimizedContext preserva pares atómicos, poda tool
   const hugeMessages = [
     { role: 'system', content: 'Sistema' },
     { role: 'user', content: 'Descarga un PDF' },
-    { role: 'assistant', content: null, tool_calls: [{ id: 'call_pdf', function: { name: 'download_doc', arguments: '{"url":"..."}' } }] },
-    { role: 'tool', tool_call_id: 'call_pdf', name: 'download_doc', content: 'A'.repeat(50000) },
+    { role: 'assistant', content: null, tool_calls: [{ id: 'call_pdf', function: { name: 'fetch_web_page', arguments: '{"url":"..."}' } }] },
+    { role: 'tool', tool_call_id: 'call_pdf', name: 'fetch_web_page', content: 'A'.repeat(50000) },
     { role: 'assistant', content: 'El PDF trata de X temas.' },
     { role: 'user', content: '¿Qué más dice?' }
   ];

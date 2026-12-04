@@ -98,4 +98,9 @@ Done when: Un chat de servidor, un `--run-file` y `launch_agent` pueden usar un 
 - [x] M103-T66 Perfil y razonamiento por conversación: guardar profileId (solo id) y reasoningEffort en sesiones (py/storage/db.py, js/storage.js, js/conversation-service.js), restaurarlos al cambiar/ramificar chat con aviso si falta el perfil, persistir cambios manuales y limpiar búsqueda por nombre en resolveServerRunTarget (2026-12-04)
 - [x] M103-T67 Borrar compatibilidad hacia atrás ya aplicada a la única base: esquema SQLite unificado como versión 14 (sin migraciones de datos ni soporte de migraciones con código), sin respaldo nodeMajor en instaladores MCP ni delete activeProfileName en config-store (2026-12-04)
 - [x] M103-T68 Remove backward-compatibility leftovers from frontend storage (2026-12-04)
+- [x] M103-T69 Unificar download_doc en fetch_web_page (misma ejecución): alias, interruptor, i18n y estilos huérfanos (2026-12-04)
+- [ ] M103-T70 Retirar browser_action: Playwright MCP como única herramienta de navegación (selector sí/no), BrowserLease y aviso de arranque
+- [ ] M103-T71 User-Agent del navegador propio solo automático: retirar modos rotate y custom
+- [ ] M103-T72 Motores del navegador propio: solo Chromium de Playwright y navegadores del sistema (retirar Firefox y WebKit)
+- [ ] M103-T73 Retirar la autocomprobación --test de la CLI
 

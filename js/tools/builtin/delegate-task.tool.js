@@ -18,7 +18,7 @@
   // El subagente solo recibe herramientas nativas que leen; nunca delegate_task, ask_user ni render_chart. Las MCP
   // quedan fuera: las externas no declaran si escriben y las del servidor local no están activas sin él.
   const READ_ONLY_BUILTIN_TOOLS = new Set([
-    'search_web', 'fetch_web_page', 'download_doc', 'download_image', 'execute_javascript',
+    'search_web', 'fetch_web_page', 'download_image', 'execute_javascript',
     'list_documents', 'search_knowledge_base', 'read_knowledge_chunk', 'read_knowledge_image'
   ]);
   // Un perfil con este nombre (sin distinguir mayúsculas) da al subagente otro modelo.

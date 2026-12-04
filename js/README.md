@@ -108,10 +108,10 @@ Todos los módulos de `js/` siguen el patrón de fábrica **UMD** sin bundler pa
 
 ## 9. Transporte web y política de proxies (`js/web-browser.js`, `js/web-search.js`)
 
-* **Transporte unificado (`ChatWebBrowser.webFetch`):** único punto de salida y de validación (`validateUrlForFetch`: solo `http`/`https`, bloqueando metadatos cloud, loopback, rangos privados y notaciones numéricas de IP) para todas las herramientas web (`search_web`, `fetch_web_page`, `download_doc`, `download_image`).
+* **Transporte unificado (`ChatWebBrowser.webFetch`):** único punto de salida y de validación (`validateUrlForFetch`: solo `http`/`https`, bloqueando metadatos cloud, loopback, rangos privados y notaciones numéricas de IP) para todas las herramientas web (`search_web`, `fetch_web_page`, `download_image`).
 * **Rutas con y sin backend:**
   * Con el backend conectado (`isProxyConnected()`), toda petición web va por `zerochat/web/fetch` (con revalidación anti-SSRF en cada salto de redirección y control de frecuencia por dominio).
-  * Sin backend, las lecturas textuales (`binary: false`: `search_web` sobre DuckDuckGo HTML y `fetch_web_page`) usan Jina Reader (`r.jina.ai` con `X-Return-Format: html`), y las descargas binarias (`binary: true`: `download_doc`, `download_image`) hacen un `fetch` directo del navegador (sujeto a CORS). No se encadenan otros proxies públicos: cualquier bloqueo o error llega con su explicación al modelo.
+  * Sin backend, las lecturas textuales (`binary: false`: `search_web` sobre DuckDuckGo HTML y `fetch_web_page`) usan Jina Reader (`r.jina.ai` con `X-Return-Format: html`), y las descargas binarias (`binary: true`: documentos PDF u ofimáticos de `fetch_web_page` y `download_image`) hacen un `fetch` directo del navegador (sujeto a CORS). No se encadenan otros proxies públicos: cualquier bloqueo o error llega con su explicación al modelo.
 
 ---
 

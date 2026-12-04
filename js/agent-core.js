@@ -27,7 +27,6 @@
     ['ChatBuiltinExecuteJavascriptTool', './tools/builtin/execute-javascript.tool.js'],
     ['ChatBuiltinSearchWebTool', './tools/builtin/search-web.tool.js'],
     ['ChatBuiltinFetchWebPageTool', './tools/builtin/fetch-web-page.tool.js'],
-    ['ChatBuiltinDownloadDocTool', './tools/builtin/download-doc.tool.js'],
     ['ChatBuiltinDownloadImageTool', './tools/builtin/download-image.tool.js'],
     ['ChatBuiltinRenderChartTool', './tools/builtin/render-chart.tool.js'],
     ['ChatBuiltinListDocumentsTool', './tools/builtin/list-documents.tool.js'],

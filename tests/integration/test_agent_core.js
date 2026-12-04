@@ -12,7 +12,7 @@ const call = (name, args = {}) => ({ id: `call_${name}`, type: 'function', funct
 test('AgentCore - ToolRegistry resuelve nativas/alias y conserva mayúsculas en MCP', () => {
   const registry = new ToolRegistry();
 
-  for (const name of ['execute_javascript', 'search_web', 'fetch_web_page', 'download_doc', 'render_chart']) {
+  for (const name of ['execute_javascript', 'search_web', 'fetch_web_page', 'render_chart']) {
     assert.equal(registry.getTool(name).name, name);
   }
   assert.equal(registry.getTool('executejs').name, 'execute_javascript');
@@ -22,9 +22,8 @@ test('AgentCore - ToolRegistry resuelve nativas/alias y conserva mayúsculas en 
   assert.equal(registry.getTool('duckduckgo').name, 'search_web');
   assert.equal(registry.getTool('Search-Web').name, 'search_web');
   assert.equal(registry.getTool('fetchwebpage').name, 'fetch_web_page');
-  assert.equal(registry.getTool('downloaddoc').name, 'download_doc');
-  assert.equal(registry.getTool('download_pdf').name, 'download_doc');
-  assert.equal(registry.getTool('downloadpdf').name, 'download_doc');
+  assert.equal(registry.getTool('download_doc').name, 'fetch_web_page');
+  assert.equal(registry.getTool('downloadpdf').name, 'fetch_web_page');
   assert.equal(registry.getTool('renderchart').name, 'render_chart');
   assert.equal(registry.getTool('buscar_en_documentos').name, 'search_knowledge_base');
   assert.equal(registry.getTool('unknown_tool'), null);
@@ -148,11 +147,10 @@ test('AgentCore - las definiciones y la guía del prompt siguen los interruptore
   const registry = new ToolRegistry();
   const config = enabledTools => ConfigStore.normalize({ enabledTools });
 
-  const names = registry.getActiveDefinitions(config({ search_web: false, download_doc: false })).map(d => d.function.name);
+  const names = registry.getActiveDefinitions(config({ search_web: false })).map(d => d.function.name);
   assert.ok(names.includes('execute_javascript'));
   assert.ok(names.includes('fetch_web_page'));
   assert.ok(!names.includes('search_web'));
-  assert.ok(!names.includes('download_doc'));
   // Las de conocimiento local no tienen interruptor: dependen de que haya ramas RAG activas.
   assert.ok(!names.includes('list_documents'));
   const ragNames = registry.getActiveDefinitions(ConfigStore.normalize({ activeRagBranchIds: ['branch_1'] })).map(d => d.function.name);
@@ -160,7 +158,7 @@ test('AgentCore - las definiciones y la guía del prompt siguen los interruptore
     assert.ok(ragNames.includes(name), name);
   }
 
-  const guide = registry.getActivePromptGuide(config({ search_web: false, download_doc: false }));
+  const guide = registry.getActivePromptGuide(config({ search_web: false }));
   assert.match(guide, /AVAILABLE TOOLS AND FUNCTIONS/);
   assert.match(guide, /execute_javascript/);
   assert.doesNotMatch(guide, /search_web/);
