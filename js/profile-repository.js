@@ -27,6 +27,10 @@
     return `profile:${encodeURIComponent(String(name || '').trim())}`;
   }
 
+  // Id del perfil por defecto del servidor (DEFAULT_RUN_PROFILE en py/run_mode/state.py): el de una ejecución en el
+  // servidor sin perfil activo utilizable. Las conversaciones guardan siempre el id del perfil, nunca su nombre.
+  const DEFAULT_SERVER_PROFILE_ID = createId('local');
+
   const NEW_PROFILE_SETTINGS = Object.freeze({
     apiUrl: 'http://localhost:1234/v1', apiType: 'openai', model: '', contextWindow: null, systemPrompt: '',
     temperature: '0.7', reasoningEffort: 'medium', modelReasoningConfig: null,
@@ -423,7 +427,7 @@
   }
 
   return {
-    STORAGE_KEY, PROFILE_FIELDS, READONLY_PROFILE_ID, NEW_PROFILE_SETTINGS: clone(NEW_PROFILE_SETTINGS),
+    STORAGE_KEY, PROFILE_FIELDS, READONLY_PROFILE_ID, DEFAULT_SERVER_PROFILE_ID, NEW_PROFILE_SETTINGS: clone(NEW_PROFILE_SETTINGS),
     createId, initialize, list, get, load, findByName, save, saveEditable, remove, syncWithBackend,
     registerSessionProfile, setSessionKeyLoader, listSessionProfiles, clearSessionProfile
   };

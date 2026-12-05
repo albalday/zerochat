@@ -245,9 +245,10 @@ class ServerRunsInfrastructureTest(unittest.TestCase):
         self.assertEqual(session.conversation_id, "conv_con_user")
         self.assertEqual(session.profile, "local")
 
-        # Conversación con profileId resuelve su propio perfil general sin --profile explícito
+        # Conversación con profileId resuelve su propio perfil general sin --profile explícito y lo conserva como id (la
+        # interfaz lo busca por id: con el nombre avisaría de que el perfil guardado ya no existe)
         zerochat.save_general_profile({"name": "test-cron-profile", "settings": {}})
-        zerochat.save_conversation({"id": "conv_con_perfil", "title": "Con perfil propio", "profileId": "test-cron-profile"}, [
+        zerochat.save_conversation({"id": "conv_con_perfil", "title": "Con perfil propio", "profileId": "profile:test-cron-profile"}, [
             {"id": "sys_1", "role": "system", "content": "Prompt base"},
             {"id": "usr_2", "role": "user", "content": "¿Cuál es mi perfil?"}
         ])
@@ -255,7 +256,7 @@ class ServerRunsInfrastructureTest(unittest.TestCase):
         self.assertIsNotNone(session_perfil)
         self.assertEqual(session_perfil.profile, "test-cron-profile")
         conv_updated = zerochat.get_conversation("conv_con_perfil")
-        self.assertEqual(conv_updated.get("serverRun"), True)
+        self.assertEqual((conv_updated.get("serverRun"), conv_updated.get("profileId")), (True, "profile:test-cron-profile"))
 
         # Conversación cuyo perfil asociado no existe termina con error de argumentos
         zerochat.save_conversation({"id": "conv_con_perfil_inexistente", "title": "Perfil roto", "profileId": "fantasma"}, [
@@ -478,7 +479,7 @@ class ServerRunsInfrastructureTest(unittest.TestCase):
         })
         self.assertIsNone(err)
         self.assertNotIn("launch", saved_step["conversation"])
-        self.assertEqual((saved_step["conversation"]["serverRun"], saved_step["conversation"]["profileId"]), (True, "informes"))
+        self.assertEqual((saved_step["conversation"]["serverRun"], saved_step["conversation"]["profileId"]), (True, "profile:informes"))
         self.assertEqual(zerochat.get_conversation_launch("session_agente_1"), launch)
         zerochat.RUN_SESSION = None
         self.assertIsNone(zerochat.RunSession("Hola").launch, "Sin agent no hay lanzamiento que guardar")
@@ -494,7 +495,7 @@ class ServerRunsInfrastructureTest(unittest.TestCase):
         })
         self.assertIsNone(err)
         self.assertNotIn("launch", ui_saved["conversation"])
-        self.assertEqual(ui_saved["conversation"]["profileId"], "informes")
+        self.assertEqual(ui_saved["conversation"]["profileId"], "profile:informes")
         self.assertEqual(zerochat.get_conversation_launch("session_agente_1"), launch)
 
         # Continuarla sin --run-file (la interfaz con run/start o --conversation) repite su lanzamiento, no el perfil pedido.
@@ -509,7 +510,7 @@ class ServerRunsInfrastructureTest(unittest.TestCase):
         self.assertEqual(session_from(["--conversation", "session_agente_1", "--profile", "informes"]).profile, "informes")
         rejects(["--conversation", "session_agente_1", "--profile", "local"])
         self.assertEqual(zerochat._run_target({"conversation_id": "session_agente_1", "profile": "local"})[2], "informes")
-        self.assertEqual(zerochat.get_conversation("session_agente_1")["profileId"], "informes")
+        self.assertEqual(zerochat.get_conversation("session_agente_1")["profileId"], "profile:informes")
 
         # El systemDataPrompt sustituye al guardado en lo que recibe la interfaz, sin escribirlo en SQLite.
         ctx = use_project(self, folder)
@@ -1945,7 +1946,7 @@ class FinishRunOutputTest(unittest.TestCase):
         save_conversation = lambda: zerochat.dispatch_conversations("zerochat/conversations/save", {
             "conversation": {"id": "session_respaldo"}, "messages": [{"id": "u1", "role": "user", "content": "Hola"}]})
         saved, err, _ = save_conversation()
-        self.assertEqual((err, saved["conversation"]["profileId"]), (None, "local"), "Sin pasar al respaldo queda el principal")
+        self.assertEqual((err, saved["conversation"]["profileId"]), (None, "profile:local"), "Sin pasar al respaldo queda el principal")
 
         # Solo un turno que no llegó al modelo pasa al respaldo; el intento fallido ya guardó el mensaje, así que el
         # de respaldo continúa la conversación sin repetirlo, con el prompt y el resultado listos para otro intento.
@@ -1960,7 +1961,7 @@ class FinishRunOutputTest(unittest.TestCase):
         delivered, err, _ = dispatch_run("zerochat/run/prompt", {"run_id": session.run_id})
         self.assertEqual((err, delivered["profile"], delivered["prompt"]), (None, "respaldo", None))
         saved, err, _ = save_conversation()
-        self.assertEqual((err, saved["conversation"]["profileId"]), (None, "respaldo"))
+        self.assertEqual((err, saved["conversation"]["profileId"]), (None, "profile:respaldo"))
         self.assertEqual(zerochat.get_conversation_launch("session_respaldo")["profile"], "local")
         session.fail("fetch failed", zerochat.RUN_ERROR_MODEL_UNAVAILABLE)
         self.assertFalse(zerochat.take_fallback(session), "Solo una vez")
@@ -1982,8 +1983,9 @@ class FinishRunOutputTest(unittest.TestCase):
 
     def test_la_conversacion_nueva_de_run_file_queda_como_ejecucion_en_servidor_con_su_perfil(self):
         use_data_dir(self)
-        orchestrated = zerochat.RunSession("Hola", "oficina", new_conversation_id="session_nueva_orquestada")
-        from_server = zerochat.RunSession("Hola", "oficina")
+        oficina = {"id": "profile:oficina", "name": "oficina", "settings": {}}
+        orchestrated = zerochat.RunSession("Hola", "oficina", new_conversation_id="session_nueva_orquestada", profile_data=oficina)
+        from_server = zerochat.RunSession("Hola", "oficina", profile_data=oficina)
         for session in (orchestrated, from_server):
             zerochat.save_conversation({"id": session.new_conversation_id, "title": "Agente"}, [{"id": "u1", "role": "user", "content": "Hola"}])
             session.result = {"text": "hecho"}
@@ -1991,7 +1993,7 @@ class FinishRunOutputTest(unittest.TestCase):
                  mock.patch.object(sys, "stdout", io.StringIO()), self.assertRaises(SystemExit):
                 zerochat.finish_run(io.StringIO())
         marked = zerochat.get_conversation("session_nueva_orquestada")
-        self.assertEqual((marked.get("serverRun"), marked.get("profileId")), (True, "oficina"))
+        self.assertEqual((marked.get("serverRun"), marked.get("profileId")), (True, "profile:oficina"))
         # Una nueva con id del servidor no la sigue nadie: queda como la dejó la interfaz.
         self.assertNotIn("serverRun", zerochat.get_conversation(from_server.new_conversation_id))
 

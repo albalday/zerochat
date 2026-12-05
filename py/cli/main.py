@@ -60,6 +60,7 @@ from run_mode.state import (
     set_run_session,
     strip_implicit_cli_reasoning,
     take_fallback,
+    used_profile_id,
     validate_run_profile_options,
 )
 from mcp.manager import GLOBAL_MCP_MANAGER
@@ -290,7 +291,7 @@ def run_session_from_args(parser: ZeroChatArgumentParser, args) -> RunSession | 
     fallback_profile = _run_fallback_profile(parser, options.get("fallbackProfile"), profile_name)
     export_path = _run_export_path(parser, args)
     if conversation_id and args.run_file is None:
-        mark_conversation_server_run(conversation_id, profile_name)
+        mark_conversation_server_run(conversation_id, (profile_data or {}).get("id"))
     launch = _build_run_launch(request, profile_name, fallback_profile, explicit_reasoning) if args.run_file is not None else None
     subagents_env = os.environ.pop(ZEROCHAT_RUN_SUBAGENTS_ENV, None)
     subagents = (args.run_file is None and conversation_id is not None and not (conv and conv.get("agent"))
@@ -502,7 +503,7 @@ def finish_run(result_out):
     # Una conversación nueva de --run-file (ya guardada por el runner) la continúa la interfaz en el servidor con el
     # perfil que usó, como las de --conversation, que se marcan al empezar porque ya existen.
     if session.new_conversation_id == session.state_conversation_id and not is_cli_run(session):
-        mark_conversation_server_run(session.new_conversation_id, session.used_profile)
+        mark_conversation_server_run(session.new_conversation_id, used_profile_id(session))
     code, text = run_outcome(session)
     # El registro sigue donde estaba (stderr o nada): result_out solo recibe la respuesta.
     mute_console()
@@ -549,7 +550,7 @@ def _prepare_run_environment(parser: ZeroChatArgumentParser, args, session: RunS
     if args.run_file is not None:
         require_saved_environment()
         if session and session.conversation_id:
-            mark_conversation_server_run(session.conversation_id, session.profile)
+            mark_conversation_server_run(session.conversation_id, used_profile_id(session))
         if session:
             announce_run_conversation(session)
 

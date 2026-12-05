@@ -283,7 +283,7 @@ class AcpRunTest(unittest.TestCase):
         self.addCleanup(command.stop)
 
     def session(self, conversation_id=None, new_id="session_acp_1", **options):
-        data = {"settings": {"apiType": "agy-cli", "apiUrl": "agy-cli://local", "model": "claude-sonnet-5-5-low"}}
+        data = {"id": "profile:Agy", "settings": {"apiType": "agy-cli", "apiUrl": "agy-cli://local", "model": "claude-sonnet-5-5-low"}}
         return zerochat.RunSession(profile="Agy", profile_data=data, conversation_id=conversation_id,
                                    new_conversation_id=None if conversation_id else new_id, **options)
 
@@ -310,7 +310,7 @@ class AcpRunTest(unittest.TestCase):
                          {"agentTurn": True, "promptTokens": 100, "completionTokens": 4, "cachedTokens": 90,
                           "cacheCreationTokens": 7, "reasoningTokens": 2, "contextTokens": 1500, "contextLimit": 200000})
         self.assertTrue(session.step_text.startswith("▸ ls"), f"step_text en vivo inesperado: {session.step_text!r}")
-        self.assertEqual((conv["agent"], conv["profileId"]), ("informes.linea", "Agy"))
+        self.assertEqual((conv["agent"], conv["profileId"]), ("informes.linea", "profile:Agy"))
         self.assertEqual(zerochat.get_conversation_acp("session_acp_1"), {"session": "sess-new", "seen": 2})
         prompts = [item["params"]["prompt"][0]["text"] for item in self.log_items() if item["method"] == "session/prompt"]
         self.assertEqual(prompts, ["Manual\n\n---\n\nHaz ls"])

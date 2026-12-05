@@ -898,12 +898,13 @@ def _patch_conversation_extra(session_id: str, patch: dict) -> bool:
     return True
 
 
-def mark_conversation_server_run(session_id: str, profile_name: str | None = None,
+def mark_conversation_server_run(session_id: str, profile_id: str | None = None,
                                  reasoning_effort: str | None = None) -> bool:
-    """Marca la conversación en SQLite como ejecutada en servidor asociándole el perfil y, si se indica, el razonamiento."""
+    """Marca la conversación en SQLite como ejecutada en servidor asociándole el id del perfil (nunca su nombre) y, si se
+    indica, el razonamiento."""
     patch: dict = {"server_run": True}
-    if profile_name:
-        patch["profile_id"] = str(profile_name).strip()
+    if profile_id:
+        patch["profile_id"] = str(profile_id).strip()
     if reasoning_effort and reasoning_effort in RUN_REASONING_LEVELS:
         patch["reasoning_effort"] = reasoning_effort
     return _patch_conversation_extra(session_id, patch)

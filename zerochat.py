@@ -3780,12 +3780,13 @@ def _patch_conversation_extra(session_id: str, patch: dict) -> bool:
     return True
 
 
-def mark_conversation_server_run(session_id: str, profile_name: str | None = None,
+def mark_conversation_server_run(session_id: str, profile_id: str | None = None,
                                  reasoning_effort: str | None = None) -> bool:
-    """Marca la conversación en SQLite como ejecutada en servidor asociándole el perfil y, si se indica, el razonamiento."""
+    """Marca la conversación en SQLite como ejecutada en servidor asociándole el id del perfil (nunca su nombre) y, si se
+    indica, el razonamiento."""
     patch: dict = {"server_run": True}
-    if profile_name:
-        patch["profile_id"] = str(profile_name).strip()
+    if profile_id:
+        patch["profile_id"] = str(profile_id).strip()
     if reasoning_effort and reasoning_effort in RUN_REASONING_LEVELS:
         patch["reasoning_effort"] = reasoning_effort
     return _patch_conversation_extra(session_id, patch)
@@ -7343,7 +7344,7 @@ def start_server_run(params: dict) -> dict:
     _set_run_flag(env, ZEROCHAT_RUN_PROJECT_WRITE_ENV, "1" if allow_project_write else None)
 
     now = int(time.time() * 1000)
-    mark_conversation_server_run(clean_conv_id, profile_id if is_chat else profile_name, reasoning if reasoning and is_chat else None)
+    mark_conversation_server_run(clean_conv_id, profile_id, reasoning if reasoning and is_chat else None)
 
     proc = subprocess.Popen(
         cmd,
@@ -7566,7 +7567,8 @@ class RunSession(ControllerState):
         self.profile = profile
         self.profile_data = profile_data
         # Perfil de respaldo de --run-file (nombre) y el que la ejecución usa de verdad: el principal salvo que el turno
-        # no llegue a su modelo y se repita con el de respaldo (take_fallback). La conversación queda con el usado en profileId.
+        # no llegue a su modelo y se repita con el de respaldo (take_fallback). La conversación queda con el id del usado
+        # en profileId (used_profile_id).
         self.fallback_profile = fallback_profile
         self.used_profile = profile
         self.allow_project_write = bool(allow_project_write)
@@ -7714,10 +7716,16 @@ def run_project_environment(env: dict) -> dict:
     return {**env, "systemDataPrompt": session.system_data_prompt}
 
 
+def used_profile_id(session: RunSession) -> str | None:
+    """Id del perfil que la ejecución usa de verdad (el de respaldo tras take_fallback): el `profileId` que se guarda en su
+    conversación, siempre id y nunca nombre, porque la interfaz lo busca por id. None si el perfil no está en el servidor."""
+    return (session.profile_data or {}).get("id")
+
+
 def run_conversation_meta(session_meta, session: RunSession | None = None):
     """La cabecera de una conversación que se guarda en una ejecución: añade `agent` a la nueva y, si tiene `launch`
-    (--run-file con agente, nueva o continuada), incluye `launch`, `serverRun` y `profileId` (el perfil usado) desde el
-    primer guardado."""
+    (--run-file con agente, nueva o continuada), incluye `launch`, `serverRun` y `profileId` (el id del perfil usado)
+    desde el primer guardado."""
     session = RUN_SESSION if session is None else session
     if session is None or not isinstance(session_meta, dict):
         return session_meta
@@ -7730,8 +7738,9 @@ def run_conversation_meta(session_meta, session: RunSession | None = None):
     if session.launch:
         patched["launch"] = session.launch
         patched["serverRun"] = True
-        if session.used_profile:
-            patched["profileId"] = session.used_profile
+        profile_id = used_profile_id(session)
+        if profile_id:
+            patched["profileId"] = profile_id
     return patched
 
 
@@ -15043,7 +15052,7 @@ def _save(session: RunSession, stored: dict | None, history: list[dict]) -> str:
         project = conversation_project(ctx)
     first_user = next((m["content"] for m in history if m.get("role") == "user" and isinstance(m.get("content"), str)), "")
     title = (stored or {}).get("title") or next((line for line in first_user.splitlines() if line.strip()), "").strip()
-    profile_id = session.used_profile if session.agent else ((session.profile_data or {}).get("id") or session.used_profile)
+    profile_id = used_profile_id(session)
     valid_reasoning = session.reasoning if session.reasoning in RUN_REASONING_LEVELS else None
     reasoning_effort = None if session.agent else (valid_reasoning or (stored or {}).get("reasoningEffort"))
     meta = run_conversation_meta({
@@ -16695,7 +16704,7 @@ def run_session_from_args(parser: ZeroChatArgumentParser, args) -> RunSession | 
     fallback_profile = _run_fallback_profile(parser, options.get("fallbackProfile"), profile_name)
     export_path = _run_export_path(parser, args)
     if conversation_id and args.run_file is None:
-        mark_conversation_server_run(conversation_id, profile_name)
+        mark_conversation_server_run(conversation_id, (profile_data or {}).get("id"))
     launch = _build_run_launch(request, profile_name, fallback_profile, explicit_reasoning) if args.run_file is not None else None
     subagents_env = os.environ.pop(ZEROCHAT_RUN_SUBAGENTS_ENV, None)
     subagents = (args.run_file is None and conversation_id is not None and not (conv and conv.get("agent"))
@@ -16907,7 +16916,7 @@ def finish_run(result_out):
     # Una conversación nueva de --run-file (ya guardada por el runner) la continúa la interfaz en el servidor con el
     # perfil que usó, como las de --conversation, que se marcan al empezar porque ya existen.
     if session.new_conversation_id == session.state_conversation_id and not is_cli_run(session):
-        mark_conversation_server_run(session.new_conversation_id, session.used_profile)
+        mark_conversation_server_run(session.new_conversation_id, used_profile_id(session))
     code, text = run_outcome(session)
     # El registro sigue donde estaba (stderr o nada): result_out solo recibe la respuesta.
     mute_console()
@@ -16954,7 +16963,7 @@ def _prepare_run_environment(parser: ZeroChatArgumentParser, args, session: RunS
     if args.run_file is not None:
         require_saved_environment()
         if session and session.conversation_id:
-            mark_conversation_server_run(session.conversation_id, session.profile)
+            mark_conversation_server_run(session.conversation_id, used_profile_id(session))
         if session:
             announce_run_conversation(session)
 

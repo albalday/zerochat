@@ -623,7 +623,7 @@ def start_server_run(params: dict) -> dict:
     _set_run_flag(env, ZEROCHAT_RUN_PROJECT_WRITE_ENV, "1" if allow_project_write else None)
 
     now = int(time.time() * 1000)
-    mark_conversation_server_run(clean_conv_id, profile_id if is_chat else profile_name, reasoning if reasoning and is_chat else None)
+    mark_conversation_server_run(clean_conv_id, profile_id, reasoning if reasoning and is_chat else None)
 
     proc = subprocess.Popen(
         cmd,
@@ -846,7 +846,8 @@ class RunSession(ControllerState):
         self.profile = profile
         self.profile_data = profile_data
         # Perfil de respaldo de --run-file (nombre) y el que la ejecución usa de verdad: el principal salvo que el turno
-        # no llegue a su modelo y se repita con el de respaldo (take_fallback). La conversación queda con el usado en profileId.
+        # no llegue a su modelo y se repita con el de respaldo (take_fallback). La conversación queda con el id del usado
+        # en profileId (used_profile_id).
         self.fallback_profile = fallback_profile
         self.used_profile = profile
         self.allow_project_write = bool(allow_project_write)
@@ -994,10 +995,16 @@ def run_project_environment(env: dict) -> dict:
     return {**env, "systemDataPrompt": session.system_data_prompt}
 
 
+def used_profile_id(session: RunSession) -> str | None:
+    """Id del perfil que la ejecución usa de verdad (el de respaldo tras take_fallback): el `profileId` que se guarda en su
+    conversación, siempre id y nunca nombre, porque la interfaz lo busca por id. None si el perfil no está en el servidor."""
+    return (session.profile_data or {}).get("id")
+
+
 def run_conversation_meta(session_meta, session: RunSession | None = None):
     """La cabecera de una conversación que se guarda en una ejecución: añade `agent` a la nueva y, si tiene `launch`
-    (--run-file con agente, nueva o continuada), incluye `launch`, `serverRun` y `profileId` (el perfil usado) desde el
-    primer guardado."""
+    (--run-file con agente, nueva o continuada), incluye `launch`, `serverRun` y `profileId` (el id del perfil usado)
+    desde el primer guardado."""
     session = RUN_SESSION if session is None else session
     if session is None or not isinstance(session_meta, dict):
         return session_meta
@@ -1010,8 +1017,9 @@ def run_conversation_meta(session_meta, session: RunSession | None = None):
     if session.launch:
         patched["launch"] = session.launch
         patched["serverRun"] = True
-        if session.used_profile:
-            patched["profileId"] = session.used_profile
+        profile_id = used_profile_id(session)
+        if profile_id:
+            patched["profileId"] = profile_id
     return patched
 
 
