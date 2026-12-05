@@ -1294,6 +1294,12 @@ input.form-input[readonly]:focus-visible {
   gap: 0.85rem;
 }
 .rag-active-branch-list, .rag-documents-list { display: grid; gap: 0.65rem; }
+.rag-section-heading {
+  display: grid;
+  gap: 0.15rem;
+  padding-top: 0.85rem;
+  border-top: 1px solid var(--border-color);
+}
 
 .rag-branch-select-card {
   width: 100%;

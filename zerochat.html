@@ -199,16 +199,6 @@
           </div>
         </div>
 
-        <button type="button" class="sidebar-settings-item" data-section="rag">
-          <span class="settings-item-icon">
-            <svg class="ui-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor"><use href="#icon-layers"></use></svg>
-          </span>
-          <span class="settings-item-label" data-i18n="rag_menu_label">RAG</span>
-          <span class="settings-item-chevron">
-            <svg class="ui-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor"><use href="#icon-chevron-right"></use></svg>
-          </span>
-        </button>
-
         <!-- Bloque de entorno del proyecto activo -->
         <div class="sidebar-settings-project-group">
           <div class="sidebar-settings-group-label sidebar-settings-project-label" id="sidebar-settings-project-label">Proyecto: general</div>
@@ -259,27 +249,6 @@
             <svg class="ui-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor"><use href="#icon-external-link"></use></svg>
           </span>
         </a>
-      </nav>
-
-      <nav id="sidebar-rag-nav" class="sidebar-settings-nav" aria-label="Opciones de RAG" data-i18n-aria="sidebar_rag_title" hidden>
-        <button type="button" id="btn-rag-back" class="sidebar-settings-item">
-          <span class="settings-item-icon">
-            <svg class="ui-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor"><use href="#icon-arrow-left"></use></svg>
-          </span>
-          <span class="settings-item-label" data-i18n="rag_back">Volver</span>
-        </button>
-        <button type="button" id="btn-rag-branches" class="sidebar-settings-item">
-          <span class="settings-item-icon">
-            <svg class="ui-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor"><use href="#icon-layers"></use></svg>
-          </span>
-          <span class="settings-item-label" data-i18n="rag_menu_branches">Ramas</span>
-        </button>
-        <button type="button" id="btn-rag-activate" class="sidebar-settings-item">
-          <span class="settings-item-icon">
-            <svg class="ui-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor"><use href="#icon-check-circle"></use></svg>
-          </span>
-          <span class="settings-item-label" data-i18n="rag_menu_activate">Activar</span>
-        </button>
       </nav>
 
       <div id="sidebar-settings-footer" class="sidebar-footer sidebar-settings-footer">
@@ -431,7 +400,7 @@
               </button>
             </div>
 
-            <!-- Botón de gestión de conocimiento RAG (movido desde el header) -->
+            <!-- Acceso único al conocimiento local (RAG) -->
             <button type="button" id="btn-open-rag" class="btn-composer-chip btn-rag-mini" data-i18n-title="btn_rag_title" data-i18n-aria="btn_rag_title" title="Gestionar conocimiento local (RAG)" aria-label="Gestionar conocimiento local (RAG)">
               <svg class="ui-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true"><use href="#icon-layers"></use></svg>
             </button>
@@ -718,7 +687,6 @@
   <dialog id="export-modal" class="settings-modal"></dialog>
   <dialog id="debug-interceptor-dialog" class="debug-interceptor-modal"></dialog>
   <dialog id="rag-modal" class="settings-modal rag-modal"></dialog>
-  <dialog id="rag-manage-modal" class="settings-modal rag-modal"></dialog>
 
   <dialog id="notice-dialog" class="settings-modal notice-dialog" aria-labelledby="notice-title" aria-describedby="notice-message">
     <div class="modal-header"><h3 id="notice-title"></h3></div>

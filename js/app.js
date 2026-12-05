@@ -53,13 +53,7 @@
     sidebarViewSettings: 'sidebar-view-settings',
     btnSidebarBackToChats: 'btn-sidebar-back-to-chats',
     btnCloseSidebarSettings: 'btn-close-sidebar-settings',
-    sidebarSettingsNav: 'sidebar-settings-nav',
     sidebarSettingsProjectLabel: 'sidebar-settings-project-label',
-    sidebarRagNav: 'sidebar-rag-nav',
-    sidebarSettingsFooter: 'sidebar-settings-footer',
-    btnRagBack: 'btn-rag-back',
-    btnRagBranches: 'btn-rag-branches',
-    btnRagActivate: 'btn-rag-activate',
     chatContainer: 'chat-container',
     // Modal de exportación
     exportModal: 'export-modal',
@@ -662,17 +656,7 @@
   // Navegación de ajustes en la barra lateral
   // ==========================================================================
 
-  function showSidebarNav(nav) {
-    elements.sidebarSettingsNav.hidden = nav !== 'settings';
-    elements.sidebarRagNav.hidden = nav !== 'rag';
-    elements.sidebarSettingsFooter.hidden = nav !== 'settings';
-    if (nav === 'settings') UISettings.syncProjectScopeLabels(elements);
-    else UISidebar.setActiveSettingsSection(elements, '');
-  }
-
   function openSettingsSection(sectionId = 'instructions') {
-    if (sectionId === 'rag') return showSidebarNav(sectionId);
-    if (sectionId === 'rag-manage') return RagUI.openManageModal();
     UISettings.openSettingsSection(elements, getRuntimeConfig(), sectionId);
     if (sectionId === 'mcp') {
       UIMcp.verifyActiveConnection().catch(error => console.warn('[App] Could not verify the MCP connection:', error));
@@ -743,20 +727,16 @@
       renderList: renderSidebarChats,
       onSyncSessions: () => ConversationService.loadSessionsFromStorage(getConversationServiceOptions()),
       onDeleteAllSessions: () => ConversationService.deleteAllSessions(getConversationServiceOptions()),
-      onOpenSettingsMode: () => showSidebarNav('settings'),
+      onOpenSettingsMode: () => UISettings.syncProjectScopeLabels(elements),
       onOpenConnection: () => {
         openSettingsSection('connection');
         if (UISidebar.isMobile()) UISidebar.closeSidebar(elements);
       },
-      onBackToChats: () => showSidebarNav('settings'),
       onSelectSettingsSection: sectionId => {
         openSettingsSection(sectionId);
-        if (sectionId !== 'rag' && UISidebar.isMobile()) UISidebar.closeSidebar(elements);
+        if (UISidebar.isMobile()) UISidebar.closeSidebar(elements);
       }
     });
-    elements.btnRagBack.addEventListener('click', () => showSidebarNav('settings'));
-    elements.btnRagBranches.addEventListener('click', () => openSettingsSection('rag-manage'));
-    elements.btnRagActivate.addEventListener('click', () => RagUI.openActivationModal());
 
     elements.btnSidebarNewTab.addEventListener('click', updateNewTabLink);
     elements.btnSidebarNewTab.addEventListener('pointerdown', updateNewTabLink);

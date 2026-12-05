@@ -33,10 +33,10 @@
     <div class="card">
       <h2>2. Ramas de conocimiento</h2>
       <p>Una rama agrupa documentos de un tema o proyecto. Son colecciones documentales, distintas de las ramas de conversación.</p>
-      <ol><li>Abre <strong>Configuración → RAG → Ramas</strong> para crear una rama, elegir su idioma y gestionar sus documentos.</li>
+      <ol><li>Pulsa el botón <strong>Conocimiento (RAG)</strong> del cuadro de entrada y, en <strong>Gestionar ramas</strong>, crea una rama, elige su idioma y gestiona sus documentos.</li>
       <li>Carga los archivos y espera a que termine su procesamiento.</li>
-      <li>Activa las ramas que quieres consultar desde <strong>Configuración → RAG → Activar</strong> o desde el botón <strong>RAG</strong> del cuadro de entrada.</li></ol>
-      <p>Puedes activar varias; la selección activa se guarda por proyecto. Si sus idiomas difieren, aparece un aviso y las selecciones se mantienen. Solo las ramas activas están disponibles para las herramientas de consulta. Desde <strong>Configuración → RAG → Ramas</strong> también puedes guardar o mover una rama con <strong>Respaldo</strong> y <strong>Restaurar</strong> (archivos <code>.json.gz</code> o <code>.json</code>, hasta 512 MB descomprimidos).</p>
+      <li>En el mismo diálogo, activa en <strong>Ramas disponibles</strong> las ramas que quieres consultar.</li></ol>
+      <p>Puedes activar varias; la selección activa se guarda por proyecto. Si sus idiomas difieren, aparece un aviso y las selecciones se mantienen. Solo las ramas activas están disponibles para las herramientas de consulta. Desde <strong>Gestionar ramas</strong> también puedes guardar o mover una rama con <strong>Respaldo</strong> y <strong>Restaurar</strong> (archivos <code>.json.gz</code> o <code>.json</code>, hasta 512 MB descomprimidos).</p>
     </div>
 
     <div class="card">
@@ -64,7 +64,7 @@
       <h3>Almacenamiento</h3>
       <p>Documentos y fragmentos se conservan en IndexedDB; los índices Orama se construyen en memoria. El volumen utilizable depende de la memoria y de la cuota del navegador. Borrar los datos del sitio elimina la base documental.</p>
       <h3>Acceso a archivos</h3>
-      <p>Seleccionar archivos permite leer esa carga, no da acceso general al disco. Conserva los originales: exportar una conversación no respalda las ramas RAG (para eso usa <strong>Respaldo / Restaurar</strong> en <strong>Configuración → RAG → Ramas</strong>).</p>
+      <p>Seleccionar archivos permite leer esa carga, no da acceso general al disco. Conserva los originales: exportar una conversación no respalda las ramas RAG (para eso usa <strong>Respaldo / Restaurar</strong> en el diálogo <strong>Conocimiento (RAG)</strong>).</p>
       <h3>Calidad de las respuestas</h3>
       <p>Una temperatura baja puede reducir variaciones, pero no garantiza fidelidad. Contrasta cifras y citas con el documento original, especialmente si el PDF tiene tablas o escaneos.</p>
       <p>El RAG se ha ajustado con FinanceBench hasta que un modelo local como Qwen resolvió las dos primeras y las dos últimas pruebas. Eso no garantiza que un modelo pequeño resuelva todas las preguntas del banco.</p>

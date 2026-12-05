@@ -34,7 +34,7 @@ Goal: Simplificar la experiencia de uso y reducir código redundante o heredado 
 Done when: Cada propuesta ha sido discutida y ejecutada (o descartada) con el usuario, con todas las pruebas aplicables de `AGENTS.md` §4, ayuda ES/EN y documentación actualizadas.
 - [x] M104-T1 Unificar prompt del sistema en Proyecto (retirar systemPrompt del perfil, Ajustes › Modelo pasa a Instrucciones con restablecer predeterminado, temperatura al capítulo de conexión) (2026-12-05)
 - [ ] M104-T2 Separar la gestión de Proyecto del modal Nivel de Razonamiento (mover Proyecto a la cabecera con su propio diálogo y dejar Razonamiento + Subagentes en el compositor)
-- [ ] M104-T3 Unificar Conocimiento (RAG) en un único modal y un único acceso desde el compositor (retirar #sidebar-rag-nav y fusionar activación y gestión de ramas)
+- [x] M104-T3 Unificar Conocimiento (RAG) en un único modal y un único acceso desde el compositor (retirar #sidebar-rag-nav y fusionar activación y gestión de ramas) (2026-12-05)
 - [ ] M104-T4 Sacar «Ejecución en segundo plano» del selector de Perfiles (mover el conmutador o unificar ejecución con servidor cuando está conectado)
 - [ ] M104-T5 Retirar el Inspector de capacidades (#inspector-dialog, inspect(), MODEL_NAME_INFERENCES y capacidades jsonMode/embeddings) en favor de profile-check
 - [ ] M104-T6 Retirar la vía git difftool --gui y la autoinstalación de webdiff en py/tools/diff.py, tool-cards.js y mcp.js

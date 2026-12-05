@@ -110,7 +110,6 @@ describe('Browser UI - Navegación de Configuración Móvil y Sidebar', { concur
         ['instructions', 'tools', 'mcp', 'permissions'],
         'El bloque de proyecto agrupa exactamente las cuatro secciones de proyecto'
       );
-      assert.equal(await page.locator('.sidebar-settings-project-group [data-section="rag"]').count(), 0);
 
       // En una sección global como Conexión, el distintivo de proyecto en cabecera se oculta.
       await page.click('#btn-close-settings');

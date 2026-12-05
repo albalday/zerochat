@@ -81,11 +81,6 @@ test('Browser UI - humo: arranca, conversa con Espejo, gestiona conversaciones y
     }
     await page.click('#btn-close-settings');
     await page.waitForFunction(() => !document.getElementById('settings-dialog').open);
-    for (const [section, nav, back] of [['rag', '#sidebar-rag-nav', '#btn-rag-back']]) {
-      await page.locator(`#sidebar-settings-nav [data-section="${section}"]`).evaluate(item => item.click());
-      await page.waitForSelector(`${nav}:not([hidden])`);
-      await page.locator(back).evaluate(button => button.click());
-    }
     await page.locator('#sidebar-choice-language .btn-lang-toggle[data-lang="en"]').evaluate(button => button.click());
     await page.locator('#sidebar-choice-theme .btn-theme-toggle:not(.active)').evaluate(button => button.click());
     assert.equal(await page.evaluate(() => document.documentElement.lang), 'en');

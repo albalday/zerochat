@@ -1,5 +1,6 @@
 /**
- * Interfaz del conocimiento local: activar ramas, gestionarlas e indexar sus documentos.
+ * Interfaz del conocimiento local: un único diálogo, abierto desde el compositor, para activar ramas,
+ * gestionarlas e indexar sus documentos.
  * Se organiza en tres zonas: el modelo (estado del editor de ramas y consultas a ChatRagStorage y a
  * la configuración, sin DOM), la vista (plantillas y escrituras en el DOM, sin consultas) y el
  * controlador (acciones del usuario, que escriben en el almacenamiento y repintan, y eventos,
@@ -185,7 +186,7 @@
   }
 
   /** Estado del conocimiento y una tarjeta por rama para activarla o desactivarla. */
-  function paintActivationDialog(branches, activeIds) {
+  function paintActivationList(branches, activeIds) {
     const activeList = branches.filter(branch => activeIds.includes(branch.id));
     const activeCount = activeList.length;
 
@@ -305,10 +306,11 @@
     }
   }
 
-  function getRagActivationModalHTML() {
+  /** Diálogo único del conocimiento: activar ramas arriba y gestionar la rama elegida debajo. */
+  function getRagModalHTML() {
     return `<div class="modal-header settings-section-header">
       <div class="modal-title">
-        <h3 data-i18n="rag_modal_title_activate">RAG</h3>
+        <h3 data-i18n="rag_modal_title">Conocimiento (RAG)</h3>
       </div>
       <div class="settings-header-actions">
         <button type="button" id="btn-rag-activate-all" class="btn-secondary" data-i18n="rag_activate_all">Activar todas</button>
@@ -330,44 +332,10 @@
           <label><strong data-i18n="rag_available_branches">Ramas disponibles</strong><span class="label-hint" data-i18n="rag_available_branches_hint">Puedes activar una o varias ramas simultáneamente para búsquedas cruzadas.</span></label>
           <div id="rag-active-branch-list" class="rag-active-branch-list"></div>
         </div>
-        <div class="rag-help-link-card">
-          <svg class="ui-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor"><use href="#icon-help-circle"></use></svg>
-          <span data-i18n="rag_help_link_text">¿Necesitas ayuda con RAG?</span>
-          <a href="help/rag.html" target="_blank" rel="noopener noreferrer" class="rag-help-external-link" data-i18n="rag_help_link_label">Ver guía completa</a>
+        <div class="rag-section-heading">
+          <strong data-i18n="rag_manage_title">Gestionar ramas</strong>
+          <span class="label-hint" data-i18n="rag_manage_hint">Crea una rama, cambia sus datos, añade documentos o guarda una copia.</span>
         </div>
-        <div class="rag-active-tip-card">
-          <span class="rag-active-tip-icon">${Icons.get('lightbulb', { size: 18 })}</span>
-          <div class="rag-active-tip-content">
-            <strong data-i18n="rag_active_tip_title">Eficacia del RAG y modelo:</strong>
-            <span data-i18n-html="rag_active_tip_desc">La eficacia del RAG se basa en gran medida en la <strong>inteligencia, visión multimodal</strong> (para interpretar tablas, gráficos e imágenes) y la <strong>capacidad de razonamiento agéntico</strong> del modelo elegido: es clave para formular búsquedas precisas, examinar fragmentos contiguos y contrastar evidencias sin desorientarse. Usa un modelo con al menos <strong>32K tokens de contexto</strong>: con menos, el protocolo, las herramientas y unos pocos fragmentos llenan la ventana y la conversación se compacta casi de inmediato.</span>
-          </div>
-        </div>
-      </div>
-    </div>`;
-  }
-
-  function getRagManageModalHTML() {
-    return `<div class="modal-header settings-section-header">
-      <div class="modal-title">
-        <h3 data-i18n="rag_modal_title_manage">RAG-Ramas</h3>
-      </div>
-      <div class="settings-header-actions">
-        <button type="button" id="btn-rag-export-branch" class="btn-secondary" data-i18n-title="rag_export_branch" title="Respaldo">
-          <svg class="ui-icon" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor"><use href="#icon-download"></use></svg>
-          <span class="btn-text-responsive" data-i18n="rag_export_branch">Respaldo</span>
-        </button>
-        <button type="button" id="btn-rag-import-branch" class="btn-secondary" data-i18n-title="rag_import_branch" title="Restaurar">
-          <svg class="ui-icon" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor"><use href="#icon-upload"></use></svg>
-          <span class="btn-text-responsive" data-i18n="rag_import_branch">Restaurar</span>
-        </button>
-        <input id="rag-import-input" type="file" accept="application/json,.json,.gz,.json.gz,application/gzip" hidden>
-        <button type="button" id="btn-close-rag-manage" class="btn-close" data-i18n-aria="modal_close_aria" aria-label="Cerrar modal">
-          <svg class="ui-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor"><use href="#icon-close"></use></svg>
-        </button>
-      </div>
-    </div>
-    <div class="modal-body rag-modal-body">
-      <div class="rag-modal-content">
         <div class="rag-manage-toolbar">
           <div class="form-field rag-manage-branch-field">
             <label for="rag-branch-name-input"><strong data-i18n="rag_branch_label">Rama:</strong></label>
@@ -385,6 +353,15 @@
               <svg class="ui-icon" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor"><use href="#icon-trash"></use></svg>
               <span class="btn-text-responsive" data-i18n="rag_delete_branch">Eliminar</span>
             </button>
+            <button type="button" id="btn-rag-export-branch" class="btn-secondary" data-i18n-title="rag_export_branch" title="Respaldo">
+              <svg class="ui-icon" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor"><use href="#icon-download"></use></svg>
+              <span class="btn-text-responsive" data-i18n="rag_export_branch">Respaldo</span>
+            </button>
+            <button type="button" id="btn-rag-import-branch" class="btn-secondary" data-i18n-title="rag_import_branch" title="Restaurar">
+              <svg class="ui-icon" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor"><use href="#icon-upload"></use></svg>
+              <span class="btn-text-responsive" data-i18n="rag_import_branch">Restaurar</span>
+            </button>
+            <input id="rag-import-input" type="file" accept="application/json,.json,.gz,.json.gz,application/gzip" hidden>
           </div>
         </div>
         <div class="rag-branch-details-card" id="rag-branch-details-card">
@@ -408,16 +385,26 @@
           <div id="rag-branch-feedback" class="server-query-status" hidden></div>
         </div>
         <div id="rag-manage-workspace" class="rag-manage-workspace"></div>
+        <div class="rag-help-link-card">
+          <svg class="ui-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor"><use href="#icon-help-circle"></use></svg>
+          <span data-i18n="rag_help_link_text">¿Necesitas ayuda con RAG?</span>
+          <a href="help/rag.html" target="_blank" rel="noopener noreferrer" class="rag-help-external-link" data-i18n="rag_help_link_label">Ver guía completa</a>
+        </div>
+        <div class="rag-active-tip-card">
+          <span class="rag-active-tip-icon">${Icons.get('lightbulb', { size: 18 })}</span>
+          <div class="rag-active-tip-content">
+            <strong data-i18n="rag_active_tip_title">Eficacia del RAG y modelo:</strong>
+            <span data-i18n-html="rag_active_tip_desc">La eficacia del RAG se basa en gran medida en la <strong>inteligencia, visión multimodal</strong> (para interpretar tablas, gráficos e imágenes) y la <strong>capacidad de razonamiento agéntico</strong> del modelo elegido: es clave para formular búsquedas precisas, examinar fragmentos contiguos y contrastar evidencias sin desorientarse. Usa un modelo con al menos <strong>32K tokens de contexto</strong>: con menos, el protocolo, las herramientas y unos pocos fragmentos llenan la ventana y la conversación se compacta casi de inmediato.</span>
+          </div>
+        </div>
       </div>
     </div>`;
   }
 
-  /** Inserta el marcado de los diálogos de activación y gestión, que zerochat.html deja vacíos. */
+  /** Inserta el marcado del diálogo de conocimiento, que zerochat.html deja vacío. */
   function ensureDialogMarkup() {
-    const activationDialog = $('rag-modal');
-    const manageDialog = $('rag-manage-modal');
-    if (!activationDialog.firstElementChild) activationDialog.innerHTML = getRagActivationModalHTML();
-    if (!manageDialog.firstElementChild) manageDialog.innerHTML = getRagManageModalHTML();
+    const dialog = $('rag-modal');
+    if (!dialog.firstElementChild) dialog.innerHTML = getRagModalHTML();
   }
 
   // ==========================================================================
@@ -454,13 +441,9 @@
     if (activated) await warnAboutSmallContext();
   }
 
-  async function renderActivationDialog() {
+  async function renderActivationList() {
     const branches = await listBranchesWithMetrics();
-    paintActivationDialog(branches, getActiveBranchIds());
-  }
-
-  async function syncActivationIfOpen() {
-    if ($('rag-modal').open) await renderActivationDialog();
+    paintActivationList(branches, getActiveBranchIds());
   }
 
   const syncSaveButton = () => setSaveEnabled(canSaveBranch(readBranchFields()));
@@ -512,10 +495,14 @@
     else await renderWorkspace(selected);
   }
 
-  async function closeManageDialog() {
-    if (hasPendingChanges(readBranchFields()) && !await getDialogs().confirm(t('confirm_rag_branch_unsaved_changes'))) return false;
-    $('rag-manage-modal').close();
-    return true;
+  /** Repinta la lista de activación y el gestor con la rama indicada o la que estaba elegida. */
+  async function renderDialog(preferredBranchId) {
+    await Promise.all([renderActivationList(), renderManageDialog(preferredBranchId)]);
+  }
+
+  async function closeDialog() {
+    if (hasPendingChanges(readBranchFields()) && !await getDialogs().confirm(t('confirm_rag_branch_unsaved_changes'))) return;
+    $('rag-modal').close();
   }
 
   async function deleteDocument(branchId, documentId) {
@@ -589,8 +576,7 @@
         indexer().invalidateBranch(branchId);
       }
       editor = { creating: false, id: branchId, ...fields };
-      await renderManageDialog(branchId);
-      await syncActivationIfOpen();
+      await renderDialog(branchId);
       updateToolbarStatus();
       showBranchFeedback(t(creating ? 'rag_branch_created' : 'rag_branch_updated', { name: fields.name }), 'success');
     } finally {
@@ -606,8 +592,7 @@
     resolveDep('ChatMarkdown', './markdown.js').clearRagImagesCache();
     indexer().invalidateBranch(id);
     if (isBranchActive(id)) changeActiveBranches(getActiveBranchIds().filter(item => item !== id));
-    await renderManageDialog();
-    await syncActivationIfOpen();
+    await renderDialog();
   }
 
   async function exportBranch() {
@@ -640,45 +625,37 @@
       return storage().importBranch(text, ({ current, total, percent }) => setText(t('rag_import_progress', { percent, current, total })));
     });
     indexer().invalidateBranch(branch.id);
-    await renderManageDialog(branch.id);
-    await syncActivationIfOpen();
+    await renderDialog(branch.id);
     updateToolbarStatus();
     await getDialogs().alert(t('notice_branch_restored', { name: branch.name }), { type: 'success' });
   }
 
   async function refresh() {
-    if ($('rag-modal').open) await renderActivationDialog();
-    if ($('rag-manage-modal').open) await renderManageDialog();
+    if ($('rag-modal').open) await renderDialog();
     updateToolbarStatus();
   }
 
-  function openActivationModal() {
-    renderActivationDialog().catch(reportError);
+  function openModal() {
+    renderDialog().catch(reportError);
     $('rag-modal').showModal();
   }
 
-  function openManageModal() {
-    renderManageDialog().catch(reportError);
-    $('rag-manage-modal').showModal();
-  }
-
-  function bindActivationDialog() {
-    $('btn-close-rag').addEventListener('click', () => $('rag-modal').close());
+  function bindActivationList() {
     $('btn-rag-toggle-master').addEventListener('click', async () => {
       changeActiveBranches([]);
-      await renderActivationDialog();
+      await renderActivationList();
     });
     $('btn-rag-activate-all').addEventListener('click', async () => {
       const activeIds = changeActiveBranches((await storage().getBranches()).map(branch => branch.id));
       await activateWithNotices(activeIds, activeIds.length > 0);
-      await renderActivationDialog();
+      await renderActivationList();
     });
     $('rag-active-branch-list').addEventListener('click', async event => {
       const card = event.target.closest('[data-branch-id]');
       if (!card) return;
       const activeIds = changeActiveBranches(toggledBranchIds(card.dataset.branchId));
       await activateWithNotices(activeIds, activeIds.includes(card.dataset.branchId));
-      await renderActivationDialog();
+      await renderActivationList();
     });
   }
 
@@ -713,13 +690,12 @@
     });
   }
 
-  function bindManageDialog() {
-    const modal = $('rag-manage-modal');
-    $('btn-close-rag-manage').addEventListener('click', closeManageDialog);
-    modal.addEventListener('cancel', event => {
+  function bindManageSection() {
+    $('btn-close-rag').addEventListener('click', closeDialog);
+    $('rag-modal').addEventListener('cancel', event => {
       if (!hasPendingChanges(readBranchFields())) return;
       event.preventDefault();
-      closeManageDialog();
+      closeDialog();
     });
     const handleSave = () => {
       if (canSaveBranch(readBranchFields())) saveOrUpdateBranch().catch(reportError);
@@ -760,11 +736,11 @@
     bindWorkspace();
   }
 
-  /** Conecta los diálogos de conocimiento local; el marcado se inserta antes con ensureDialogMarkup. */
+  /** Conecta el diálogo de conocimiento local; el marcado se inserta antes con ensureDialogMarkup. */
   function initRagUI() {
-    $('btn-open-rag').addEventListener('click', openActivationModal);
-    bindActivationDialog();
-    bindManageDialog();
+    $('btn-open-rag').addEventListener('click', openModal);
+    bindActivationList();
+    bindManageSection();
     updateToolbarStatus();
     getConfig().subscribe((next, prev) => {
       if (JSON.stringify(next?.activeRagBranchIds || []) !== JSON.stringify(prev?.activeRagBranchIds || [])) {
@@ -776,8 +752,6 @@
 
   return {
     initRagUI,
-    ensureDialogMarkup,
-    openActivationModal,
-    openManageModal
+    ensureDialogMarkup
   };
 });

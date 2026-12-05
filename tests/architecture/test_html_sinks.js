@@ -17,7 +17,7 @@ const REVIEWED_USES = {
   'js/command-card.js': 2,
   'js/debug.js': 5,
   'js/files-page.js': 1,
-  'js/rag-ui.js': 9,
+  'js/rag-ui.js': 8,
   'js/sandbox.js': 1,
   'js/tool-cards.js': 18,
   'js/tools/builtin/ask-user.tool.js': 2,
