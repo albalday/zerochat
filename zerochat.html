@@ -291,8 +291,12 @@
       </div>
 
       <div class="header-right">
+        <button type="button" id="btn-project" class="btn-header-icon btn-header-project" aria-haspopup="dialog" aria-expanded="false" aria-controls="project-modal" title="Proyecto">
+          <svg class="ui-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true"><use href="#icon-folder"></use></svg>
+          <span id="project-button-name" class="header-project-name" data-i18n="project_menu_title">Proyecto</span>
+        </button>
         <a id="btn-open-project-files" class="btn-header-icon" href="" target="_blank" rel="noopener" title="Ficheros del proyecto" aria-label="Ficheros del proyecto" hidden>
-          <svg class="ui-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor"><use href="#icon-folder"></use></svg>
+          <svg class="ui-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor"><use href="#icon-file-text"></use></svg>
         </a>
         <button type="button" id="btn-toggle-debug" class="btn-header-icon btn-debug-toggle" data-i18n-title="btn_logs_title" title="Abrir panel lateral de logs y depuración" aria-label="Abrir panel lateral de logs" aria-controls="debug-panel">
           <svg class="ui-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor"><use href="#icon-search"></use></svg>
@@ -390,12 +394,11 @@
 
             <!-- Control de Nivel de Razonamiento (Thinking) -->
             <div class="reasoning-control-wrapper">
-              <button type="button" id="btn-reasoning" class="btn-composer-chip btn-reasoning" aria-haspopup="dialog" aria-expanded="false" aria-controls="reasoning-modal" aria-labelledby="reasoning-button-name reasoning-label reasoning-project-label reasoning-subagents-label" title="Nivel de esfuerzo de razonamiento (Medio por defecto)">
+              <button type="button" id="btn-reasoning" class="btn-composer-chip btn-reasoning" aria-haspopup="dialog" aria-expanded="false" aria-controls="reasoning-modal" aria-labelledby="reasoning-button-name reasoning-label reasoning-subagents-label" title="Nivel de esfuerzo de razonamiento (Medio por defecto)">
                 <svg class="ui-icon reasoning-gauge" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 15a8 8 0 0 1 16 0"></path><path d="M6.5 15h11"></path><g id="reasoning-gauge-needle"><path d="M12 15 12 7"></path><circle cx="12" cy="15" r="1.2" fill="currentColor" stroke="none"></circle></g></svg>
                 <svg id="reasoning-subagents-badge" class="ui-icon reasoning-subagents-badge" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true" hidden><use href="#icon-bot"></use></svg>
                 <span id="reasoning-button-name" class="composer-visually-hidden" data-i18n="reasoning_menu_title">Nivel de Razonamiento</span>
                 <span id="reasoning-label" class="reasoning-label">None</span>
-                <span id="reasoning-project-label" class="composer-visually-hidden"></span>
                 <span id="reasoning-subagents-label" class="composer-visually-hidden"></span>
               </button>
             </div>
@@ -650,7 +653,6 @@
       </div>
     </div>
     <div class="modal-body reasoning-modal-body">
-      <div id="project-mode-panel" class="project-mode-panel"></div>
       <div class="settings-section-card">
         <div class="reasoning-intensity-control">
           <div class="reasoning-intensity-heading"><span data-i18n="reasoning_intensity_title">Intensidad</span><output id="reasoning-intensity-value" for="reasoning-intensity" aria-live="polite">Ninguno</output></div>
@@ -671,6 +673,22 @@
         </div>
       </div>
     </div>
+  </dialog>
+  <dialog id="project-modal" class="settings-modal reasoning-modal" closedby="any" aria-labelledby="project-modal-title">
+    <div class="modal-header settings-section-header">
+      <div class="modal-title">
+        <h3 id="project-modal-title" class="reasoning-modal-title">
+          <svg class="ui-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor"><use href="#icon-folder"></use></svg>
+          <span data-i18n="project_menu_title">Proyecto</span>
+        </h3>
+      </div>
+      <div class="settings-header-actions">
+        <button type="button" id="btn-close-project" class="btn-close" data-i18n-aria="modal_close_aria" aria-label="Cerrar modal">
+          <svg class="ui-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor"><use href="#icon-close"></use></svg>
+        </button>
+      </div>
+    </div>
+    <div id="project-mode-panel" class="modal-body reasoning-modal-body"></div>
   </dialog>
   <dialog id="inspector-dialog" class="settings-modal" closedby="any" aria-labelledby="inspector-dialog-title">
     <div class="modal-header">
@@ -810,6 +828,7 @@
   <script defer src="js/profile-check.js"></script>
   <script defer src="js/chat-engine.js"></script>
   <script defer src="js/ui-reasoning.js"></script>
+  <script defer src="js/ui-project-panel.js"></script>
   <script defer src="js/ui-folder-picker.js"></script>
   <script defer src="js/ui-project.js"></script>
   <script defer src="js/ui-inspector.js"></script>

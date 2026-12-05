@@ -455,14 +455,16 @@ test('Browser UI - confirmar cambio de proyecto al abrir chat, enlace de fichero
     assert.equal(await page.$eval('#sidebar-project-filter option[value="none"]', option => option.hidden), true);
 
     // En general el interruptor del modo proyecto está desactivado y no se puede cambiar.
-    await page.click('#btn-reasoning');
+    await page.click('#btn-project');
     assert.equal(await page.locator('#chk-project-mode').isChecked(), false);
     assert.equal(await page.locator('#chk-project-mode').isDisabled(), true);
     await page.locator('#project-mode-panel .switch').click({ force: true });
     assert.equal(await page.locator('#chk-project-mode').isChecked(), false);
     assert.equal(await page.evaluate(() => window.ChatConfig.getActive().projectMode), true);
+    await page.click('#btn-close-project');
 
-    // «Subagentes», apagado por defecto, se enciende y se apaga desde el mismo panel y se refleja en #btn-reasoning.
+    // «Subagentes», apagado por defecto, se enciende y se apaga desde el panel de razonamiento y se refleja en #btn-reasoning.
+    await page.click('#btn-reasoning');
     assert.equal(await page.locator('#chk-subagents').isChecked(), false);
     assert.equal(await page.locator('#btn-reasoning').getAttribute('data-subagents'), null);
     assert.equal(await page.locator('#reasoning-subagents-badge').isHidden(), true);

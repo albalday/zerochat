@@ -13,7 +13,7 @@
     ChatProfileRepository: ProfileRepo, ChatProviders: Providers, ChatMCP: MCP,
     ChatUIProject: UIProject, ChatUIFolderPicker: UIFolderPicker, ChatMessageTurns: MessageTurns,
     ChatConversationService: ConversationService, ChatGenerationController: GenerationController,
-    ChatUIReasoning: UIReasoning, ChatUIInspector: UIInspector,
+    ChatUIReasoning: UIReasoning, ChatUIProjectPanel: UIProjectPanel, ChatUIInspector: UIInspector,
     ChatUISidebar: UISidebar, ChatUISettings: UISettings, ChatUIShell: UIShell,
     ChatUITransfer: UITransfer, ChatUIProfiles: UIProfiles, ChatUIComposer: UIComposer,
     ChatUICommandJobs: UICommandJobs, ChatUIConversation: UIConversation,
@@ -133,17 +133,21 @@
     btnDismissAttention: 'btn-dismiss-attention',
     fileInput: 'file-input',
     attachmentsContainer: 'attachments-container',
-    // Razonamiento y modo proyecto
+    // Razonamiento y Subagentes
     btnReasoning: 'btn-reasoning',
     reasoningSubagentsBadge: 'reasoning-subagents-badge',
     reasoningLabel: 'reasoning-label',
-    reasoningProjectLabel: 'reasoning-project-label',
     reasoningSubagentsLabel: 'reasoning-subagents-label',
     reasoningModal: 'reasoning-modal',
     reasoningIntensity: 'reasoning-intensity',
     reasoningIntensityValue: 'reasoning-intensity-value',
     btnCloseReasoning: 'btn-close-reasoning',
     chkSubagents: 'chk-subagents',
+    // Proyecto (cabecera)
+    btnProject: 'btn-project',
+    projectButtonName: 'project-button-name',
+    projectModal: 'project-modal',
+    btnCloseProject: 'btn-close-project',
     projectModePanel: 'project-mode-panel',
     // Panel de Debug & Logs
     btnToggleDebug: 'btn-toggle-debug',
@@ -606,7 +610,8 @@
   function applyLanguage(lang) {
     UISettings.applyLanguage(elements, lang);
     UIReasoning.updateReasoningUI(elements, getRuntimeConfig().reasoningEffort);
-    UIReasoning.syncProjectIndicator(elements, getRuntimeConfig(), State.get('project'));
+    UIReasoning.syncSubagentsIndicator(elements, getRuntimeConfig());
+    renderProjectPanel();
     UIProject.syncProjectFilesLink(elements);
     syncLiveServerRun();
     syncComposerBusyControls();
@@ -628,7 +633,7 @@
       if (config.model) elements.modelSelectHelper.value = config.model;
     }
     UIReasoning.updateReasoningUI(elements, config.reasoningEffort);
-    UIReasoning.syncProjectIndicator(elements, config, State.get('project'));
+    UIReasoning.syncSubagentsIndicator(elements, config);
     syncServerRunControl();
     applyTheme(config.theme);
     applyLanguage(config.language);
@@ -768,7 +773,20 @@
         Config.updateRuntime({ reasoningEffort: level });
         persistActiveSessionSettings({ reasoningEffort: level });
       },
-      onToggleSubagents: enabled => Config.updateRuntime({ subagents: enabled }),
+      onToggleSubagents: enabled => Config.updateRuntime({ subagents: enabled })
+    });
+    elements.btnReasoning.addEventListener('click', event => {
+      event.stopPropagation();
+      UIReasoning.toggleReasoningMenu(elements, getRuntimeConfig());
+    });
+
+    // Proyecto (cabecera)
+    UIProjectPanel.mount(elements, {
+      onOpen: () => {
+        renderProjectPanel();
+        // Al abrirlo se releen las normas y el estado del proyecto: el diálogo no tiene botón de recarga.
+        UIProject.refreshProjectContext();
+      },
       handlers: UIProject.createPanelHandlers({
         elements,
         createNewSession,
@@ -777,13 +795,6 @@
         getChatHistory,
         submitComposerText
       })
-    });
-    elements.btnReasoning.addEventListener('click', event => {
-      event.stopPropagation();
-      UIReasoning.toggleReasoningMenu(elements, getRuntimeConfig());
-      renderProjectPanel();
-      // Al abrirlo se releen las normas y el estado del proyecto: el panel no tiene botón de recarga.
-      if (!elements.reasoningModal.hidden) UIProject.refreshProjectContext();
     });
     document.addEventListener('click', event => {
       const modal = elements.reasoningModal;

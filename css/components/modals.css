@@ -1249,7 +1249,7 @@ input.form-input[readonly]:focus-visible {
 }
 
 /* ==========================================================================
-   Panel de Razonamiento y Proyecto (<dialog class="settings-modal reasoning-modal">)
+   Diálogos de Razonamiento y de Proyecto (<dialog class="settings-modal reasoning-modal">)
    ========================================================================== */
 @media (min-width: 769px) {
   .reasoning-modal {
@@ -1265,12 +1265,6 @@ input.form-input[readonly]:focus-visible {
 }
 
 .reasoning-modal-body {
-  display: flex;
-  flex-direction: column;
-  gap: 0.9rem;
-}
-
-.project-mode-panel {
   display: flex;
   flex-direction: column;
   gap: 0.9rem;

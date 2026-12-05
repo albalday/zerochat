@@ -1,7 +1,7 @@
 /**
  * Coordinador de la interfaz del modo proyecto: seguimiento de carpeta por conversación,
  * acciones del panel de proyecto (inicializar, actualizar normas, compactar, cambiar o borrar carpeta)
- * y renderizado bajo demanda sobre UIReasoning.
+ * y renderizado bajo demanda sobre UIProjectPanel.
  */
 (function (root, factory) {
   if (typeof exports === 'object' && typeof module !== 'undefined') {
@@ -20,7 +20,7 @@
   const getDialogs = () => resolveDep('ChatDialogs', './ui-dialogs.js');
   const getMCP = () => resolveDep('ChatMCP', './mcp.js');
   const getProjectContext = () => resolveDep('ChatProjectContext', './project-context.js');
-  const getUIReasoning = () => resolveDep('ChatUIReasoning', './ui-reasoning.js');
+  const getUIProjectPanel = () => resolveDep('ChatUIProjectPanel', './ui-project-panel.js');
   const getFolderPicker = () => resolveDep('ChatUIFolderPicker', './ui-folder-picker.js');
   const getFilesPage = () => resolveDep('ChatFilesPage', './files-page.js');
 
@@ -68,17 +68,17 @@
     getProjectContext().refresh().catch(error => console.warn('[App] Could not refresh project context:', error));
   }
 
-  /** El indicador del botón siempre; el panel solo con el modal abierto (renderizado bajo demanda). */
+  /** El botón de la cabecera siempre; el panel solo con el diálogo abierto (renderizado bajo demanda). */
   function renderProjectPanel(elements) {
     const State = getState();
     const ProjectContext = getProjectContext();
-    const UIReasoning = getUIReasoning();
+    const UIProjectPanel = getUIProjectPanel();
     const config = getConfig().getActive();
     const project = State.get('project');
-    UIReasoning.syncProjectIndicator(elements, config, project);
-    UIReasoning.syncWelcomeProject(elements, config, project);
-    if (!elements.reasoningModal || elements.reasoningModal.hidden) return;
-    UIReasoning.renderProjectPanel(elements, {
+    UIProjectPanel.syncProjectButton(elements, config, project);
+    UIProjectPanel.syncWelcomeProject(elements, config, project);
+    if (!UIProjectPanel.isOpen(elements)) return;
+    UIProjectPanel.renderProjectPanel(elements, {
       config,
       project,
       canInitialize: ProjectContext.canInitialize(),
@@ -94,13 +94,7 @@
     const Config = getConfig();
     const Dialogs = getDialogs();
     const ProjectContext = getProjectContext();
-    const UIReasoning = getUIReasoning();
     const isBusy = () => State.isConversationBusy();
-
-    const startPromptTurn = async prompt => {
-      UIReasoning.closeReasoningMenu(elements);
-      await submitComposerText(prompt);
-    };
 
     const runInitialize = async template => {
       try {
@@ -112,7 +106,7 @@
           startConversation: async () => {
             if (getChatHistory().some(message => message.role !== 'system')) await createNewSession();
           },
-          sendPrompt: startPromptTurn
+          sendPrompt: submitComposerText
         });
       } catch (error) {
         console.error('[App] Project initialization failed:', error);
@@ -128,8 +122,6 @@
         try {
           const result = await ProjectContext.changeDirectory({
             askPath: cwd => {
-              // El panel se cierra con cualquier clic fuera de él, también dentro del selector.
-              UIReasoning.closeReasoningMenu(elements);
               const MCP = getMCP();
               return getFolderPicker().open({
                 current: cwd,
@@ -150,7 +142,7 @@
         }
       },
       initialize() {
-        const mode = elements.projectModePanel?.querySelector('#project-init-template')?.value === 'agent' ? 'agent' : 'default';
+        const mode = elements.projectModePanel.querySelector('#project-init-template')?.value === 'agent' ? 'agent' : 'default';
         return runInitialize(mode);
       },
       async deleteProject() {
@@ -187,7 +179,7 @@
             startConversation: async () => {
               if (getChatHistory().some(message => message.role !== 'system')) await createNewSession();
             },
-            sendPrompt: startPromptTurn
+            sendPrompt: submitComposerText
           });
         } catch (error) {
           console.error('[App] Project rules update failed:', error);
@@ -202,7 +194,7 @@
             startConversation: async () => {
               if (getChatHistory().some(message => message.role !== 'system')) await createNewSession();
             },
-            sendPrompt: startPromptTurn
+            sendPrompt: submitComposerText
           });
         } catch (error) {
           console.error('[App] Project compaction failed:', error);

@@ -7,7 +7,7 @@ describe('Browser UI - composer', { concurrency: 2 }, () => {
     await closeGlobalBrowser();
   });
 
-test('Browser UI - el modo proyecto se activa desde el panel de razonamiento, persiste y ofrece acciones por estado', async () => {
+test('Browser UI - el modo proyecto se activa desde el diálogo de proyecto de la cabecera, persiste y ofrece acciones por estado', async () => {
   const browser = await createTestBrowser();
   try {
     const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
@@ -17,8 +17,8 @@ test('Browser UI - el modo proyecto se activa desde el panel de razonamiento, pe
     await page.goto(getIndexUrl(), { waitUntil: 'load' });
     await waitForAppReady(page);
 
-    await page.click('#btn-reasoning');
-    assert.equal(await page.locator('#reasoning-modal').evaluate(el => el.open), true, 'El diálogo modal se abre con showModal');
+    await page.click('#btn-project');
+    assert.equal(await page.locator('#project-modal').evaluate(el => el.open), true, 'El diálogo modal se abre con showModal');
     assert.equal(await page.locator('#chk-project-mode').isChecked(), true, 'Activo por defecto');
     await page.waitForFunction(() => window.ChatState.get('project').status === 'unavailable');
     // Sin servidor local el panel lo dice expresamente y el interruptor no se puede tocar.
@@ -27,21 +27,21 @@ test('Browser UI - el modo proyecto se activa desde el panel de razonamiento, pe
     assert.equal(await page.locator('.project-mode-status').textContent(), offlineText);
     assert.equal(await page.locator('#chk-project-mode').isDisabled(), true);
     assert.equal(await page.locator('[data-project-action]').count(), 0);
-    assert.equal(await page.locator('#btn-reasoning').getAttribute('data-project-indicator'), null, 'Sin servidor no hay indicador');
+    assert.equal(await page.locator('#btn-project').getAttribute('data-project-indicator'), null, 'Sin servidor no hay indicador');
 
-    await page.click('#btn-close-reasoning');
-    assert.equal(await page.locator('#reasoning-modal').evaluate(el => el.open), false, 'Cerrar modal oculta el diálogo');
-    await page.click('#btn-reasoning');
-    assert.equal(await page.locator('#reasoning-modal').evaluate(el => el.open), true);
+    await page.click('#btn-close-project');
+    assert.equal(await page.locator('#project-modal').evaluate(el => el.open), false, 'Cerrar modal oculta el diálogo');
+    await page.click('#btn-project');
+    assert.equal(await page.locator('#project-modal').evaluate(el => el.open), true);
 
     await page.evaluate(() => window.ChatState.setProjectContext({ status: 'ready', cwd: '/home/u/zerochat', rules: { content: 'r' } }));
     const indicator = await page.evaluate(() => {
-      const button = document.getElementById('btn-reasoning');
-      return { value: button.getAttribute('data-project-indicator'), title: button.title, label: document.getElementById('reasoning-project-label').textContent };
+      const button = document.getElementById('btn-project');
+      return { value: button.getAttribute('data-project-indicator'), title: button.title, label: document.getElementById('project-button-name').textContent };
     });
     assert.equal(indicator.value, 'ready');
     assert.match(indicator.title, /zerochat/);
-    assert.match(indicator.label, /zerochat/);
+    assert.equal(indicator.label, 'zerochat', 'El botón de la cabecera lleva el nombre del proyecto');
     assert.equal(await page.locator('.project-name').textContent(), 'zerochat', 'El panel destaca el nombre del proyecto');
     // La página del chat vacío dice en qué proyecto se está y si el modo proyecto está activado.
     const welcome = () => page.evaluate(() => ({ text: document.getElementById('welcome-project-text').textContent, title: document.getElementById('welcome-project').title }));
@@ -51,7 +51,7 @@ test('Browser UI - el modo proyecto se activa desde el panel de razonamiento, pe
     await page.locator('#project-mode-panel .switch').click();
     assert.equal(await page.evaluate(() => window.ChatConfig.getActive().projectMode), false);
     await page.waitForFunction(() => window.ChatState.get('project').status === 'disabled');
-    assert.equal(await page.locator('#btn-reasoning').getAttribute('data-project-indicator'), null, 'Desactivado no hay indicador');
+    assert.equal(await page.locator('#btn-project').getAttribute('data-project-indicator'), null, 'Desactivado no hay indicador');
     // Sin servidor, al recalcular ya no hay carpeta: el aviso de conexión sale aunque el modo proyecto esté apagado.
     assert.equal((await welcome()).text, await expectedWelcome('welcome_no_project', 'welcome_project_mode_off'));
     assert.equal(await page.locator('.project-mode-status').textContent(), offlineText);
@@ -70,7 +70,7 @@ test('Browser UI - el modo proyecto se activa desde el panel de razonamiento, pe
 
     await page.reload({ waitUntil: 'load' });
     await waitForAppReady(page);
-    await page.click('#btn-reasoning');
+    await page.click('#btn-project');
     assert.equal(await page.locator('#chk-project-mode').isChecked(), true, 'El modo proyecto persiste tras recargar');
     assert.deepEqual(errors, []);
   } finally {
@@ -100,7 +100,7 @@ test('Browser UI - el modo proyecto se activa desde el panel de razonamiento, pe
         };
         window.ChatState.set('mcp', { status: 'connected', serverInfo: { name: 'ZeroChat', cwd: '/home/u/repo' }, tools: [] });
       });
-      await page.click('#btn-reasoning');
+      await page.click('#btn-project');
       const path = page.locator('.project-mode-path');
       await path.waitFor();
       assert.equal(await path.textContent(), '~/repo');
@@ -129,8 +129,8 @@ test('Browser UI - el modo proyecto se activa desde el panel de razonamiento, pe
           }));
         });
       });
-      await page.click('#btn-close-reasoning');
-      await page.click('#btn-reasoning');
+      await page.click('#btn-close-project');
+      await page.click('#btn-project');
       assert.equal(await page.locator('[data-project-action="compact"]').count(), 1, 'Ofrece compactar memoria cuando hay herramientas de escritura');
       assert.match(await page.locator('[data-project-action="compact"]').getAttribute('title'), /plan\.md/);
       assert.deepEqual(await page.locator('#project-mode-panel [data-project-action]').evaluateAll(buttons => buttons.map(b => b.dataset.projectAction)),
@@ -143,9 +143,9 @@ test('Browser UI - el modo proyecto se activa desde el panel de razonamiento, pe
         window.__refreshes = 0;
         context.refresh = (...args) => { window.__refreshes += 1; return original(...args); };
       });
-      await page.click('#btn-close-reasoning');
+      await page.click('#btn-close-project');
       assert.equal(await page.evaluate(() => window.__refreshes), 0, 'Cerrarlo no relee');
-      await page.click('#btn-reasoning');
+      await page.click('#btn-project');
       assert.equal(await page.evaluate(() => window.__refreshes), 1);
       await page.evaluate(() => { window.ChatProjectContext.refresh = window.__realRefresh; });
 
@@ -184,7 +184,7 @@ test('Browser UI - el modo proyecto se activa desde el panel de razonamiento, pe
       const current = () => page.textContent('#folder-picker-current');
       await page.click('[data-project-action="changeDirectory"]');
       await page.waitForFunction(() => document.getElementById('folder-picker-current').textContent === '/home/u/repo');
-      assert.equal(await page.locator('#reasoning-modal').isHidden(), true, 'El panel se cierra al abrir el selector');
+      assert.equal(await page.locator('#project-modal').isHidden(), true, 'El panel se cierra al abrir el selector');
       assert.deepEqual(await listed('#folder-picker-list'), ['..', 'src']);
       assert.deepEqual(await listed('#folder-picker-recent'), [await page.evaluate(() => window.ChatI18n.t('folder_picker_general', { name: 'general' })), 'lib']);
 
@@ -218,7 +218,7 @@ test('Browser UI - el modo proyecto se activa desde el panel de razonamiento, pe
 
       // Un reciente se elige con un toque; si el servidor la rechaza, se avisa sin el prefijo técnico.
       await page.evaluate(() => { window.__directoryError = "'/home/u/zerochat/general' no existe o no es un directorio."; });
-      await page.click('#btn-reasoning');
+      await page.click('#btn-project');
       await page.click('[data-project-action="changeDirectory"]');
       await page.click('#folder-picker-recent .folder-picker-item[data-path="/home/u/zerochat/general"]');
       await page.waitForFunction(() => /no existe/.test(document.getElementById('notice-message').textContent));
@@ -227,7 +227,7 @@ test('Browser UI - el modo proyecto se activa desde el panel de razonamiento, pe
       await page.locator('#notice-accept').click();
 
       // Cancelar no cambia nada.
-      await page.click('#btn-reasoning');
+      await page.click('#btn-project');
       await page.click('[data-project-action="changeDirectory"]');
       await page.click('#folder-picker-cancel');
       assert.equal(await page.evaluate(() => window.__directoryCalls.length), 2);

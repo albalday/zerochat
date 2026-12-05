@@ -92,6 +92,7 @@ const PRECACHE_ASSETS = [
   './js/profile-check.js',
   './js/chat-engine.js',
   './js/ui-reasoning.js',
+  './js/ui-project-panel.js',
   './js/ui-folder-picker.js',
   './js/ui-project.js',
   './js/ui-inspector.js',
