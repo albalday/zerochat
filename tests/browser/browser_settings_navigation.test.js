@@ -181,7 +181,7 @@ describe('Browser UI - Navegación de Configuración Móvil y Sidebar', { concur
       await page.waitForFunction(() => window.__envPatches.length === 2);
 
       await page.locator('input[name="browser-mode"][value="user"]').check();
-      const badge = '[data-browser-action="token-set"] >> xpath=preceding-sibling::span[@role="status"]';
+      const badge = '[data-browser-action="token-set"] >> xpath=../preceding-sibling::span[@role="status"]';
       assert.equal(await page.textContent(badge), 'Sin guardar');
       assert.equal(await page.locator('[data-browser-action="token-delete"]').count(), 0);
 

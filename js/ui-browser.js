@@ -78,11 +78,23 @@
   // 2. Vista: plantillas y DOM
   // ==========================================================================
 
-  const card = (selected, body) => `<div class="browser-card${selected ? ' is-selected' : ''}">${body}</div>`;
-  const choice = (name, value, checked, title, hint, disabled = false) => `<label class="browser-choice">
-      <input type="radio" name="${name}" value="${escapeHtml(value)}"${checked ? ' checked' : ''}${disabled ? ' disabled' : ''}>
-      <span class="browser-choice-text"><strong>${escapeHtml(title)}</strong><span class="label-hint">${escapeHtml(hint)}</span></span>
-    </label>`;
+  /**
+   * Fila de una lista: el texto (con el botón de opción delante si es elegible), el estado y las acciones,
+   * en las columnas compartidas de la lista para que estados y botones queden alineados entre filas.
+   */
+  function row({ radio = null, title, hint, status = '', actions = '', selected = false }) {
+    const text = `<span class="browser-row-text"><strong>${escapeHtml(title)}</strong><span class="label-hint">${escapeHtml(hint)}</span></span>`;
+    const main = radio
+      ? `<label class="browser-row-main"><input type="radio" name="browser-engine" value="${escapeHtml(radio.value)}"${selected ? ' checked' : ''}${radio.disabled ? ' disabled' : ''}>${text}</label>`
+      : `<span class="browser-row-main">${text}</span>`;
+    return `<div class="browser-row${selected ? ' is-selected' : ''}">
+        ${main}
+        ${status}
+        ${actions ? `<span class="browser-row-actions">${actions}</span>` : ''}
+      </div>`;
+  }
+
+  const badge = (statusClass, text) => `<span class="mcp-server-badge ${statusClass}" role="status">${escapeHtml(text)}</span>`;
 
   function renderEngine(engine) {
     const installing = engine.status === 'installing';
@@ -90,27 +102,25 @@
     const statusText = installing ? t('browser_engine_installing', { percent: engine.percent || 0 })
       : t(engine.status === 'error' ? 'browser_engine_error' : (engine.installed ? 'browser_engine_installed' : 'browser_engine_missing'));
     const detail = installing && engine.download ? t('browser_engine_download', { name: engine.download }) : (engine.error || engine.title);
-    const checked = section.config.engine === engine.id;
-    const name = ENGINE_NAMES[engine.id];
-    return `<div class="browser-row${checked ? ' is-selected' : ''}">
-        <input type="radio" name="browser-engine" value="${escapeHtml(engine.id)}" aria-label="${escapeHtml(name)}"${checked ? ' checked' : ''}${engine.installed ? '' : ' disabled'}>
-        <span class="browser-row-text"><strong>${escapeHtml(name)}</strong><span class="label-hint">${escapeHtml(detail)}</span></span>
-        <span class="mcp-server-badge ${statusClass}" role="status">${escapeHtml(statusText)}</span>
-        <button type="button" class="btn-secondary" data-browser-action="${engine.installed ? 'remove' : 'install'}" data-engine="${escapeHtml(engine.id)}"${installing ? ' disabled' : ''}>${escapeHtml(t(engine.installed ? 'browser_engine_remove' : 'browser_engine_install'))}</button>
-      </div>`;
+    return row({
+      radio: { value: engine.id, disabled: !engine.installed },
+      selected: section.config.engine === engine.id,
+      title: ENGINE_NAMES[engine.id],
+      hint: detail,
+      status: badge(statusClass, statusText),
+      actions: `<button type="button" class="btn-secondary" data-browser-action="${engine.installed ? 'remove' : 'install'}" data-engine="${escapeHtml(engine.id)}"${installing ? ' disabled' : ''}>${escapeHtml(t(engine.installed ? 'browser_engine_remove' : 'browser_engine_install'))}</button>`
+    });
   }
 
   function renderSystemEngine(id) {
     const detected = section.engines.systemBrowsers?.[systemEngineKey(id)] === true;
-    const checked = section.config.engine === id;
-    const name = systemEngineName(id);
-    const statusClass = detected ? 'status-running' : 'status-stopped';
-    const statusText = t(detected ? 'browser_system_engine_detected' : 'browser_system_engine_missing');
-    return `<div class="browser-row${checked ? ' is-selected' : ''}">
-        <input type="radio" name="browser-engine" value="${escapeHtml(id)}" aria-label="${escapeHtml(name)}"${checked ? ' checked' : ''}${detected ? '' : ' disabled'}>
-        <span class="browser-row-text"><strong>${escapeHtml(name)}</strong><span class="label-hint">${escapeHtml(t('browser_system_engine_hint'))}</span></span>
-        <span class="mcp-server-badge ${statusClass}" role="status">${escapeHtml(statusText)}</span>
-      </div>`;
+    return row({
+      radio: { value: id, disabled: !detected },
+      selected: section.config.engine === id,
+      title: systemEngineName(id),
+      hint: t('browser_system_engine_hint'),
+      status: badge(detected ? 'status-running' : 'status-stopped', t(detected ? 'browser_system_engine_detected' : 'browser_system_engine_missing'))
+    });
   }
 
   function renderOwnMode() {
@@ -127,9 +137,8 @@
           ${uaError}
         </div>`
       : '';
-    return `${choice('browser-mode', 'own', section.config.mode === 'own', t('browser_mode_own'), t('browser_mode_own_hint'))}
-      <div class="browser-card-body">
-        <span class="label-hint">${escapeHtml(t('browser_engines_hint'))}</span>${section.engines.engines.map(renderEngine).join('')}${OWN_SYSTEM_ENGINES.map(renderSystemEngine).join('')}
+    return `<span class="label-hint">${escapeHtml(t('browser_engines_hint'))}</span>
+        <div class="browser-list">${section.engines.engines.map(renderEngine).join('')}${OWN_SYSTEM_ENGINES.map(renderSystemEngine).join('')}</div>
         ${setsUserAgent(section.config) ? `<div class="form-field">
           <label for="browser-user-agent-mode"><strong>${escapeHtml(t('browser_user_agent_mode'))}</strong><span class="label-hint">${escapeHtml(t('browser_user_agent_mode_hint'))}</span></label>
           <select id="browser-user-agent-mode" name="browser-user-agent-mode">${uaOptions}</select>
@@ -138,8 +147,7 @@
         <label class="browser-check"><input type="checkbox" name="browser-show-window"${section.config.headless ? '' : ' checked'}>${escapeHtml(t('browser_show_window'))}</label>
         ${!section.config.headless && section.engines.displayAvailable === false
           ? `<p class="server-query-status status-warning" role="status">${escapeHtml(t('browser_show_window_no_display'))}</p>`
-          : ''}
-      </div>`;
+          : ''}`;
   }
 
   function renderUserMode() {
@@ -153,41 +161,41 @@
     const extensionHelp = extensionInstalled ? ''
       : `<a href="${escapeHtml(t('browser_extension_help_href'))}" target="_blank" rel="noopener noreferrer">${escapeHtml(t('browser_extension_help'))}</a>`;
     const tokenSaved = section.engines.extensionTokenConfigured === true;
-    return `${choice('browser-mode', 'user', section.config.mode === 'user', t('browser_mode_user'), t('browser_mode_user_hint'))}
-      <div class="browser-card-body">
-        <div class="form-field">
+    return `<div class="form-field">
           <label for="browser-user-browser"><strong>${escapeHtml(t('browser_user_browser'))}</strong><span class="label-hint">${escapeHtml(t(noneDetected ? 'browser_user_none' : 'browser_user_browser_hint'))}</span></label>
           <select id="browser-user-browser" name="browser-user-browser">${options}</select>
         </div>
-        <div class="browser-row">
-          <span class="browser-row-text"><strong>${escapeHtml(t('browser_extension_title'))}</strong><span class="label-hint">${escapeHtml(t(extensionInstalled ? 'browser_extension_installed' : 'browser_extension_hint'))}</span></span>
-          ${extensionHelp}
+        <div class="browser-list">
+          ${row({ title: t('browser_extension_title'), hint: t(extensionInstalled ? 'browser_extension_installed' : 'browser_extension_hint'), actions: extensionHelp })}
+          ${row({
+            title: t('browser_extension_token'),
+            hint: t('browser_extension_token_hint'),
+            status: badge(tokenSaved ? 'status-running' : 'status-stopped', t(tokenSaved ? 'browser_extension_token_configured' : 'mcp_secret_missing')),
+            actions: `<button type="button" class="btn-secondary" data-browser-action="token-set">${escapeHtml(t('browser_extension_token_set'))}</button>${tokenSaved ? `<button type="button" class="btn-danger-outline" data-browser-action="token-delete">${escapeHtml(t('mcp_secret_delete'))}</button>` : ''}`
+          })}
         </div>
-        <div class="browser-row">
-          <span class="browser-row-text"><strong>${escapeHtml(t('browser_extension_token'))}</strong><span class="label-hint">${escapeHtml(t('browser_extension_token_hint'))}</span></span>
-          <span class="mcp-server-badge ${tokenSaved ? 'status-running' : 'status-stopped'}" role="status">${escapeHtml(t(tokenSaved ? 'browser_extension_token_configured' : 'mcp_secret_missing'))}</span>
-          <button type="button" class="btn-secondary" data-browser-action="token-set">${escapeHtml(t('browser_extension_token_set'))}</button>
-          ${tokenSaved ? `<button type="button" class="btn-danger-outline" data-browser-action="token-delete">${escapeHtml(t('mcp_secret_delete'))}</button>` : ''}
-        </div>
-        <p class="browser-warning">${Icons.get('alert-triangle', { size: 14 })}<span>${escapeHtml(t('browser_user_warning'))}</span></p>
-      </div>`;
+        <p class="browser-warning">${Icons.get('alert-triangle', { size: 14 })}<span>${escapeHtml(t('browser_user_warning'))}</span></p>`;
   }
 
+  /** Selector de modo de dos opciones; debajo, solo la descripción y los ajustes del modo elegido. */
   function renderModes() {
     if (playwrightState() === 'missing') return `<p class="label-hint">${escapeHtml(t('browser_playwright_missing'))}</p>`;
     if (!section.config || !section.engines) return `<p class="label-hint">${escapeHtml(t('browser_loading'))}</p>`;
-    return `<p class="label-hint">${escapeHtml(t('browser_scope_note'))}</p>
-      <div class="browser-modes" role="radiogroup" aria-label="${escapeHtml(t('browser_mode_aria'))}">
-        ${card(section.config.mode === 'own', renderOwnMode())}
-        ${card(section.config.mode === 'user', renderUserMode())}
-      </div>`;
+    const own = section.config.mode === 'own';
+    const option = (value, selected, label) => `<label class="browser-mode-option${selected ? ' is-selected' : ''}">
+        <input type="radio" name="browser-mode" value="${value}"${selected ? ' checked' : ''}>
+        <span>${escapeHtml(label)}</span>
+      </label>`;
+    return `<div class="browser-mode-switch" role="radiogroup" aria-label="${escapeHtml(t('browser_mode_aria'))}">${option('own', own, t('browser_mode_own'))}${option('user', !own, t('browser_mode_user'))}</div>
+      <p class="label-hint browser-mode-hint">${escapeHtml(t(own ? 'browser_mode_own_hint' : 'browser_mode_user_hint'))}</p>
+      <div class="browser-mode-body">${own ? renderOwnMode() : renderUserMode()}</div>`;
   }
 
   function render() {
     if (!container) return;
     const notice = section.notice ? `<p class="server-query-status status-${section.notice.type}" role="status">${escapeHtml(section.notice.text)}</p>` : '';
     container.innerHTML = `<div class="browser-section">
-        <strong>${escapeHtml(t('browser_project_title'))}</strong>
+        <p class="browser-section-intro"><strong>${escapeHtml(t('browser_project_title'))}.</strong> ${escapeHtml(t('browser_scope_note'))}</p>
         ${notice}
         ${renderModes()}
       </div>`;
