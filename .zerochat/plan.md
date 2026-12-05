@@ -37,9 +37,10 @@ Done when: Cada propuesta ha sido discutida y ejecutada (o descartada) con el us
 - [x] M104-T3 Unificar Conocimiento (RAG) en un único modal y un único acceso desde el compositor (retirar #sidebar-rag-nav y fusionar activación y gestión de ramas) (2026-12-05)
 - [x] M104-T4 Sacar «Ejecución en segundo plano» del selector de Perfiles (mover el conmutador o unificar ejecución con servidor cuando está conectado) (dropped: el conmutador elige un modo con ventajas propias (navegador: razonamiento en vivo y RAG; servidor: sobrevive al cierre); se queda en el selector de perfiles)
 - [x] M104-T5 Retirar el Inspector de capacidades (#inspector-dialog, inspect(), MODEL_NAME_INFERENCES y capacidades jsonMode/embeddings) en favor de profile-check (2026-12-05)
-- [ ] M104-T6 Retirar la vía git difftool --gui y la autoinstalación de webdiff en py/tools/diff.py, tool-cards.js y mcp.js
+- [x] M104-T6 Retirar la vía git difftool --gui y la autoinstalación de webdiff en py/tools/diff.py, tool-cards.js y mcp.js (2026-12-05)
 - [ ] M104-T7 Retirar el perfil Espejo (mirror), el adaptador custom y el interceptor editable de JSON (#debug-interceptor-dialog)
 - [ ] M104-T8 Retirar la herramienta get_diagnostics y simplificar la exportación (dejar JSON y Markdown/HTML en UI y retirar --export de la CLI)
 - [ ] M104-T9 Organizar panel del proyecto y navegación de ficheros
 - [x] M104-T10 Mostrar siempre los perfiles de solo servidor en el selector (seleccionables con conexión y activan el modo servidor; deshabilitados sin ella) (2026-12-05)
+- [ ] M104-T11 Botón «Probar conexión» en el editor de perfiles que haga las sondas reales de streaming y herramientas (sustituto ligero del Inspector retirado en M104-T5)
 

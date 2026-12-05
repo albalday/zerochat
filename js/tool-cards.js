@@ -258,21 +258,9 @@
     }
   }
 
-  /**
-   * Abre el visor de diffs de `path`. Sin visor gráfico en Git ofrece configurar el que propone el
-   * backend, mostrando sus órdenes git config exactas; sin cambios pendientes ofrece el último commit.
-   */
+  /** Abre en una pestaña el diff HTML de `path`; sin cambios pendientes ofrece el del último commit. */
   async function openFileDiff(manager, path, t, commitFallback = false) {
     const res = await manager.openFileDiff(path, commitFallback);
-    if (res?.setup) {
-      const { tool, install, commands } = res.setup;
-      const key = install ? 'tool_diff_file_ask_install_webdiff' : 'tool_diff_file_ask_configure_detected';
-      if (await getDialogs().confirm(t(key, { tool, cmd: commands.join(' && ') }))) {
-        await manager.configureDiffTool(tool);
-        await openFileDiff(manager, path, t, commitFallback);
-      }
-      return;
-    }
     if (res?.html) {
       const blob = new Blob([res.html], { type: 'text/html' });
       const url = URL.createObjectURL(blob);
@@ -289,7 +277,7 @@
   }
 
   /**
-   * Botón Diff de las escrituras del servidor local: abre el visor de git del sistema sobre la ruta
+   * Botón Diff de las escrituras del servidor local: abre el visor de diferencias sobre la ruta
    * absoluta del resultado, que no depende del directorio de proyecto activo al pulsarlo.
    */
   function appendFileDiffAction(card, resultText, t) {

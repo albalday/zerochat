@@ -119,8 +119,6 @@
   // Escrituras del servidor local cuyo resultado lleva la ruta absoluta del fichero (botón Diff).
   const FILE_WRITE_TOOLS = new Set(['write_file', 'edit_file']);
   const WEB_FETCH_CONTROL_MARGIN_MS = 5000;
-  // Plazo de la instalación de webdiff en el backend (120 s) más margen para recibir su error.
-  const DIFF_TOOL_SETUP_TIMEOUT_MS = 130000;
 
   /**
    * Sondea de forma no destructiva un endpoint MCP para verificar conectividad y latencia.
@@ -1138,16 +1136,11 @@
     }
 
     /**
-     * Solicita al backend abrir el visor externo de diffs para un fichero; con `commitFallback`,
+     * Pide al backend el diff HTML de un fichero; con `commitFallback`,
      * si no hay cambios pendientes, el del último commit que lo modificó.
      */
     async openFileDiff(path, commitFallback = false) {
       return this.requestExternalControl('zerochat/diff/open', { path, commit_fallback: commitFallback });
-    }
-
-    /** Deja `tool` como visor gráfico global de Git; con webdiff puede instalarlo antes, de ahí el plazo amplio. */
-    async configureDiffTool(tool) {
-      return this.requestExternalControl('zerochat/diff/configure', { tool }, { timeoutMs: DIFF_TOOL_SETUP_TIMEOUT_MS });
     }
 
     refreshExternalTools(anyRunning, rawTools) {

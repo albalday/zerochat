@@ -8419,115 +8419,15 @@ def browser_session(name: str | None = None, ctx: SecurityContext | None = None)
     return json.dumps({"success": True, "session": clean_name, "ready": True})
 
 # --- tools.diff ---
-"""Visor de diferencias (zerochat/diff/open): diff frente a Git HEAD en HTML propio o con git difftool."""
+"""Visor de diferencias (zerochat/diff/open): diff frente a Git HEAD en el visor HTML propio."""
 
 
 
 
 
-# Visores gráficos que `git difftool` ya sabe lanzar, en orden de preferencia, con el ejecutable que los delata.
-GUI_DIFF_TOOLS = {"vscode": "code", "meld": "meld", "kdiff3": "kdiff3", "kompare": "kompare", "gvimdiff": "gvim"}
-# Respaldo cuando no hay ninguno: visor web que se instala en el entorno aislado de ZeroChat.
-WEBDIFF_REQUIREMENT = "webdiff==1.4.0"
-WEBDIFF_INSTALL_TIMEOUT_SECONDS = 120
 DIFF_CONTEXT_LINES = 5
 # Tope de la salida de git diff y del archivo entero que lleva el visor.
 DIFF_MAX_BYTES = 5_000_000
-
-
-def _venv_webdiff() -> Path:
-    """Ruta de webdiff dentro de ~/zerochat/.venv, junto al intérprete del entorno."""
-    venv_python = get_venv_python(get_venv_dir())
-    return venv_python.with_name("webdiff" + venv_python.suffix)
-
-
-def _find_webdiff() -> str:
-    """webdiff del entorno de ZeroChat o, si no, del PATH; '' si no hay ninguno."""
-    venv_webdiff = _venv_webdiff()
-    if venv_webdiff.exists():
-        return str(venv_webdiff)
-    return shutil.which("webdiff") or ""
-
-
-def _diff_tool_settings(tool: str, webdiff_bin: str) -> list:
-    """Pares (clave, valor) de git config que deja `tool` como visor gráfico; webdiff no es un visor integrado de git."""
-    settings = [("diff.guitool", tool)]
-    if tool == "webdiff":
-        settings.insert(0, ("difftool.webdiff.cmd", f'"{webdiff_bin}" "$LOCAL" "$REMOTE"'))
-    return settings
-
-
-def detect_gui_diff_tool() -> dict:
-    """Visor que proponer cuando Git no tiene ninguno: el primero instalado o, si no hay, webdiff.
-
-    Incluye las órdenes exactas que aplicará configure_gui_diff_tool, para mostrarlas antes de confirmar.
-    """
-    tool = next((name for name, binary in GUI_DIFF_TOOLS.items() if shutil.which(binary)), "webdiff")
-    webdiff_bin = _find_webdiff()
-    return {
-        "tool": tool,
-        "install": tool == "webdiff" and not webdiff_bin,
-        "commands": [
-            shlex.join(["git", "config", "--global", key, value])
-            for key, value in _diff_tool_settings(tool, webdiff_bin or str(_venv_webdiff()))
-        ],
-    }
-
-
-def _install_webdiff() -> str:
-    """Instala webdiff en ~/zerochat/.venv y devuelve la ruta del ejecutable."""
-    ensure_virtual_environment()
-    venv_python = get_venv_python(get_venv_dir())
-    if not venv_python.exists():
-        raise RuntimeError(f"No se pudo preparar el entorno virtual de ZeroChat: falta {venv_python}")
-    res = subprocess.run(
-        [str(venv_python), "-m", "pip", "install", WEBDIFF_REQUIREMENT],
-        capture_output=True,
-        text=True,
-        timeout=WEBDIFF_INSTALL_TIMEOUT_SECONDS,
-        check=False
-    )
-    if res.returncode != 0:
-        raise RuntimeError(f"Error instalando webdiff: {(res.stderr or res.stdout).strip()[-500:]}")
-    webdiff = _venv_webdiff()
-    if not webdiff.exists():
-        raise RuntimeError(f"webdiff se instaló pero no aparece en {webdiff}")
-    return str(webdiff)
-
-
-def configure_gui_diff_tool(tool) -> dict:
-    """Deja `tool` como visor gráfico global de Git, instalando antes webdiff si es el elegido y falta."""
-    if not isinstance(tool, str) or (tool != "webdiff" and tool not in GUI_DIFF_TOOLS):
-        raise ValueError(f"Visor de diffs '{tool}' no reconocido.")
-    git_bin = shutil.which("git")
-    if not git_bin:
-        raise RuntimeError("Git no está instalado o no se encuentra en el PATH del sistema.")
-
-    webdiff_bin = ""
-    if tool == "webdiff":
-        webdiff_bin = _find_webdiff() or _install_webdiff()
-    elif not shutil.which(GUI_DIFF_TOOLS[tool]):
-        raise ValueError(f"'{GUI_DIFF_TOOLS[tool]}' no está en el PATH del sistema.")
-
-    for key, value in _diff_tool_settings(tool, webdiff_bin):
-        subprocess.run([git_bin, "config", "--global", key, value], capture_output=True, timeout=5, check=True)
-    return {"tool": tool}
-
-
-def _configured_gui_diff_tool(git_bin: str, repo_root: Path) -> str:
-    """Herramienta gráfica que usaría `git difftool --gui`, o '' si no hay ninguna configurada."""
-    for key in ("diff.guitool", "merge.guitool"):
-        res = subprocess.run(
-            [git_bin, "config", "--get", key],
-            cwd=str(repo_root),
-            capture_output=True,
-            text=True,
-            timeout=5,
-            check=False
-        )
-        if res.returncode == 0 and res.stdout.strip():
-            return res.stdout.strip()
-    return ""
 
 
 # Árbol vacío de Git: la base del diff del primer commit de un archivo.
@@ -8610,7 +8510,7 @@ def _no_diff_result(target: Path, in_head: bool, last_commit: str) -> dict:
 
 def _diff_revisions(git_bin: str, repo_root: Path, target: Path, rel_path: str | None,
                     commit_fallback: bool) -> tuple[list[str] | None, bool, str]:
-    """Qué comparar: los argumentos de revisión de git diff/difftool (sin el archivo), si está en HEAD y el commit.
+    """Qué comparar: los argumentos de revisión de git diff (sin el archivo), si está en HEAD y el commit.
 
     Con cambios sin confirmar se compara con HEAD (o con nada si el archivo es nuevo); sin ellos, con commit_fallback,
     el último commit del archivo. None si no hay nada que comparar.
@@ -8625,49 +8525,10 @@ def _diff_revisions(git_bin: str, repo_root: Path, target: Path, rel_path: str |
 
 
 def _diff_command(base: list[str], target: Path, *, prefix: list[str]) -> list[str]:
-    """git diff/difftool con las revisiones de _diff_revisions; un archivo nuevo se compara con /dev/null."""
+    """git diff con las revisiones de _diff_revisions; un archivo nuevo se compara con /dev/null."""
     if base == NEW_FILE_REVISIONS:
         return [*prefix, "--no-index", "--", os.devnull, str(target)]
     return [*prefix, *base, "--", str(target)]
-
-
-def _open_gui_file_diff(path: str, ctx: SecurityContext, commit_fallback: bool = False) -> dict:
-    """Abre un visor externo de diffs (git difftool) en una ventana del sistema operativo."""
-    target, git_bin, repo_root = _git_tracked_file(path, ctx)
-    if not _configured_gui_diff_tool(git_bin, repo_root):
-        return {"success": False, "setup": detect_gui_diff_tool()}
-    rel_path = _repo_relative(target, repo_root)
-    base, in_head, last_commit = _diff_revisions(git_bin, repo_root, target, rel_path, commit_fallback)
-    if base is None:
-        return _no_diff_result(target, in_head, last_commit)
-    mode = "commit" if last_commit else "working_tree"
-    cmd = _diff_command(base, target, prefix=[git_bin, "difftool", "--no-prompt", "--gui"])
-
-    popen_kwargs = {
-        "cwd": str(repo_root),
-        "stdin": subprocess.DEVNULL,
-        "stdout": subprocess.DEVNULL,
-        "stderr": subprocess.DEVNULL,
-    }
-    if os.name == "nt":
-        popen_kwargs["creationflags"] = (
-            getattr(subprocess, "DETACHED_PROCESS", 0) |
-            getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
-        )
-    else:
-        popen_kwargs["start_new_session"] = True
-
-    proc = subprocess.Popen(cmd, **popen_kwargs)
-    threading.Thread(target=proc.wait, daemon=True).start()
-    return {
-        "success": True,
-        "has_diff": True,
-        "mode": mode,
-        "pid": proc.pid,
-        "path": str(target),
-        "in_head": in_head,
-        "commit": last_commit or None
-    }
 
 
 def render_diff_html(
@@ -9070,18 +8931,6 @@ def _full_file_bytes(git_bin: str, repo_root: Path, target: Path, rel_path: str,
     except OSError:
         pass
     return None
-
-
-def open_file_diff(path: str, ctx: SecurityContext, commit_fallback: bool = False, gui: bool = False, context_lines: int = DIFF_CONTEXT_LINES) -> dict:
-    """Obtiene el diff de un archivo asociado a Git.
-
-    Por defecto genera el diff con el visor propio de ZeroChat (HTML y texto), apto para
-    ejecución local y remota sin depender de visores gráficos instalados en el sistema operativo.
-    Con `gui=True` lanza el visor gráfico externo configurado en Git (difftool).
-    """
-    if gui:
-        return _open_gui_file_diff(path, ctx, commit_fallback)
-    return generate_file_diff(path, ctx, commit_fallback, context_lines=context_lines)
 
 # --- tools.job_waits ---
 """Esperas de check_command a un comando: vuelven cuando termina, cuando una línea nueva de su salida contiene un
@@ -15983,20 +15832,11 @@ def _delete_project(params: dict, ctx: SecurityContext) -> RpcOutcome:
 
 def _open_diff(params: dict, ctx: SecurityContext) -> RpcOutcome:
     try:
-        return rpc_result(open_file_diff(params.get("path"), ctx, bool(params.get("commit_fallback")), bool(params.get("gui"))))
+        return rpc_result(generate_file_diff(params.get("path"), ctx, bool(params.get("commit_fallback"))))
     except (ValueError, RuntimeError) as exc:
         return rpc_error(INVALID_PARAMS, str(exc))
     except Exception as exc:
         return rpc_error(INTERNAL_ERROR, f"Error al abrir el visor de diffs: {exc}", str(exc))
-
-
-def _configure_diff(params: dict, _ctx: SecurityContext) -> RpcOutcome:
-    try:
-        return rpc_result(configure_gui_diff_tool(params.get("tool")))
-    except (ValueError, RuntimeError) as exc:
-        return rpc_error(INVALID_PARAMS, str(exc))
-    except Exception as exc:
-        return rpc_error(INTERNAL_ERROR, f"Error configurando el visor de diffs: {exc}", str(exc))
 
 
 def _web_fetch(params: dict, _ctx: SecurityContext) -> RpcOutcome:
@@ -16033,7 +15873,6 @@ LOCAL_METHODS = {
     "zerochat/project/secrets/set": _set_project_secret,
     "zerochat/project/secrets/delete": _delete_project_secret,
     "zerochat/diff/open": _open_diff,
-    "zerochat/diff/configure": _configure_diff,
     "zerochat/web/fetch": _web_fetch,
     "zerochat/cli/models": _cli_models,
     "zerochat/sandbox/execute": _sandbox_execute,

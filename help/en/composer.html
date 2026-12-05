@@ -58,7 +58,7 @@
       <p>Responses support Markdown, normalised mathematical notation, code blocks with copy, and tables with horizontal scrolling and CSV download (RFC 4180). Provider reasoning appears in collapsible blocks and tool calls in cards with arguments, results and status.</p>
       <ul>
         <li><strong>Isolated preview:</strong> HTML or SVG blocks and cards that write files (such as <code>write_file</code>) offer <strong>Preview</strong> in a new tab inside a sandboxed frame (its scripts run without access to cookies, storage or the local server).</li>
-        <li><strong>Diff viewer:</strong> with the local server, <code>write_file</code> and <code>edit_file</code> cards include <strong>Diff</strong> to open <code>git difftool</code> against <code>HEAD</code> (or the last commit). If Git has no graphical viewer configured, ZeroChat proposes the first one installed (VS Code, Meld, KDiff3, Kompare or gVim) or installing <code>webdiff</code> in its local environment, showing the <code>git config --global</code> commands first.</li>
+        <li><strong>Diff viewer:</strong> with the local server, <code>write_file</code> and <code>edit_file</code> cards include <strong>Diff</strong>, which opens the file's changes against <code>HEAD</code> in a new tab; if it has no pending changes, it offers those of the last commit that modified it. The viewer includes a button to open the whole file.</li>
         <li><strong>Images and message actions:</strong> any image shown (attachments, web, RAG or screenshots) opens full size when clicked. Messages include actions to copy, reuse a prompt, undo the last turn or branch the conversation.</li>
       </ul>
       <p>Formatting does not validate content: check code, calculations and links before using them.</p>
