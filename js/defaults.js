@@ -46,9 +46,10 @@
   // Servidor local de este equipo en su puerto por defecto: la conexión salvo que se elija otra.
   const LOCAL_BACKEND_URL = 'http://127.0.0.1:6388';
 
+  // Sin perfil activo la conexión es Espejo: cada envío responde con la bienvenida y la petición, sin salir a la red.
   const CONFIG_DEFAULTS = Object.freeze({
     activeProfile: null,
-    apiUrl: 'http://localhost:1234/v1', apiType: 'openai', model: '', modelContextLimit: null, contextWindow: null,
+    apiUrl: 'mirror://local', apiType: 'mirror', model: 'mirror', modelContextLimit: null, contextWindow: null,
     systemDataPrompt: DEFAULT_SYSTEM_DATA_PROMPT, temperature: '0.7', reasoningEffort: 'medium',
     modelReasoningConfig: null,
     enabledTools: Object.freeze({ execute_javascript: true, search_web: true, fetch_web_page: true, render_chart: true }),

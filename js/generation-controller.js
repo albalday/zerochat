@@ -114,7 +114,7 @@
 
   function resolveServerRunTarget(config, options, savedSession) {
     const ProfileRepo = resolveDep('ChatProfileRepository', './profile-repository.js');
-    const activeProfile = config.activeProfile?.id === ProfileRepo.READONLY_PROFILE_ID ? null : config.activeProfile;
+    const { activeProfile } = config;
     // serverProfile: el perfil propio de la conversación (la de un agente), por encima del de la pestaña.
     const targetProfile = options.serverProfile || activeProfile?.id || savedSession?.profileId || ProfileRepo.DEFAULT_SERVER_PROFILE_ID;
     const profileSettings = options.serverProfile

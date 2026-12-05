@@ -27,7 +27,7 @@ test('Browser UI - sin preferencia guardada la interfaz usa el idioma del navega
 
 // Prueba de humo: recorre lo que se ejecuta en cada uso normal de la aplicación. Lo que ella cubre
 // no necesita prueba propia (tests/README.md, sección 6).
-test('Browser UI - humo: arranca, conversa con Espejo, gestiona conversaciones y abre los ajustes sin errores de consola', { timeout: 20000 }, async () => {
+test('Browser UI - humo: arranca, conversa sin perfil activo, gestiona conversaciones y abre los ajustes sin errores de consola', { timeout: 20000 }, async () => {
   const browser = await createTestBrowser();
   try {
     const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });

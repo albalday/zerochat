@@ -114,8 +114,6 @@ class StorageEngineTest(unittest.TestCase):
             ("empty_name", {"name": "  ", "settings": {}}),
             ("name_N+1", {"name": "a" * (zerochat.MAX_PROFILE_NAME_LENGTH + 1), "settings": {}}),
             ("desc_N+1", {"name": "Valido", "description": "d" * (zerochat.MAX_PROFILE_DESCRIPTION_LENGTH + 1), "settings": {}}),
-            ("mirror_name", {"name": "Espejo", "settings": {}}),
-            ("mirror_id", {"id": "profile:mirror", "name": "Otro", "settings": {}}),
             ("duplicate_name", {"id": "profile:otro", "name": max_name, "settings": {}}),
         ):
             with self.subTest(case=label):

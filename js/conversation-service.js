@@ -110,9 +110,8 @@
     const serverRun = overrides.serverRun !== undefined ? Boolean(overrides.serverRun) : options.isServerMode();
     const activeConfig = getConfig().getActive();
     const activeProfile = activeConfig?.activeProfile;
-    const { READONLY_PROFILE_ID, DEFAULT_SERVER_PROFILE_ID } = resolveDep('ChatProfileRepository', './profile-repository.js');
-    const usableActive = serverRun && activeProfile?.id === READONLY_PROFILE_ID ? null : activeProfile;
-    const profileId = overrides.profileId || base?.profileId || usableActive?.id || (serverRun ? DEFAULT_SERVER_PROFILE_ID : '');
+    const { DEFAULT_SERVER_PROFILE_ID } = resolveDep('ChatProfileRepository', './profile-repository.js');
+    const profileId = overrides.profileId || base?.profileId || activeProfile?.id || (serverRun ? DEFAULT_SERVER_PROFILE_ID : '');
     const reasoningEffort = overrides.reasoningEffort || base?.reasoningEffort || activeConfig?.reasoningEffort || '';
     return { serverRun, profileId, ...(reasoningEffort ? { reasoningEffort } : {}) };
   }

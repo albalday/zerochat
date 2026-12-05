@@ -97,7 +97,11 @@ test('RunMode.start - ciclo completo: nueva conversación, límites, needs_input
     await RunMode.start('run_test_id_123456', {
       startupConnection: Promise.resolve({ success: true }),
       connectBackend: async () => ({ success: true }),
-      activateSessionProfile: async id => { activated = id; },
+      // Activa una conexión de red, como el perfil real: la comprobación del perfil la consulta.
+      activateSessionProfile: async id => {
+        activated = id;
+        Config.updateRuntime({ apiType: 'openai', apiUrl: 'http://localhost:1234/v1', model: 'local-model' });
+      },
       submitComposerText: async (text, opts) => {
         submitted = { text, opts };
         for (const usage of usageUpdates) opts.onUsage(usage);

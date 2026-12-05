@@ -72,7 +72,6 @@
       <tr><td>Anthropic Claude</td><td><code>https://api.anthropic.com/v1</code> or any server with the Messages API (<code>/v1/messages</code>), such as llama.cpp</td><td>API key if the server requires one</td></tr>
       <tr><td>Google Gemini</td><td>OpenAI-compatible endpoint</td><td>API key; <a href="gemini-free.html">how to obtain one</a></td></tr>
       <tr><td>WebLLM</td><td><code>webllm://local</code></td><td>WebGPU and a downloaded model</td></tr>
-      <tr><td>Mirror</td><td>Local simulation</td><td>No key or inference</td></tr>
 </tbody></table></div>
       <p>Chat compatibility does not mean every model supports images, tools or reasoning. CORS, local network permissions and browser restrictions also apply.</p>
     </div>
@@ -105,9 +104,9 @@ ollama serve</code></pre></div>
     </div>
 
     <div class="card">
-      <h2>7. Mirror profile</h2>
-      <p>Mirror is a read-only test profile that displays the message and normalized request structure without calling a model. Use it to inspect the interface and request format.</p>
-      <p>It does not generate AI answers or validate an external provider. A working Mirror profile does not establish that networking or credentials are configured correctly.</p>
+      <h2>7. No active profile</h2>
+      <p>While no profile is active (at first start, or after deleting the one in use), the selector shows <strong>No profile</strong> and each message gets a local reply with the welcome text and the request that would have been sent, without calling any model. It helps review the interface and the request format; to see a real profile's request, use the Raw log in the debug panel.</p>
+      <p>To chat with a model, create a profile from the selector.</p>
     </div>
 
     <nav class="page-navigation" aria-label="Help navigation">

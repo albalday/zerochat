@@ -24,9 +24,10 @@ function initializeWithOffice() {
   Profiles.save(OFFICE);
 }
 
-test('ChatConfig - arranca con Espejo, conserva preferencias generales al activar perfil y soporta sessionOnly', () => {
+test('ChatConfig - arranca sin perfil (conexión Espejo), conserva preferencias generales al activar perfil y soporta sessionOnly', () => {
   const initial = ChatConfig.initialize();
-  assert.equal(initial.activeProfile.id, Profiles.READONLY_PROFILE_ID);
+  assert.equal(initial.activeProfile, null);
+  assert.deepEqual(Profiles.list(), []);
   assert.equal(initial.apiType, 'mirror');
   assert.ok(initial.systemDataPrompt.includes('Format:'));
 
@@ -81,7 +82,7 @@ test('ChatConfig - el límite detectado es volátil y se descarta al activar per
   assert.equal(manualCfg.modelContextLimit, 196608);
 });
 
-test('ChatConfig - migración y borrado vuelven a Espejo sin conservar credenciales del perfil anterior', () => {
+test('ChatConfig - un perfil activo que no existe o se borra deja la pestaña sin perfil, sin sus credenciales', () => {
   Storage.saveRuntimeConfigV2({ activeProfile: { id: 'deleted', name: 'Old' }, model: 'old', apiKey: 'test-only', theme: 'dark', language: 'en' });
   let updates = 0;
   const unsubscribe = State.subscribe('config', () => updates++);
@@ -94,21 +95,23 @@ test('ChatConfig - migración y borrado vuelven a Espejo sin conservar credencia
   } finally {
     unsubscribe();
   }
+  // Un perfil sin conexión propia usa la de un perfil nuevo, no la de Espejo.
   Profiles.save({ id: 'test', name: 'Test', settings: { model: 'test' } });
-  ChatConfig.activateProfile('test');
+  assert.equal(ChatConfig.activateProfile('test').apiType, 'openai');
   Profiles.remove('test');
-  const fallback = ChatConfig.activateFallbackProfile();
-  assert.equal(fallback.activeProfile.id, Profiles.READONLY_PROFILE_ID);
-  assert.equal(fallback.apiKey, undefined);
-  assert.equal(fallback.language, 'en');
+  const deactivated = ChatConfig.deactivateProfile();
+  assert.equal(deactivated.activeProfile, null);
+  assert.deepEqual([deactivated.apiType, deactivated.model], ['mirror', 'mirror']);
+  assert.equal(deactivated.apiKey, undefined);
+  assert.equal(deactivated.language, 'en');
 
-  // Si el perfil activo guardado no existe en el repositorio local, vuelve al perfil de respaldo.
+  // Si el perfil activo guardado no existe en el repositorio local, arranca sin perfil.
   Storage.saveRuntimeConfigV2({
     activeProfile: { id: 'profile:inexistente', name: 'Perfil Borrado' },
     apiType: 'openai', model: 'gpt-4o', language: 'en'
   });
   const fallbackRestored = ChatConfig.initialize();
-  assert.equal(fallbackRestored.activeProfile.id, Profiles.READONLY_PROFILE_ID);
+  assert.equal(fallbackRestored.activeProfile, null);
   assert.equal(fallbackRestored.model, 'mirror');
 });
 

@@ -1157,7 +1157,6 @@
       this.register(new GeminiProviderAdapter());
       this.register(new OllamaProviderAdapter());
       this.register(new OpenRouterProviderAdapter());
-      this.register(new BaseProviderAdapter({ id: 'custom', label: 'Personalizado' }));
       this.register(new MirrorProviderAdapter());
       for (const [id, label, requiresProjectWrite] of [
         ['agy-cli', 'Agy CLI', true],

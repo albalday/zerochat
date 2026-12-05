@@ -87,7 +87,7 @@ test('ConversationService - sin diálogo de resumen la rama clona en el mismo pr
   const Profiles = require('../../js/profile-repository.js');
   Profiles.save({ id: 'profile:deepseek-coder', name: 'deepseek-coder', settings: { model: 'deepseek', reasoningEffort: 'high' } });
   Config.activateProfile('profile:deepseek-coder');
-  t.after(() => Config.activateFallbackProfile());
+  t.after(() => Config.deactivateProfile());
   State.replaceConversation({
     sessionId: 'parent_sess_1',
     sessions: [{ id: 'parent_sess_1', title: 'Parent Server Chat', profileId: 'profile:deepseek-coder', reasoningEffort: 'low' }],
@@ -309,7 +309,7 @@ test('ConversationService - saveCurrentSession persiste profileId, proyecto inic
   const Profiles = require('../../js/profile-repository.js');
   Profiles.save({ id: 'prof_deepseek', name: 'deepseek', general: true, settings: { apiType: 'openai', reasoningEffort: 'high' } });
   Profiles.save({ id: 'prof_other', name: 'other', general: true, settings: { apiType: 'openai', reasoningEffort: 'low' } });
-  t.after(() => Config.activateFallbackProfile());
+  t.after(() => Config.deactivateProfile());
 
   State.replaceConversation({
     sessionId: 'sess_profile_test',
@@ -337,7 +337,7 @@ test('ConversationService - saveCurrentSession persiste profileId, proyecto inic
   const updated = await Storage.getConversation('sess_profile_test');
   assert.equal(updated.profileId, 'prof_other');
   assert.equal(updated.reasoningEffort, 'low');
-  Config.activateFallbackProfile();
+  Config.deactivateProfile();
 
   await clearConversations(Storage);
   State.replaceConversation({
@@ -856,7 +856,7 @@ test('GenerationController - agy-cli pide confirmacion modal cuando falta permis
   Config.activateProfile('p_agy', { sessionOnly: true });
 
   t.after(() => {
-    Config.activateFallbackProfile();
+    Config.deactivateProfile();
     State.set('mcp', previousMcpState);
     globalThis.ChatMCP = previousChatMCP;
     globalThis.ChatDialogs = previousDialogs;

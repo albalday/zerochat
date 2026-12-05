@@ -72,7 +72,6 @@
       <tr><td>Anthropic Claude</td><td><code>https://api.anthropic.com/v1</code> o cualquier servidor con la API Messages (<code>/v1/messages</code>), como llama.cpp</td><td>Clave API si el servidor la exige</td></tr>
       <tr><td>Google Gemini</td><td>Endpoint compatible con OpenAI</td><td>Clave API; <a href="gemini-free.html">cómo obtenerla</a></td></tr>
       <tr><td>WebLLM</td><td><code>webllm://local</code></td><td>WebGPU y modelo descargado</td></tr>
-      <tr><td>Espejo</td><td>Simulación local</td><td>Sin clave ni inferencia</td></tr>
 </tbody></table></div>
       <p>La compatibilidad de chat no implica que todos los modelos admitan imágenes, herramientas o razonamiento. También intervienen CORS, permisos de red local y restricciones del navegador.</p>
     </div>
@@ -105,9 +104,9 @@ ollama serve</code></pre></div>
     </div>
 
     <div class="card">
-      <h2>7. Perfil Espejo</h2>
-      <p>Espejo es un perfil de prueba de solo lectura que muestra el mensaje y la estructura de la petición normalizada, sin llamar a un modelo. Sirve para revisar la interfaz y el formato del envío.</p>
-      <p>No genera respuestas de IA ni valida un proveedor externo. Que Espejo funcione no prueba que la red o las credenciales estén bien configuradas.</p>
+      <h2>7. Sin perfil activo</h2>
+      <p>Mientras no hay ningún perfil activo (al empezar, o tras borrar el que estaba en uso), el selector muestra <strong>Sin perfil</strong> y cada mensaje recibe una respuesta local con la bienvenida y la petición que se habría enviado, sin llamar a ningún modelo. Sirve para revisar la interfaz y el formato del envío; para ver la petición de un perfil real, usa el log Raw del panel de depuración.</p>
+      <p>Para conversar con un modelo, crea un perfil desde el selector.</p>
     </div>
 
     <nav class="page-navigation" aria-label="Navegación de ayuda">

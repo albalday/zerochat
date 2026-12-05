@@ -55,11 +55,10 @@
   const hasPendingChanges = editor => editor.dirty || editor.queryReady;
 
   /**
-   * Aviso del editor sobre el guardado. `form` aporta el nombre escrito, si el perfil es de solo
-   * lectura y si el modelo de WebLLM elegido ya está descargado.
+   * Aviso del editor sobre el guardado. `form` aporta el nombre escrito y si el modelo de WebLLM
+   * elegido ya está descargado.
    */
-  function getSaveHint(editor, { name, readOnly, webllmModelReady }) {
-    if (readOnly) return t('err_profile_read_only');
+  function getSaveHint(editor, { name, webllmModelReady }) {
     if (!name) return t('field_profile_placeholder');
     if (!hasPendingChanges(editor)) return t('profile_save_changes_required');
     return t(webllmModelReady ? 'webllm_query_optional' : 'profile_save_pending');
@@ -76,8 +75,6 @@
     if (editor.locked) return { action: 'none' };
     const error = message => ({ action: 'error', message });
     if (!name) return error(t('field_profile_placeholder'));
-    const { READONLY_PROFILE_ID } = getProfiles();
-    if (selected?.id === READONLY_PROFILE_ID || sameName?.id === READONLY_PROFILE_ID) return error(t('err_profile_read_only'));
     if (sameName && sameName.id !== selected?.id) return error(t('err_profile_name_exists', { name }));
     return { action: 'save' };
   }
@@ -140,9 +137,8 @@
 
   /** Pinta el estado del editor: resúmenes, campos activos, botón de guardar y su aviso. */
   function syncProfileSaveState() {
-    const readOnly = selectedProfileId() === getProfiles().READONLY_PROFILE_ID;
     syncProfileChapterSummaries();
-    syncApiKeyLock(readOnly);
+    syncApiKeyLock();
 
     // Mientras se descifra la API key del perfil no se puede editar ni guardar.
     const keyUnavailable = editor.loadedApiKey === undefined;
@@ -151,7 +147,6 @@
     const selectedModel = (els.settingModel.value || els.modelSelectHelper.value).trim();
     els.profileSaveQueryHint.textContent = getSaveHint(editor, {
       name: els.settingProfileName.value.trim(),
-      readOnly,
       webllmModelReady: els.settingApiType.value === 'webllm' && Boolean(selectedModel) && getWebLLM().isModelCompleted(selectedModel)
     });
   }
@@ -185,11 +180,11 @@
   }
 
   /**
-   * Activa los campos del editor según el bloqueo del perfil: con `readOnly` (Espejo) o bloqueado no
-   * se edita nada; la clave oculta queda siempre desactivada.
+   * Activa los campos del editor según el bloqueo del perfil: bloqueado no se edita nada; la clave
+   * oculta queda siempre desactivada.
    */
-  function syncApiKeyLock(readOnly = false) {
-    const disabled = readOnly || editor.locked;
+  function syncApiKeyLock() {
+    const disabled = editor.locked;
     els.profilesDialog.querySelectorAll('.modal-body input, .modal-body textarea, .modal-body select, .modal-body button').forEach(control => {
       if (control === els.profileSelectHelper) return;
       control.disabled = disabled || (control === els.settingApiKey && control.closest('.api-key-field').hidden);
@@ -263,12 +258,14 @@
     options.resetTelemetryDisplay();
   }
 
+  /** Ajustes guardados del perfil, o los de un perfil nuevo si no existe (sin perfil activo, el editor crea uno). */
+  const savedSettings = profileId => getProfiles().get(profileId)?.settings || getProfiles().NEW_PROFILE_SETTINGS;
+
   /** Un perfil de agente CLI solo se ejecuta en el servidor: elegirlo enciende el modo servidor y sin conexión no se puede elegir. */
   const isServerOnlyProfile = profile => getProviders().registry.isServerOnly(profile?.settings);
 
-  /** Menú del perfil activo: cada perfil con inspeccionar, editar y, salvo Espejo, borrar. */
+  /** Menú del perfil activo: cada perfil con editar y borrar. */
   function renderProfileMenu() {
-    const { READONLY_PROFILE_ID } = getProfiles();
     const activeId = runtimeConfig().activeProfile?.id;
     const connected = getMCP().manager.isProxyConnected();
     const actionButton = (profile, action, icon, titleKey) => {
@@ -277,7 +274,7 @@
     };
     els.activeProfileList.innerHTML = getProfiles().list().map(profile => {
       const active = profile.id === activeId;
-      const description = profile.id === READONLY_PROFILE_ID ? t('profile_mirror_description') : profile.description;
+      const { description } = profile;
       const displayName = formatProfileDisplayName(profile);
       const serverOnly = isServerOnlyProfile(profile);
       const unavailable = serverOnly && !connected && !active;
@@ -289,7 +286,7 @@
         </button>
         <div class="header-profile-item-actions">
           ${actionButton(profile, 'edit', 'edit', 'btn_edit_profile_title')}
-          ${profile.id === READONLY_PROFILE_ID ? '' : actionButton(profile, 'delete', 'trash', 'btn_delete_profile_item_title')}
+          ${actionButton(profile, 'delete', 'trash', 'btn_delete_profile_item_title')}
         </div>
       </div>`;
     }).join('');
@@ -341,7 +338,7 @@
 
         <div class="profile-chapters">
         ${profileChapter('profile-chapter-connection', 'profile-summary-connection', 'profile_chapter_connection', `
-            <div class="form-field"><label for="setting-api-type"><strong data-i18n="field_api_type">Tipo de Interfaz / Protocolo</strong></label><select id="setting-api-type" class="combobox-select-helper setting-api-type"><option value="openai" selected>OpenAI / LM Studio / LocalAI / vLLM (/v1)</option><option value="ollama">Ollama (/api/tags)</option><option value="openrouter">OpenRouter (/api/v1)</option><option value="claude">Anthropic Claude (/v1)</option><option value="gemini">Google Gemini (OpenAI compat)</option><option value="webllm">WebLLM (WebGPU local)</option><option value="agy-cli" data-i18n="profile_agy_cli_type">Agy CLI (solo servidor)</option><option value="codex-cli" data-i18n="profile_codex_cli_type">Codex CLI (solo servidor)</option><option value="claude-cli" data-i18n="profile_claude_cli_type">Claude CLI (solo servidor)</option><option value="copilot-cli" data-i18n="profile_copilot_cli_type">Copilot CLI (solo servidor)</option><option value="mirror" data-i18n="profile_mirror_type">Espejo (sin red)</option></select></div>
+            <div class="form-field"><label for="setting-api-type"><strong data-i18n="field_api_type">Tipo de Interfaz / Protocolo</strong></label><select id="setting-api-type" class="combobox-select-helper setting-api-type"><option value="openai" selected>OpenAI / LM Studio / LocalAI / vLLM (/v1)</option><option value="ollama">Ollama (/api/tags)</option><option value="openrouter">OpenRouter (/api/v1)</option><option value="claude">Anthropic Claude (/v1)</option><option value="gemini">Google Gemini (OpenAI compat)</option><option value="webllm">WebLLM (WebGPU local)</option><option value="agy-cli" data-i18n="profile_agy_cli_type">Agy CLI (solo servidor)</option><option value="codex-cli" data-i18n="profile_codex_cli_type">Codex CLI (solo servidor)</option><option value="claude-cli" data-i18n="profile_claude_cli_type">Claude CLI (solo servidor)</option><option value="copilot-cli" data-i18n="profile_copilot_cli_type">Copilot CLI (solo servidor)</option></select></div>
             <div class="form-field"><label for="setting-api-url"><strong data-i18n="field_api_url">URL del Servidor / Endpoint de Chat</strong></label><div class="input-with-button-wrapper"><input type="url" id="setting-api-url" placeholder="http://localhost:1234/v1" required><button type="button" id="btn-query-server" class="btn-query-server" data-i18n-title="btn_query_title" title="Consultar modelos disponibles y capacidades de la API en el servidor"><svg class="ui-icon query-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor"><use href="#icon-search"></use></svg><span class="query-btn-text" data-i18n="btn_query_text">Query</span></button></div><div class="webllm-info-bar"><span id="webllm-local-hint" class="label-hint webllm-local-hint" hidden data-i18n="webllm_local_hint">Ejecución local en este navegador.</span><a id="webllm-help-link" class="webllm-help-link" href="help/webllm.html" target="_blank" rel="noopener noreferrer" hidden><svg class="ui-icon" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor"><use href="#icon-help-circle"></use></svg><span data-i18n="webllm_help_link">Guía de configuración WebLLM</span><svg class="ui-icon" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor"><use href="#icon-external-link"></use></svg></a></div><div id="server-query-status" class="server-query-status" hidden></div><span id="profile-save-query-hint" class="label-hint" data-i18n="profile_save_changes_required">Realiza algún cambio en el perfil para habilitar el guardado.</span></div>
             <div class="form-field api-key-field"><label for="setting-api-key"><strong data-i18n="field_api_key">Clave de API (API Key)</strong><span class="label-hint"><span id="api-key-hint-text" data-i18n="field_api_key_hint">Opcional si usas un servidor local (LM Studio / Ollama / LocalAI).</span> <a id="api-key-free-help-link" href="" target="_blank" rel="noopener noreferrer" data-i18n="field_api_key_free_help" hidden>Cómo obtener una API key gratuita</a></span></label><div class="input-password-wrapper"><input type="password" id="setting-api-key" placeholder="sk-..." autocomplete="new-password"><button type="button" class="btn-toggle-visibility" aria-pressed="false" data-i18n-title="btn_toggle_key_title" title="Mostrar/Ocultar clave"><svg class="ui-icon icon-reveal" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true"><use href="#icon-eye"></use></svg><svg class="ui-icon icon-conceal" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true"><use href="#icon-eye-off"></use></svg></button></div></div>
             <div class="form-field"><label for="setting-model"><strong data-i18n="field_model">Nombre del Modelo</strong><span class="label-hint" data-i18n="field_model_hint">Selecciona de la lista del servidor o escribe cualquier nombre personalizado.</span></label><div class="combobox-wrapper"><input type="text" id="setting-model" list="model-datalist" data-i18n-placeholder="field_model_placeholder" placeholder="Escribe o pulsa Query para consultar modelos..." autocomplete="off"><select id="model-select-helper" class="combobox-select-helper" title="Seleccionar modelo de la lista"><option value="" disabled selected data-i18n="model_select_default">▾ Elegir modelo detectado...</option></select><datalist id="model-datalist"></datalist></div></div>
@@ -371,9 +368,8 @@
   /** Indica si el perfil activo y la conexión admiten ejecución en segundo plano. */
   function getBackgroundEligibility(config, connected) {
     if (!connected) return { allowed: false, reasonKey: 'profile_background_disconnected' };
-    const activeId = config?.activeProfile?.id;
-    if (activeId === getProfiles().READONLY_PROFILE_ID || config?.apiType === 'mirror') {
-      return { allowed: false, reasonKey: 'profile_background_unsupported' };
+    if (!config?.activeProfile) {
+      return { allowed: false, reasonKey: 'profile_background_no_profile' };
     }
     if (config?.apiType === 'webllm') {
       return { allowed: false, reasonKey: 'profile_background_webllm_unsupported' };
@@ -411,7 +407,7 @@
   function syncActiveProfileTrigger() {
     if (!els?.activeProfileTrigger || !els?.activeProfileName) return;
     const cfg = runtimeConfig?.();
-    const displayName = formatProfileDisplayName(cfg?.activeProfile);
+    const displayName = formatProfileDisplayName(cfg?.activeProfile) || t('profile_none');
     if (serverModeActive || serverOnlyActive()) {
       // Un perfil que solo funciona en el servidor lo enciende en cuanto hay conexión, también al recargar sin
       // conversación abierta (setServerMode no llega a llamarse).
@@ -575,10 +571,7 @@
   async function handleDeleteProfileById(profileId) {
     const Profiles = getProfiles();
     const profile = Profiles.get(profileId);
-    if (!profile || profileId === Profiles.READONLY_PROFILE_ID) {
-      showProfileFeedback(t('err_profile_read_only'), 'error');
-      return false;
-    }
+    if (!profile) return false;
     const displayName = formatProfileDisplayName(profile);
     if (!await getDialogs().confirm(t('confirm_delete_profile', { name: displayName }))) return false;
 
@@ -590,10 +583,10 @@
       }
     }
     if (!Profiles.remove(profile.id)) return false;
-    if (runtimeConfig().activeProfile?.id === profile.id) getConfig().activateFallbackProfile();
+    if (runtimeConfig().activeProfile?.id === profile.id) getConfig().deactivateProfile();
     const nextActiveId = runtimeConfig().activeProfile?.id || '';
     populateProfileSelector(nextActiveId);
-    applyProfileToForm(runtimeConfig(), nextActiveId);
+    applyProfileToForm(savedSettings(nextActiveId), nextActiveId);
     setProfileQueryState(false);
     // El control del perfil activo se actualiza también si el borrado no cambió la configuración.
     options.updateUIFromConfig();
@@ -609,8 +602,7 @@
   }
 
   function resetProfileFormToSelected() {
-    const profile = getProfiles().get(selectedProfileId());
-    applyProfileToForm(profile?.settings || runtimeConfig(), selectedProfileId());
+    applyProfileToForm(savedSettings(selectedProfileId()), selectedProfileId());
     hideEditorStatus();
     setProfileQueryState(false);
   }
@@ -642,7 +634,7 @@
     options.closeSettingsModal();
     const profileId = targetProfileId || runtimeConfig().activeProfile?.id || '';
     populateProfileSelector(profileId);
-    applyProfileToForm(getProfiles().get(profileId)?.settings || runtimeConfig(), profileId);
+    applyProfileToForm(savedSettings(profileId), profileId);
     showProfilesDialog();
   }
 

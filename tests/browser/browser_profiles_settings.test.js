@@ -7,7 +7,7 @@ describe('Browser UI - profiles_settings', { concurrency: 4 }, () => {
     await closeGlobalBrowser();
   });
 
-test('Browser UI - perfiles: teclado, alineación, solo lectura y borrado', async () => {
+test('Browser UI - perfiles: teclado, editor, borrado y conversación sin perfil activo', async () => {
   const browser = await createTestBrowser();
   try {
     const page = await browser.newPage();
@@ -17,13 +17,10 @@ test('Browser UI - perfiles: teclado, alineación, solo lectura y borrado', asyn
     await page.goto(getIndexUrl(), { waitUntil: 'load' });
     await page.focus('#active-profile-trigger');
     await page.keyboard.press('ArrowDown');
-    assert.equal(await page.locator('[data-profile-id="profile:mirror"]').evaluate(el => el === document.activeElement), true);
+    assert.equal(await page.locator('[data-profile-id="profile:local"]').evaluate(el => el === document.activeElement), true);
     await page.keyboard.press('Escape');
     assert.equal(await page.locator('#active-profile-popover').isVisible(), false);
-    await page.click('#active-profile-trigger');
-    await page.click('.header-profile-item:has([data-profile-id="profile:mirror"]) [data-profile-action="edit"]');
-    assert.equal(await page.locator('#setting-profile-name').isDisabled(), true);
-    await page.click('#btn-close-profiles');
+    assert.equal(await page.textContent('#active-profile-name'), 'Sin perfil');
 
     await page.click('#active-profile-trigger');
     await page.click('.header-profile-item:has([data-profile-id="profile:remote"]) [data-profile-action="edit"]');
@@ -70,13 +67,17 @@ test('Browser UI - perfiles: teclado, alineación, solo lectura y borrado', asyn
     assert.equal(await page.locator('.api-key-field').isVisible(), true);
     await page.click('#btn-close-profiles');
     await page.click('#notice-accept');
+    // Borrar el perfil activo deja la pestaña sin perfil, sin sus credenciales.
+    await page.click('#active-profile-trigger');
+    await page.click('[data-profile-id="profile:remote"]');
+    assert.equal(await page.textContent('#active-profile-name'), 'Remoto chat');
     await page.click('#active-profile-trigger');
     await page.click('.header-profile-item:has([data-profile-id="profile:remote"]) [data-profile-action="delete"]');
     await page.click('#notice-accept');
-    assert.equal(await page.textContent('#active-profile-name'), 'Espejo');
+    assert.equal(await page.textContent('#active-profile-name'), 'Sin perfil');
     assert.equal(await page.evaluate(() => window.ChatConfig.getActive().apiKey), undefined);
     await page.reload({ waitUntil: 'load' });
-    assert.equal(await page.textContent('#active-profile-name'), 'Espejo');
+    assert.equal(await page.textContent('#active-profile-name'), 'Sin perfil');
     await page.fill('#user-input', 'Mirror regression test');
     await page.click('#btn-send');
     await page.waitForFunction(() => !window.ChatState.get('streaming').isGenerating);
@@ -191,9 +192,7 @@ test('Browser UI - menú de perfiles: activar perfil, comprobarlo con el límite
     const checked = () => page.evaluate(() => [document.getElementById('active-profile-trigger').dataset.check, window.ChatConfig.getActive().modelContextLimit]);
 
     await page.click('#active-profile-trigger');
-    const mirror = page.locator('.header-profile-item:has([data-profile-id="profile:mirror"])');
-    assert.equal(await mirror.evaluate(item => item.classList.contains('active')), true);
-    assert.equal(await mirror.locator('[role="menuitemradio"]').getAttribute('aria-checked'), 'true');
+    assert.equal(await page.locator('.header-profile-item.active').count(), 0, 'Al empezar no hay perfil activo');
     assert.deepEqual(
       await page.$$eval('.header-profile-item:has([data-profile-id="profile:local"]) [data-profile-action]', b => b.map(x => x.dataset.profileAction)),
       ['edit', 'delete']
@@ -308,7 +307,7 @@ test('Browser UI - el editor guarda con un único botón en ambos repositorios y
   }
 });
 
-test('Browser UI - el selector único incluye switch superior de ejecución en segundo plano y lo bloquea para Espejo y WebLLM', async () => {
+test('Browser UI - el selector único incluye switch superior de ejecución en segundo plano y lo bloquea sin perfil y con WebLLM', async () => {
   const browser = await createTestBrowser();
   try {
     const page = await browser.newPage();
@@ -329,7 +328,7 @@ test('Browser UI - el selector único incluye switch superior de ejecución en s
       window.ChatDialogs.confirm = async () => true;
     });
 
-    // Con Espejo activo, el switch superior está deshabilitado
+    // Sin perfil activo, el switch superior está deshabilitado
     await page.click('#active-profile-trigger');
     await page.waitForFunction(() => !document.getElementById('active-profile-popover').hidden);
     assert.equal(await page.isDisabled('#toggle-background-run'), true);
@@ -391,7 +390,7 @@ test('Browser UI - un perfil agy-cli se lista siempre, sin conexión no se puede
     assert.match(noticeText, /Agy.*solo de servidor|server-only/);
     await page.click('#notice-accept');
     assert.notEqual(await page.evaluate(() => window.ChatProfileRepository.findByName('Agy')), null, 'El perfil se ha creado');
-    assert.equal(await page.evaluate(() => window.ChatConfig.getActive().activeProfile?.name), 'Espejo', 'No se activa');
+    assert.equal(await page.evaluate(() => window.ChatConfig.getActive().activeProfile), null, 'No se activa');
     // Se lista con su marca, pero sin conexión no se puede elegir.
     await page.click('#active-profile-trigger');
     assert.equal(await page.isDisabled('[data-profile-id="profile:Agy"]'), true);
