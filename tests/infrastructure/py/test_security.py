@@ -652,7 +652,7 @@ class PolicyStateTest(ControllerTestCase):
 class ChallengeTest(HandlerTestCase):
     def test_challenge_is_single_use_and_tools_call_ignores_challenge_ids(self):
         set_rules(self.controller, [], self.ctx)
-        gate = self.call_local("get_diagnostics", {"path": str(self.base_dir)})
+        gate = self.call_local("list_directory", {"path": str(self.base_dir)})
         cid = gate["challengeId"]
         res, err = self.authorize(cid, "allow_session")
         self.assertIsNone(err)

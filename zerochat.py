@@ -2222,9 +2222,9 @@ DIRECTORY_RULE_PATTERN = re.compile(r"^([RWX]+):(.+)$")
 COMMAND_TOOL = "run_command"
 JOB_CONTROL_TOOL = "check_command"
 # Herramientas integradas que acceden al sistema de archivos por su argumento de ruta.
-READ_PATH_TOOLS = frozenset(("read_file", "list_directory", "search_files", "get_diagnostics"))
+READ_PATH_TOOLS = frozenset(("read_file", "list_directory", "search_files"))
 WRITE_PATH_TOOLS = frozenset(("edit_file", "write_file"))
-DIRECTORY_PATH_TOOLS = frozenset(("list_directory", "search_files", "get_diagnostics"))
+DIRECTORY_PATH_TOOLS = frozenset(("list_directory", "search_files"))
 MAX_COMMAND_PATTERNS = 50
 COMMAND_PATTERN_FORBIDDEN = re.compile(r"[;&|<>$`'\"\\\n\r]")
 # Lo que nunca cubre un comodín: expansión de la shell (variables, llaves, comillas invertidas, ~ inicial),
@@ -12222,116 +12222,6 @@ def search_files(query: str, path: str = ".", file_pattern: str = None, max_resu
     except Exception as e:
         return _tool_error(str(e))
 
-
-def _diagnostic(file: str, line: int, column: int, message: str) -> dict:
-    return {"file": file, "line": line, "column": column, "severity": "error", "message": message}
-
-
-def _python_diagnostics(fpath: Path, display: str) -> list[dict]:
-    try:
-        compile(fpath.read_text(encoding="utf-8", errors="replace"), str(fpath), "exec")
-    except SyntaxError as e:
-        return [_diagnostic(display, e.lineno or 1, e.offset or 1, f"SyntaxError: {e.msg}")]
-    return []
-
-
-def _js_diagnostics(fpath: Path, display: str) -> list[dict]:
-    """node --check, si hay node; sin él no se comprueba nada."""
-    node_bin = shutil.which("node")
-    if not node_bin:
-        return []
-    try:
-        res = subprocess.run([node_bin, "--check", str(fpath)], capture_output=True, text=True, timeout=10)
-    except (subprocess.SubprocessError, OSError):
-        return []
-    if res.returncode == 0:
-        return []
-    stderr = res.stderr or ""
-    line_match = re.search(r':(\d+)\n([^\n]+)\n(\s*)\^', stderr)
-    line = int(line_match.group(1)) if line_match else 1
-    col = len(line_match.group(3)) + 1 if line_match else 1
-    msg_match = re.search(r'(SyntaxError:[^\n]+)', stderr)
-    msg = msg_match.group(1) if msg_match else (stderr.strip().splitlines()[-1] if stderr.strip() else "Syntax error")
-    return [_diagnostic(display, line, col, msg)]
-
-
-def _json_diagnostics(fpath: Path, display: str) -> list[dict]:
-    try:
-        json.loads(fpath.read_text(encoding="utf-8", errors="replace"))
-    except json.JSONDecodeError as e:
-        return [_diagnostic(display, e.lineno, e.colno, f"JSONDecodeError: {e.msg}")]
-    return []
-
-
-# Comprobación de sintaxis por extensión: un lenguaje nuevo es una entrada más.
-DIAGNOSTIC_CHECKS = {
-    ".py": _python_diagnostics,
-    ".js": _js_diagnostics, ".mjs": _js_diagnostics, ".cjs": _js_diagnostics,
-    ".json": _json_diagnostics,
-}
-DIAGNOSTICS_MAX_FILES = 200
-# Cada comprobación lee el fichero entero; los mayores se listan sin comprobar, como en search_files.
-DIAGNOSTICS_MAX_FILE_BYTES = 2 * 1024 * 1024
-
-
-def _display_path(fpath: Path, workspace_dir: Path) -> str:
-    try:
-        return fpath.relative_to(workspace_dir).as_posix()
-    except ValueError:
-        return str(fpath)
-
-
-def _file_diagnostics(fpath: Path, workspace_dir: Path) -> list[dict]:
-    check = DIAGNOSTIC_CHECKS.get(fpath.suffix.lower())
-    if check is None:
-        return []
-    return check(fpath, _display_path(fpath, workspace_dir))
-
-
-def get_diagnostics(path: str | None = None, *, ctx: SecurityContext) -> str:
-    """Retrieve syntax diagnostics and code errors for a file or the entire workspace."""
-    try:
-        target = ctx.absolute(path) if path is not None and str(path).strip() else ctx.workspace_dir
-
-        if not target.exists():
-            return _tool_error(f"Path '{path}' does not exist.")
-
-        if target.is_file():
-            checked = [target]
-        else:
-            checkable = (fp for fp in _walk_project_files(target) if fp.suffix.lower() in DIAGNOSTIC_CHECKS)
-            checked = list(itertools.islice(checkable, DIAGNOSTICS_MAX_FILES + 1))
-        truncated = len(checked) > DIAGNOSTICS_MAX_FILES
-        oversized: list[Path] = []
-        diagnostics: list[dict] = []
-        files_checked = 0
-        for fp in checked[:DIAGNOSTICS_MAX_FILES]:
-            try:
-                if fp.stat().st_size > DIAGNOSTICS_MAX_FILE_BYTES:
-                    oversized.append(fp)
-                    continue
-                diagnostics.extend(_file_diagnostics(fp, ctx.workspace_dir))
-            except OSError:
-                continue  # Borrado tras listarlo, un enlace roto o sin permiso de lectura: no se ha comprobado.
-            files_checked += 1
-
-        msg = f"Found {len(diagnostics)} issue(s)." if diagnostics else "No diagnostic issues found."
-        if oversized:
-            msg += f" {len(oversized)} file(s) over {DIAGNOSTICS_MAX_FILE_BYTES} bytes were not checked (skipped_too_large)."
-
-        return json.dumps({
-            "success": True,
-            "path": str(target),
-            "files_checked": files_checked,
-            "truncated": truncated,
-            "skipped_too_large": [_display_path(fp, ctx.workspace_dir) for fp in oversized],
-            "error_count": len(diagnostics),
-            "diagnostics": diagnostics,
-            "message": msg
-        }, ensure_ascii=False, indent=2)
-    except Exception as e:
-        return _tool_error(str(e))
-
 # --- tools.jobs_rpc ---
 """Métodos JSON-RPC de los comandos del proyecto para la interfaz: lista, tarjetas, log, detener y cortar esperas."""
 
@@ -12701,16 +12591,6 @@ LOCAL_TOOLS_DEFINITIONS = [
         }
     },
     {
-        "name": "get_diagnostics",
-        "description": "Retrieve syntax diagnostics and code errors for a file or the entire workspace.",
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "path": {"type": "string", "maxLength": MAX_PATH_LENGTH, "description": "Path to the file or directory to inspect (defaults to '.')"}
-            }
-        }
-    },
-    {
         "name": "browser_fill_secret",
         "description": (
             "Fill a saved project secret into a text/password input in Playwright MCP via browser_type "
@@ -12847,7 +12727,6 @@ LOCAL_TOOL_HANDLERS = {
     "run_command": run_command,
     "check_command": check_command,
     "search_files": search_files,
-    "get_diagnostics": get_diagnostics,
     "browser_fill_secret": browser_fill_secret,
     "browser_session": browser_session,
     AGENTS_TOOL: check_agents,

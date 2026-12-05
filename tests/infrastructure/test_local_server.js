@@ -163,7 +163,7 @@ describe('Servidor local zerochat.py', () => {
   test('tools/list publica las herramientas core con sus esquemas estrictos y tools/call valida argumentos y control de acceso', async () => {
     const tools = (await rpc('tools/list')).result?.tools || [];
     const toolNames = tools.map(tool => tool.name);
-    for (const name of ['list_directory', 'read_file', 'write_file', 'edit_file', 'run_command', 'check_command', 'search_files', 'get_diagnostics']) {
+    for (const name of ['list_directory', 'read_file', 'write_file', 'edit_file', 'run_command', 'check_command', 'search_files']) {
       assert.ok(toolNames.includes(name), name);
     }
     const runTool = tools.find(tool => tool.name === 'run_command');
