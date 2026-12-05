@@ -1030,11 +1030,20 @@ class ServerRunsInfrastructureTest(unittest.TestCase):
                                     ({"agent": "a.b.c", "prompt": "x"}, "agent must be"), ({"agent": "x", "prompt": "x", "reasoning": "max"}, "reasoning must be"),
                                     ({"agent": "x", "prompt": "x", "max_steps": 0}, "max_steps must be an integer"),
                                     ({"agent": "x", "prompt": "x", "profile": "a\nb"}, "line breaks"),
+                                    ({"agent": "x", "prompt": "x", "profile": "no_existe"}, "does not exist on this server"),
                                     ({"agent": "x", "prompt": "x", "fallback_profile": "no_existe"}, "does not exist on this server"),
                                     ({"agent": "x", "prompt": "x", "system_prompt": "a\n<!-- prompt -->\nb"}, "section marker"),
                                     ({"agent": "jefe", "prompt": "x", "conversation_id": "jefe_fija"}, "not controllers")):
                 self.assertIn(reason, launch(**invalid)["error"], invalid)
             self.assertEqual(len(launched), 2)
+            # Con perfil principal ausente pero respaldo válido, launch_agent lanza conservando el principal en launch y avisa.
+            zerochat.save_general_profile({"name": "Agy", "settings": {"apiType": "agy-cli", "apiUrl": "agy-cli://local"}})
+            with mock.patch("shutil.which", side_effect=lambda name: f"/usr/bin/{name}" if name == "agy" else None):
+                fb_launch = launch(agent="informes.linea", prompt="Hola", profile="no_existe", fallback_profile="Agy")
+            self.assertTrue(fb_launch["success"])
+            self.assertIn("no_existe", fb_launch["warning"])
+            self.assertIn("Agy", fb_launch["warning"])
+            self.assertEqual((launched[-1][0]["profile"], launched[-1][0]["fallbackProfile"]), ("no_existe", "Agy"))
             # En línea, sin prompt, continúa una conversación existente conservando su launch guardado.
             zerochat.save_conversation({
                 "id": "linea_fija", "title": "linea", "project": ctx.key, "agent": "informes.linea",
@@ -1980,6 +1989,24 @@ class FinishRunOutputTest(unittest.TestCase):
         unsaved.fail("fetch failed", zerochat.RUN_ERROR_MODEL_UNAVAILABLE)
         self.assertTrue(zerochat.take_fallback(unsaved))
         self.assertEqual((unsaved.prompt, unsaved.conversation_id), ("Hola", None))
+
+        # Si el perfil principal no existe en el servidor pero hay respaldo válido, arranca con el respaldo y avisa.
+        zerochat.save_general_profile({"name": "Agy", "settings": {"apiType": "agy-cli", "apiUrl": "agy-cli://local"}})
+        with mock.patch("shutil.which", side_effect=lambda name: f"/usr/bin/{name}" if name == "agy" else None):
+            missing_main = session_from({"agent": "informes.diario", "conversation_id": "session_sin_principal",
+                                         "profile": "no_existe", "fallbackProfile": "Agy", "prompt": "Hola"})
+        self.assertEqual((missing_main.profile, missing_main.used_profile, missing_main.fallback_profile), ("Agy", "Agy", "Agy"))
+        self.assertEqual(missing_main.profile_data["name"], "Agy")
+        self.assertEqual(missing_main.launch["profile"], "no_existe")
+        self.assertTrue(any("no_existe" in w and "Agy" in w for w in missing_main.warnings))
+        zerochat.save_conversation({
+            "id": "session_sin_principal", "title": "Agente", "agent": "informes.diario",
+            "launch": missing_main.launch,
+        }, [{"id": "u1", "role": "user", "content": "Hola"}])
+        with mock.patch("shutil.which", side_effect=lambda name: f"/usr/bin/{name}" if name == "agy" else None):
+            resumed_missing = zerochat.run_session_from_args(parser, parser.parse_args(["--conversation", "session_sin_principal"]))
+        self.assertEqual((resumed_missing.profile, resumed_missing.used_profile), ("Agy", "Agy"))
+        self.assertTrue(any("no_existe" in w and "Agy" in w for w in resumed_missing.warnings))
 
     def test_la_conversacion_nueva_de_run_file_queda_como_ejecucion_en_servidor_con_su_perfil(self):
         use_data_dir(self)

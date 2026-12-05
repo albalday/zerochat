@@ -56,6 +56,8 @@ from run_mode.state import (
     current_run_session,
     discard_unstarted_run,
     parse_run_request_explicit,
+    resolve_general_profile,
+    resolve_run_profiles,
     run_error,
     run_outcome,
     set_run_session,
@@ -81,8 +83,6 @@ from storage.db import (
     _validate_conversation_id,
     get_conversation,
     get_conversation_launch,
-    get_general_profile,
-    get_general_profile_by_name,
     get_general_profile_with_key,
     get_project_environment,
     list_general_profiles,
@@ -189,26 +189,32 @@ def _run_file_request(parser: ZeroChatArgumentParser, path: str) -> tuple[dict, 
         parser.error(f"--run-file: {exc}")
 
 
-def _run_profile(parser: ZeroChatArgumentParser, raw_profile: str | None, conv: dict | None) -> tuple[str, dict | None]:
+def _run_profile(parser: ZeroChatArgumentParser, raw_profile: str | None, conv: dict | None,
+                 *, allow_missing: bool = False) -> tuple[str, dict | None]:
     """El perfil de la ejecución (su nombre y, si existe en el servidor, el perfil con su API key, que el runner recibe
     en profile_data): el de --profile, el de la conversación o DEFAULT_RUN_PROFILE.
 
-    Un --profile que no existe en el servidor se pasa por su nombre; el de la conversación y el por defecto tienen que existir.
+    Un --profile que no existe en el servidor se pasa por su nombre; el de la conversación y el por defecto tienen que existir,
+    salvo cuando hay perfil de respaldo que los sustituya.
     """
     if raw_profile is not None:
         clean_profile = raw_profile.strip()
         if not clean_profile:
             parser.error("--profile no puede estar vacío")
-        match = get_general_profile_by_name(clean_profile) or get_general_profile(clean_profile)
+        match = resolve_general_profile(clean_profile)
         return (match["name"] if match else clean_profile), (get_general_profile_with_key(match["id"]) if match else None)
     conv_profile = conv.get("profileId") if conv else None
     if conv_profile:
-        match = get_general_profile_by_name(conv_profile) or get_general_profile(conv_profile)
+        match = resolve_general_profile(conv_profile)
         if not match:
+            if allow_missing:
+                return conv_profile, None
             parser.error(f"no existe el perfil '{conv_profile}' en el servidor; créalo o indica uno con --profile")
         return match["name"], get_general_profile_with_key(match["id"])
-    match = get_general_profile_by_name(DEFAULT_RUN_PROFILE)
+    match = resolve_general_profile(DEFAULT_RUN_PROFILE)
     if match is None:
+        if allow_missing:
+            return DEFAULT_RUN_PROFILE, None
         parser.error(f"no existe el perfil por defecto '{DEFAULT_RUN_PROFILE}' en el servidor; créalo o indica uno con --profile")
     return match["name"], get_general_profile_with_key(match["id"])
 
@@ -251,6 +257,15 @@ def _build_run_launch(request: dict, profile_name: str, fallback_profile: str | 
     return launch
 
 
+def _resolve_cli_run_profiles(parser: ZeroChatArgumentParser, args, requested_profile: str,
+                              raw_fallback: str | None) -> tuple[str, dict | None, str | None, str | None]:
+    try:
+        return resolve_run_profiles(
+            requested_profile, raw_fallback, export_requested=args.export is not None, for_model=False)
+    except ValueError as exc:
+        parser.error(str(exc))
+
+
 def run_session_from_args(parser: ZeroChatArgumentParser, args) -> RunSession | None:
     """Valida las combinaciones de opciones y devuelve la sesión de --prompt, --conversation o --run-file, si la hay."""
     request: dict = {}
@@ -287,13 +302,13 @@ def run_session_from_args(parser: ZeroChatArgumentParser, args) -> RunSession | 
         raw_profile = launch_profile or raw_profile
     _check_run_flags(parser, args)
     _require_no_active_run(conversation_id or new_conversation_id)
-    profile_name, profile_data = _run_profile(parser, raw_profile, conv)
-    _check_cli_run(parser, args, profile_name)
-    fallback_profile = _run_fallback_profile(parser, options.get("fallbackProfile"), profile_name)
+    requested_profile, _ = _run_profile(parser, raw_profile, conv, allow_missing=bool(options.get("fallbackProfile")))
+    profile_name, profile_data, fallback_profile, missing_profile_warning = _resolve_cli_run_profiles(
+        parser, args, requested_profile, options.get("fallbackProfile"))
     export_path = _run_export_path(parser, args)
+    launch = _build_run_launch(request, requested_profile, fallback_profile, explicit_reasoning) if args.run_file is not None else None
     if conversation_id and args.run_file is None:
         mark_conversation_server_run(conversation_id, (profile_data or {}).get("id"))
-    launch = _build_run_launch(request, profile_name, fallback_profile, explicit_reasoning) if args.run_file is not None else None
     subagents_env = os.environ.pop(ZEROCHAT_RUN_SUBAGENTS_ENV, None)
     subagents = (args.run_file is None and conversation_id is not None and not (conv and conv.get("agent"))
                  and subagents_env == "1")
@@ -312,9 +327,8 @@ def run_session_from_args(parser: ZeroChatArgumentParser, args) -> RunSession | 
                                 reasoning=options.get("reasoning"), subagents=subagents, browser_session=options.get("browserSession"),
                                 fallback_profile=fallback_profile, reasoning_explicit=explicit_reasoning,
                                 allow_project_write=allow_project_write)
-    ignored_warning = cli_ignored_options_warning(profile_name, options)
-    if ignored_warning:
-        session.add_warning(ignored_warning, label="Aviso")
+    for warning in filter(None, (missing_profile_warning, cli_ignored_options_warning(profile_name, options))):
+        session.add_warning(warning, label="Aviso")
     return session
 
 
