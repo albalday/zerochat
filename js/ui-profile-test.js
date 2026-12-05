@@ -26,7 +26,7 @@
   const stepElement = (id, part) => dialog().querySelector(`[data-step="${id}"] .profile-test-${part}`);
 
   /** Texto y tono del resultado de un paso. */
-  function describeResult(stepId, result) {
+  function describeResult(result) {
     const adjusted = result.adjustedReasoningEffort ? ` · ${t('profile_test_reasoning_adjusted', { level: getReasoningLabel(result.adjustedReasoningEffort) })}` : '';
     switch (result.status) {
       case 'ok': {
@@ -74,7 +74,7 @@
     } else if (event.type === 'tool' && event.name) {
       stepElement(event.step, 'output').textContent = `→ ${event.name}()`;
     } else if (event.type === 'done') {
-      const { tone, text } = describeResult(event.step, event.result);
+      const { tone, text } = describeResult(event.result);
       setStatus(event.step, tone, text);
     }
   }

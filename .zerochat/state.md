@@ -1,5 +1,5 @@
 # Current state
-- Milestone: M104 Simplificación de uso y código
+- Milestone: none open
 - Next task: none pending
-- Last closed: M103 (2026-12-05)
+- Last closed: M104 (2026-12-05)
 - Last updated: 2026-12-05

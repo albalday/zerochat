@@ -635,7 +635,14 @@
     updateToolbarStatus();
   }
 
-  function openModal() {
+  let isServerMode = () => false;
+
+  async function openModal() {
+    // El conocimiento local vive en este navegador: una ejecución en el servidor no lo consulta.
+    if (isServerMode()) {
+      await getDialogs().alert(t('rag_server_mode_unavailable'), { type: 'error' });
+      return;
+    }
     renderDialog().catch(reportError);
     $('rag-modal').showModal();
   }
@@ -736,9 +743,13 @@
     bindWorkspace();
   }
 
-  /** Conecta el diálogo de conocimiento local; el marcado se inserta antes con ensureDialogMarkup. */
-  function initRagUI() {
-    $('btn-open-rag').addEventListener('click', openModal);
+  /**
+   * Conecta el diálogo de conocimiento local; el marcado se inserta antes con ensureDialogMarkup.
+   * `serverMode()` dice si la conversación se ejecuta en el servidor, donde el diálogo no se abre.
+   */
+  function initRagUI({ serverMode }) {
+    isServerMode = serverMode;
+    $('btn-open-rag').addEventListener('click', () => openModal().catch(reportError));
     bindActivationList();
     bindManageSection();
     updateToolbarStatus();

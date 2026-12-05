@@ -67,7 +67,7 @@ ZeroChat es un entorno personal y privado de IA que escala de forma progresiva e
 ### Niveles de uso
 
 1. **Chat web simple (solo frontend):** Archivos estáticos en el navegador, sin acceso a archivos locales; historial y configuración se guardan en el almacenamiento local del navegador.
-2. **Chat con backend local:** Añade proyectos, herramientas de archivos y comandos, diagnósticos, servicios MCP y persistencia local en SQLite.
+2. **Chat con backend local:** Añade proyectos, herramientas de archivos y comandos, servicios MCP y persistencia local en SQLite.
 3. **CLI (`--prompt`, `--conversation`):** Peticiones no interactivas desde terminal, scripts o `cron`.
 4. **Ejecución desatendida en servidor:** Lanza turnos en segundo plano para poder cerrar el navegador y consultar o retomar la conversación más tarde.
 5. **Orquestación de agentes (`--run-file`):** Agentes autónomos y coordinados (`launch_agent`, `check_agents`) en segundo plano con supervisión humana (*HITL*).

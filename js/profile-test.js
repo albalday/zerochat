@@ -36,7 +36,7 @@
     if (timedOut) return { status: 'timeout' };
     if (cancelled) return { status: 'cancelled' };
     if (error || !result) return { status: 'error', message: error?.message || String(error || '') };
-    const common = { adjustedReasoningEffort: result.adjustedReasoningEffort || '', recoveredReason: result.recoveredReason || '' };
+    const common = { adjustedReasoningEffort: result.adjustedReasoningEffort || '' };
     if (stepId === 'tools') {
       if (result.recoveredReason === 'tools_rejected') return { ...common, status: 'rejected' };
       const calls = result.toolCalls || [];
@@ -59,6 +59,7 @@
     let timedOut = false;
     const timer = setTimeout(() => { timedOut = true; controller.abort(); }, STEP_TIMEOUT_MS);
     const forwardAbort = () => controller.abort();
+    if (signal?.aborted) controller.abort();
     signal?.addEventListener('abort', forwardAbort);
     let error = null;
     try {

@@ -1,4 +1,4 @@
-"""Herramientas de archivos del servidor local: listar, leer, escribir, editar, buscar y diagnosticar dentro de las rutas que autoriza el proyecto."""
+"""Herramientas de archivos del servidor local: listar, leer, escribir, editar y buscar dentro de las rutas que autoriza el proyecto."""
 
 from __future__ import annotations
 

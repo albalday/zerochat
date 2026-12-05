@@ -11663,7 +11663,7 @@ def _launch(request: dict, prompt: str | None, target: SecurityContext, own_id: 
     return json.dumps(result, ensure_ascii=False)
 
 # --- tools.filesystem ---
-"""Herramientas de archivos del servidor local: listar, leer, escribir, editar, buscar y diagnosticar dentro de las rutas que autoriza el proyecto."""
+"""Herramientas de archivos del servidor local: listar, leer, escribir, editar y buscar dentro de las rutas que autoriza el proyecto."""
 
 
 

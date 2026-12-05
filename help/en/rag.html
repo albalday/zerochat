@@ -57,6 +57,7 @@
       <li><code>read_knowledge_chunk</code>: retrieves chunks identified by a search.</li>
       <li><code>read_knowledge_image</code>: retrieves an extracted image; interpreting it requires a vision model.</li></ul>
       <p>Name the document or topic and ask for sources. If results are missing, try terms that appear in the text; lexical search may miss synonyms or translations.</p>
+      <p>RAG only works while the conversation runs in the browser. In server mode (“Background execution” in the profile selector) the run does not query this browser's knowledge, and the RAG panel says so instead of opening.</p>
     </div>
 
     <div class="card">

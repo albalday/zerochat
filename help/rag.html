@@ -57,6 +57,7 @@
       <li><code>read_knowledge_chunk</code>: recupera fragmentos identificados por la búsqueda.</li>
       <li><code>read_knowledge_image</code>: recupera una imagen extraída; interpretarla requiere un modelo con visión.</li></ul>
       <p>Indica el documento o tema y pide que se señalen las fuentes. Si faltan resultados, prueba términos presentes en el texto; una búsqueda léxica puede no encontrar sinónimos o traducciones.</p>
+      <p>RAG solo funciona con la conversación ejecutándose en el navegador. En modo servidor («Ejecución en segundo plano» en el selector de perfiles) la ejecución no consulta el conocimiento de este navegador, y el panel RAG avisa de ello en lugar de abrirse.</p>
     </div>
 
     <div class="card">

@@ -8,7 +8,7 @@ Esta norma define cómo se audita ZeroChat para preservar su coherencia arquitec
 
 Una auditoría puede solicitarse en dos alcances:
 
-1. **Auditoría completa:** revisa todo el sistema (`js/`, `css/`, `zerochat.html`, `files.html`, `py/`, `services/`, `scripts/` y `tests/`) frente a [`docs/architecture.md`](./architecture.md), [`AGENTS.md`](../AGENTS.md) y los READMEs tácticos (`js/README.md`, `js/tools/README.md`, `py/README.md`, `tests/README.md`). Debe ejecutarse antes de cualquier incremento de versión mayor (`X.0.0`) o cuando el usuario pida:
+1. **Auditoría completa:** revisa todo el sistema (`js/`, `css/`, `zerochat.html`, `py/`, `services/`, `scripts/` y `tests/`) frente a [`docs/architecture.md`](./architecture.md), [`AGENTS.md`](../AGENTS.md) y los READMEs tácticos (`js/README.md`, `js/tools/README.md`, `py/README.md`, `tests/README.md`). Debe ejecutarse antes de cualquier incremento de versión mayor (`X.0.0`) o cuando el usuario pida:
    > Ejecuta la auditoría definida en `docs/audit.md`.
 2. **Auditoría acotada (por hito, subsistema o rango de commits):** revisa un `git diff` o un subsistema concreto con los mismos criterios y el umbral de importancia de la sección 4.
 

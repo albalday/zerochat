@@ -602,8 +602,7 @@
 
   /** Prueba la conexión con lo escrito en el editor, guardado o no, sin activar el perfil. */
   function testEditorProfile() {
-    const selected = getProfiles().get(selectedProfileId());
-    const settings = buildProfileSettings(selected?.settings || getProfiles().NEW_PROFILE_SETTINGS, readProfileForm());
+    const settings = buildProfileSettings(savedSettings(selectedProfileId()), readProfileForm());
     if (!settings.model) {
       showProfileFeedback(t('profile_test_no_model'), 'error');
       return;

@@ -80,6 +80,9 @@
     const Dialogs = getDialogs();
     const ProjectContext = getProjectContext();
     const isBusy = () => State.isConversationBusy();
+    const startConversation = async () => {
+      if (getChatHistory().some(message => message.role !== 'system')) await createNewSession();
+    };
 
     const runInitialize = async template => {
       try {
@@ -88,9 +91,7 @@
           template,
           askConfirmation: ({ cwd, rule }) => Dialogs.confirm(t(confirmKey, { cwd, dir: rule.slice(3) })),
           isBusy,
-          startConversation: async () => {
-            if (getChatHistory().some(message => message.role !== 'system')) await createNewSession();
-          },
+          startConversation,
           sendPrompt: submitComposerText
         });
       } catch (error) {
@@ -156,9 +157,7 @@
           await ProjectContext.updateRules({
             askConfirmation: ({ name }) => Dialogs.confirm(t('project_update_rules_confirm', { name })),
             isBusy,
-            startConversation: async () => {
-              if (getChatHistory().some(message => message.role !== 'system')) await createNewSession();
-            },
+            startConversation,
             sendPrompt: submitComposerText
           });
         } catch (error) {
@@ -171,9 +170,7 @@
           await ProjectContext.compact({
             askConfirmation: ({ name }) => Dialogs.confirm(t('project_compact_confirm', { name })),
             isBusy,
-            startConversation: async () => {
-              if (getChatHistory().some(message => message.role !== 'system')) await createNewSession();
-            },
+            startConversation,
             sendPrompt: submitComposerText
           });
         } catch (error) {
@@ -217,7 +214,6 @@
   }
 
   return {
-    openProjectDirectory,
     followConversationProject,
     refreshProjectContext,
     renderProjectPanel,

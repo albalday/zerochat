@@ -63,4 +63,18 @@ test('ProfileTest - si la respuesta falla no prueba la herramienta, y detenerla 
   const cancelled = await ProfileTest.run(SETTINGS, { signal: controller.signal });
   assert.equal(cancelled.chat.status, 'cancelled');
   assert.equal(cancelled.tools.status, 'skipped');
+
+  // Una señal ya abortada antes de empezar propaga el aborto sin lanzar peticiones.
+  const preAborted = new AbortController();
+  preAborted.abort();
+  let preAbortedCalls = 0;
+  t.mock.method(globalThis, 'fetch', async (_url, init) => {
+    preAbortedCalls += 1;
+    assert.equal(init?.signal?.aborted, true);
+    throw Object.assign(new Error('aborted'), { name: 'AbortError' });
+  });
+  const alreadyCancelled = await ProfileTest.run(SETTINGS, { signal: preAborted.signal });
+  assert.equal(alreadyCancelled.chat.status, 'cancelled');
+  assert.equal(alreadyCancelled.tools.status, 'skipped');
+  assert.ok(preAbortedCalls <= 1);
 });

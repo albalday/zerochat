@@ -353,10 +353,9 @@ test('Browser UI - cada grupo pinta 50 conversaciones y "Mostrar más" añade el
   });
 });
 
-test('Browser UI - confirmar cambio de proyecto al abrir chat, enlace de ficheros en cabecera y nueva pestaña con proyecto actual', async () => {
+test('Browser UI - confirmar cambio de proyecto al abrir chat y nueva pestaña con proyecto actual', async () => {
   await withTestApp(async page => {
     const noProjectDir = '/home/u/zerochat/general';
-    assert.equal(await page.locator('#btn-open-project-files').isHidden(), true, 'El icono de carpeta está oculto sin conexión');
 
     await page.evaluate(async noProjectDir => {
       for (const [id, project] of [['p_ok', '/repo/b'], ['p_gone', '/repo/borrado']]) {

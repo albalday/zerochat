@@ -412,6 +412,13 @@ test('Browser UI - un perfil agy-cli se lista siempre, sin conexión no se puede
     assert.equal(await page.locator('#reasoning-intensity').isHidden(), false);
     assert.equal(await page.locator('#chk-subagents').evaluate(el => el.closest('.settings-section-card').hidden), false);
     await page.click('#btn-close-reasoning');
+    // El conocimiento local no funciona en modo servidor: el diálogo no se abre y lo dice.
+    await page.click('#btn-open-rag');
+    await page.waitForFunction(() => document.getElementById('notice-dialog').open);
+    assert.equal(await page.locator('#notice-dialog').getAttribute('data-type'), 'error');
+    assert.match(await page.textContent('#notice-message'), /modo servidor|server mode/);
+    assert.equal(await page.locator('#rag-modal').evaluate(dialog => dialog.open), false);
+    await page.click('#notice-accept');
     // Con él activo no se puede salir del modo servidor: el conmutador se bloquea y dice por qué.
     await page.click('#active-profile-trigger');
     assert.equal(await page.isDisabled('#toggle-background-run'), true);

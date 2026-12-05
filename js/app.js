@@ -981,7 +981,7 @@
     setupEventListeners();
     if (UISidebar.isMobile()) UISidebar.closeSidebar(elements);
 
-    RagUI.initRagUI();
+    RagUI.initRagUI({ serverMode: isServerRunEnabled });
     UIConnection.mount({
       openButton: elements.btnOpenConnection, local: elements.settingLocalBackend,
       remoteFields: elements.connectionRemoteFields, url: elements.settingBackendUrl,

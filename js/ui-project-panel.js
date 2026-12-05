@@ -110,14 +110,9 @@
     if (elements.projectModal.open) elements.projectModal.close();
   }
 
-  /** Acciones disponibles para cada estado del modo proyecto (initialize y compact solo si se puede escribir). */
-  function getProjectActions(project, { canInitialize = false, canCompact = false } = {}) {
-    switch (project.status) {
-      case 'missing': return canInitialize ? ['initialize'] : [];
-      // Escribir normas o memoria necesita las herramientas de escritura; leerlas se refresca solo (antes de cada turno).
-      case 'ready': return canCompact ? ['updateRules', 'compact'] : [];
-      default: return [];
-    }
+  /** Acciones disponibles sobre un proyecto ya inicializado (requieren herramientas de escritura). */
+  function getReadyProjectActions(project, canCompact) {
+    return project.status === 'ready' && canCompact ? ['updateRules', 'compact'] : [];
   }
 
   function getProjectStatusText(config, project) {
@@ -186,7 +181,7 @@
     const connected = Boolean(project.cwd);
     const supported = connected && project.status !== 'no_project';
     const enabled = supported && config.projectMode === true;
-    const actions = enabled ? getProjectActions(project, { canInitialize, canCompact }) : [];
+    const actions = enabled ? getReadyProjectActions(project, canCompact) : [];
     const cwd = String(project.cwd || '');
 
     const changeButton = canChangeDirectory
@@ -615,24 +610,14 @@
         handlers.selectDirectory?.(switchPath);
         return;
       }
-      const browsePath = event.target.closest('[data-browse-path]')?.dataset.browsePath;
-      if (browsePath) {
-        loadBrowse(elements, browsePath, { closeEdit: true });
+      const browseTarget = event.target.closest('[data-browse-path], [data-browse-dir]');
+      if (browseTarget) {
+        loadBrowse(elements, browseTarget.dataset.browsePath ?? browseTarget.dataset.browseDir, { closeEdit: true });
         return;
       }
-      const browseDir = event.target.closest('[data-browse-dir]')?.dataset.browseDir;
-      if (browseDir) {
-        loadBrowse(elements, browseDir, { closeEdit: true });
-        return;
-      }
-      const filesCrumb = event.target.closest('[data-files-crumb]');
-      if (filesCrumb) {
-        loadFiles(elements, filesCrumb.dataset.filesCrumb);
-        return;
-      }
-      const filesDir = event.target.closest('[data-files-dir]');
-      if (filesDir) {
-        loadFiles(elements, filesDir.dataset.filesDir);
+      const filesTarget = event.target.closest('[data-files-crumb], [data-files-dir]');
+      if (filesTarget) {
+        loadFiles(elements, filesTarget.dataset.filesCrumb ?? filesTarget.dataset.filesDir);
         return;
       }
       const filesOpen = event.target.closest('[data-files-open]');
@@ -704,7 +689,6 @@
     renderProjectPanel,
     syncProjectButton,
     syncWelcomeProject,
-    shortenHomePath,
     pathBreadcrumbs,
     fileBreadcrumbs,
     childPath,
