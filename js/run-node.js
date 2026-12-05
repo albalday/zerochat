@@ -397,7 +397,11 @@
       }
       if (loopResult.stepLimit) return { limit: 'steps' };
       if (loopResult.error) {
-        return { error: loopResult.error.message || String(loopResult.error) };
+        const modelUnavailable = loopResult.error.modelUnavailable === true && loopResult.stepsCount === 0;
+        return {
+          error: loopResult.error.message || String(loopResult.error),
+          ...(modelUnavailable ? { errorKind: resolveDep('ChatAPI', './api.js').MODEL_UNAVAILABLE } : {})
+        };
       }
       return { text: loopResult.finalAssistantText || loopResult.accumulatedMarkdown || '' };
     };
