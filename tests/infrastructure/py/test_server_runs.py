@@ -1396,6 +1396,25 @@ class ServerRunsInfrastructureTest(unittest.TestCase):
         self.assertEqual(seen_env.get("PYTHONUNBUFFERED"), "1")
         self.assertGreater(job.id, 0)
 
+        # launch_run_file tampoco hereda ZEROCHAT_ACP_TOOLS ni ZEROCHAT_RUN_* del proceso controlador.
+        run_env = {}
+        def fake_run_popen(_cmd, **kwargs):
+            run_env.update(kwargs.get("env") or {})
+            proc = mock.Mock()
+            proc.pid = 4243
+            proc.stdin = io.BytesIO()
+            proc.wait.return_value = 0
+            return proc
+        zerochat.save_general_profile({"name": "local", "settings": {}})
+        with mock.patch.object(zerochat.subprocess, "Popen", side_effect=fake_run_popen), \
+             mock.patch.object(zerochat, "find_node_executable", return_value="/usr/bin/node"), \
+             mock.patch.object(zerochat, "_process_start_token", return_value=None), \
+             mock.patch.dict(os.environ, {"ZEROCHAT_ACP_TOOLS": "{}", "ZEROCHAT_RUN_SECURITY": "{}"}):
+            zerochat.launch_run_file({"agent": "x", "conversation_id": "conv_env_clean", "prompt": "Hola"}, ctx.workspace_dir)
+        self.assertNotIn("ZEROCHAT_ACP_TOOLS", run_env)
+        self.assertNotIn("ZEROCHAT_RUN_SECURITY", run_env)
+        self.assertIn("ZEROCHAT_RUN_ID", run_env)
+
     def test_launch_node_runner_usa_modelo_de_permisos(self):
         url = "http://127.0.0.1:9999/zerochat.html#run=r1"
         cache_dir = self.data_dir / "cache" / "runner"

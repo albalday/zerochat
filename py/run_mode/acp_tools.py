@@ -356,7 +356,7 @@ def serve_acp_tools() -> None:
     # En MCP stdio stdout es el canal JSON-RPC: cualquier registro o print del backend va a stderr.
     sys.stdout = sys.stderr
     try:
-        config = json.loads(os.environ.get(ACP_TOOLS_ENV) or "{}")
+        config = json.loads(os.environ.pop(ACP_TOOLS_ENV, None) or "{}")
         set_default_project_dir(Path(config["project"]))
         AcpToolServer(config, out=out).serve(sys.stdin)
     finally:

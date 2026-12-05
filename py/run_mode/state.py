@@ -726,7 +726,7 @@ def launch_run_file(request: dict, cwd: Path) -> dict:
     effective_profile, _, _, _ = resolve_run_profiles(request.get("profile"), request.get("fallbackProfile"), for_model=True)
     require_run_executable(effective_profile, for_model=True)
     run_id = secrets.token_urlsafe(24)
-    env = {key: value for key, value in os.environ.items() if not key.startswith("ZEROCHAT_RUN_")}
+    env = {key: value for key, value in os.environ.items() if key != "ZEROCHAT_ACP_TOOLS" and not key.startswith("ZEROCHAT_RUN_")}
     env["ZEROCHAT_RUN_ID"] = run_id
     proc = subprocess.Popen(
         [sys.executable, str(Path(__file__).resolve()), "--run-file", "-"],
