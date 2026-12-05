@@ -501,21 +501,28 @@ def strip_implicit_cli_reasoning(data: dict, profile_name: str | None, explicit_
         data.pop("reasoning", None)
 
 
-# Lo que el bucle de un agente CLI (no el runner de Node) no puede cumplir: se rechaza en lugar de ignorarse en silencio.
-CLI_UNSUPPORTED_OPTIONS = ("maxSteps",)
+# Lo que el bucle de un agente CLI (no el runner de Node) no puede cumplir: se ignora con un aviso, no en silencio.
+CLI_IGNORED_OPTIONS = ("maxSteps",)
 
 
-def validate_run_profile_options(profile_name: str | None, options: dict, *, fallback_profile: str | None = None,
+def cli_ignored_options_warning(profile_name: str | None, options: dict, *, for_model: bool = False) -> str | None:
+    """El aviso de las opciones de la ejecución que un perfil de agente CLI ignora, o None si no ignora ninguna. Con
+    for_model va en inglés, para el modelo que llamó a launch_agent; si no, en castellano, para la ejecución."""
+    if not profile_uses_cli(profile_name):
+        return None
+    ignored = ", ".join(key for key in CLI_IGNORED_OPTIONS if options.get(key))
+    if not ignored:
+        return None
+    return (f"A CLI agent profile ignores: {ignored}." if for_model
+            else f"un perfil de agente CLI ignora: {ignored}")
+
+
+def validate_run_profile_options(profile_name: str | None, *, fallback_profile: str | None = None,
                                  export_requested: bool = False, for_model: bool = False) -> str | None:
     """Valida que el perfil principal y el de respaldo (si se indica) admitan las opciones de la ejecución."""
-    if profile_uses_cli(profile_name):
-        unsupported = [key for key in CLI_UNSUPPORTED_OPTIONS if options.get(key)]
-        if export_requested:
-            unsupported.append("--export")
-        if unsupported:
-            items = ", ".join(unsupported)
-            raise ValueError(f"A CLI agent profile does not support: {items}." if for_model
-                             else f"un perfil de agente CLI no admite: {items}")
+    if profile_uses_cli(profile_name) and export_requested:
+        raise ValueError("A CLI agent profile does not support: --export." if for_model
+                         else "un perfil de agente CLI no admite: --export")
     if fallback_profile is None:
         return None
     match = get_general_profile_by_name(fallback_profile) or get_general_profile(fallback_profile)

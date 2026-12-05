@@ -32,6 +32,7 @@ from run_mode.state import (
     INTERFACE_CONTROLLER,
     ControllerState,
     check_no_active_run,
+    cli_ignored_options_warning,
     current_run_session,
     format_run_request,
     launch_run_file,
@@ -647,9 +648,8 @@ def _launch(request: dict, prompt: str | None, target: SecurityContext, own_id: 
                 raise ValueError(f"The profile {profile} does not exist on this server: use the name of one of its connection profiles.")
             resolved_profiles[key] = match["name"]
     main_profile = resolved_profiles.get("profile") or DEFAULT_RUN_PROFILE
-    validate_run_profile_options(
-        main_profile, request, fallback_profile=resolved_profiles.get("fallbackProfile"), for_model=True,
-    )
+    validate_run_profile_options(main_profile, fallback_profile=resolved_profiles.get("fallbackProfile"), for_model=True)
+    ignored_warning = cli_ignored_options_warning(main_profile, request, for_model=True)
     strip_implicit_cli_reasoning(request, main_profile, explicit_reasoning)
     request["conversation_id"] = conv_id or f"session_{uuid.uuid4()}"
     try:
@@ -665,7 +665,9 @@ def _launch(request: dict, prompt: str | None, target: SecurityContext, own_id: 
     state.remember_launch(request["conversation_id"], {
         "agent": agent, "project": conversation_project(target), "run_id": launched["run_id"],
         "updatedAt": int(time.time() * 1000)})
-    return json.dumps({"success": True, "agent": agent, "conversation_id": request["conversation_id"], "new": conv is None,
-                       "run_id": launched["run_id"], "project": target.key, "runs": _runs(),
-                       "note": "It runs on its own: follow it with check_agents (with the same project), which can wait for it."},
-                      ensure_ascii=False)
+    result = {"success": True, "agent": agent, "conversation_id": request["conversation_id"], "new": conv is None,
+              "run_id": launched["run_id"], "project": target.key, "runs": _runs(),
+              "note": "It runs on its own: follow it with check_agents (with the same project), which can wait for it."}
+    if ignored_warning:
+        result["warning"] = ignored_warning
+    return json.dumps(result, ensure_ascii=False)

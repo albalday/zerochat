@@ -52,6 +52,7 @@ from run_mode.state import (
     RunSession,
     announce_run_conversation,
     check_no_active_run,
+    cli_ignored_options_warning,
     current_run_session,
     discard_unstarted_run,
     parse_run_request_explicit,
@@ -216,15 +217,15 @@ def _run_fallback_profile(parser: ZeroChatArgumentParser, raw_fallback: str | No
     """El nombre del perfil de respaldo de --run-file (o de su lanzamiento al continuarla): tiene que existir en el
     servidor, ser otro que el principal y tener instalado su ejecutable (el agente CLI o Node)."""
     try:
-        return validate_run_profile_options(profile_name, {}, fallback_profile=raw_fallback, for_model=False)
+        return validate_run_profile_options(profile_name, fallback_profile=raw_fallback, for_model=False)
     except ValueError as exc:
         parser.error(str(exc))
 
 
-def _check_cli_run(parser: ZeroChatArgumentParser, args, options: dict, profile_name: str | None) -> None:
-    """Un perfil de agente CLI no admite exportar ni las opciones del runner de ZeroChat que el agente no puede cumplir."""
+def _check_cli_run(parser: ZeroChatArgumentParser, args, profile_name: str | None) -> None:
+    """Un perfil de agente CLI no admite exportar; las opciones del runner que no cumple las ignora con un aviso."""
     try:
-        validate_run_profile_options(profile_name, options, export_requested=args.export is not None, for_model=False)
+        validate_run_profile_options(profile_name, export_requested=args.export is not None, for_model=False)
     except ValueError as exc:
         parser.error(str(exc))
 
@@ -287,7 +288,7 @@ def run_session_from_args(parser: ZeroChatArgumentParser, args) -> RunSession | 
     _check_run_flags(parser, args)
     _require_no_active_run(conversation_id or new_conversation_id)
     profile_name, profile_data = _run_profile(parser, raw_profile, conv)
-    _check_cli_run(parser, args, options, profile_name)
+    _check_cli_run(parser, args, profile_name)
     fallback_profile = _run_fallback_profile(parser, options.get("fallbackProfile"), profile_name)
     export_path = _run_export_path(parser, args)
     if conversation_id and args.run_file is None:
@@ -303,14 +304,18 @@ def run_session_from_args(parser: ZeroChatArgumentParser, args) -> RunSession | 
         explicit_reasoning = True
     project_write_env = os.environ.pop(ZEROCHAT_RUN_PROJECT_WRITE_ENV, None)
     allow_project_write = args.run_file is None and conversation_id is not None and project_write_env == "1"
-    return RunSession(prompt, profile_name, export_path, conversation_id=conversation_id, profile_data=profile_data,
-                      new_conversation_id=new_conversation_id, system_data_prompt=options.get("systemDataPrompt"),
-                      max_steps=options.get("maxSteps"), timeout_seconds=options.get("timeout"),
-                      project_mode=options.get("projectMode"), agent=options.get("agent"), launch=launch,
-                      controller=bool(options.get("controller")), track_run=args.run_file is not None,
-                      reasoning=options.get("reasoning"), subagents=subagents, browser_session=options.get("browserSession"),
-                      fallback_profile=fallback_profile, reasoning_explicit=explicit_reasoning,
-                      allow_project_write=allow_project_write)
+    session = RunSession(prompt, profile_name, export_path, conversation_id=conversation_id, profile_data=profile_data,
+                                new_conversation_id=new_conversation_id, system_data_prompt=options.get("systemDataPrompt"),
+                                max_steps=options.get("maxSteps"), timeout_seconds=options.get("timeout"),
+                                project_mode=options.get("projectMode"), agent=options.get("agent"), launch=launch,
+                                controller=bool(options.get("controller")), track_run=args.run_file is not None,
+                                reasoning=options.get("reasoning"), subagents=subagents, browser_session=options.get("browserSession"),
+                                fallback_profile=fallback_profile, reasoning_explicit=explicit_reasoning,
+                                allow_project_write=allow_project_write)
+    ignored_warning = cli_ignored_options_warning(profile_name, options)
+    if ignored_warning:
+        session.add_warning(ignored_warning, label="Aviso")
+    return session
 
 
 def _require_no_active_run(conversation_id: str | None):

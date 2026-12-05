@@ -654,7 +654,7 @@ class AcpRunTest(unittest.TestCase):
             zerochat.run_acp(timed_out)
         self.assertEqual(timed_out.status, "limit")
 
-    def test_un_perfil_agy_cli_rechaza_lo_que_agy_no_puede_cumplir(self):
+    def test_un_perfil_agy_cli_rechaza_export_e_ignora_maxsteps_con_aviso(self):
         class Parser:
             def error(self, message):
                 raise ValueError(message)
@@ -662,12 +662,13 @@ class AcpRunTest(unittest.TestCase):
         zerochat.save_general_profile({"name": "Agy", "settings": {"apiType": "agy-cli", "apiUrl": "agy-cli://local"}})
         zerochat.save_general_profile({"name": "Normal", "settings": {"apiType": "openai"}})
         args = unittest.mock.Mock(export=None)
-        zerochat._check_cli_run(Parser(), args, {"reasoning": "low", "projectMode": True, "browserSession": "wa"}, "Agy")
-        with self.assertRaises(ValueError) as raised:
-            zerochat._check_cli_run(Parser(), unittest.mock.Mock(export="x.md"), {"controller": True, "maxSteps": 5}, "Agy")
-        self.assertIn("maxSteps, --export", str(raised.exception))
-        self.assertNotIn("controller", str(raised.exception), "Con las herramientas de ZeroChat, agy puede ser controlador")
-        zerochat._check_cli_run(Parser(), args, {"controller": True}, "otro-perfil")
+        zerochat._check_cli_run(Parser(), args, "Agy")
+        with self.assertRaisesRegex(ValueError, "--export"):
+            zerochat._check_cli_run(Parser(), unittest.mock.Mock(export="x.md"), "Agy")
+        zerochat._check_cli_run(Parser(), unittest.mock.Mock(export="x.md"), "Normal")
+        self.assertIn("maxSteps", zerochat.cli_ignored_options_warning("Agy", {"controller": True, "maxSteps": 5}))
+        self.assertIsNone(zerochat.cli_ignored_options_warning("Agy", {"controller": True, "reasoning": "low"}))
+        self.assertIsNone(zerochat.cli_ignored_options_warning("Normal", {"maxSteps": 5}))
         # Un perfil CLI vale de respaldo si su ejecutable está instalado, como el principal.
         with unittest.mock.patch("shutil.which", return_value="/usr/bin/agy"):
             self.assertEqual(zerochat._run_fallback_profile(Parser(), "Agy", "Normal"), "Agy")
@@ -678,15 +679,16 @@ class AcpRunTest(unittest.TestCase):
         zerochat.save_project_environment(self.ctx.key, {})
         zerochat.RUN_SESSION = zerochat.RunSession(controller=True)
         self.addCleanup(setattr, zerochat, "RUN_SESSION", None)
-        with unittest.mock.patch.object(zerochat, "launch_run_file") as launch_mock:
-            bad_cli = json.loads(zerochat.launch_agent(agent="ops.a", prompt="Hola", profile="Agy", max_steps=5, ctx=self.ctx))
-            self.assertFalse(bad_cli["success"])
-            self.assertIn("maxSteps", bad_cli["error"])
+        with unittest.mock.patch.object(zerochat, "launch_run_file", return_value={"run_id": "r1"}) as launch_mock:
             with unittest.mock.patch("shutil.which", return_value=None):
                 bad_fb = json.loads(zerochat.launch_agent(agent="ops.b", prompt="Hola", profile="Normal", fallback_profile="Agy", ctx=self.ctx))
             self.assertFalse(bad_fb["success"])
             self.assertIn("not installed", bad_fb["error"])
             launch_mock.assert_not_called()
+            ignored = json.loads(zerochat.launch_agent(agent="ops.a", prompt="Hola", profile="Agy", max_steps=5, ctx=self.ctx))
+            self.assertTrue(ignored["success"], "maxSteps no impide lanzar un agente CLI")
+            self.assertIn("maxSteps", ignored["warning"])
+            launch_mock.assert_called_once()
 
     def test_interrupcion_de_start_acp_registra_error_y_mata_al_agente(self):
         session = self.session(prompt="Espera", new_id="session_sig")
