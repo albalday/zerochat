@@ -226,3 +226,31 @@ test('RunNode - submitComposerText pasa al bucle la carpeta del proyecto y, con 
   assert.equal(loops[1].projectContext.rules.content, 'Normas');
   assert.equal(loops[1].projectContext.state.content, 'Estado');
 });
+
+test('RunNode - submitComposerText devuelve errorKind model_unavailable solo sin pasos previos', async t => {
+  let capturedOptions = null;
+  t.mock.method(MCP.manager, 'connectProxy', async () => ({ success: true }));
+  t.mock.method(RunMode, 'start', async (_runId, opts) => {
+    capturedOptions = opts;
+    return { ok: true };
+  });
+  await RunNode.startHeadlessRun(['--port', '8285', '--token', 'test_tok', '--run', 'run_model_unavailable']);
+  t.mock.method(MCP.manager, 'requestExternalControl', async () => ({ success: true }));
+
+  const networkError = Object.assign(new Error('fetch failed'), { modelUnavailable: true });
+  let stepsCount = 0;
+  t.mock.method(Engine, 'executeAgentTurnLoop', async () => ({ error: networkError, stepsCount }));
+
+  capturedOptions.startNewSession('session_unavail_0');
+  assert.deepEqual(
+    await capturedOptions.submitComposerText('Hola'),
+    { error: 'fetch failed', errorKind: 'model_unavailable' }
+  );
+
+  stepsCount = 1;
+  capturedOptions.startNewSession('session_unavail_1');
+  assert.deepEqual(
+    await capturedOptions.submitComposerText('Hola'),
+    { error: 'fetch failed' }
+  );
+});
