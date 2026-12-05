@@ -42,5 +42,5 @@ Done when: Cada propuesta ha sido discutida y ejecutada (o descartada) con el us
 - [x] M104-T8 Retirar la herramienta get_diagnostics (se mantienen la exportación en la interfaz, incluida Imprimir, y --export en la CLI) (2026-12-05)
 - [ ] M104-T9 Organizar panel del proyecto y navegación de ficheros
 - [x] M104-T10 Mostrar siempre los perfiles de solo servidor en el selector (seleccionables con conexión y activan el modo servidor; deshabilitados sin ella) (2026-12-05)
-- [ ] M104-T11 Botón «Probar conexión» en el editor de perfiles que haga las sondas reales de streaming y herramientas (sustituto ligero del Inspector retirado en M104-T5)
+- [x] M104-T11 Botón «Probar conexión» en el editor de perfiles que haga las sondas reales de streaming y herramientas (sustituto ligero del Inspector retirado en M104-T5) (2026-12-05)
 

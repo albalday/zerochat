@@ -96,4 +96,47 @@ describe('Browser UI - consulta de modelos', { concurrency: 2 }, () => {
       assert.deepEqual(limits, { remote: null, local: 90112 }, 'El contexto cargado manda sobre el nominal');
     });
   });
+
+  test('Browser UI - Probar abre el panel con lo que responde el modelo como texto y no se ofrece a CLI ni WebLLM', async () => {
+    await withEditor({ model: 'gemma' }, async page => {
+      await page.evaluate(() => {
+        document.getElementById('profile-chapter-connection').open = true;
+        // El modelo responde con marcado: el panel lo muestra tal cual, sin interpretarlo.
+        window.ChatAPI.streamChatCompletion = async params => {
+          if (params.tools.length) {
+            params.onToolCallDelta({ function: { name: 'get_current_time' } });
+            return { accumulatedText: '', accumulatedReasoning: '', toolCalls: [{ function: { name: 'get_current_time' } }], stats: {} };
+          }
+          params.onChunk('<b>OK</b>');
+          return { accumulatedText: '<b>OK</b>', accumulatedReasoning: '', toolCalls: null, stats: { ttftSec: '0.40', tokensPerSec: '30.0' } };
+        };
+      });
+      await page.click('#btn-test-profile');
+      await page.waitForFunction(() => document.querySelector('[data-step="tools"] .profile-test-status').dataset.tone === 'ok');
+      const panel = await page.evaluate(() => ({
+        open: document.getElementById('profile-test-dialog').open,
+        target: document.getElementById('profile-test-target').textContent,
+        output: document.querySelector('[data-step="chat"] .profile-test-output').textContent,
+        bold: Boolean(document.querySelector('[data-step="chat"] .profile-test-output b')),
+        chat: document.querySelector('[data-step="chat"] .profile-test-status').textContent,
+        tools: document.querySelector('[data-step="tools"] .profile-test-status').textContent
+      }));
+      assert.equal(panel.open, true);
+      assert.equal(panel.target, 'gemma');
+      assert.deepEqual([panel.output, panel.bold], ['<b>OK</b>', false]);
+      assert.match(panel.chat, /0\.40 s.*30\.0 tok\/s/);
+      assert.match(panel.tools, /get_current_time/);
+
+      await page.click('#btn-close-profile-test');
+      const hidden = await page.evaluate(() => {
+        const select = document.getElementById('setting-api-type');
+        return ['agy-cli', 'webllm', 'openai'].map(type => {
+          select.value = type;
+          select.dispatchEvent(new Event('change'));
+          return document.getElementById('btn-test-profile').hidden;
+        });
+      });
+      assert.deepEqual(hidden, [true, true, false]);
+    });
+  });
 });

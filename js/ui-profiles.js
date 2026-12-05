@@ -17,6 +17,7 @@
 
   const getProfiles = () => resolveDep('ChatProfileRepository', './profile-repository.js');
   const getConfig = () => resolveDep('ChatConfig', './config-store.js');
+  const getProfileTestUI = () => resolveDep('ChatUIProfileTest', './ui-profile-test.js');
   const getProfileCheck = () => resolveDep('ChatProfileCheck', './profile-check.js');
   const getProviders = () => resolveDep('ChatProviders', './providers.js');
   const getWebLLM = () => resolveDep('ChatWebLLM', './providers-webllm.js');
@@ -204,6 +205,9 @@
     urlInput.readOnly = connection.endpointReadOnly === true;
     urlInput.required = connection.endpointReadOnly !== true;
 
+    // La prueba de conexión va desde el navegador: ni un agente CLI (solo servidor) ni WebLLM (cargaría el modelo).
+    els.btnTestProfile.hidden = connection.localModelManagement === true || getAdapter().getCapabilities().serverOnly === true;
+
     const credentials = connection.credentials !== false;
     els.settingApiKey.disabled = !credentials;
     els.settingApiKey.closest('.api-key-field').hidden = !credentials;
@@ -339,7 +343,7 @@
         <div class="profile-chapters">
         ${profileChapter('profile-chapter-connection', 'profile-summary-connection', 'profile_chapter_connection', `
             <div class="form-field"><label for="setting-api-type"><strong data-i18n="field_api_type">Tipo de Interfaz / Protocolo</strong></label><select id="setting-api-type" class="combobox-select-helper setting-api-type"><option value="openai" selected>OpenAI / LM Studio / LocalAI / vLLM (/v1)</option><option value="ollama">Ollama (/api/tags)</option><option value="openrouter">OpenRouter (/api/v1)</option><option value="claude">Anthropic Claude (/v1)</option><option value="gemini">Google Gemini (OpenAI compat)</option><option value="webllm">WebLLM (WebGPU local)</option><option value="agy-cli" data-i18n="profile_agy_cli_type">Agy CLI (solo servidor)</option><option value="codex-cli" data-i18n="profile_codex_cli_type">Codex CLI (solo servidor)</option><option value="claude-cli" data-i18n="profile_claude_cli_type">Claude CLI (solo servidor)</option><option value="copilot-cli" data-i18n="profile_copilot_cli_type">Copilot CLI (solo servidor)</option></select></div>
-            <div class="form-field"><label for="setting-api-url"><strong data-i18n="field_api_url">URL del Servidor / Endpoint de Chat</strong></label><div class="input-with-button-wrapper"><input type="url" id="setting-api-url" placeholder="http://localhost:1234/v1" required><button type="button" id="btn-query-server" class="btn-query-server" data-i18n-title="btn_query_title" title="Consultar modelos disponibles y capacidades de la API en el servidor"><svg class="ui-icon query-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor"><use href="#icon-search"></use></svg><span class="query-btn-text" data-i18n="btn_query_text">Query</span></button></div><div class="webllm-info-bar"><span id="webllm-local-hint" class="label-hint webllm-local-hint" hidden data-i18n="webllm_local_hint">Ejecución local en este navegador.</span><a id="webllm-help-link" class="webllm-help-link" href="help/webllm.html" target="_blank" rel="noopener noreferrer" hidden><svg class="ui-icon" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor"><use href="#icon-help-circle"></use></svg><span data-i18n="webllm_help_link">Guía de configuración WebLLM</span><svg class="ui-icon" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor"><use href="#icon-external-link"></use></svg></a></div><div id="server-query-status" class="server-query-status" hidden></div><span id="profile-save-query-hint" class="label-hint" data-i18n="profile_save_changes_required">Realiza algún cambio en el perfil para habilitar el guardado.</span></div>
+            <div class="form-field"><label for="setting-api-url"><strong data-i18n="field_api_url">URL del Servidor / Endpoint de Chat</strong></label><div class="input-with-button-wrapper"><input type="url" id="setting-api-url" placeholder="http://localhost:1234/v1" required><button type="button" id="btn-query-server" class="btn-query-server" data-i18n-title="btn_query_title" title="Consultar modelos disponibles y capacidades de la API en el servidor"><svg class="ui-icon query-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor"><use href="#icon-search"></use></svg><span class="query-btn-text" data-i18n="btn_query_text">Query</span></button><button type="button" id="btn-test-profile" class="btn-query-server" data-i18n-title="btn_test_profile_title" title="Enviar dos mensajes de prueba al modelo con estos ajustes"><svg class="ui-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor"><use href="#icon-zap"></use></svg><span data-i18n="btn_test_profile_text">Probar</span></button></div><div class="webllm-info-bar"><span id="webllm-local-hint" class="label-hint webllm-local-hint" hidden data-i18n="webllm_local_hint">Ejecución local en este navegador.</span><a id="webllm-help-link" class="webllm-help-link" href="help/webllm.html" target="_blank" rel="noopener noreferrer" hidden><svg class="ui-icon" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor"><use href="#icon-help-circle"></use></svg><span data-i18n="webllm_help_link">Guía de configuración WebLLM</span><svg class="ui-icon" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor"><use href="#icon-external-link"></use></svg></a></div><div id="server-query-status" class="server-query-status" hidden></div><span id="profile-save-query-hint" class="label-hint" data-i18n="profile_save_changes_required">Realiza algún cambio en el perfil para habilitar el guardado.</span></div>
             <div class="form-field api-key-field"><label for="setting-api-key"><strong data-i18n="field_api_key">Clave de API (API Key)</strong><span class="label-hint"><span id="api-key-hint-text" data-i18n="field_api_key_hint">Opcional si usas un servidor local (LM Studio / Ollama / LocalAI).</span> <a id="api-key-free-help-link" href="" target="_blank" rel="noopener noreferrer" data-i18n="field_api_key_free_help" hidden>Cómo obtener una API key gratuita</a></span></label><div class="input-password-wrapper"><input type="password" id="setting-api-key" placeholder="sk-..." autocomplete="new-password"><button type="button" class="btn-toggle-visibility" aria-pressed="false" data-i18n-title="btn_toggle_key_title" title="Mostrar/Ocultar clave"><svg class="ui-icon icon-reveal" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true"><use href="#icon-eye"></use></svg><svg class="ui-icon icon-conceal" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true"><use href="#icon-eye-off"></use></svg></button></div></div>
             <div class="form-field"><label for="setting-model"><strong data-i18n="field_model">Nombre del Modelo</strong><span class="label-hint" data-i18n="field_model_hint">Selecciona de la lista del servidor o escribe cualquier nombre personalizado.</span></label><div class="combobox-wrapper"><input type="text" id="setting-model" list="model-datalist" data-i18n-placeholder="field_model_placeholder" placeholder="Escribe o pulsa Query para consultar modelos..." autocomplete="off"><select id="model-select-helper" class="combobox-select-helper" title="Seleccionar modelo de la lista"><option value="" disabled selected data-i18n="model_select_default">▾ Elegir modelo detectado...</option></select><datalist id="model-datalist"></datalist></div></div>
             <div class="form-field">
@@ -596,6 +600,18 @@
     return true;
   }
 
+  /** Prueba la conexión con lo escrito en el editor, guardado o no, sin activar el perfil. */
+  function testEditorProfile() {
+    const selected = getProfiles().get(selectedProfileId());
+    const settings = buildProfileSettings(selected?.settings || getProfiles().NEW_PROFILE_SETTINGS, readProfileForm());
+    if (!settings.model) {
+      showProfileFeedback(t('profile_test_no_model'), 'error');
+      return;
+    }
+    const name = els.settingProfileName.value.trim();
+    getProfileTestUI().open(settings, name ? `${name} · ${settings.model}` : settings.model);
+  }
+
   function hideEditorStatus() {
     els.serverQueryStatus.hidden = true;
     els.profileActionFeedback.hidden = true;
@@ -730,6 +746,7 @@
         .catch(error => showProfileFeedback(error?.message || String(error), 'error'));
     });
     listen(els.btnCloseProfiles, 'click', () => closeProfilesModal(false));
+    listen(els.btnTestProfile, 'click', testEditorProfile);
     listen(els.settingTemperature, 'input', event => { els.temperatureVal.textContent = event.target.value; });
   }
 

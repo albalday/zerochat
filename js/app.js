@@ -21,7 +21,7 @@
     ChatUIConnection: UIConnection, ChatRagUI: RagUI, ChatRunMode: RunMode,
     ChatBackendSession: BackendSession, ChatServerRun: ServerRun, ChatTabAlert: TabAlert,
     ChatProfileCheck: ProfileCheck, ChatContextManager: ContextManager,
-    ChatUIGenerationStatus: UIGenerationStatus
+    ChatUIGenerationStatus: UIGenerationStatus, ChatUIProfileTest: UIProfileTest
   } = window;
   const { t } = I18n;
 
@@ -186,6 +186,7 @@
     settingApiType: 'setting-api-type',
     settingApiUrl: 'setting-api-url',
     btnQueryServer: 'btn-query-server',
+    btnTestProfile: 'btn-test-profile',
     serverQueryStatus: 'server-query-status',
     settingApiKey: 'setting-api-key',
     settingApiKeyLocked: 'setting-api-key-locked',
@@ -275,6 +276,7 @@
   function ensureModalsMarkup() {
     UISettings.ensureDialogMarkup();
     UIProfiles.ensureDialogMarkup();
+    UIProfileTest.ensureDialogMarkup();
     RagUI.ensureDialogMarkup();
     UITransfer.ensureDialogMarkup();
     Debug.ensureDialogMarkup();
@@ -823,6 +825,7 @@
         populateProfileSelector: id => UIProfiles.populateProfileSelector(id)
       }
     });
+    UIProfileTest.mount();
     UIProfiles.mount({
       elements,
       getRuntimeConfig,

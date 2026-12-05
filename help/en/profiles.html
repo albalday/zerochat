@@ -89,6 +89,7 @@
       <h2>5. Profile check</h2>
       <p>When you activate a profile, or change its connection, ZeroChat queries the server's model list with its key and checks that the configured model is available; the selector dot shows the result and its context is used by telemetry. To repeat the check, for example after starting a local server, click the active profile in the menu.</p>
       <p>If it fails, check the URL, key, running service and browser access. The check does not certify every feature: try a simple conversation before adding images or tools.</p>
+      <p><strong>Test</strong>, next to Query in the editor, sends two real messages to the model with the settings as typed, without saving or activating the profile, and shows them in a panel as they arrive: a short reply (with time to first token, speed, and whether it reasons or the server changed the reasoning level) and a request to call a test tool (it calls it, replies without calling it, or the server rejects tools). The full requests and responses stay in the Raw log. On paid providers it uses a few tokens. It is not available for WebLLM or CLI agents.</p>
     </div>
 
     <div class="card">

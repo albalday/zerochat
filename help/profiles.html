@@ -89,6 +89,7 @@
       <h2>5. Comprobación del perfil</h2>
       <p>Al activar un perfil, o al cambiar su conexión, ZeroChat consulta con su clave el listado de modelos del servidor y comprueba que el modelo configurado está disponible; el punto del selector indica el resultado y su contexto se usa en la telemetría. Para repetir la comprobación, por ejemplo tras arrancar un servidor local, pulsa el perfil activo en el menú.</p>
       <p>Si falla, comprueba URL, clave, servicio en ejecución y acceso desde el navegador. La comprobación no certifica cada función: prueba una conversación sencilla antes de añadir imágenes o herramientas.</p>
+      <p><strong>Probar</strong>, junto a Query en el editor, envía dos mensajes reales al modelo con los ajustes escritos, sin guardar ni activar el perfil, y los muestra en un panel según llegan: una respuesta corta (con el tiempo hasta el primer token, la velocidad y si razona o el servidor cambió el nivel de razonamiento) y una petición para llamar a una herramienta de prueba (la llama, responde sin llamarla o el servidor rechaza las herramientas). Las peticiones y respuestas completas quedan en el log Raw. En proveedores de pago consume algunos tokens. No está disponible para WebLLM ni para los agentes CLI.</p>
     </div>
 
     <div class="card">

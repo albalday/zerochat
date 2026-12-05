@@ -38,6 +38,7 @@ const REVIEWED_USES = {
   'js/ui-folder-picker.js': 2,
   'js/ui-mcp.js': 6,
   'js/ui-models.js': 4,
+  'js/ui-profile-test.js': 1,
   'js/ui-profiles.js': 2,
   'js/ui-project-panel.js': 1,
   'js/ui-settings.js': 2,

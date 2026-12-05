@@ -624,6 +624,59 @@ select.form-input:focus-visible {
   gap: 0.85rem;
 }
 
+/* Panel de la prueba de conexión del perfil: lo que responde el modelo en cada paso y su resultado. */
+.profile-test-body {
+  gap: 0.85rem;
+}
+
+.profile-test-step {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  padding: 0.75rem 0.85rem;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-md);
+  background-color: var(--bg-surface-subtle);
+}
+
+.profile-test-step-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.5rem;
+  font-size: 0.875rem;
+}
+
+.profile-test-status {
+  font-size: 0.8rem;
+  color: var(--text-muted);
+}
+
+.profile-test-status[data-tone="ok"] { color: var(--success-text); }
+.profile-test-status[data-tone="warn"] { color: var(--warning-text); }
+.profile-test-status[data-tone="error"] { color: var(--danger-text); }
+
+.profile-test-output,
+.profile-test-reasoning {
+  margin: 0;
+  max-height: 10rem;
+  overflow: auto;
+  font-family: var(--font-mono);
+  font-size: 0.8rem;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.profile-test-output:empty {
+  display: none;
+}
+
+.profile-test-reasoning {
+  color: var(--text-muted);
+  font-style: italic;
+}
+
 .profile-chapters {
   display: flex;
   flex-direction: column;
