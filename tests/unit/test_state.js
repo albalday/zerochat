@@ -9,12 +9,12 @@ test('ChatState - Aislamiento, slices canónicos y prevención de notificaciones
   state1.config.apiUrl = 'http://hacked.com';
   state1.messages.push({ role: 'fake' });
   const state2 = store.getState();
-  assert.equal(state2.config.apiUrl, 'http://localhost:1234/v1');
+  assert.equal(state2.config.apiUrl, 'mirror://local');
   assert.equal(state2.messages.length, 0);
 
   let callCount = 0;
   store.subscribe(() => { callCount++; });
-  store.setState({ config: { apiUrl: 'http://localhost:1234/v1' } });
+  store.setState({ config: { apiUrl: 'mirror://local' } });
   assert.equal(callCount, 0);
 
   assert.ok(Array.isArray(store.CANONICAL_SLICES) && store.CANONICAL_SLICES.includes('project'));

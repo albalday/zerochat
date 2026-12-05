@@ -36,8 +36,8 @@
       <h3>Common to all</h3>
       <p>The profile does not connect to a model: it hands the turn to the agent, which works with its own loop and its own tools. The local server starts it and talks to it over standard input/output.</p>
       <ul>
-        <li><strong>Server only.</strong> The browser cannot run it: the profile only shows in the list with the <strong>Background execution</strong> switch on. If you create it without it, ZeroChat saves it and tells you where it will be. It also works for <code>--run-file</code> and for <code>launch_agent</code> subagents.</li>
-        <li><strong>Model.</strong> Query lists the models offered by the CLI. Without a model, the agent uses its default one. The editor does not show context window, system prompt or temperature.</li>
+        <li><strong>Server only.</strong> The browser cannot run it: the profile shows in the list with the <em>server</em> tag and picking it turns <strong>Background execution</strong> on by itself (locked while you keep it). Without the local server connected it shows greyed out and cannot be picked. It also works for <code>--run-file</code> and for <code>launch_agent</code> subagents.</li>
+        <li><strong>Model.</strong> Query lists the models offered by the CLI. Without a model, the agent uses its default one. The editor does not show context window or temperature.</li>
         <li><strong>Permissions.</strong> ZeroChat configures the agent to ask permission and each request is decided by your project's rules: what they do not decide pauses the run with the usual approval card.</li>
         <li><strong>ZeroChat tools.</strong> Besides its own, the agent gets the ones only ZeroChat has: <code>render_chart</code> (the chart shows in the conversation), the project's browser, its MCP services and, for an agent with <code>controller: true</code>, the controller tools. A ZeroChat process that the agent starts for the session serves them, and each call goes through ZeroChat's permissions like any other.</li>
         <li><strong>Telemetry.</strong> The context indicator shows what the agent's session takes up and its size, as reported by the agent; before its first turn it is not shown. Each answer keeps the turn's input, output, cache and reasoning tokens and its duration.</li>
@@ -56,8 +56,8 @@
 
     <div class="card">
       <h2>2. Managing profiles</h2>
-      <p>A profile holds only the model connection: provider, URL, API key, model and generation settings (temperature, system instructions and reasoning). Enabled tools, MCP services and browser settings belong to the <strong>project environment</strong> (in Settings), not the profile. Click the profile name in the header to select, create, edit or delete one; you can switch profiles between messages and the history carries over to the new provider.</p>
-      <p>The editor is organised into collapsible sections (Connection, WebGPU execution parameters for WebLLM only, and Behaviour) that summarise their contents when collapsed. With Google Gemini, temperature is disabled because Google is retiring custom sampling parameters. The context limit is never stored in the profile: ZeroChat queries it automatically from the server whenever a profile is selected or edited.</p>
+      <p>A profile holds only the model connection: provider, URL, API key, model and generation settings (temperature and reasoning). System instructions, enabled tools, MCP services and browser settings belong to the <strong>project environment</strong> (in Settings), not the profile. Instructions are edited in Settings › Instructions; if left empty, the defaults are used. Click the profile name in the header to select, create, edit or delete one; you can switch profiles between messages and the history carries over to the new provider.</p>
+      <p>The editor is organised into collapsible sections (Connection and, for WebLLM only, WebGPU execution parameters) that summarise their contents when collapsed. With Google Gemini, temperature is not shown because Google is retiring custom sampling parameters. The context limit is never stored in the profile: ZeroChat queries it automatically from the server whenever a profile is selected or edited.</p>
       <p><strong>Save</strong> applies changes in both this browser and the connected local server. On connect, profiles sync keeping the most recent version; if you switch to another server that already has profiles, ZeroChat offers to merge both sets or cancel without deleting your local profiles (offline deletions are not remembered). <strong>Lock changes</strong> prevents accidental edits but is not computer access control.</p>
       <p>API keys are stored obfuscated in both the browser and the local server: they are not kept in plain text, and real protection comes from your OS user permissions over the browser profile folder and <code>~/zerochat/</code>. To use your profiles in another browser or device, connect it to the same local server and they sync with their keys. If a local key becomes unreadable, syncing drops it and restores the server's copy (or leaves it blank so you can re-enter it).</p>
     </div>
@@ -72,7 +72,6 @@
       <tr><td>Anthropic Claude</td><td><code>https://api.anthropic.com/v1</code> or any server with the Messages API (<code>/v1/messages</code>), such as llama.cpp</td><td>API key if the server requires one</td></tr>
       <tr><td>Google Gemini</td><td>OpenAI-compatible endpoint</td><td>API key; <a href="gemini-free.html">how to obtain one</a></td></tr>
       <tr><td>WebLLM</td><td><code>webllm://local</code></td><td>WebGPU and a downloaded model</td></tr>
-      <tr><td>Mirror</td><td>Local simulation</td><td>No key or inference</td></tr>
 </tbody></table></div>
       <p>Chat compatibility does not mean every model supports images, tools or reasoning. CORS, local network permissions and browser restrictions also apply.</p>
     </div>
@@ -87,10 +86,10 @@
     </div>
 
     <div class="card">
-      <h2>5. Inspecting a profile</h2>
-      <p>The magnifying glass in the selector queries the configured model and displays availability, context and capability diagnostics. If it fails, check the URL, key, running service and browser access.</p>
-      <p>Vision is marked as confirmed or unsupported when the server declares which inputs the model accepts (llama.cpp, LM Studio, Ollama and OpenRouter do); otherwise the adapter's declaration or the model-name hint is shown.</p>
-      <p>Diagnostics help locate problems but do not certify compatibility with every feature. Try a simple conversation before adding images or tools.</p>
+      <h2>5. Profile check</h2>
+      <p>When you activate a profile, or change its connection, ZeroChat queries the server's model list with its key and checks that the configured model is available; the selector dot shows the result and its context is used by telemetry. To repeat the check, for example after starting a local server, click the active profile in the menu.</p>
+      <p>If it fails, check the URL, key, running service and browser access. The check does not certify every feature: try a simple conversation before adding images or tools.</p>
+      <p><strong>Test</strong>, next to Query in the editor, sends two real messages to the model with the settings as typed, without saving or activating the profile, and shows them in a panel as they arrive: a short reply (with time to first token, speed, and whether it reasons or the server changed the reasoning level) and a request to call a test tool (it calls it, replies without calling it, or the server rejects tools). The full requests and responses stay in the Raw log. On paid providers it uses a few tokens. It is not available for WebLLM or CLI agents.</p>
     </div>
 
     <div class="card">
@@ -106,9 +105,9 @@ ollama serve</code></pre></div>
     </div>
 
     <div class="card">
-      <h2>7. Mirror profile</h2>
-      <p>Mirror is a read-only test profile that displays the message and normalized request structure without calling a model. Use it to inspect the interface and request format.</p>
-      <p>It does not generate AI answers or validate an external provider. A working Mirror profile does not establish that networking or credentials are configured correctly.</p>
+      <h2>7. No active profile</h2>
+      <p>While no profile is active (at first start, or after deleting the one in use), the selector shows <strong>No profile</strong> and each message gets a local reply with the welcome text and the request that would have been sent, without calling any model. It helps review the interface and the request format; to see a real profile's request, use the Raw log in the debug panel.</p>
+      <p>To chat with a model, create a profile from the selector.</p>
     </div>
 
     <nav class="page-navigation" aria-label="Help navigation">

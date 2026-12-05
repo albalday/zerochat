@@ -23,7 +23,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content">
   <meta name="theme-color" content="#0d1117">
   <meta name="description" content="ZeroChat - Entorno personal y privado de IA: chat multimodelo y WebLLM en navegador, RAG local, proyectos con herramientas y MCP, ejecución CLI y orquestación de agentes con supervisión humana.">
-  <title>ZeroChat v11.20.1</title>
+  <title>ZeroChat v11.21.0</title>
   <link id="app-favicon" rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%233b82f6' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='4 17 10 11 4 5'%3E%3C/polyline%3E%3Cline x1='12' y1='19' x2='20' y2='19'%3E%3C/line%3E%3C/svg%3E">
   <link rel="manifest" href="manifest.webmanifest">
   <!-- Carga concurrente paralela de hojas de estilo (elimina la cascada bloqueante de @import en móvil) -->
@@ -199,24 +199,14 @@
           </div>
         </div>
 
-        <button type="button" class="sidebar-settings-item" data-section="rag">
-          <span class="settings-item-icon">
-            <svg class="ui-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor"><use href="#icon-layers"></use></svg>
-          </span>
-          <span class="settings-item-label" data-i18n="rag_menu_label">RAG</span>
-          <span class="settings-item-chevron">
-            <svg class="ui-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor"><use href="#icon-chevron-right"></use></svg>
-          </span>
-        </button>
-
         <!-- Bloque de entorno del proyecto activo -->
         <div class="sidebar-settings-project-group">
           <div class="sidebar-settings-group-label sidebar-settings-project-label" id="sidebar-settings-project-label">Proyecto: general</div>
-          <button type="button" class="sidebar-settings-item" data-section="model">
+          <button type="button" class="sidebar-settings-item" data-section="instructions">
             <span class="settings-item-icon">
-              <svg class="ui-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor"><use href="#icon-settings"></use></svg>
+              <svg class="ui-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor"><use href="#icon-file-text"></use></svg>
             </span>
-            <span class="settings-item-label" data-i18n="settings_model">Modelo</span>
+            <span class="settings-item-label" data-i18n="settings_instructions">Instrucciones</span>
             <span class="settings-item-chevron">
               <svg class="ui-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor"><use href="#icon-chevron-right"></use></svg>
             </span>
@@ -261,27 +251,6 @@
         </a>
       </nav>
 
-      <nav id="sidebar-rag-nav" class="sidebar-settings-nav" aria-label="Opciones de RAG" data-i18n-aria="sidebar_rag_title" hidden>
-        <button type="button" id="btn-rag-back" class="sidebar-settings-item">
-          <span class="settings-item-icon">
-            <svg class="ui-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor"><use href="#icon-arrow-left"></use></svg>
-          </span>
-          <span class="settings-item-label" data-i18n="rag_back">Volver</span>
-        </button>
-        <button type="button" id="btn-rag-branches" class="sidebar-settings-item">
-          <span class="settings-item-icon">
-            <svg class="ui-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor"><use href="#icon-layers"></use></svg>
-          </span>
-          <span class="settings-item-label" data-i18n="rag_menu_branches">Ramas</span>
-        </button>
-        <button type="button" id="btn-rag-activate" class="sidebar-settings-item">
-          <span class="settings-item-icon">
-            <svg class="ui-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor"><use href="#icon-check-circle"></use></svg>
-          </span>
-          <span class="settings-item-label" data-i18n="rag_menu_activate">Activar</span>
-        </button>
-      </nav>
-
       <div id="sidebar-settings-footer" class="sidebar-footer sidebar-settings-footer">
         <button type="button" id="btn-clear-all-data" class="btn-sidebar-settings-clear" data-i18n-title="btn_clear_all_data_title" title="Borrar todas las cookies, sesiones y configuraciones locales">
           <svg class="ui-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor"><use href="#icon-trash"></use></svg>
@@ -311,7 +280,7 @@
         <!-- Selector de Perfil Activo (movido desde el compositor) -->
         <div id="header-profile-menu" class="header-profile-menu">
           <button type="button" id="active-profile-trigger" class="header-profile-trigger" aria-haspopup="dialog" aria-expanded="false" aria-controls="active-profile-popover" data-i18n-title="profile_badge_title" title="Perfil activo">
-            <span id="active-profile-name" class="header-profile-name">Espejo</span>
+            <span id="active-profile-name" class="header-profile-name">Sin perfil</span>
             <span class="profile-chevron"><svg class="ui-icon" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor"><use href="#icon-chevron-up"></use></svg></span>
           </button>
         </div>
@@ -322,9 +291,10 @@
       </div>
 
       <div class="header-right">
-        <a id="btn-open-project-files" class="btn-header-icon" href="" target="_blank" rel="noopener" title="Ficheros del proyecto" aria-label="Ficheros del proyecto" hidden>
-          <svg class="ui-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor"><use href="#icon-folder"></use></svg>
-        </a>
+        <button type="button" id="btn-project" class="btn-header-icon btn-header-project" aria-haspopup="dialog" aria-expanded="false" aria-controls="project-modal" title="Proyecto">
+          <svg class="ui-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true"><use href="#icon-folder"></use></svg>
+          <span id="project-button-name" class="header-project-name" data-i18n="project_menu_title">Proyecto</span>
+        </button>
         <button type="button" id="btn-toggle-debug" class="btn-header-icon btn-debug-toggle" data-i18n-title="btn_logs_title" title="Abrir panel lateral de logs y depuración" aria-label="Abrir panel lateral de logs" aria-controls="debug-panel">
           <svg class="ui-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor"><use href="#icon-search"></use></svg>
         </button>
@@ -347,7 +317,7 @@
         <a id="welcome-help-link" class="welcome-status-badge welcome-help-link" href="help/index.html" target="_blank" rel="noopener noreferrer" data-i18n-title="welcome_help_title" data-i18n-href="welcome_help_href" title="Abrir centro de ayuda y documentación online">
           <svg class="ui-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor"><use href="#icon-help-circle"></use></svg>
           <span data-i18n="welcome_help_link">Ayuda y Documentación</span>
-          <span id="welcome-version" class="welcome-version">(v11.20.1)</span>
+          <span id="welcome-version" class="welcome-version">(v11.21.0)</span>
           <svg class="ui-icon" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor"><use href="#icon-external-link"></use></svg>
         </a>
       </div>
@@ -421,17 +391,16 @@
 
             <!-- Control de Nivel de Razonamiento (Thinking) -->
             <div class="reasoning-control-wrapper">
-              <button type="button" id="btn-reasoning" class="btn-composer-chip btn-reasoning" aria-haspopup="dialog" aria-expanded="false" aria-controls="reasoning-modal" aria-labelledby="reasoning-button-name reasoning-label reasoning-project-label reasoning-subagents-label" title="Nivel de esfuerzo de razonamiento (Medio por defecto)">
+              <button type="button" id="btn-reasoning" class="btn-composer-chip btn-reasoning" aria-haspopup="dialog" aria-expanded="false" aria-controls="reasoning-modal" aria-labelledby="reasoning-button-name reasoning-label reasoning-subagents-label" title="Nivel de esfuerzo de razonamiento (Medio por defecto)">
                 <svg class="ui-icon reasoning-gauge" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 15a8 8 0 0 1 16 0"></path><path d="M6.5 15h11"></path><g id="reasoning-gauge-needle"><path d="M12 15 12 7"></path><circle cx="12" cy="15" r="1.2" fill="currentColor" stroke="none"></circle></g></svg>
                 <svg id="reasoning-subagents-badge" class="ui-icon reasoning-subagents-badge" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true" hidden><use href="#icon-bot"></use></svg>
                 <span id="reasoning-button-name" class="composer-visually-hidden" data-i18n="reasoning_menu_title">Nivel de Razonamiento</span>
                 <span id="reasoning-label" class="reasoning-label">None</span>
-                <span id="reasoning-project-label" class="composer-visually-hidden"></span>
                 <span id="reasoning-subagents-label" class="composer-visually-hidden"></span>
               </button>
             </div>
 
-            <!-- Botón de gestión de conocimiento RAG (movido desde el header) -->
+            <!-- Acceso único al conocimiento local (RAG) -->
             <button type="button" id="btn-open-rag" class="btn-composer-chip btn-rag-mini" data-i18n-title="btn_rag_title" data-i18n-aria="btn_rag_title" title="Gestionar conocimiento local (RAG)" aria-label="Gestionar conocimiento local (RAG)">
               <svg class="ui-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true"><use href="#icon-layers"></use></svg>
             </button>
@@ -637,6 +606,7 @@
   <!-- Modales de la aplicación (renderizados dinámicamente desde sus módulos UI) -->
   <dialog id="settings-dialog" class="settings-modal" closedby="any"></dialog>
   <dialog id="profiles-dialog" class="settings-modal" closedby="any"></dialog>
+  <dialog id="profile-test-dialog" class="settings-modal profile-test-modal" closedby="any" aria-labelledby="profile-test-title"></dialog>
   <dialog id="active-profile-popover" class="settings-modal profile-selector-modal" closedby="any" hidden>
     <div class="modal-header settings-section-header">
       <div class="modal-title">
@@ -681,7 +651,6 @@
       </div>
     </div>
     <div class="modal-body reasoning-modal-body">
-      <div id="project-mode-panel" class="project-mode-panel"></div>
       <div class="settings-section-card">
         <div class="reasoning-intensity-control">
           <div class="reasoning-intensity-heading"><span data-i18n="reasoning_intensity_title">Intensidad</span><output id="reasoning-intensity-value" for="reasoning-intensity" aria-live="polite">Ninguno</output></div>
@@ -692,33 +661,40 @@
       <div class="settings-section-card">
         <div class="reasoning-agent-toggle-wrapper">
           <div class="reasoning-agent-toggle-info">
-            <div class="reasoning-agent-toggle-title"><svg class="ui-icon" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor"><use href="#icon-bot"></use></svg><span data-i18n="agent_delegate_task_title">Subagentes</span></div>
-            <div class="reasoning-agent-toggle-desc" data-i18n="agent_delegate_task_desc">Usar agentes para gestionar subtareas.</div>
+            <div class="reasoning-agent-toggle-title"><svg class="ui-icon" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor"><use href="#icon-bot"></use></svg><span data-i18n="subagents_title">Subagentes</span></div>
+            <div class="reasoning-agent-toggle-desc" data-i18n="subagents_desc">Usar agentes para gestionar subtareas.</div>
           </div>
           <label class="switch switch-sm">
-            <input type="checkbox" id="chk-subagents" data-i18n-aria="agent_delegate_task_title" aria-label="Subagentes">
+            <input type="checkbox" id="chk-subagents" data-i18n-aria="subagents_title" aria-label="Subagentes">
             <span class="slider"></span>
           </label>
         </div>
       </div>
     </div>
   </dialog>
-  <dialog id="inspector-dialog" class="settings-modal" closedby="any" aria-labelledby="inspector-dialog-title">
-    <div class="modal-header">
+  <dialog id="project-modal" class="settings-modal project-modal" closedby="any" aria-labelledby="project-modal-title">
+    <div class="modal-header settings-section-header">
       <div class="modal-title">
-        <h3 id="inspector-dialog-title" data-i18n="settings_inspector">Inspector de proveedor</h3>
-        <p id="inspector-profile-name" class="label-hint"></p>
+        <h3 id="project-modal-title" class="reasoning-modal-title">
+          <svg class="ui-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor"><use href="#icon-folder"></use></svg>
+          <span data-i18n="project_menu_title">Proyecto</span>
+        </h3>
       </div>
-      <button type="button" id="btn-close-inspector" class="btn-close" data-i18n-aria="modal_close_aria" aria-label="Cerrar modal"><svg class="ui-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor"><use href="#icon-close"></use></svg></button>
+      <div class="settings-header-actions project-modal-header-actions">
+        <div id="project-modal-tabs" class="project-modal-tabs" role="tablist" data-i18n-aria="project_modal_tabs_aria" aria-label="Vistas del proyecto" hidden>
+          <button type="button" id="project-tab-overview" class="project-modal-tab" role="tab" data-project-tab="overview" aria-selected="true" data-i18n="project_tab_overview">Proyecto</button>
+          <button type="button" id="project-tab-files" class="project-modal-tab" role="tab" data-project-tab="files" aria-selected="false" data-i18n="project_tab_files">Ficheros</button>
+        </div>
+        <button type="button" id="btn-close-project" class="btn-close" data-i18n-aria="modal_close_aria" aria-label="Cerrar modal">
+          <svg class="ui-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor"><use href="#icon-close"></use></svg>
+        </button>
+      </div>
     </div>
-    <div class="modal-body">
-      <div id="inspector-results" aria-live="polite"></div>
-    </div>
+    <div id="project-mode-panel" class="modal-body reasoning-modal-body"></div>
   </dialog>
   <dialog id="export-modal" class="settings-modal"></dialog>
   <dialog id="debug-interceptor-dialog" class="debug-interceptor-modal"></dialog>
   <dialog id="rag-modal" class="settings-modal rag-modal"></dialog>
-  <dialog id="rag-manage-modal" class="settings-modal rag-modal"></dialog>
 
   <dialog id="notice-dialog" class="settings-modal notice-dialog" aria-labelledby="notice-title" aria-describedby="notice-message">
     <div class="modal-header"><h3 id="notice-title"></h3></div>
@@ -747,32 +723,6 @@
       </div>
       <div class="modal-footer"><button type="button" id="login-cancel" class="btn-secondary" data-i18n="notice_cancel">Cancelar</button><button type="submit" id="login-submit" class="btn-primary" data-i18n="login_submit">Identificarse</button></div>
     </form>
-  </dialog>
-
-  <dialog id="folder-picker-dialog" class="settings-modal notice-dialog folder-picker-dialog" aria-labelledby="folder-picker-title">
-    <div class="modal-header"><h3 id="folder-picker-title" data-i18n="folder_picker_title">Elegir carpeta de trabajo</h3></div>
-    <div class="modal-body">
-      <form id="folder-picker-path-form" class="folder-picker-path-form">
-        <input type="text" id="folder-picker-path" class="form-input" maxlength="4096" spellcheck="false" autocomplete="off" data-i18n-aria="folder_picker_path_label" aria-label="Ruta de la carpeta">
-        <button type="submit" class="btn-secondary" data-i18n="folder_picker_open">Abrir</button>
-      </form>
-      <section id="folder-picker-recent-section" class="folder-picker-section">
-        <h4 data-i18n="folder_picker_recent">Recientes</h4>
-        <div id="folder-picker-recent" class="folder-picker-items"></div>
-      </section>
-      <section class="folder-picker-section">
-        <h4 id="folder-picker-current" class="folder-picker-current"></h4>
-        <div id="folder-picker-list" class="folder-picker-items folder-picker-list"></div>
-        <p id="folder-picker-truncated" class="label-hint" hidden></p>
-      </section>
-      <button type="button" id="folder-picker-new-toggle" class="btn-secondary folder-picker-new-toggle" data-i18n="folder_picker_new">Nueva carpeta</button>
-      <form id="folder-picker-new-form" class="folder-picker-path-form" hidden>
-        <input type="text" id="folder-picker-new-name" class="form-input" maxlength="255" spellcheck="false" autocomplete="off" data-i18n-aria="folder_picker_new_name" aria-label="Nombre de la carpeta nueva">
-        <button type="submit" class="btn-secondary" data-i18n="folder_picker_create">Crear</button>
-      </form>
-      <p id="folder-picker-error" class="label-hint folder-picker-error" role="alert"></p>
-    </div>
-    <div class="modal-footer"><button type="button" id="folder-picker-cancel" class="btn-secondary" data-i18n="notice_cancel">Cancelar</button><button type="button" id="folder-picker-use" class="btn-primary" data-i18n="folder_picker_use">Usar esta carpeta</button></div>
   </dialog>
 
   <!-- Scripts de la aplicación con carga diferida (compatibles con file:// y http://) -->
@@ -821,7 +771,6 @@
   <script defer src="js/tools/builtin/wait.tool.js"></script>
   <script defer src="js/tools/builtin/switch-model.tool.js"></script>
   <script defer src="js/tools/builtin/update-plan.tool.js"></script>
-  <script defer src="js/tools/builtin/delegate-task.tool.js"></script>
   <script defer src="js/tool-security.js"></script>
   <script defer src="js/agent-core.js"></script>
   <script defer src="js/mcp-results.js"></script>
@@ -829,7 +778,6 @@
   <script defer src="js/mcp.js"></script>
   <script defer src="js/debug.js"></script>
   <script defer src="js/command-card.js"></script>
-  <script defer src="js/files-page.js"></script>
   <script defer src="js/ui-command-jobs.js"></script>
   <script defer src="js/attachments.js"></script>
   <script defer src="js/export.js"></script>
@@ -840,11 +788,12 @@
   <script defer src="js/context-manager.js"></script>
   <script defer src="js/model-catalog.js"></script>
   <script defer src="js/profile-check.js"></script>
+  <script defer src="js/profile-test.js"></script>
   <script defer src="js/chat-engine.js"></script>
   <script defer src="js/ui-reasoning.js"></script>
-  <script defer src="js/ui-folder-picker.js"></script>
+  <script defer src="js/ui-project-panel.js"></script>
   <script defer src="js/ui-project.js"></script>
-  <script defer src="js/ui-inspector.js"></script>
+  <script defer src="js/ui-models.js"></script>
   <script defer src="js/ui-sidebar.js"></script>
   <script defer src="js/pwa-install.js"></script>
   <script defer src="js/ui-settings.js"></script>
@@ -857,6 +806,7 @@
   <script defer src="js/data-reset-service.js"></script>
   <script defer src="js/ui-transfer.js"></script>
   <script defer src="js/ui-profiles.js"></script>
+  <script defer src="js/ui-profile-test.js"></script>
   <script defer src="js/ui-composer.js"></script>
   <script defer src="js/conversation-service.js"></script>
   <script defer src="js/ui-conversation.js"></script>

@@ -3,7 +3,7 @@
  * activo o su conexión (tipo, URL o modelo) consulta con su API key el listado de modelos del servidor y publica si
  * el modelo está listo (ui.profileCheck: estado y motivo) y su límite de contexto (config.modelContextLimit), real si
  * el servidor lo publica y, si no, null para que el gestor de contexto use el calculado. No guarda nada en el perfil.
- * La interfaz la repite con recheck() al pulsar el perfil activo o inspeccionarlo, y un perfil que solo funciona en el
+ * La interfaz la repite con recheck() al pulsar el perfil activo, y un perfil que solo funciona en el
  * servidor local, al conectar con él. Después, el resultado real de cada turno (reportTurn) es el que pone el estado.
  */
 (function (root, factory) {

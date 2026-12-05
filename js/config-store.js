@@ -101,7 +101,6 @@
     next.modelContextLimit = Number.isFinite(contextLimit) && contextLimit > 0 ? Math.floor(contextLimit) : null;
     const contextWindow = Number(next.contextWindow);
     next.contextWindow = Number.isFinite(contextWindow) && contextWindow > 0 ? Math.floor(contextWindow) : null;
-    next.systemPrompt = String(next.systemPrompt || '').trim();
     next.systemDataPrompt = String(next.systemDataPrompt || '').trim();
     next.temperature = String(next.temperature ?? DEFAULTS.temperature);
     next.reasoningEffort = String(next.reasoningEffort || DEFAULTS.reasoningEffort);
@@ -183,23 +182,13 @@
     }
     const stored = Storage.loadRuntimeConfigV2();
     const globalPrefs = stored ? pickGlobalPreferences(stored) : {};
-    let fallbackProfile = null;
     let activeProfile = null;
     try {
-      fallbackProfile = Profiles.get(Profiles.READONLY_PROFILE_ID) || Profiles.list()[0] || null;
-      if (globalPrefs.activeProfile?.id) {
-        activeProfile = Profiles.get(globalPrefs.activeProfile.id);
-      }
-    } catch (_) { /* perfiles no disponibles: sin perfil de respaldo */ }
+      if (globalPrefs.activeProfile?.id) activeProfile = Profiles.get(globalPrefs.activeProfile.id);
+    } catch (_) { /* perfiles no disponibles: se arranca sin perfil activo */ }
     const generalPatch = projectEnvironmentPatch(getProjectEnvironment(NO_PROJECT_NAME));
     const base = { ...DEFAULTS, ...globalPrefs, ...generalPatch, modelContextLimit: null };
-    const profileToApply = activeProfile || fallbackProfile;
-    if (profileToApply) {
-      try {
-        return commit(applyProfile(base, profileToApply));
-      } catch (_) { /* perfiles no disponibles: se conserva la configuración base */ }
-    }
-    return commit(base);
+    return commit(activeProfile ? applyProfile(base, activeProfile) : withoutProfile(base));
   }
 
   function getActive() {
@@ -231,7 +220,7 @@
   function applyProfile(config, profile) {
     const patch = {};
     PROFILE_FIELDS.forEach(field => {
-      patch[field] = clone(profile.settings[field] !== undefined ? profile.settings[field] : DEFAULTS[field]);
+      patch[field] = clone(profile.settings[field] !== undefined ? profile.settings[field] : Profiles.NEW_PROFILE_SETTINGS[field]);
     });
     const manualWindow = Number(patch.contextWindow);
     return {
@@ -242,10 +231,15 @@
     };
   }
 
-  function activateFallbackProfile() {
-    const fallbackProfile = Profiles.get(Profiles.READONLY_PROFILE_ID) || Profiles.list()[0] || null;
-    return fallbackProfile ? activateProfile(fallbackProfile.id) : commit(DEFAULTS);
+  /** Sin perfil activo: la conexión vuelve a la de CONFIG_DEFAULTS (Espejo) y se conservan las preferencias generales. */
+  function withoutProfile(config) {
+    const patch = {};
+    PROFILE_FIELDS.forEach(field => { patch[field] = clone(DEFAULTS[field]); });
+    return { ...config, ...patch, modelContextLimit: null, activeProfile: null };
   }
+
+  /** Deja la pestaña sin perfil activo (el activo se borró o dejó de existir). */
+  const deactivateProfile = () => commit(withoutProfile(getActive()));
 
   /** Reaplica o degrada el perfil activo tras una sincronización si cambió o dejó de existir. */
   function refreshActiveProfile() {
@@ -253,7 +247,7 @@
     const activeId = current.activeProfile?.id;
     if (!activeId) return current;
     const profile = Profiles.get(activeId);
-    if (!profile) return activateFallbackProfile();
+    if (!profile) return deactivateProfile();
     if (profile.version === current.activeProfile.version && profile.updatedAt === current.activeProfile.updatedAt) {
       return current;
     }
@@ -267,6 +261,6 @@
   return {
     DEFAULT_SYSTEM_DATA_PROMPT, GLOBAL_PREFERENCE_KEYS, normalize,
     getProjectEnvironment, saveProjectEnvironmentBackup, applyProjectEnvironment,
-    initialize, getActive, updateRuntime, activateProfile, activateFallbackProfile, refreshActiveProfile, subscribe
+    initialize, getActive, updateRuntime, activateProfile, deactivateProfile, refreshActiveProfile, subscribe
   };
 }));

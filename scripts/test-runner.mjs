@@ -36,7 +36,6 @@ export const GROUPS = {
   generation: [
     'tests/integration/test_chat_engine.js',
     'tests/integration/test_agent_runtime.js',
-    'tests/integration/test_delegate_task.js',
     'tests/browser/browser_conversation.test.js',
     'tests/browser/browser_tool_cards.test.js',
     'tests/browser/browser_generation.test.js'
@@ -46,7 +45,7 @@ export const GROUPS = {
     'tests/integration/test_profiles.js',
     'tests/infrastructure/py/test_storage.py',
     'tests/browser/browser_profiles_settings.test.js',
-    'tests/browser/browser_inspector.test.js'
+    'tests/browser/browser_models.test.js'
   ],
   mcp: [
     'tests/unit/test_ui_mcp.js',
@@ -192,7 +191,7 @@ export function resolveChangedFiles() {
   const levelsToRun = new Set();
   const directTestFiles = new Set();
   const uiDomJsFiles = new Set([
-    'js/files-page.js', 'js/icons.js', 'js/app.js', 'js/rag-ui.js', 'js/tool-cards.js',
+    'js/icons.js', 'js/app.js', 'js/rag-ui.js', 'js/tool-cards.js',
     'js/command-card.js', 'js/tab-alert.js', 'js/i18n.js', 'js/generation-controller.js', 'js/sandbox.js'
   ]);
 
@@ -233,7 +232,7 @@ export function resolveChangedFiles() {
     if (f === 'sw.js') {
       levelsToRun.add('unit');
     }
-    if (f.startsWith('css/') || f === 'zerochat.html' || f === 'files.html' || f === 'manifest.webmanifest' || f.startsWith('js/ui-') || uiDomJsFiles.has(f) || f === 'sw.js') {
+    if (f.startsWith('css/') || f === 'zerochat.html' || f === 'manifest.webmanifest' || f.startsWith('js/ui-') || uiDomJsFiles.has(f) || f === 'sw.js') {
       levelsToRun.add('browser');
       levelsToRun.add('architecture');
     }

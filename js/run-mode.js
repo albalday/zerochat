@@ -150,7 +150,7 @@
       // --run-file decide si se inyectan las normas y el estado del proyecto; --prompt y --conversation, no (null).
       if (typeof projectMode === 'boolean') getConfig().updateRuntime({ projectMode });
       // «Subagentes» solo en una ejecución controladora (controller: true o un chat lanzado con «Subagentes»): ofrece las
-      // herramientas del controlador que publica su servidor. Nunca delegate_task, que no se ofrece con servidor local.
+      // herramientas del controlador que publica su servidor.
       getConfig().updateRuntime({ subagents: subagents === true });
 
       const isConversationMode = Boolean(conversationId);

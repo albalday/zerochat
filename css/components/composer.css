@@ -528,27 +528,6 @@
   justify-content: center;
 }
 
-.btn-reasoning {
-  position: relative;
-}
-
-/* Modo proyecto: punto sobre el botón; el estado completo está en su nombre accesible y su tooltip. */
-.btn-reasoning[data-project-indicator]::after {
-  content: '';
-  position: absolute;
-  top: 3px;
-  right: 3px;
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background-color: var(--primary);
-  box-shadow: 0 0 0 2px var(--bg-surface);
-}
-
-.btn-reasoning[data-project-indicator="warning"]::after {
-  background-color: var(--warning);
-}
-
 /* «Subagentes»: el botón se ensancha para el icono del agente junto al medidor, a la misma altura y en su color. */
 .btn-reasoning[data-subagents] {
   width: auto;
@@ -699,103 +678,6 @@
   color: var(--text-muted);
   line-height: 1.3;
   overflow-wrap: anywhere;
-}
-
-.project-name {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-  min-width: 0;
-  font-size: 1.1rem;
-  font-weight: 700;
-  color: var(--text-main);
-}
-
-.project-name svg {
-  color: var(--primary);
-  flex-shrink: 0;
-}
-
-.project-name span {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.project-mode-directory {
-  display: flex;
-  align-items: center;
-  gap: 0.35rem;
-  margin-top: 0.35rem;
-  min-width: 0;
-}
-
-.project-mode-path {
-  flex: 1 1 auto;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-family: var(--font-mono);
-  font-size: 0.8rem;
-  color: var(--text-secondary);
-}
-
-.btn-project-directory {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
-  width: 32px;
-  height: 32px;
-  padding: 0;
-  border: 1px solid transparent;
-  border-radius: var(--radius-sm);
-  background: transparent;
-  color: var(--text-secondary);
-  cursor: pointer;
-}
-
-.btn-project-directory:hover:not(:disabled) {
-  color: var(--primary);
-  background: var(--bg-hover);
-  border-color: var(--border-color);
-}
-
-.btn-project-delete:hover:not(:disabled) {
-  color: var(--danger);
-  background: var(--danger-soft);
-  border-color: var(--danger);
-}
-
-.btn-project-directory:focus-visible {
-  outline: 2px solid var(--primary);
-  outline-offset: 2px;
-}
-
-.btn-project-directory:disabled {
-  opacity: 0.45;
-  cursor: not-allowed;
-}
-
-.project-init-controls {
-  display: flex;
-  flex-direction: column;
-  gap: 0.5rem;
-  margin-top: 0.65rem;
-}
-
-.project-mode-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.4rem;
-  margin-top: 0.65rem;
-}
-
-.project-mode-actions .btn-secondary {
-  padding: 0.4rem 0.75rem;
-  font-size: 0.82rem;
 }
 
 .chat-textarea,
@@ -1425,6 +1307,21 @@
   font-weight: 650;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.header-profile-option:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+
+.header-profile-option-tag {
+  margin-left: 0.4rem;
+  padding: 0 0.35rem;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-sm);
+  color: var(--text-muted);
+  font-size: 0.72rem;
+  font-weight: 500;
 }
 
 .header-profile-option-description {

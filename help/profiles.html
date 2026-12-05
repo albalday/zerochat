@@ -36,8 +36,8 @@
       <h3>Común a todos</h3>
       <p>El perfil no conecta con un modelo: deja el turno al agente, que trabaja con su propio bucle y sus propias herramientas. El servidor local lo arranca y habla con él por entrada/salida estándar.</p>
       <ul>
-        <li><strong>Solo en el servidor.</strong> El navegador no puede ejecutarlo: el perfil solo aparece en la lista con el conmutador <strong>Ejecución en segundo plano</strong> activo. Si lo creas sin él, ZeroChat lo guarda y te avisa de dónde estará. También sirve para <code>--run-file</code> y para los subagentes de <code>launch_agent</code>.</li>
-        <li><strong>Modelo.</strong> Query muestra los modelos que ofrece el CLI. Sin modelo, el agente usa el suyo por defecto. El editor no muestra ventana de contexto, prompt del sistema ni temperatura.</li>
+        <li><strong>Solo en el servidor.</strong> El navegador no puede ejecutarlo: el perfil aparece en la lista con la marca <em>servidor</em> y, al elegirlo, se activa solo la <strong>Ejecución en segundo plano</strong> (que queda bloqueada mientras sigas con él). Sin el servidor local conectado aparece en gris y no se puede elegir. También sirve para <code>--run-file</code> y para los subagentes de <code>launch_agent</code>.</li>
+        <li><strong>Modelo.</strong> Query muestra los modelos que ofrece el CLI. Sin modelo, el agente usa el suyo por defecto. El editor no muestra ventana de contexto ni temperatura.</li>
         <li><strong>Permisos.</strong> ZeroChat configura al agente para pedir permiso y cada petición se decide con las reglas de tu proyecto: lo que no deciden pausa la ejecución con la tarjeta de aprobación de siempre.</li>
         <li><strong>Herramientas de ZeroChat.</strong> Además de las suyas, el agente recibe las que solo tiene ZeroChat: <code>render_chart</code> (el gráfico aparece en la conversación), el navegador del proyecto, sus servicios MCP y, en un agente con <code>controller: true</code>, las herramientas del controlador. Las sirve un proceso de ZeroChat que el agente arranca para la sesión, y cada llamada pasa por los permisos de ZeroChat como las demás.</li>
         <li><strong>Telemetría.</strong> El indicador de contexto muestra el que ocupa la sesión del agente y su tamaño, tal como los informa; antes de su primer turno no se muestra. Cada respuesta guarda los tokens de entrada, salida, caché y razonamiento del turno y su duración.</li>
@@ -56,8 +56,8 @@
 
     <div class="card">
       <h2>2. Gestión de perfiles</h2>
-      <p>Un perfil reúne únicamente la conexión al modelo: proveedor, URL, clave API, modelo y ajustes de generación (temperatura, instrucciones de sistema y razonamiento). Las herramientas activas, los servicios MCP y el navegador pertenecen al <strong>entorno del proyecto</strong> (en Ajustes), no al perfil. Pulsa el nombre del perfil en la cabecera para seleccionarlo, crearlo, editarlo o borrarlo; puedes cambiar de perfil entre mensajes y el historial pasa al nuevo proveedor.</p>
-      <p>El editor se organiza en secciones plegables (Conexión, Parámetros de ejecución WebGPU solo con WebLLM y Comportamiento) que resumen su contenido cuando están cerradas. Con Google Gemini la temperatura aparece desactivada porque Google retira los parámetros de muestreo personalizados. El límite de contexto no se guarda en el perfil: ZeroChat lo consulta automáticamente al servidor al seleccionar o editar el perfil.</p>
+      <p>Un perfil reúne únicamente la conexión al modelo: proveedor, URL, clave API, modelo y ajustes de generación (temperatura y razonamiento). Las instrucciones del sistema, las herramientas activas, los servicios MCP y el navegador pertenecen al <strong>entorno del proyecto</strong> (en Ajustes), no al perfil. Las instrucciones se editan en Ajustes › Instrucciones; si se dejan vacías, se usan las predeterminadas. Pulsa el nombre del perfil en la cabecera para seleccionarlo, crearlo, editarlo o borrarlo; puedes cambiar de perfil entre mensajes y el historial pasa al nuevo proveedor.</p>
+      <p>El editor se organiza en secciones plegables (Conexión y, solo con WebLLM, Parámetros de ejecución WebGPU) que resumen su contenido cuando están cerradas. Con Google Gemini no se muestra la temperatura porque Google retira los parámetros de muestreo personalizados. El límite de contexto no se guarda en el perfil: ZeroChat lo consulta automáticamente al servidor al seleccionar o editar el perfil.</p>
       <p><strong>Guardar</strong> aplica los cambios en este navegador y en el servidor local conectado. Al conectar se sincronizan perfiles conservando el más reciente; si cambias a otro servidor que ya tiene perfiles, ZeroChat ofrece fusionar ambos conjuntos o cancelar sin borrar tus perfiles locales (los borrados hechos sin conexión no se recuerdan). <strong>Bloquear cambios</strong> evita ediciones accidentales, pero no es un control de acceso al equipo.</p>
       <p>Las API keys se guardan ofuscadas tanto en el navegador como en el servidor local: no quedan en claro, pero la protección real viene de los permisos de tu usuario del sistema sobre la carpeta del navegador y sobre <code>~/zerochat/</code>. Para usar tus perfiles en otro navegador o dispositivo, conéctalo al mismo servidor local y se sincronizarán con sus claves. Si una clave local resulta ilegible, al sincronizar se descarta y se recupera la del servidor (o queda vacía para que la escribas de nuevo).</p>
     </div>
@@ -72,7 +72,6 @@
       <tr><td>Anthropic Claude</td><td><code>https://api.anthropic.com/v1</code> o cualquier servidor con la API Messages (<code>/v1/messages</code>), como llama.cpp</td><td>Clave API si el servidor la exige</td></tr>
       <tr><td>Google Gemini</td><td>Endpoint compatible con OpenAI</td><td>Clave API; <a href="gemini-free.html">cómo obtenerla</a></td></tr>
       <tr><td>WebLLM</td><td><code>webllm://local</code></td><td>WebGPU y modelo descargado</td></tr>
-      <tr><td>Espejo</td><td>Simulación local</td><td>Sin clave ni inferencia</td></tr>
 </tbody></table></div>
       <p>La compatibilidad de chat no implica que todos los modelos admitan imágenes, herramientas o razonamiento. También intervienen CORS, permisos de red local y restricciones del navegador.</p>
     </div>
@@ -87,10 +86,10 @@
     </div>
 
     <div class="card">
-      <h2>5. Inspección del perfil</h2>
-      <p>La lupa del selector consulta el modelo configurado y muestra su disponibilidad, contexto y diagnóstico de capacidades. Si falla, comprueba URL, clave, servicio en ejecución y acceso desde el navegador.</p>
-      <p>La visión se marca como comprobada o no soportada cuando el servidor declara qué entradas acepta el modelo (llama.cpp, LM Studio, Ollama y OpenRouter lo hacen); si no lo declara, se muestra la del adaptador o la que sugiere el nombre del modelo.</p>
-      <p>El diagnóstico ayuda a localizar problemas, pero no certifica la compatibilidad de cada función. Prueba una conversación sencilla antes de añadir imágenes o herramientas.</p>
+      <h2>5. Comprobación del perfil</h2>
+      <p>Al activar un perfil, o al cambiar su conexión, ZeroChat consulta con su clave el listado de modelos del servidor y comprueba que el modelo configurado está disponible; el punto del selector indica el resultado y su contexto se usa en la telemetría. Para repetir la comprobación, por ejemplo tras arrancar un servidor local, pulsa el perfil activo en el menú.</p>
+      <p>Si falla, comprueba URL, clave, servicio en ejecución y acceso desde el navegador. La comprobación no certifica cada función: prueba una conversación sencilla antes de añadir imágenes o herramientas.</p>
+      <p><strong>Probar</strong>, junto a Query en el editor, envía dos mensajes reales al modelo con los ajustes escritos, sin guardar ni activar el perfil, y los muestra en un panel según llegan: una respuesta corta (con el tiempo hasta el primer token, la velocidad y si razona o el servidor cambió el nivel de razonamiento) y una petición para llamar a una herramienta de prueba (la llama, responde sin llamarla o el servidor rechaza las herramientas). Las peticiones y respuestas completas quedan en el log Raw. En proveedores de pago consume algunos tokens. No está disponible para WebLLM ni para los agentes CLI.</p>
     </div>
 
     <div class="card">
@@ -106,9 +105,9 @@ ollama serve</code></pre></div>
     </div>
 
     <div class="card">
-      <h2>7. Perfil Espejo</h2>
-      <p>Espejo es un perfil de prueba de solo lectura que muestra el mensaje y la estructura de la petición normalizada, sin llamar a un modelo. Sirve para revisar la interfaz y el formato del envío.</p>
-      <p>No genera respuestas de IA ni valida un proveedor externo. Que Espejo funcione no prueba que la red o las credenciales estén bien configuradas.</p>
+      <h2>7. Sin perfil activo</h2>
+      <p>Mientras no hay ningún perfil activo (al empezar, o tras borrar el que estaba en uso), el selector muestra <strong>Sin perfil</strong> y cada mensaje recibe una respuesta local con la bienvenida y la petición que se habría enviado, sin llamar a ningún modelo. Sirve para revisar la interfaz y el formato del envío; para ver la petición de un perfil real, usa el log Raw del panel de depuración.</p>
+      <p>Para conversar con un modelo, crea un perfil desde el selector.</p>
     </div>
 
     <nav class="page-navigation" aria-label="Navegación de ayuda">

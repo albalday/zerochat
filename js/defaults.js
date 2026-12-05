@@ -33,7 +33,7 @@
   const APP_VERSION = (typeof document !== 'undefined' && document.title.match(/v?(\d+\.\d+(?:\.\d+)?)/)?.[1]) || 'dev';
 
   const DEFAULT_THEME = 'dark';
-  const DEFAULT_SYSTEM_DATA_PROMPT = '[Format: Always use standard Markdown and plain text. For documents, reports and structured content, use standard Markdown elements (headings #/##/###, lists, quotes, and Markdown tables). Embed images using standard Markdown ![caption](url). Never output raw HTML tags (e.g. <div>, <table>, <p>, <img>) or HTML code blocks unless the user explicitly requests HTML web development code. For tabular data, always format it as a valid Markdown table with headers. Use direct Unicode symbols (→, ≤, ≥, ≈, ≠, ×, ÷, ±, ²) for mathematics and logic; never output LaTeX commands (\\rightarrow, \\le, \\frac) or delimiters ($ or $$).]';
+  const DEFAULT_SYSTEM_DATA_PROMPT = 'Format responses in standard Markdown (headings, lists, tables with headers, and ![caption](url) for images). Do not use raw HTML for formatting. Use plain Unicode symbols (→, ≤, ≥, ≈, ≠, ×, ÷, ±, ²) for math instead of LaTeX ($ or \\commands).';
 
   /** Navegadores del usuario que maneja la extensión de Playwright. */
   const USER_BROWSERS = Object.freeze(['chrome', 'msedge', 'chromium']);
@@ -46,10 +46,11 @@
   // Servidor local de este equipo en su puerto por defecto: la conexión salvo que se elija otra.
   const LOCAL_BACKEND_URL = 'http://127.0.0.1:6388';
 
+  // Sin perfil activo la conexión es Espejo: cada envío responde con la bienvenida y la petición, sin salir a la red.
   const CONFIG_DEFAULTS = Object.freeze({
     activeProfile: null,
-    apiUrl: 'http://localhost:1234/v1', apiType: 'openai', model: '', modelContextLimit: null, contextWindow: null,
-    systemPrompt: '', systemDataPrompt: DEFAULT_SYSTEM_DATA_PROMPT, temperature: '0.7', reasoningEffort: 'medium',
+    apiUrl: 'mirror://local', apiType: 'mirror', model: 'mirror', modelContextLimit: null, contextWindow: null,
+    systemDataPrompt: DEFAULT_SYSTEM_DATA_PROMPT, temperature: '0.7', reasoningEffort: 'medium',
     modelReasoningConfig: null,
     enabledTools: Object.freeze({ execute_javascript: true, search_web: true, fetch_web_page: true, render_chart: true }),
     enableRawLogs: false, enableContextCache: true,
@@ -62,7 +63,7 @@
     // Conexión: el servidor local por defecto o uno remoto (su URL y, tras un proxy inverso, la clave del proxy).
     localBackend: true, backendUrl: '', useProxy: false, proxyKey: '',
     projectMode: true,
-    // «Subagentes» del panel de razonamiento: delegate_task, apagado hasta que se encienda.
+    // «Subagentes» del panel de razonamiento: herramientas del controlador con el servidor local, apagado hasta que se encienda.
     subagents: false,
     webllmConfig: Object.freeze({
       context_window_size: String(getWebllmDefaultContextWindowSize()),

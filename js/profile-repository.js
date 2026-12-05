@@ -13,9 +13,8 @@
 
   const STORAGE_KEY = 'profiles_v1';
   const SCHEMA_VERSION = 1;
-  const READONLY_PROFILE_ID = 'profile:mirror';
   const PROFILE_FIELDS = Object.freeze([
-    'apiUrl', 'apiType', 'model', 'contextWindow', 'systemPrompt', 'temperature',
+    'apiUrl', 'apiType', 'model', 'contextWindow', 'temperature',
     'reasoningEffort', 'modelReasoningConfig',
     'enableRawLogs', 'enableContextCache', 'webllmConfig', 'apiKeyLocked'
   ]);
@@ -32,21 +31,12 @@
   const DEFAULT_SERVER_PROFILE_ID = createId('local');
 
   const NEW_PROFILE_SETTINGS = Object.freeze({
-    apiUrl: 'http://localhost:1234/v1', apiType: 'openai', model: '', contextWindow: null, systemPrompt: '',
+    apiUrl: 'http://localhost:1234/v1', apiType: 'openai', model: '', contextWindow: null,
     temperature: '0.7', reasoningEffort: 'medium', modelReasoningConfig: null,
     enableRawLogs: false, enableContextCache: true, apiKeyLocked: false,
     webllmConfig: {
       context_window_size: String(Defaults.WEBLLM_DEFAULT_CONTEXT_WINDOW_SIZE),
       prefill_chunk_size: 'default'
-    }
-  });
-
-  const MIRROR_PROFILE = Object.freeze({
-    id: READONLY_PROFILE_ID,
-    name: 'Espejo',
-    description: '',
-    settings: {
-      ...NEW_PROFILE_SETTINGS, apiUrl: 'mirror://local', apiType: 'mirror', model: 'mirror'
     }
   });
 
@@ -134,15 +124,9 @@
 
   function initialize() {
     const existing = readDocument();
-    if (existing) {
-      if (!existing.profiles.some(profile => profile.id === READONLY_PROFILE_ID)) {
-        existing.profiles.unshift(normalizeRecord(MIRROR_PROFILE));
-        writeDocument(existing);
-      }
-      return clone(existing);
-    }
+    if (existing) return clone(existing);
 
-    const document = { schemaVersion: SCHEMA_VERSION, serverId: null, profiles: [normalizeRecord(MIRROR_PROFILE)] };
+    const document = { schemaVersion: SCHEMA_VERSION, serverId: null, profiles: [] };
     writeDocument(document);
     return clone(document);
   }
@@ -241,9 +225,6 @@
   function save(record, { synced = false, preserveUpdatedAt = false } = {}) {
     const current = initialize();
     const normalized = normalizeRecord(record, false);
-    if (normalized.id === READONLY_PROFILE_ID || normalized.name === MIRROR_PROFILE.name) {
-      throw new Error('The Mirror profile cannot be modified.');
-    }
     const index = current.profiles.findIndex(profile => profile.id === normalized.id);
     if (index >= 0) {
       if (!preserveUpdatedAt && current.profiles[index].settings.apiKeyLocked === true) {
@@ -270,7 +251,6 @@
 
   function remove(id) {
     const cleanId = String(id || '');
-    if (cleanId === READONLY_PROFILE_ID) return false;
     const current = initialize();
     const index = current.profiles.findIndex(profile => profile.id === cleanId);
     if (index < 0) return false;
@@ -341,8 +321,8 @@
     if (!cleanServerId) throw new Error('The backend server identifier is required.');
 
     const doc = initialize();
-    let editableLocal = doc.profiles.filter(profile => profile.id !== READONLY_PROFILE_ID);
-    const remoteList = (await listRemote()).filter(profile => profile?.id && profile.id !== READONLY_PROFILE_ID);
+    let editableLocal = doc.profiles;
+    const remoteList = (await listRemote()).filter(profile => profile?.id);
 
     const serverChanged = Boolean(doc.serverId && doc.serverId !== cleanServerId);
     const firstServerConflict = Boolean(!doc.serverId && editableLocal.length > 0 && remoteList.length > 0);
@@ -414,7 +394,7 @@
     writeDocument({
       schemaVersion: SCHEMA_VERSION,
       serverId: cleanServerId,
-      profiles: [normalizeRecord(MIRROR_PROFILE), ...nextProfiles]
+      profiles: nextProfiles
     });
 
     return {
@@ -427,7 +407,7 @@
   }
 
   return {
-    STORAGE_KEY, PROFILE_FIELDS, READONLY_PROFILE_ID, DEFAULT_SERVER_PROFILE_ID, NEW_PROFILE_SETTINGS: clone(NEW_PROFILE_SETTINGS),
+    STORAGE_KEY, PROFILE_FIELDS, DEFAULT_SERVER_PROFILE_ID, NEW_PROFILE_SETTINGS: clone(NEW_PROFILE_SETTINGS),
     createId, initialize, list, get, load, findByName, save, saveEditable, remove, syncWithBackend,
     registerSessionProfile, setSessionKeyLoader, listSessionProfiles, clearSessionProfile
   };

@@ -23,7 +23,7 @@ from tools.agents import (
     stop_agent,
 )
 from tools.browser_secret import browser_fill_secret, browser_session
-from tools.filesystem import READ_FILE_DEFAULT_MAX_BYTES, edit_file, get_diagnostics, list_directory, read_file, search_files, write_file
+from tools.filesystem import READ_FILE_DEFAULT_MAX_BYTES, edit_file, list_directory, read_file, search_files, write_file
 from tools.jobs import (
     COMMAND_DEFAULT_TIMEOUT,
     COMMAND_MAX_TIMEOUT,
@@ -178,16 +178,6 @@ LOCAL_TOOLS_DEFINITIONS = [
         }
     },
     {
-        "name": "get_diagnostics",
-        "description": "Retrieve syntax diagnostics and code errors for a file or the entire workspace.",
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "path": {"type": "string", "maxLength": MAX_PATH_LENGTH, "description": "Path to the file or directory to inspect (defaults to '.')"}
-            }
-        }
-    },
-    {
         "name": "browser_fill_secret",
         "description": (
             "Fill a saved project secret into a text/password input in Playwright MCP via browser_type "
@@ -324,7 +314,6 @@ LOCAL_TOOL_HANDLERS = {
     "run_command": run_command,
     "check_command": check_command,
     "search_files": search_files,
-    "get_diagnostics": get_diagnostics,
     "browser_fill_secret": browser_fill_secret,
     "browser_session": browser_session,
     AGENTS_TOOL: check_agents,

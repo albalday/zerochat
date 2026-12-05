@@ -88,7 +88,7 @@ class DevelopmentStaticFilesTest(unittest.TestCase):
         for path in ("/js/../todo.txt", "/..", "/js/%2e%2e/x", "/js/%2E%2E/x", "/js\\..\\x", "/a/..?b=c"):
             with self.subTest(path=path):
                 self.assertTrue(zerochat.has_dot_segment(path))
-        for path in ("/", "/zerochat.html", "/js/app.min.js", "/files.html?path=../x", "/a..b/c", "/mcp/external"):
+        for path in ("/", "/zerochat.html", "/js/app.min.js", "/zerochat.html?project=../x", "/a..b/c", "/mcp/external"):
             with self.subTest(path=path):
                 self.assertFalse(zerochat.has_dot_segment(path))
 

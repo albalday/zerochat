@@ -65,7 +65,6 @@ py zerochat.py</code></pre></div>
             <li><strong>Tarjetas y alcance:</strong> cada comando muestra una tarjeta con estado, duración, últimas 40 líneas en vivo, <strong>Ver log completo</strong> y <strong>Detener</strong>. Si quedan comandos en marcha al terminar un turno, aparece un aviso plegado al final del chat y el modelo recibe su resultado en tu siguiente mensaje. Cada comando pertenece a su proyecto; al pulsar Detener o cerrar ZeroChat se detienen (en Windows al instante; en POSIX se limpian huérfanos en el siguiente arranque).</li>
           </ul>
         </li>
-        <li><strong>Comprobaciones de sintaxis:</strong> <code>get_diagnostics</code> (Python, JS y JSON); no sustituye las pruebas del proyecto.</li>
         <li><strong>Navegador:</strong> Playwright MCP junto con <code>browser_fill_secret</code> (relleno seguro de secretos del proyecto) y <code>browser_session</code> (sesiones persistentes con nombre). Requiere Node.js; consulta la <a href="browser-action.html">guía del navegador</a>. Dentro de la interfaz, el navegador lo usa una conversación cada vez y queda libre tras 1 minuto sin uso.</li>
       </ul>
       <p>Los resultados de herramientas forman parte de la conversación y pueden enviarse al modelo seleccionado.</p>

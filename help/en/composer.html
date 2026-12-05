@@ -26,7 +26,7 @@
 
     <div class="card">
       <h2>1. Message input</h2>
-      <p>The field grows as you type. Its lower bar contains attachments, reasoning (with subagents and project mode), RAG selection and context telemetry; tools, MCP services and browser settings are configured per project in Settings.</p>
+      <p>The field grows as you type. Its lower bar contains attachments, reasoning (with subagents), knowledge (RAG) and context telemetry; the project and its mode are managed from the header; tools, MCP services and browser settings are configured per project in Settings.</p>
       <p>Status cards appear above the input when active: the live <strong>turn plan</strong> (<code>update_plan</code>, collapsible and allowing you to dismiss pending steps or notes while the model works), the <strong>attention notice</strong> when any server run is waiting for input or failed, and the <strong>supervision notice</strong> when viewing an agent conversation.</p>
       <p>Press Send to start a response (if <strong>Background execution</strong> is enabled in the profile selector, the turn runs on the server even if you close the tab). During generation, the button lets you stop it; stopping cancels pending work but does not undo an edit, command or web action that has already run.</p>
     </div>
@@ -58,7 +58,7 @@
       <p>Responses support Markdown, normalised mathematical notation, code blocks with copy, and tables with horizontal scrolling and CSV download (RFC 4180). Provider reasoning appears in collapsible blocks and tool calls in cards with arguments, results and status.</p>
       <ul>
         <li><strong>Isolated preview:</strong> HTML or SVG blocks and cards that write files (such as <code>write_file</code>) offer <strong>Preview</strong> in a new tab inside a sandboxed frame (its scripts run without access to cookies, storage or the local server).</li>
-        <li><strong>Diff viewer:</strong> with the local server, <code>write_file</code> and <code>edit_file</code> cards include <strong>Diff</strong> to open <code>git difftool</code> against <code>HEAD</code> (or the last commit). If Git has no graphical viewer configured, ZeroChat proposes the first one installed (VS Code, Meld, KDiff3, Kompare or gVim) or installing <code>webdiff</code> in its local environment, showing the <code>git config --global</code> commands first.</li>
+        <li><strong>Diff viewer:</strong> with the local server, <code>write_file</code> and <code>edit_file</code> cards include <strong>Diff</strong>, which opens the file's changes against <code>HEAD</code> in a new tab; if it has no pending changes, it offers those of the last commit that modified it. The viewer includes a button to open the whole file.</li>
         <li><strong>Images and message actions:</strong> any image shown (attachments, web, RAG or screenshots) opens full size when clicked. Messages include actions to copy, reuse a prompt, undo the last turn or branch the conversation.</li>
       </ul>
       <p>Formatting does not validate content: check code, calculations and links before using them.</p>

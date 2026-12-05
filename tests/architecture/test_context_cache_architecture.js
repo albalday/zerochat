@@ -9,10 +9,7 @@ const ChatEngine = require('../../js/chat-engine.js');
 
 test('ContextCache - Jerarquía de prefijo en system prompt coloca base primero y fecha/RAG al final', () => {
   const history = [{ role: 'user', content: 'Consulta 1' }];
-  const config = {
-    systemPrompt: 'INSTRUCCION_BASE_MAESTRA',
-    systemDataPrompt: 'FORMATO_PLANO'
-  };
+  const config = { systemDataPrompt: 'INSTRUCCION_BASE_MAESTRA' };
   const effective = ChatEngine.buildEffectiveMessages(history, require('../../js/config-store.js').normalize(config), {
     currentRagSystemContext: 'CONTEXTO_RAG_VARIABLE'
   });
@@ -34,7 +31,7 @@ test('ContextCache - Jerarquía de prefijo en system prompt coloca base primero 
 });
 
 test('ContextCache - el bloque del proyecto es estable: sigue a la base y precede a RAG y fecha', () => {
-  const sys = ChatEngine.buildEffectiveMessages([{ role: 'user', content: 'Consulta' }], require('../../js/config-store.js').normalize({ systemPrompt: 'INSTRUCCION_BASE_MAESTRA' }), {
+  const sys = ChatEngine.buildEffectiveMessages([{ role: 'user', content: 'Consulta' }], require('../../js/config-store.js').normalize({ systemDataPrompt: 'INSTRUCCION_BASE_MAESTRA' }), {
     currentRagSystemContext: 'CONTEXTO_RAG_VARIABLE',
     projectContext: { status: 'ready', cwd: '/repo', rules: { content: 'NORMAS_PROYECTO' }, state: { content: '' } }
   }).find(m => m.role === 'system').content;

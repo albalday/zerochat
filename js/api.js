@@ -791,21 +791,6 @@
     }
   }
 
-  /**
-   * Obtiene las capacidades del proveedor resuelto para una URL o tipo de API.
-   */
-  function getProviderCapabilities(rawUrl, explicitType, model) {
-    return registry.getCapabilities(rawUrl, model, explicitType);
-  }
-
-  /**
-   * Diagnostica el endpoint del proveedor y analiza sus capacidades declaradas, inferidas y comprobadas.
-   */
-  async function inspectProvider(config = {}, options = {}) {
-    const { apiUrl, apiType, apiKey, model } = config;
-    return registry.inspect(apiUrl, String(apiKey || '').trim(), model, apiType, options);
-  }
-
   return {
     fetchServerModels,
     downloadLocalModel,
@@ -813,8 +798,6 @@
     cancelLocalModelOperation,
     streamChatCompletion,
     createReasoningTagSplitter,
-    getProviderCapabilities,
-    inspectProvider,
     MODEL_UNAVAILABLE,
     registry
   };

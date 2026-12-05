@@ -27,9 +27,9 @@ DIRECTORY_RULE_PATTERN = re.compile(r"^([RWX]+):(.+)$")
 COMMAND_TOOL = "run_command"
 JOB_CONTROL_TOOL = "check_command"
 # Herramientas integradas que acceden al sistema de archivos por su argumento de ruta.
-READ_PATH_TOOLS = frozenset(("read_file", "list_directory", "search_files", "get_diagnostics"))
+READ_PATH_TOOLS = frozenset(("read_file", "list_directory", "search_files"))
 WRITE_PATH_TOOLS = frozenset(("edit_file", "write_file"))
-DIRECTORY_PATH_TOOLS = frozenset(("list_directory", "search_files", "get_diagnostics"))
+DIRECTORY_PATH_TOOLS = frozenset(("list_directory", "search_files"))
 MAX_COMMAND_PATTERNS = 50
 COMMAND_PATTERN_FORBIDDEN = re.compile(r"[;&|<>$`'\"\\\n\r]")
 # Lo que nunca cubre un comodín: expansión de la shell (variables, llaves, comillas invertidas, ~ inicial),

@@ -11,9 +11,9 @@
     ChatStorage: Storage, ChatI18n: I18n, ChatDebug: Debug, ChatState: State,
     ChatEngine: Engine, ChatDialogs: Dialogs, ChatConfig: Config,
     ChatProfileRepository: ProfileRepo, ChatProviders: Providers, ChatMCP: MCP,
-    ChatUIProject: UIProject, ChatUIFolderPicker: UIFolderPicker, ChatMessageTurns: MessageTurns,
+    ChatUIProject: UIProject, ChatMessageTurns: MessageTurns,
     ChatConversationService: ConversationService, ChatGenerationController: GenerationController,
-    ChatUIReasoning: UIReasoning, ChatUIInspector: UIInspector,
+    ChatUIReasoning: UIReasoning, ChatUIProjectPanel: UIProjectPanel, ChatUIModels: UIModels,
     ChatUISidebar: UISidebar, ChatUISettings: UISettings, ChatUIShell: UIShell,
     ChatUITransfer: UITransfer, ChatUIProfiles: UIProfiles, ChatUIComposer: UIComposer,
     ChatUICommandJobs: UICommandJobs, ChatUIConversation: UIConversation,
@@ -21,7 +21,7 @@
     ChatUIConnection: UIConnection, ChatRagUI: RagUI, ChatRunMode: RunMode,
     ChatBackendSession: BackendSession, ChatServerRun: ServerRun, ChatTabAlert: TabAlert,
     ChatProfileCheck: ProfileCheck, ChatContextManager: ContextManager,
-    ChatUIGenerationStatus: UIGenerationStatus
+    ChatUIGenerationStatus: UIGenerationStatus, ChatUIProfileTest: UIProfileTest
   } = window;
   const { t } = I18n;
 
@@ -39,7 +39,6 @@
     btnCloseSidebar: 'btn-close-sidebar',
     btnSidebarNewTab: 'btn-sidebar-new-tab',
     btnSidebarNewChat: 'btn-sidebar-new-chat',
-    btnOpenProjectFiles: 'btn-open-project-files',
     sidebarSearchInput: 'sidebar-search-input',
     sidebarProjectFilter: 'sidebar-project-filter',
     sidebarHistorySwitch: 'sidebar-history-switch',
@@ -53,13 +52,7 @@
     sidebarViewSettings: 'sidebar-view-settings',
     btnSidebarBackToChats: 'btn-sidebar-back-to-chats',
     btnCloseSidebarSettings: 'btn-close-sidebar-settings',
-    sidebarSettingsNav: 'sidebar-settings-nav',
     sidebarSettingsProjectLabel: 'sidebar-settings-project-label',
-    sidebarRagNav: 'sidebar-rag-nav',
-    sidebarSettingsFooter: 'sidebar-settings-footer',
-    btnRagBack: 'btn-rag-back',
-    btnRagBranches: 'btn-rag-branches',
-    btnRagActivate: 'btn-rag-activate',
     chatContainer: 'chat-container',
     // Modal de exportación
     exportModal: 'export-modal',
@@ -69,7 +62,7 @@
     btnExportJson: 'btn-export-json',
     btnExportHtml: 'btn-export-html',
     btnExportPrint: 'btn-export-print',
-    // Perfil activo e inspector
+    // Perfil activo
     headerProfileMenu: 'header-profile-menu',
     headerReadonlyBadge: 'header-readonly-badge',
     activeProfileTrigger: 'active-profile-trigger',
@@ -78,9 +71,6 @@
     toggleBackgroundRun: 'toggle-background-run',
     profileBackgroundHint: 'profile-background-hint',
     activeProfileList: 'active-profile-list',
-    inspectorDialog: 'inspector-dialog',
-    inspectorProfileName: 'inspector-profile-name',
-    btnCloseInspector: 'btn-close-inspector',
     btnMenuNewProfile: 'btn-menu-new-profile',
     btnMenuCloseProfiles: 'btn-menu-close-profiles',
     // Telemetría de contexto
@@ -139,17 +129,24 @@
     btnDismissAttention: 'btn-dismiss-attention',
     fileInput: 'file-input',
     attachmentsContainer: 'attachments-container',
-    // Razonamiento y modo proyecto
+    // Razonamiento y Subagentes
     btnReasoning: 'btn-reasoning',
     reasoningSubagentsBadge: 'reasoning-subagents-badge',
     reasoningLabel: 'reasoning-label',
-    reasoningProjectLabel: 'reasoning-project-label',
     reasoningSubagentsLabel: 'reasoning-subagents-label',
     reasoningModal: 'reasoning-modal',
     reasoningIntensity: 'reasoning-intensity',
     reasoningIntensityValue: 'reasoning-intensity-value',
     btnCloseReasoning: 'btn-close-reasoning',
     chkSubagents: 'chk-subagents',
+    // Proyecto (cabecera)
+    btnProject: 'btn-project',
+    projectButtonName: 'project-button-name',
+    projectModal: 'project-modal',
+    projectModalTabs: 'project-modal-tabs',
+    projectTabOverview: 'project-tab-overview',
+    projectTabFiles: 'project-tab-files',
+    btnCloseProject: 'btn-close-project',
     projectModePanel: 'project-mode-panel',
     // Panel de Debug & Logs
     btnToggleDebug: 'btn-toggle-debug',
@@ -191,6 +188,7 @@
     settingApiType: 'setting-api-type',
     settingApiUrl: 'setting-api-url',
     btnQueryServer: 'btn-query-server',
+    btnTestProfile: 'btn-test-profile',
     serverQueryStatus: 'server-query-status',
     settingApiKey: 'setting-api-key',
     settingApiKeyLocked: 'setting-api-key-locked',
@@ -200,11 +198,9 @@
     modelDatalist: 'model-datalist',
     modelSelectHelper: 'model-select-helper',
     webllmParamsPanel: 'webllm-params-panel',
-    profileChapterBehavior: 'profile-chapter-behavior',
     profileChapterConnection: 'profile-chapter-connection',
     profileSummaryConnection: 'profile-summary-connection',
     profileSummaryWebllm: 'profile-summary-webllm',
-    profileSummaryBehavior: 'profile-summary-behavior',
     webllmLocalHint: 'webllm-local-hint',
     webllmHelpLink: 'webllm-help-link',
     apiKeyHintText: 'api-key-hint-text',
@@ -214,13 +210,11 @@
     mcpDirectoryRulesError: 'mcp-directory-rules-error',
     settingWebllmContextWindow: 'setting-webllm-context-window',
     settingWebllmPrefillChunk: 'setting-webllm-prefill-chunk',
-    settingSystemPrompt: 'setting-system-prompt',
     settingContextWindow: 'setting-context-window',
     settingSystemDataPrompt: 'setting-system-data-prompt',
+    btnResetSystemDataPrompt: 'btn-reset-system-data-prompt',
     settingTemperature: 'setting-temperature',
     temperatureVal: 'temperature-val',
-    temperatureHint: 'temperature-hint',
-    inspectorResults: 'inspector-results',
     agentToolsContainer: 'agent-tools-container',
     // Conexión con el servidor local e identificación
     settingLocalBackend: 'setting-local-backend',
@@ -240,20 +234,6 @@
     loginError: 'login-error',
     loginCancel: 'login-cancel',
     loginSubmit: 'login-submit',
-    folderPickerDialog: 'folder-picker-dialog',
-    folderPickerPathForm: 'folder-picker-path-form',
-    folderPickerPath: 'folder-picker-path',
-    folderPickerRecentSection: 'folder-picker-recent-section',
-    folderPickerRecent: 'folder-picker-recent',
-    folderPickerCurrent: 'folder-picker-current',
-    folderPickerList: 'folder-picker-list',
-    folderPickerTruncated: 'folder-picker-truncated',
-    folderPickerNewToggle: 'folder-picker-new-toggle',
-    folderPickerNewForm: 'folder-picker-new-form',
-    folderPickerNewName: 'folder-picker-new-name',
-    folderPickerError: 'folder-picker-error',
-    folderPickerCancel: 'folder-picker-cancel',
-    folderPickerUse: 'folder-picker-use',
     // MCP
     mcpToolsContainer: 'mcp-tools-container',
     mcpLocalToolsCard: 'mcp-local-tools-card',
@@ -284,6 +264,7 @@
   function ensureModalsMarkup() {
     UISettings.ensureDialogMarkup();
     UIProfiles.ensureDialogMarkup();
+    UIProfileTest.ensureDialogMarkup();
     RagUI.ensureDialogMarkup();
     UITransfer.ensureDialogMarkup();
     Debug.ensureDialogMarkup();
@@ -533,7 +514,7 @@
   }
 
   // ==========================================================================
-  // Modelos, perfiles e inspector
+  // Modelos y perfiles
   // ==========================================================================
 
   function loadCachedModels(targetConfig) {
@@ -541,15 +522,7 @@
       apiUrl: elements.settingApiUrl.value || getRuntimeConfig().apiUrl,
       apiType: elements.settingApiType.value || getRuntimeConfig().apiType
     };
-    return UIInspector.loadCachedModels(elements, config);
-  }
-
-  async function inspectProfile(profile) {
-    if (profile.id === getRuntimeConfig().activeProfile?.id) ProfileCheck.recheck();
-    elements.inspectorProfileName.textContent = profile.name || '';
-    elements.inspectorResults.innerHTML = '';
-    if (!elements.inspectorDialog.open) elements.inspectorDialog.showModal();
-    await UIInspector.handleRunInspector(elements, getRuntimeConfig(), profile);
+    return UIModels.loadCachedModels(elements, config);
   }
 
   const isBusy = () => State.isConversationBusy();
@@ -615,8 +588,8 @@
   function applyLanguage(lang) {
     UISettings.applyLanguage(elements, lang);
     UIReasoning.updateReasoningUI(elements, getRuntimeConfig().reasoningEffort);
-    UIReasoning.syncProjectIndicator(elements, getRuntimeConfig(), State.get('project'));
-    UIProject.syncProjectFilesLink(elements);
+    UIReasoning.syncSubagentsIndicator(elements, getRuntimeConfig());
+    renderProjectPanel();
     syncLiveServerRun();
     syncComposerBusyControls();
     UIComposer.renderAttentionNotice(elements, getAttentionCounts(), { liveLoaded: attentionLiveLoaded() });
@@ -637,7 +610,7 @@
       if (config.model) elements.modelSelectHelper.value = config.model;
     }
     UIReasoning.updateReasoningUI(elements, config.reasoningEffort);
-    UIReasoning.syncProjectIndicator(elements, config, State.get('project'));
+    UIReasoning.syncSubagentsIndicator(elements, config);
     syncServerRunControl();
     applyTheme(config.theme);
     applyLanguage(config.language);
@@ -665,17 +638,7 @@
   // Navegación de ajustes en la barra lateral
   // ==========================================================================
 
-  function showSidebarNav(nav) {
-    elements.sidebarSettingsNav.hidden = nav !== 'settings';
-    elements.sidebarRagNav.hidden = nav !== 'rag';
-    elements.sidebarSettingsFooter.hidden = nav !== 'settings';
-    if (nav === 'settings') UISettings.syncProjectScopeLabels(elements);
-    else UISidebar.setActiveSettingsSection(elements, '');
-  }
-
-  function openSettingsSection(sectionId = 'model') {
-    if (sectionId === 'rag') return showSidebarNav(sectionId);
-    if (sectionId === 'rag-manage') return RagUI.openManageModal();
+  function openSettingsSection(sectionId = 'instructions') {
     UISettings.openSettingsSection(elements, getRuntimeConfig(), sectionId);
     if (sectionId === 'mcp') {
       UIMcp.verifyActiveConnection().catch(error => console.warn('[App] Could not verify the MCP connection:', error));
@@ -746,20 +709,16 @@
       renderList: renderSidebarChats,
       onSyncSessions: () => ConversationService.loadSessionsFromStorage(getConversationServiceOptions()),
       onDeleteAllSessions: () => ConversationService.deleteAllSessions(getConversationServiceOptions()),
-      onOpenSettingsMode: () => showSidebarNav('settings'),
+      onOpenSettingsMode: () => UISettings.syncProjectScopeLabels(elements),
       onOpenConnection: () => {
         openSettingsSection('connection');
         if (UISidebar.isMobile()) UISidebar.closeSidebar(elements);
       },
-      onBackToChats: () => showSidebarNav('settings'),
       onSelectSettingsSection: sectionId => {
         openSettingsSection(sectionId);
-        if (sectionId !== 'rag' && UISidebar.isMobile()) UISidebar.closeSidebar(elements);
+        if (UISidebar.isMobile()) UISidebar.closeSidebar(elements);
       }
     });
-    elements.btnRagBack.addEventListener('click', () => showSidebarNav('settings'));
-    elements.btnRagBranches.addEventListener('click', () => openSettingsSection('rag-manage'));
-    elements.btnRagActivate.addEventListener('click', () => RagUI.openActivationModal());
 
     elements.btnSidebarNewTab.addEventListener('click', updateNewTabLink);
     elements.btnSidebarNewTab.addEventListener('pointerdown', updateNewTabLink);
@@ -777,21 +736,26 @@
       isBusy: () => ConversationService.blockSessionTransitionIfBusy('chat_import_blocked_generating')
     });
 
-    UIFolderPicker.mount({
-      dialog: elements.folderPickerDialog, pathForm: elements.folderPickerPathForm, path: elements.folderPickerPath,
-      recentSection: elements.folderPickerRecentSection, recent: elements.folderPickerRecent, current: elements.folderPickerCurrent,
-      list: elements.folderPickerList, truncated: elements.folderPickerTruncated, newToggle: elements.folderPickerNewToggle,
-      newForm: elements.folderPickerNewForm, newName: elements.folderPickerNewName, error: elements.folderPickerError,
-      cancel: elements.folderPickerCancel, use: elements.folderPickerUse
-    });
-
     // Razonamiento (Thinking)
     UIReasoning.mount(elements, {
       onSelectLevel: level => {
         Config.updateRuntime({ reasoningEffort: level });
         persistActiveSessionSettings({ reasoningEffort: level });
       },
-      onToggleSubagents: enabled => Config.updateRuntime({ subagents: enabled }),
+      onToggleSubagents: enabled => Config.updateRuntime({ subagents: enabled })
+    });
+    elements.btnReasoning.addEventListener('click', event => {
+      event.stopPropagation();
+      UIReasoning.toggleReasoningMenu(elements, getRuntimeConfig());
+    });
+
+    // Proyecto (cabecera)
+    UIProjectPanel.mount(elements, {
+      onOpen: () => {
+        renderProjectPanel();
+        // Al abrirlo se releen las normas y el estado del proyecto: el diálogo no tiene botón de recarga.
+        UIProject.refreshProjectContext();
+      },
       handlers: UIProject.createPanelHandlers({
         elements,
         createNewSession,
@@ -800,13 +764,6 @@
         getChatHistory,
         submitComposerText
       })
-    });
-    elements.btnReasoning.addEventListener('click', event => {
-      event.stopPropagation();
-      UIReasoning.toggleReasoningMenu(elements, getRuntimeConfig());
-      renderProjectPanel();
-      // Al abrirlo se releen las normas y el estado del proyecto: el panel no tiene botón de recarga.
-      if (!elements.reasoningModal.hidden) UIProject.refreshProjectContext();
     });
     document.addEventListener('click', event => {
       const modal = elements.reasoningModal;
@@ -847,13 +804,13 @@
         populateProfileSelector: id => UIProfiles.populateProfileSelector(id)
       }
     });
+    UIProfileTest.mount();
     UIProfiles.mount({
       elements,
       getRuntimeConfig,
       loadCachedModels,
       resetTelemetryDisplay,
       updateUIFromConfig,
-      inspectProfile,
       onServerModeChanged: active => {
         persistActiveSessionSettings({
           serverRun: active,
@@ -869,11 +826,10 @@
 
     elements.btnQueryServer.addEventListener('click', async event => {
       event.preventDefault();
-      if (await UIInspector.handleQueryServer(elements, getRuntimeConfig())) {
+      if (await UIModels.handleQueryServer(elements, getRuntimeConfig())) {
         UIProfiles.setProfileQueryState(true);
       }
     });
-    elements.btnCloseInspector.addEventListener('click', () => elements.inspectorDialog.close());
 
     const bindPreference = (buttons, attribute, apply, key) => buttons.forEach(button => {
       button.addEventListener('click', event => {
@@ -929,6 +885,7 @@
     syncComposerBusyControls();
 
     State.subscribe(state => state.mcp.status, syncServerRunControl);
+    State.subscribe(state => state.mcp.status, () => UIReasoning.syncSubagentsIndicator(elements, getRuntimeConfig()));
     State.subscribe(state => state.ui.profileCheck, () => UIProfiles.syncActiveProfileTrigger());
     State.subscribe(state => state.ui.generationStatus, status => UIGenerationStatus.render(elements.generationStatus, status));
     syncServerRunControl();
@@ -1024,7 +981,7 @@
     setupEventListeners();
     if (UISidebar.isMobile()) UISidebar.closeSidebar(elements);
 
-    RagUI.initRagUI();
+    RagUI.initRagUI({ serverMode: isServerRunEnabled });
     UIConnection.mount({
       openButton: elements.btnOpenConnection, local: elements.settingLocalBackend,
       remoteFields: elements.connectionRemoteFields, url: elements.settingBackendUrl,

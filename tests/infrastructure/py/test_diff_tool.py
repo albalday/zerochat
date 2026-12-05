@@ -1,84 +1,10 @@
-import os
-import shutil
 import subprocess
 import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from backend import use_data_dir, zerochat
-
-REAL_WHICH = shutil.which
-REAL_RUN = subprocess.run
-
-
-def which_only(*names):
-    return lambda cmd: REAL_WHICH(cmd) if cmd == "git" else (f"/usr/bin/{cmd}" if cmd in names else None)
-
-
-def git_get(key):
-    return REAL_RUN(["git", "config", "--global", "--get", key], capture_output=True, text=True).stdout.strip()
-
-
-class GuiDiffToolTest(unittest.TestCase):
-    def setUp(self):
-        data_dir = use_data_dir(self)
-        patcher = patch.dict(os.environ, {"GIT_CONFIG_GLOBAL": str(data_dir / "gitconfig"), "GIT_CONFIG_NOSYSTEM": "1"})
-        patcher.start()
-        self.addCleanup(patcher.stop)
-
-    def test_sin_visor_en_git_se_propone_el_primero_instalado_y_solo_se_configuran_conocidos(self):
-        # Las órdenes propuestas son las que configure_gui_diff_tool aplica después.
-        with patch("shutil.which", which_only("gvim", "meld", "webdiff")):
-            self.assertEqual(zerochat.detect_gui_diff_tool(), {"tool": "meld", "install": False, "commands": ["git config --global diff.guitool meld"]})
-            self.assertEqual(zerochat.configure_gui_diff_tool("meld"), {"tool": "meld"})
-            self.assertEqual(git_get("diff.guitool"), "meld")
-            for bad in ("nano", None, ["meld"], "kompare"):
-                with self.subTest(tool=bad), self.assertRaises(ValueError):
-                    zerochat.configure_gui_diff_tool(bad)
-            self.assertEqual(git_get("diff.guitool"), "meld")
-        REAL_RUN(["git", "config", "--global", "--unset", "diff.guitool"], check=True)
-        with patch("shutil.which", which_only("code", "meld")):
-            self.assertEqual(zerochat.detect_gui_diff_tool()["tool"], "vscode")
-        with patch("shutil.which", which_only("webdiff")):
-            self.assertEqual(zerochat.detect_gui_diff_tool(), {"tool": "webdiff", "install": False, "commands": [
-                """git config --global difftool.webdiff.cmd '"/usr/bin/webdiff" "$LOCAL" "$REMOTE"'""",
-                "git config --global diff.guitool webdiff",
-            ]})
-
-    def test_sin_ninguno_se_instala_webdiff_en_el_entorno_de_zerochat(self):
-        venv_python = zerochat.get_venv_python(zerochat.get_venv_dir())
-        venv_webdiff = zerochat._venv_webdiff()
-        pip_result = subprocess.CompletedProcess([], 1, "", "boom")
-
-        def fake_run(cmd, **kwargs):
-            if cmd[1:4] != ["-m", "pip", "install"]:
-                return REAL_RUN(cmd, **kwargs)
-            self.assertEqual((cmd[0], cmd[4]), (str(venv_python), zerochat.WEBDIFF_REQUIREMENT))
-            if pip_result.returncode == 0:
-                venv_webdiff.touch()
-            return pip_result
-
-        def fake_venv():
-            venv_python.parent.mkdir(parents=True, exist_ok=True)
-            venv_python.touch()
-
-        with patch("shutil.which", which_only()), patch("subprocess.run", side_effect=fake_run), \
-                patch.object(zerochat, "ensure_virtual_environment", side_effect=fake_venv):
-            proposal = zerochat.detect_gui_diff_tool()
-            self.assertEqual((proposal["tool"], proposal["install"]), ("webdiff", True))
-            with self.assertRaisesRegex(RuntimeError, "boom"):
-                zerochat.configure_gui_diff_tool("webdiff")
-            self.assertEqual(git_get("diff.guitool"), "")
-            pip_result.returncode = 0
-            self.assertEqual(zerochat.configure_gui_diff_tool("webdiff"), {"tool": "webdiff"})
-            self.assertEqual(git_get("diff.guitool"), "webdiff")
-            self.assertEqual(git_get("difftool.webdiff.cmd"), f'"{venv_webdiff}" "$LOCAL" "$REMOTE"')
-            self.assertEqual(zerochat.detect_gui_diff_tool(), {**proposal, "install": False})
-        # El webdiff del entorno de ZeroChat tiene prioridad sobre el del PATH.
-        with patch("shutil.which", which_only("webdiff")):
-            self.assertIn(str(venv_webdiff), zerochat.detect_gui_diff_tool()["commands"][0])
-
+from backend import zerochat
 
 class BuiltinDiffTest(unittest.TestCase):
     def test_render_diff_html_escapes_and_formats(self):
@@ -160,12 +86,9 @@ index 1234567..89abcdef 100644
             self.assertIn("-line 2", res_modified["diff"])
             self.assertIn("+line 2 modified", res_modified["diff"])
 
-            # 5. open_file_diff uses generate_file_diff by default and embeds full file button
-            res_open = zerochat.open_file_diff(str(target_file), zerochat.project_context())
-            self.assertTrue(res_open["success"])
-            self.assertTrue(res_open["has_diff"])
-            self.assertIn("html", res_open)
-            self.assertIn("btn-full-file", res_open["html"])
+            # 5. El visor lleva el botón del archivo entero; un diff histórico fallido no cae al fichero actual (M98-T26).
+            self.assertIn("btn-full-file", res_modified["html"])
+            self.assertIsNone(zerochat._full_file_bytes("git", repo_path, target_file, "inexistente.txt", res_fallback["commit"]))
 
             # 6. Tope de bytes: la salida de git diff cabe en N y se corta con aviso en N+1; el archivo entero
             # del visor solo va si cabe.
@@ -207,43 +130,3 @@ index 1234567..89abcdef 100644
             self.assertNotIn("line 3\n", diff_text)
             self.assertNotIn("line 16\n", diff_text)
 
-
-
-class GuiFileDiffCommandTest(unittest.TestCase):
-    """git difftool compara lo mismo que el visor propio: el archivo nuevo con /dev/null, el cambiado con HEAD
-    y, sin cambios y con commit_fallback, su último commit (el primero, con el árbol vacío)."""
-
-    def test_difftool_recibe_las_revisiones_de_cada_caso(self):
-        repo = use_data_dir(self) / "repo"
-        repo.mkdir()
-        for args in (["init"], ["config", "user.email", "t@example.com"], ["config", "user.name", "T"], ["config", "diff.guitool", "meld"]):
-            REAL_RUN(["git", *args], cwd=repo, check=True, capture_output=True)
-        target = repo / "a.txt"
-        target.write_text("uno\n", encoding="utf-8")
-        ctx = zerochat.SecurityContext(repo.resolve())
-        launched = []
-
-        real_popen = subprocess.Popen
-
-        def fake_popen(cmd, **kwargs):
-            if "difftool" not in cmd:
-                return real_popen(cmd, **kwargs)
-            launched.append(cmd[cmd.index("--gui") + 1:])
-            return type("Proc", (), {"pid": 1, "wait": lambda self: 0})()
-
-        with patch.object(zerochat.subprocess, "Popen", fake_popen):
-            self.assertEqual(zerochat.open_file_diff(str(target), ctx, gui=True)["mode"], "working_tree")
-            REAL_RUN(["git", "add", "a.txt"], cwd=repo, check=True)
-            REAL_RUN(["git", "commit", "-m", "1"], cwd=repo, check=True, capture_output=True)
-            self.assertIs(zerochat.open_file_diff(str(target), ctx, gui=True)["has_diff"], False)
-            commit = zerochat.open_file_diff(str(target), ctx, commit_fallback=True, gui=True)
-            target.write_text("dos\n", encoding="utf-8")
-            zerochat.open_file_diff(str(target), ctx, gui=True)
-        self.assertEqual(commit["mode"], "commit")
-        self.assertEqual(launched, [
-            ["--no-index", "--", os.devnull, str(target)],
-            [zerochat.GIT_EMPTY_TREE, commit["commit"], "--", str(target)],
-            ["HEAD", "--", str(target)],
-        ])
-        # Un diff histórico fallido no cae al fichero actual del árbol de trabajo (M98-T26).
-        self.assertIsNone(zerochat._full_file_bytes("git", repo, target, "inexistente.txt", commit["commit"]))

@@ -230,7 +230,7 @@ describe('Browser - documents', () => {
 
   test('Browser - crear una rama la deja seleccionada, indexa y borra sus documentos y cerrar con cambios pide confirmación', async () => {
     await withTestApp(async page => {
-      await page.evaluate(() => ChatRagUI.openManageModal());
+      await page.click('#btn-open-rag');
       await page.waitForFunction(() => document.getElementById('rag-manage-branch-select').options.length === 1);
       await page.fill('#rag-branch-name-input', 'Contratos');
       await page.click('#btn-rag-save-branch');
@@ -238,6 +238,7 @@ describe('Browser - documents', () => {
       const branchId = await page.evaluate(async () => (await ChatRagStorage.getBranches())[0].id);
       assert.equal(await page.inputValue('#rag-manage-branch-select'), branchId, 'La rama nueva queda seleccionada');
       assert.equal(await page.locator('#btn-rag-save-branch').isDisabled(), true);
+      await page.locator('#rag-active-branch-list [data-branch-id]', { hasText: 'Contratos' }).waitFor();
 
       // El área de trabajo se repinta tras indexar: sus eventos siguen atendiéndose.
       await page.locator('#rag-file-input').setInputFiles({ name: 'clausulas.txt', mimeType: 'text/plain', buffer: Buffer.from('Cláusula de rescisión con preaviso de treinta días.') });
@@ -249,15 +250,15 @@ describe('Browser - documents', () => {
       assert.deepEqual(await page.evaluate(async id => (await ChatRagStorage.getDocumentsByBranch(id)).length, branchId), 0);
 
       await page.fill('#rag-branch-desc-input', 'Pendiente');
-      await page.click('#btn-close-rag-manage');
+      await page.click('#btn-close-rag');
       await page.waitForFunction(() => document.getElementById('notice-dialog').open);
       await page.click('#notice-cancel');
       await page.waitForFunction(() => !document.getElementById('notice-dialog').open);
-      assert.equal(await page.$eval('#rag-manage-modal', dialog => dialog.open), true, 'Rechazar la confirmación mantiene el diálogo');
-      await page.click('#btn-close-rag-manage');
+      assert.equal(await page.$eval('#rag-modal', dialog => dialog.open), true, 'Rechazar la confirmación mantiene el diálogo');
+      await page.click('#btn-close-rag');
       await page.waitForFunction(() => document.getElementById('notice-dialog').open);
       await page.click('#notice-accept');
-      await page.waitForFunction(() => !document.getElementById('rag-manage-modal').open);
+      await page.waitForFunction(() => !document.getElementById('rag-modal').open);
     });
   });
 

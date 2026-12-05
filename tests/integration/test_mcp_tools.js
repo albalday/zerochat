@@ -307,7 +307,7 @@ test('MCP Tools - respuesta a retos de autorización mediante executeToolCall y 
   }
 });
 
-test('MCP Tools - «Subagentes» da las herramientas del controlador con el servidor local y delegate_task solo sin él', async () => {
+test('MCP Tools - «Subagentes» da las herramientas del controlador solo con el servidor local', async () => {
   const originalFetch = global.fetch;
   const previousMcp = ChatState.get('mcp');
   const calls = [];
@@ -329,17 +329,16 @@ test('MCP Tools - «Subagentes» da las herramientas del controlador con el serv
     const tools = await new MCP.McpToolProvider(client).discoverTools();
     const readFile = tools.find(tool => tool.name === 'read_file');
     const checkAgents = tools.find(tool => tool.name === 'check_agents');
-    const delegate = AgentCore.registry.getTool('delegate_task');
-    const enabled = config => [readFile, checkAgents, delegate].map(tool => AgentCore.registry.isToolEnabledNow(tool, config));
+    const enabled = config => [readFile, checkAgents].map(tool => AgentCore.registry.isToolEnabledNow(tool, config));
     const on = ChatConfig.normalize({ subagents: true });
     const off = ChatConfig.normalize({ subagents: false, enabledTools: { check_agents: true } });
 
     assert.equal(checkAgents.settings.showInSettings, false, 'Sin interruptor en Ajustes: lo enciende «Subagentes»');
     ChatState.set('mcp', { status: 'connected', serverInfo: { cwd: '/home/user/proj' } });
-    assert.deepEqual(enabled(on), [true, true, false], 'Con servidor local, agentes del controlador y nunca delegate_task');
-    assert.deepEqual(enabled(off), [true, false, false], 'Apagado, ni un enabledTools guardado las enciende');
+    assert.deepEqual(enabled(on), [true, true], 'Con servidor local, agentes del controlador');
+    assert.deepEqual(enabled(off), [true, false], 'Apagado, ni un enabledTools guardado las enciende');
     ChatState.set('mcp', { status: 'disconnected' });
-    assert.deepEqual(enabled(on), [false, false, true], 'Sin servidor local, delegate_task');
+    assert.deepEqual(enabled(on), [false, false], 'Sin servidor local, nada');
   } finally {
     global.fetch = originalFetch;
     ChatState.set('mcp', previousMcp);

@@ -11,7 +11,7 @@ const ROOT = path.resolve(__dirname, '../..');
 const JS_DIR = path.join(ROOT, 'js');
 
 const SOURCES = new Map(listSourceFiles(JS_DIR).map(file => [file, fs.readFileSync(file, 'utf8')]));
-const OTHER_CONSUMERS = [path.join(ROOT, 'zerochat.html'), path.join(ROOT, 'files.html'), path.join(ROOT, 'sw.js')].map(file => fs.readFileSync(file, 'utf8'));
+const OTHER_CONSUMERS = [path.join(ROOT, 'zerochat.html'), path.join(ROOT, 'sw.js')].map(file => fs.readFileSync(file, 'utf8'));
 const relative = file => path.relative(ROOT, file);
 const lineOf = (source, index) => source.slice(0, index).split('\n').length;
 const escapeRegExp = value => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');

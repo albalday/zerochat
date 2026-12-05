@@ -27,7 +27,7 @@ test('Browser UI - sin preferencia guardada la interfaz usa el idioma del navega
 
 // Prueba de humo: recorre lo que se ejecuta en cada uso normal de la aplicación. Lo que ella cubre
 // no necesita prueba propia (tests/README.md, sección 6).
-test('Browser UI - humo: arranca, conversa con Espejo, gestiona conversaciones y abre los ajustes sin errores de consola', { timeout: 20000 }, async () => {
+test('Browser UI - humo: arranca, conversa sin perfil activo, gestiona conversaciones y abre los ajustes sin errores de consola', { timeout: 20000 }, async () => {
   const browser = await createTestBrowser();
   try {
     const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
@@ -75,17 +75,12 @@ test('Browser UI - humo: arranca, conversa con Espejo, gestiona conversaciones y
     assert.deepEqual(await titles(), ['Segunda']);
 
     await page.click('#btn-open-settings');
-    for (const section of ['model', 'tools', 'mcp', 'permissions']) {
+    for (const section of ['instructions', 'tools', 'mcp', 'permissions']) {
       await page.locator(`#sidebar-settings-nav [data-section="${section}"]`).evaluate(item => item.click());
       await page.waitForFunction(id => document.getElementById('settings-dialog').open && document.getElementById(`settings-${id}`).classList.contains('active'), section);
     }
     await page.click('#btn-close-settings');
     await page.waitForFunction(() => !document.getElementById('settings-dialog').open);
-    for (const [section, nav, back] of [['rag', '#sidebar-rag-nav', '#btn-rag-back']]) {
-      await page.locator(`#sidebar-settings-nav [data-section="${section}"]`).evaluate(item => item.click());
-      await page.waitForSelector(`${nav}:not([hidden])`);
-      await page.locator(back).evaluate(button => button.click());
-    }
     await page.locator('#sidebar-choice-language .btn-lang-toggle[data-lang="en"]').evaluate(button => button.click());
     await page.locator('#sidebar-choice-theme .btn-theme-toggle:not(.active)').evaluate(button => button.click());
     assert.equal(await page.evaluate(() => document.documentElement.lang), 'en');

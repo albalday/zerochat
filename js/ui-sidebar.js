@@ -297,7 +297,7 @@
    * Conecta la barra. `callbacks` aporta las acciones de las conversaciones (onSwitchSession,
    * onRenameSession, onDeleteSession, onExportSession, onNewSession y onDeleteAllSessions), el
    * repintado de la lista (renderList, también al buscar o cambiar el filtro de proyecto) y la
-   * navegación de ajustes (onOpenSettingsMode, onBackToChats, onSelectSettingsSection).
+   * navegación de ajustes (onOpenSettingsMode, onSelectSettingsSection).
    */
   function mount(elements, callbacks) {
     cleanups.forEach(cleanup => cleanup());
@@ -392,11 +392,8 @@
       callbacks.onOpenSettingsMode();
     });
     listen(elements.btnOpenConnection, 'click', () => callbacks.onOpenConnection());
-    listen(elements.btnSidebarBackToChats, 'click', () => {
-      setSidebarMode(elements, 'chat');
-      callbacks.onBackToChats();
-    });
-    // Los botones de las navegaciones secundarias comparten la clase pero no abren una sección.
+    listen(elements.btnSidebarBackToChats, 'click', () => setSidebarMode(elements, 'chat'));
+    // El enlace de ayuda comparte la clase pero no abre una sección.
     elements.sidebarSettingsItems.forEach(item => {
       if (item.dataset.section) listen(item, 'click', () => callbacks.onSelectSettingsSection(item.dataset.section));
     });

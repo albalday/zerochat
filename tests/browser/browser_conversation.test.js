@@ -620,18 +620,6 @@ test('Browser UI - ask_user habilita solo la pregunta pendiente y envía la opci
   } finally { await browser.close(); }
 });
 
-/** Utilidades de las pruebas del subagente: distinguen sus peticiones y simulan la respuesta del proveedor. */
-async function installSubagentTestHelpers(page) {
-  await page.evaluate(() => {
-    window.__subagentTest = {
-      isSubagent: params => params.messages.some(message => typeof message.content === 'string' && message.content.startsWith('[Subagent task]')),
-      reply: (params, text, toolCalls = []) => {
-        return { accumulatedText: text, toolCalls, stats: null };
-      }
-    };
-  });
-}
-
 test('Browser UI - la conversación de un agente se supervisa en solo lectura sin cambiar el perfil y solo se contesta su ask_user con servidor', async () => {
   const browser = await createTestBrowser();
   try {
@@ -747,98 +735,6 @@ test('Browser UI - la conversación de un agente se supervisa en solo lectura si
   } finally {
     await browser.close();
   }
-});
-
-test('Browser UI - el subagente de delegate_task muestra sus herramientas en su tarjeta y devuelve solo el informe', async () => {
-  const browser = await createTestBrowser();
-  try {
-    const page = await browser.newPage();
-    const errors = [];
-    page.on('pageerror', error => errors.push(error.message));
-    await page.goto(getIndexUrl(), { waitUntil: 'load' });
-    await page.setViewportSize({ width: 400, height: 800 });
-    await waitForAppReady(page);
-    await installSubagentTestHelpers(page);
-    const result = await page.evaluate(async () => {
-      const { isSubagent, reply } = window.__subagentTest;
-      const API = window.ChatAPI;
-      const original = API.streamChatCompletion;
-      const subagentRequests = [];
-      let parentRequests = 0;
-      API.streamChatCompletion = async params => {
-        if (isSubagent(params)) {
-          subagentRequests.push({ messages: params.messages.map(message => ({ role: message.role, content: message.content })), tools: params.tools.map(tool => tool.function.name) });
-          return subagentRequests.length === 1
-            ? reply(params, 'Calculo el valor.', [{ id: 'sub_1', type: 'function', function: { name: 'execute_javascript', arguments: JSON.stringify({ code: 'return 6 * 7;' }) } }])
-            : reply(params, 'El valor es **42**.');
-        }
-        parentRequests++;
-        return parentRequests === 1
-          ? reply(params, '', [
-            { id: 'parent_1', type: 'function', function: { name: 'delegate_task', arguments: JSON.stringify({ task: 'Compute 6 * 7 <b>now</b>.' }) } },
-            { id: 'parent_2', type: 'function', function: { name: 'execute_javascript', arguments: JSON.stringify({ code: 'return 1;' }) } }
-          ])
-          : reply(params, 'Listo.');
-      };
-      const container = document.createElement('div');
-      document.getElementById('messages-list').appendChild(container);
-      try {
-        const loop = await window.ChatEngine.executeAgentTurnLoop({
-          chatHistory: [{ role: 'user', content: 'Mensaje privado del agente principal' }],
-          appConfig: window.ChatConfig.normalize({ apiUrl: 'http://127.0.0.1:9/v1', apiType: 'openai', model: 'test-model', systemPrompt: 'Main system prompt', enabledTools: { execute_javascript: true, search_web: false, fetch_web_page: false, download_image: false, render_chart: true }, subagents: true }),
-          assistantMsgId: 'asst_subagent',
-          view: window.ChatUIConversation.createTurnView(container, { scrollToBottom() {} }),
-          onReasoningChunk() {},
-          onLog() {},
-          onStats() {},
-          onGenerationStatus() {}
-        });
-        const card = [...container.querySelectorAll('.subagent-card')];
-        const outer = card[0]?.closest('.tool-card-wrapper');
-        const steps = card[0]?.querySelector('.subagent-steps');
-        const topGroup = container.querySelector(':scope > .tool-call-group');
-        return {
-          topGroupStatus: topGroup?.querySelector('.tool-call-group-status')?.textContent,
-          parentCardsInTopGroup: topGroup?.querySelectorAll(':scope > .tool-call-group-history > .tool-call-group-cards > .tool-card-wrapper').length,
-          finalText: loop.finalAssistantText,
-          delegated: loop.chatHistory.find(message => message.role === 'tool' && message.name === 'delegate_task')?.content,
-          parentSawSubagentTool: loop.chatHistory.some(message => message.tool_call_id === 'sub_1'),
-          cards: card.length,
-          outerStandalone: outer?.parentElement === container && !outer.closest('.tool-call-group'),
-          stepTextBeforeTools: steps?.firstElementChild?.classList.contains('subagent-step-text') && steps.firstElementChild.nextElementSibling?.classList.contains('tool-call-group'),
-          emptyStepBlocks: [...(steps?.querySelectorAll('.subagent-step-text') || [])].filter(block => !block.textContent.trim()).length,
-          nestedCards: steps?.querySelectorAll('.tool-call-group .tool-card-wrapper').length,
-          stepText: steps?.querySelector('.subagent-step-text')?.textContent.trim(),
-          task: card[0]?.querySelector('.subagent-task')?.innerHTML,
-          report: card[0]?.querySelector('.subagent-report strong')?.textContent,
-          badge: card[0]?.querySelector('.tool-card-badge')?.className,
-          collapsed: card[0]?.classList.contains('collapsed'),
-          modelTagDisplay: getComputedStyle(card[0].querySelector('.subagent-model')).display,
-          subagentRequests
-        };
-      } finally {
-        API.streamChatCompletion = original;
-        container.remove();
-      }
-    });
-    assert.equal(result.finalText, 'Listo.');
-    assert.equal(result.delegated, 'El valor es **42**.');
-    assert.equal(result.parentSawSubagentTool, false, 'Los pasos del subagente no entran en el historial principal');
-    assert.equal(result.cards, 1);
-    assert.equal(result.outerStandalone, true, 'El subagente no se mete en el grupo de llamadas: ya agrupa las suyas');
-    assert.match(result.topGroupStatus, /^1\b/, 'El grupo principal no cuenta las herramientas del subagente');
-    assert.equal(result.parentCardsInTopGroup, 1, 'La llamada siguiente del agente principal no cae dentro de la tarjeta del subagente');
-    assert.equal(result.stepTextBeforeTools, true, 'El texto de cada paso precede a sus herramientas');
-    assert.equal(result.emptyStepBlocks, 0);
-    assert.equal(result.nestedCards, 1, 'La herramienta del subagente se pinta dentro de su tarjeta');
-    assert.equal(result.stepText, 'Calculo el valor.');
-    assert.equal(result.task, 'Compute 6 * 7 &lt;b&gt;now&lt;/b&gt;.');
-    assert.equal(result.report, '42');
-    assert.match(result.badge, /status-success/);
-    assert.equal(result.collapsed, true);
-    assert.equal(result.modelTagDisplay, 'none', 'Sin perfil «Subagente» no hay etiqueta de modelo, tampoco en móvil');
-    assert.deepEqual(errors, []);
-  } finally { await browser.close(); }
 });
 
 test('Browser UI - el HTML exportado se abre solo, sin scripts, con el aspecto del chat y desplazamiento normal', async () => {

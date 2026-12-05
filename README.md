@@ -67,7 +67,7 @@ ZeroChat es un entorno personal y privado de IA que escala de forma progresiva e
 ### Niveles de uso
 
 1. **Chat web simple (solo frontend):** Archivos estáticos en el navegador, sin acceso a archivos locales; historial y configuración se guardan en el almacenamiento local del navegador.
-2. **Chat con backend local:** Añade proyectos, herramientas de archivos y comandos, diagnósticos, servicios MCP y persistencia local en SQLite.
+2. **Chat con backend local:** Añade proyectos, herramientas de archivos y comandos, servicios MCP y persistencia local en SQLite.
 3. **CLI (`--prompt`, `--conversation`):** Peticiones no interactivas desde terminal, scripts o `cron`.
 4. **Ejecución desatendida en servidor:** Lanza turnos en segundo plano para poder cerrar el navegador y consultar o retomar la conversación más tarde.
 5. **Orquestación de agentes (`--run-file`):** Agentes autónomos y coordinados (`launch_agent`, `check_agents`) en segundo plano con supervisión humana (*HITL*).
@@ -76,7 +76,7 @@ ZeroChat es un entorno personal y privado de IA que escala de forma progresiva e
 
 - **Perfiles de IA y WebLLM:** OpenAI y APIs compatibles, Ollama, OpenRouter, Claude, Gemini e inferencia local WebGPU en el navegador con WebLLM. Soporta razonamiento, visión y llamadas a herramientas (*tool calling*).
 - **Documentos y RAG:** Adjuntos y colecciones locales con extracción de texto en el cliente y búsqueda léxica mediante Orama (sin requerir *embeddings* externos).
-- **Herramientas agénticas y proyectos:** Entorno aislado de JavaScript, búsqueda/lectura web, gráficos interactivos y subagentes; con el backend local añade carpetas de proyecto, comandos, servicios MCP y plantillas de agente.
+- **Herramientas agénticas y proyectos:** Entorno aislado de JavaScript, búsqueda/lectura web y gráficos interactivos; con el backend local añade carpetas de proyecto, comandos, servicios MCP, plantillas de agente y subagentes.
 - **Diagnóstico e historial:** Ramas de conversación, exportación a JSON/Markdown, impresión en PDF, métricas de contexto e inspección de peticiones.
 
 ### Inicio rápido

@@ -32,8 +32,6 @@
       open(name, args, invocationId) {
         return {
           element: null,
-          attachListeners() {},
-          nest: () => cards,
           async requestAuthorization(toolCall, authorization) {
             const responder = getResponder();
             if (responder) {

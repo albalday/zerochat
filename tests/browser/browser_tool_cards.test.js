@@ -151,28 +151,6 @@ describe('Browser UI - tarjetas y contenido interactivo', { concurrency: 2 }, ()
     });
   });
 
-  test('Browser UI - la tarjeta de delegate_task escapa el encargo y el historial restaura el informe o el error', async () => {
-    await withTestApp(async page => {
-      const result = await page.evaluate(() => {
-        const cards = window.ChatToolCards;
-        const tool = window.ChatAgentCore.registry.getTool('delegate_task');
-        const args = { task: '<img src=x onerror=alert(1)>' };
-        const card = cards.createLiveToolCard('delegate_task', args);
-        const delegateCall = { function: { name: 'delegate_task', arguments: JSON.stringify(args) } };
-        const report = cards.renderHistoricalToolCard(delegateCall, { content: tool.toModel(args, { success: true, report: '**Informe**' }) });
-        const failed = cards.renderHistoricalToolCard(delegateCall, { content: tool.toModel(args, { success: false, error: 'boom' }) });
-        return {
-          img: Boolean(card.querySelector('img')),
-          task: card.querySelector('.subagent-task').textContent,
-          steps: Boolean(card.querySelector('.subagent-steps')),
-          report: report.querySelector('.subagent-report strong')?.textContent,
-          error: failed.querySelector('.subagent-error')?.textContent
-        };
-      });
-      assert.deepEqual(result, { img: false, task: '<img src=x onerror=alert(1)>', steps: true, report: 'Informe', error: 'boom' });
-    });
-  });
-
   test('Browser UI - la tarjeta de read_file solo muestra capturas Base64 válidas de imagen', async () => {
     await withTestApp(async page => {
       const shots = await page.evaluate(async () => {
@@ -270,9 +248,7 @@ describe('Browser UI - tarjetas y contenido interactivo', { concurrency: 2 }, ()
         const mcpManager = window.ChatMCP.manager;
         const diffCalls = [];
         const confirmCalls = [];
-        const configureCalls = [];
         const origOpenDiff = mcpManager.openFileDiff;
-        const origConfigureDiff = mcpManager.configureDiffTool;
         const origIsProxy = mcpManager.isProxyConnected;
         const origConfirm = window.ChatDialogs.confirm;
 
@@ -281,16 +257,11 @@ describe('Browser UI - tarjetas y contenido interactivo', { concurrency: 2 }, ()
           confirmCalls.push(msg);
           return true;
         };
-        // Sin visor configurado el backend propone uno; tras confirmarlo y configurarlo se reabre el diff.
-        // El flujo acaba al abrir el diff del último commit.
+        // Sin cambios pendientes ofrece el diff del último commit; el flujo acaba al abrirlo.
         let commitDiffOpened;
         const flowDone = new Promise(resolve => { commitDiffOpened = resolve; });
-        mcpManager.configureDiffTool = async (tool) => { configureCalls.push(tool); };
         mcpManager.openFileDiff = async (path, commitFallback) => {
           diffCalls.push({ path, commitFallback });
-          if (!configureCalls.length) {
-            return { success: false, setup: { tool: 'meld', install: false, commands: ['git config --global diff.guitool meld'] } };
-          }
           if (commitFallback) {
             commitDiffOpened();
             return { success: true, has_diff: true, mode: 'commit' };
@@ -316,7 +287,6 @@ describe('Browser UI - tarjetas y contenido interactivo', { concurrency: 2 }, ()
         await flowDone;
 
         mcpManager.openFileDiff = origOpenDiff;
-        mcpManager.configureDiffTool = origConfigureDiff;
         mcpManager.isProxyConnected = origIsProxy;
         window.ChatDialogs.confirm = origConfirm;
         registry.unregisterProvider('mcp_prov_diff_test');
@@ -327,9 +297,7 @@ describe('Browser UI - tarjetas y contenido interactivo', { concurrency: 2 }, ()
           hasEditDiff: Boolean(editCard.querySelector('.btn-file-diff')),
           hasReadDiff: Boolean(readCard.querySelector('.btn-file-diff')),
           hasOtherServerDiff: Boolean(otherCard.querySelector('.btn-file-diff')),
-          setupConfirmShowsCommand: confirmCalls[0]?.includes('git config --global diff.guitool meld'),
           confirmCallsCount: confirmCalls.length,
-          configureCalls,
           diffCalls
         };
       });
@@ -338,11 +306,8 @@ describe('Browser UI - tarjetas y contenido interactivo', { concurrency: 2 }, ()
         hasEditDiff: true,
         hasReadDiff: false,
         hasOtherServerDiff: false,
-        setupConfirmShowsCommand: true,
-        confirmCallsCount: 2,
-        configureCalls: ['meld'],
+        confirmCallsCount: 1,
         diffCalls: [
-          { path: '/home/user/project/file.js', commitFallback: false },
           { path: '/home/user/project/file.js', commitFallback: false },
           { path: '/home/user/project/file.js', commitFallback: true }
         ]

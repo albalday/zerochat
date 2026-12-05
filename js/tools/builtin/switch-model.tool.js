@@ -103,7 +103,6 @@
     },
     category: 'interaction',
     settings: { titleKey: 'agent_switch_model_title', descKey: 'agent_switch_model_desc' },
-    promptGuide: '- `switch_model(profile="Name", reasoning="high")`: Only when the user asks: switches the profile and/or reasoning level from your next step on.',
     execute: async (args, context = {}) => {
       const modelSwitch = context.modelSwitch;
       if (typeof modelSwitch?.apply !== 'function') return { success: false, error: 'Switching the model is not available here.' };

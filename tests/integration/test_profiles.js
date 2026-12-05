@@ -9,17 +9,9 @@ test.beforeEach(() => localStorage.clear());
 
 // --- Repositorio y persistencia de perfiles ---
 
-test('ProfileRepository - inicializa Espejo, no mezcla perfiles del backend y los bloqueados solo pueden borrarse', async () => {
+test('ProfileRepository - empieza sin perfiles y los bloqueados solo pueden borrarse', async () => {
   const repository = Profiles;
-
-  const profiles = repository.list();
-  assert.equal(profiles.length, 1);
-  assert.equal(profiles[0].id, Profiles.READONLY_PROFILE_ID);
-  assert.equal(profiles[0].name, 'Espejo');
-  assert.equal(profiles[0].settings.apiType, 'mirror');
-  assert.ok(!profiles.some(p => p.general === true));
-  assert.equal(repository.remove(Profiles.READONLY_PROFILE_ID), false);
-  assert.throws(() => repository.save({ ...profiles[0], settings: { ...profiles[0].settings, model: 'other' } }));
+  assert.deepEqual(repository.list(), []);
 
   const locked = await repository.saveEditable({ id: 'locked', name: 'Locked', settings: { apiKey: 'sk-locked', apiKeyLocked: true } });
   assert.throws(() => repository.save({ ...locked, settings: { ...locked.settings, model: 'changed' } }), /locked/);

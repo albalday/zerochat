@@ -103,23 +103,8 @@ test('Browser UI - Internal notices queue safely above modals and restore focus'
       document.querySelectorAll('dialog[open]').forEach(dialog => dialog.close());
     });
 
-    // Abrir el sidebar y asegurar modo chat
-    await page.evaluate(() => {
-      const sidebar = document.getElementById('chat-sidebar');
-      if (sidebar && sidebar.classList.contains('sidebar-hidden')) {
-        document.getElementById('btn-toggle-sidebar')?.click();
-      }
-    });
-
-    // Abrir el modal de RAG en modo "manage" - hacer clic programático en btn-open-settings
-    await page.evaluate(() => {
-      document.getElementById('btn-open-settings')?.click();
-    });
-
-    await page.waitForSelector('.sidebar-settings-item[data-section="rag"]', { state: 'visible', timeout: 5000 });
-    await page.click('.sidebar-settings-item[data-section="rag"]');
-    await page.click('#btn-rag-branches');
-    await page.waitForSelector('#rag-manage-modal[open]', { timeout: 5000 });
+    await page.click('#btn-open-rag');
+    await page.waitForSelector('#rag-modal[open]', { timeout: 5000 });
     await page.waitForSelector('#rag-import-input', { state: 'attached', timeout: 5000 });
 
     await page.locator('#rag-import-input').setInputFiles({

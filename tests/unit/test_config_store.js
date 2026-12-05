@@ -13,7 +13,7 @@ const OFFICE = {
   id: 'office', name: 'Servidor Oficina',
   settings: {
     apiUrl: 'http://office.test/v1', apiType: 'openai',
-    model: 'qwen-office', systemPrompt: 'Oficina', temperature: '0.2',
+    model: 'qwen-office', temperature: '0.2',
     reasoningEffort: 'high',
     enableRawLogs: true
   }
@@ -24,11 +24,12 @@ function initializeWithOffice() {
   Profiles.save(OFFICE);
 }
 
-test('ChatConfig - arranca con Espejo, conserva preferencias generales al activar perfil y soporta sessionOnly', () => {
+test('ChatConfig - arranca sin perfil (conexión Espejo), conserva preferencias generales al activar perfil y soporta sessionOnly', () => {
   const initial = ChatConfig.initialize();
-  assert.equal(initial.activeProfile.id, Profiles.READONLY_PROFILE_ID);
+  assert.equal(initial.activeProfile, null);
+  assert.deepEqual(Profiles.list(), []);
   assert.equal(initial.apiType, 'mirror');
-  assert.ok(initial.systemDataPrompt.includes('Format:'));
+  assert.equal(initial.systemDataPrompt, ChatConfig.DEFAULT_SYSTEM_DATA_PROMPT);
 
   Profiles.save(OFFICE);
   const storedBeforeSession = Storage.loadRuntimeConfigV2();
@@ -54,7 +55,7 @@ test('ChatConfig - arranca con Espejo, conserva preferencias generales al activa
   assert.deepEqual(config.activeRagBranchIds, ['rag-a', 'rag-b']);
   assert.deepEqual(config.enabledTools, { search_web: false });
   assert.equal(config.activeProfile.version, Profiles.get('office').version);
-  assert.ok(config.systemDataPrompt.includes('Format:'));
+  assert.equal(config.systemDataPrompt, ChatConfig.DEFAULT_SYSTEM_DATA_PROMPT);
 });
 
 test('ChatConfig - el límite detectado es volátil y se descarta al activar perfil o cambiar de conexión', () => {
@@ -81,7 +82,7 @@ test('ChatConfig - el límite detectado es volátil y se descarta al activar per
   assert.equal(manualCfg.modelContextLimit, 196608);
 });
 
-test('ChatConfig - migración y borrado vuelven a Espejo sin conservar credenciales del perfil anterior', () => {
+test('ChatConfig - un perfil activo que no existe o se borra deja la pestaña sin perfil, sin sus credenciales', () => {
   Storage.saveRuntimeConfigV2({ activeProfile: { id: 'deleted', name: 'Old' }, model: 'old', apiKey: 'test-only', theme: 'dark', language: 'en' });
   let updates = 0;
   const unsubscribe = State.subscribe('config', () => updates++);
@@ -94,21 +95,23 @@ test('ChatConfig - migración y borrado vuelven a Espejo sin conservar credencia
   } finally {
     unsubscribe();
   }
+  // Un perfil sin conexión propia usa la de un perfil nuevo, no la de Espejo.
   Profiles.save({ id: 'test', name: 'Test', settings: { model: 'test' } });
-  ChatConfig.activateProfile('test');
+  assert.equal(ChatConfig.activateProfile('test').apiType, 'openai');
   Profiles.remove('test');
-  const fallback = ChatConfig.activateFallbackProfile();
-  assert.equal(fallback.activeProfile.id, Profiles.READONLY_PROFILE_ID);
-  assert.equal(fallback.apiKey, undefined);
-  assert.equal(fallback.language, 'en');
+  const deactivated = ChatConfig.deactivateProfile();
+  assert.equal(deactivated.activeProfile, null);
+  assert.deepEqual([deactivated.apiType, deactivated.model], ['mirror', 'mirror']);
+  assert.equal(deactivated.apiKey, undefined);
+  assert.equal(deactivated.language, 'en');
 
-  // Si el perfil activo guardado no existe en el repositorio local, vuelve al perfil de respaldo.
+  // Si el perfil activo guardado no existe en el repositorio local, arranca sin perfil.
   Storage.saveRuntimeConfigV2({
     activeProfile: { id: 'profile:inexistente', name: 'Perfil Borrado' },
     apiType: 'openai', model: 'gpt-4o', language: 'en'
   });
   const fallbackRestored = ChatConfig.initialize();
-  assert.equal(fallbackRestored.activeProfile.id, Profiles.READONLY_PROFILE_ID);
+  assert.equal(fallbackRestored.activeProfile, null);
   assert.equal(fallbackRestored.model, 'mirror');
 });
 
@@ -123,18 +126,11 @@ test('ChatConfig - el modo proyecto es global: se normaliza y no cambia al activ
   assert.equal(config.projectMode, false);
 });
 
-test('ChatConfig - «Subagentes» es global y está apagado salvo un true explícito, y delegate_task solo se ofrece encendido', () => {
-  const AgentCore = require('../../js/agent-core.js');
-  require('../../js/tools/builtin/delegate-task.tool.js');
-  const delegate = AgentCore.registry.getTool('delegate_task');
+test('ChatConfig - «Subagentes» es global y está apagado salvo un true explícito', () => {
   for (const [value, expected] of [[undefined, false], [false, false], ['true', false], [1, false], [true, true]]) {
     const config = ChatConfig.normalize({ subagents: value });
     assert.equal(config.subagents, expected, String(value));
-    assert.equal(AgentCore.registry.isToolEnabledNow(delegate, config), expected, String(value));
   }
-  assert.equal(delegate.settings.showInSettings, false, 'No tiene interruptor en Ajustes › Herramientas');
-  assert.equal(AgentCore.registry.isToolEnabledNow(delegate, ChatConfig.normalize({ subagents: false, enabledTools: { delegate_task: true } })), false,
-    'Un enabledTools guardado antes no lo enciende');
 
   initializeWithOffice();
   ChatConfig.updateRuntime({ subagents: true });

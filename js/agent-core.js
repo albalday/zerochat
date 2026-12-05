@@ -36,8 +36,7 @@
     ['ChatBuiltinAskUserTool', './tools/builtin/ask-user.tool.js'],
     ['ChatBuiltinWaitTool', './tools/builtin/wait.tool.js'],
     ['ChatBuiltinSwitchModelTool', './tools/builtin/switch-model.tool.js'],
-    ['ChatBuiltinUpdatePlanTool', './tools/builtin/update-plan.tool.js'],
-    ['ChatBuiltinDelegateTaskTool', './tools/builtin/delegate-task.tool.js']
+    ['ChatBuiltinUpdatePlanTool', './tools/builtin/update-plan.tool.js']
   ];
 
   // Dependencias que las herramientas reciben en context.services.
@@ -46,8 +45,6 @@
     webSearch: ['ChatWebSearch', './web-search.js'],
     webBrowser: ['ChatWebBrowser', './web-browser.js'],
     ragService: ['ChatRagService', './rag-service.js'],
-    agent: ['ChatAgentCore', './agent-core.js'],
-    engine: ['ChatEngine', './chat-engine.js'],
     profiles: ['ChatProfileRepository', './profile-repository.js']
   };
 
@@ -63,7 +60,7 @@
     return services;
   }
 
-  const TOOL_WORKFLOW_INSTRUCTION = "*Workflow instruction:* After using tools, answer the user's question directly, clearly, and concisely. Use findings only as evidence, citing sources briefly or via inline links. Avoid lengthy or redundant summaries of consulted sources and do not show raw tool output.";
+  const TOOL_WORKFLOW_INSTRUCTION = 'After using tools, answer directly and concisely using findings as evidence (cite sources briefly or with inline links), without dumping raw tool output.';
 
   // Texto que acompaña a una llamada emitida como texto: no es respuesta para el usuario.
   const TOOL_CALL_TEXT = /^(?:<\||<tool_call|<function_call|call:|\{"name"|```json\n\{"name")/;
@@ -98,7 +95,7 @@
 
   /** Herramienta registrable: definición Function Calling, ejecución, serialización y vista opcional. */
   class Tool {
-    constructor({ definition, aliases = [], category = 'general', metadata = {}, settings = {}, promptGuide = null, isAvailable = () => true, execute, result = {}, displayMode = 'collapsed', view = null }) {
+    constructor({ definition, aliases = [], category = 'general', metadata = {}, settings = {}, isAvailable = () => true, execute, result = {}, displayMode = 'collapsed', view = null }) {
       if (!definition?.name) throw new Error('A tool needs a definition with a name.');
       if (typeof execute !== 'function') throw new Error(`Tool ${definition.name} needs an execute function.`);
       this.name = definition.name;
@@ -114,7 +111,6 @@
         defaultEnabled: settings.defaultEnabled !== false,
         showInSettings: settings.showInSettings !== false
       };
-      this.promptGuide = promptGuide;
       this.isAvailable = isAvailable;
       this.execute = execute;
       this.result = result;
@@ -124,11 +120,6 @@
 
     getDefinition() {
       return { type: 'function', function: { name: this.name, description: this.description, parameters: this.parameters } };
-    }
-
-    /** Línea de la herramienta en la guía del prompt de sistema. */
-    getPromptGuide() {
-      return this.promptGuide || `- \`${this.name}\`: ${this.description}`;
     }
 
     /** Contenido del mensaje `tool` que recibe el modelo. */
@@ -244,13 +235,6 @@
       return this.getActiveTools(appConfig).map(tool => tool.getDefinition());
     }
 
-    /** Guía textual de las herramientas activas para el prompt de sistema. */
-    getActivePromptGuide(appConfig) {
-      const guides = this.getActiveTools(appConfig).map(tool => tool.getPromptGuide());
-      if (guides.length === 0) return '';
-      return `\n\n[AVAILABLE TOOLS AND FUNCTIONS]:\nYou can use the following tools when needed to answer accurately:\n${guides.join('\n')}\n${TOOL_WORKFLOW_INSTRUCTION}`;
-    }
-
     listTools() {
       return Array.from(this.tools.values());
     }
@@ -307,11 +291,8 @@
       try {
         if (context.signal?.aborted) throw new Error('Tool execution cancelled by the user.');
 
-        // La conexión del agente (con su API key) solo llega a las herramientas que lanzan otro agente.
-        const { agent, ...toolContext } = context;
-        if (tool.category === 'agent') toolContext.agent = agent;
         let result = await tool.execute(args, {
-          ...toolContext,
+          ...context,
           language: context.language || 'es',
           services: createToolServices()
         });
@@ -692,14 +673,8 @@
 
       // Sin signal externo se usa uno que nunca se aborta.
       const abortSignal = signal || new AbortController().signal;
-      // Contexto de cada herramienta. `agent` es lo que necesita la que lanza otro agente
-      // (delegate_task): conexión, contexto y despacho de este; ToolExecutor no lo entrega al resto.
       let connection = { apiUrl, apiType, apiKey, model, temperature, reasoningEffort, contextOptions, summarizeHistory };
-      const toolContext = { signal: abortSignal, agent: null };
-      const setAgentContext = () => {
-        toolContext.agent = { ...connection, onBeforeRequest, prepareMessages, resolveToolDefinitions, dispatchToolCall };
-      };
-      setAgentContext();
+      const toolContext = { signal: abortSignal };
 
       let stepIndex = 0;
       let workingMessages = [...messages];
@@ -783,7 +758,6 @@
         }
         if (!sameModel || next.reasoningEffort !== connection.reasoningEffort) stepReasoningEffort = next.reasoningEffort;
         connection = next;
-        setAgentContext();
       };
 
       /** Cierra el turno con el último mensaje del asistente. */

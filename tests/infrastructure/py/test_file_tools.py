@@ -42,7 +42,7 @@ class ExternalSymlinkTest(unittest.TestCase):
         (sub / "inside.py").write_text("print('inside')\n", encoding="utf-8")
         (sub / "ext_link.py").symlink_to(outside)
 
-    def test_simbolicos_externos_se_listan_pero_search_files_y_diagnostics_no_los_escanean(self):
+    def test_simbolicos_externos_se_listan_pero_search_files_no_los_escanea(self):
         result = json.loads(zerochat.list_directory(str(self.project), recursive=True, ctx=CTX))
         self.assertIs(result["success"], True)
         self.assertIn("symlink_ext.txt", [entry["name"] for entry in result["entries"]])
@@ -51,9 +51,6 @@ class ExternalSymlinkTest(unittest.TestCase):
         self.assertEqual((outside["success"], outside["total_matches"]), (True, 0))
         inside = json.loads(zerochat.search_files("hello", path=str(self.project), ctx=CTX))
         self.assertEqual((inside["success"], inside["total_matches"]), (True, 1))
-
-        diag = json.loads(zerochat.get_diagnostics(path=str(self.project), ctx=CTX))
-        self.assertEqual((diag["success"], diag["error_count"]), (True, 0))
 
     def test_search_files_busca_textos_fijos_filtra_por_glob_y_acota_los_resultados(self):
         notes = self.project / "notes.md"
@@ -83,52 +80,6 @@ class ExternalSymlinkTest(unittest.TestCase):
             with self.subTest(limit=limit), patch.object(zerochat, "LIST_DIRECTORY_MAX_ENTRIES", limit):
                 result = listing()
                 self.assertEqual((result["total_items"], result["truncated"]), (limit, truncated))
-
-
-class DiagnosticsTest(unittest.TestCase):
-    def setUp(self):
-        self.project = use_data_dir(self) / "proj"
-        (self.project / "sub").mkdir(parents=True)
-        (self.project / "ok.py").write_text("x = 1\n", encoding="utf-8")
-        (self.project / "sub" / "bad.py").write_text("def f(:\n", encoding="utf-8")
-        (self.project / "bad.json").write_text('{"a": }', encoding="utf-8")
-        (self.project / ".hidden").mkdir()
-        (self.project / ".hidden" / "bad.py").write_text("def f(:\n", encoding="utf-8")
-
-    def test_senala_errores_de_python_y_json_sin_entrar_en_ocultas_y_acota_a_200_ficheros(self):
-        result = json.loads(zerochat.get_diagnostics(path=str(self.project), ctx=CTX))
-        self.assertEqual(result["files_checked"], 3)
-        self.assertEqual(sorted(diag["message"].split(":")[0] for diag in result["diagnostics"]), ["JSONDecodeError", "SyntaxError"])
-
-        single = json.loads(zerochat.get_diagnostics(path=str(self.project / "sub" / "bad.py"), ctx=CTX))
-        self.assertEqual((single["files_checked"], single["diagnostics"][0]["line"]), (1, 1))
-        self.assertIs(result["truncated"], False)
-        # Borde del tope: 200 ficheros comprobables caben sin aviso; 201 avisan.
-        limit = zerochat.DIAGNOSTICS_MAX_FILES
-        for index in range(limit - 3):
-            (self.project / f"f{index:03}.json").write_text("{}", encoding="utf-8")
-        for extra, truncated in ((0, False), (1, True)):
-            if extra:
-                (self.project / "extra.json").write_text("{}", encoding="utf-8")
-            full = json.loads(zerochat.get_diagnostics(path=str(self.project), ctx=CTX))
-            self.assertEqual((full["files_checked"], full["truncated"]), (limit, truncated))
-
-    def test_un_fichero_que_desaparece_o_no_se_puede_leer_no_rompe_el_resto(self):
-        # Un enlace roto dentro del proyecto: os.walk lo lista, pero stat() falla como si lo hubieran borrado.
-        (self.project / "roto.py").symlink_to(self.project / "no-existe.py")
-        result = json.loads(zerochat.get_diagnostics(path=str(self.project), ctx=CTX))
-        self.assertIs(result["success"], True, result)
-        self.assertEqual((result["files_checked"], result["error_count"]), (3, 2))
-
-    def test_los_ficheros_por_encima_del_tope_de_bytes_se_listan_sin_comprobar(self):
-        limit = 64
-        big = self.project / "big.json"
-        with patch.object(zerochat, "DIAGNOSTICS_MAX_FILE_BYTES", limit):
-            for size, skipped in ((limit, []), (limit + 1, ["big.json"])):
-                # En bytes: write_text pondría \r\n en Windows y el fichero tendría un byte más.
-                big.write_bytes(("[" + " " * (size - 3) + "]\n").encode())
-                result = json.loads(zerochat.get_diagnostics(path=str(self.project), ctx=CTX))
-                self.assertEqual((result["files_checked"], [Path(p).name for p in result["skipped_too_large"]]), (4 - len(skipped), skipped), size)
 
 
 class ReadFileTest(unittest.TestCase):

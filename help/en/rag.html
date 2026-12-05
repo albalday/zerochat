@@ -33,10 +33,10 @@
     <div class="card">
       <h2>2. Knowledge branches</h2>
       <p>A branch groups documents for a topic or project. These document collections are separate from conversation branches.</p>
-      <ol><li>Open <strong>Settings → RAG → Branches</strong> to create a branch, choose its language and manage its documents.</li>
+      <ol><li>Click the <strong>Knowledge (RAG)</strong> button in the composer and, under <strong>Manage branches</strong>, create a branch, choose its language and manage its documents.</li>
       <li>Load files and wait for processing to finish.</li>
-      <li>Enable the branches you want to consult from <strong>Settings → RAG → Activate</strong> or with the <strong>RAG</strong> button in the composer.</li></ol>
-      <p>You can enable several; active selection is saved per project. A warning appears if their languages differ and selections remain unchanged. Only active branches are available to retrieval tools. From <strong>Settings → RAG → Branches</strong> you can also save or move a branch with <strong>Backup</strong> and <strong>Restore</strong> (<code>.json.gz</code> or <code>.json</code> files, up to 512 MB decompressed).</p>
+      <li>In the same dialog, enable the branches you want to consult under <strong>Available branches</strong>.</li></ol>
+      <p>You can enable several; active selection is saved per project. A warning appears if their languages differ and selections remain unchanged. Only active branches are available to retrieval tools. From <strong>Manage branches</strong> you can also save or move a branch with <strong>Backup</strong> and <strong>Restore</strong> (<code>.json.gz</code> or <code>.json</code> files, up to 512 MB decompressed).</p>
     </div>
 
     <div class="card">
@@ -57,6 +57,7 @@
       <li><code>read_knowledge_chunk</code>: retrieves chunks identified by a search.</li>
       <li><code>read_knowledge_image</code>: retrieves an extracted image; interpreting it requires a vision model.</li></ul>
       <p>Name the document or topic and ask for sources. If results are missing, try terms that appear in the text; lexical search may miss synonyms or translations.</p>
+      <p>RAG only works while the conversation runs in the browser. In server mode (“Background execution” in the profile selector) the run does not query this browser's knowledge, and the RAG panel says so instead of opening.</p>
     </div>
 
     <div class="card">
@@ -64,7 +65,7 @@
       <h3>Storage</h3>
       <p>Documents and chunks are kept in IndexedDB; Orama indexes are built in memory. Usable volume depends on browser memory and storage quota. Clearing site data deletes the document collection.</p>
       <h3>File access</h3>
-      <p>Selecting files allows that upload to be read, without granting general disk access. Keep the originals: exporting a conversation does not back up RAG branches (use <strong>Backup / Restore</strong> in <strong>Settings → RAG → Branches</strong> instead).</p>
+      <p>Selecting files allows that upload to be read, without granting general disk access. Keep the originals: exporting a conversation does not back up RAG branches (use <strong>Backup / Restore</strong> in the <strong>Knowledge (RAG)</strong> dialog instead).</p>
       <h3>Answer quality</h3>
       <p>A low temperature can reduce variation but does not guarantee accuracy. Check figures and quotations against the original, especially for PDFs with tables or scans.</p>
       <p>RAG was tuned against FinanceBench until a local model such as Qwen solved the first two and the last two tests. This does not guarantee that a small model will solve every question in the bench.</p>

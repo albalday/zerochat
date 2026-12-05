@@ -25,11 +25,3 @@ test('Security - la CSP de zerochat.html restringe objetos, base, formularios, m
   assert.deepEqual(csp.get('manifest-src'), ["'self'"]);
   assert.deepEqual(csp.get('media-src'), ["'self'", 'data:', 'blob:']);
 });
-
-test('Security - files.html mantiene su CSP estricta sin scripts ni marcos externos', () => {
-  const csp = pageCsp('files.html');
-  assert.ok(csp, 'files.html debe contener la etiqueta meta CSP');
-  for (const [name, sources] of [['default-src', ["'self'"]], ['script-src', ["'self'"]], ['object-src', ["'none'"]], ['base-uri', ["'self'"]], ['form-action', ["'none'"]], ['frame-src', ["'none'"]]]) {
-    assert.deepEqual(csp.get(name), sources, `La CSP de files.html debe incluir ${name} ${sources.join(' ')}`);
-  }
-});

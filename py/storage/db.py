@@ -26,7 +26,6 @@ from storage.obfuscation import obfuscate_secret, reveal_secret
 # Persistencia local de zerochat.py con SQLite embebido para perfiles de conexión generales y conversaciones.
 _STORAGE_LOCK = threading.RLock()
 _INITIALIZED_DB: Path | None = None
-READONLY_PROFILE_ID = "profile:mirror"
 # Perfiles de agentes CLI con su propio bucle (M103): cada CLI tiene su tipo de conexión, dirección fija, ejecutable y
 # patrón de modelo, sin clave y solo en ejecuciones del servidor.
 AGY_CLI_TYPE = "agy-cli"
@@ -48,7 +47,6 @@ CLI_PROFILE_SPECS = {
     CLAUDE_CLI_TYPE: {"url": CLAUDE_CLI_URL, "executable": CLAUDE_EXECUTABLE},
     COPILOT_CLI_TYPE: {"url": COPILOT_CLI_URL, "executable": COPILOT_EXECUTABLE},
 }
-MIRROR_PROFILE_NAME = "Espejo"
 MAX_PROFILE_NAME_LENGTH = 128
 MAX_PROFILE_DESCRIPTION_LENGTH = 2048
 MAX_CONVERSATION_ID_LENGTH = 128
@@ -309,9 +307,6 @@ def validate_profile_payload(record: dict) -> tuple[str, str, str, dict, str | N
         raise ValueError(f"La descripción no puede superar {MAX_PROFILE_DESCRIPTION_LENGTH} caracteres")
 
     profile_id = normalize_profile_id(name, record.get("id"))
-    if profile_id == READONLY_PROFILE_ID or name.lower() == MIRROR_PROFILE_NAME.lower():
-        raise ValueError("El perfil Espejo no se puede modificar")
-
     settings_source = record.get("settings")
     if not isinstance(settings_source, dict):
         raise ValueError("Los ajustes del perfil deben ser un objeto")

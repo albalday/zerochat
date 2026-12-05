@@ -34,7 +34,7 @@ from storage.db import (
     save_project_secret,
 )
 from storage.rpc import dispatch_blobs, dispatch_conversations, dispatch_profiles
-from tools.diff import configure_gui_diff_tool, open_file_diff
+from tools.diff import generate_file_diff
 from tools.filesystem import (
     browse_directories,
     create_project_directory,
@@ -211,20 +211,11 @@ def _delete_project(params: dict, ctx: SecurityContext) -> RpcOutcome:
 
 def _open_diff(params: dict, ctx: SecurityContext) -> RpcOutcome:
     try:
-        return rpc_result(open_file_diff(params.get("path"), ctx, bool(params.get("commit_fallback")), bool(params.get("gui"))))
+        return rpc_result(generate_file_diff(params.get("path"), ctx, bool(params.get("commit_fallback"))))
     except (ValueError, RuntimeError) as exc:
         return rpc_error(INVALID_PARAMS, str(exc))
     except Exception as exc:
         return rpc_error(INTERNAL_ERROR, f"Error al abrir el visor de diffs: {exc}", str(exc))
-
-
-def _configure_diff(params: dict, _ctx: SecurityContext) -> RpcOutcome:
-    try:
-        return rpc_result(configure_gui_diff_tool(params.get("tool")))
-    except (ValueError, RuntimeError) as exc:
-        return rpc_error(INVALID_PARAMS, str(exc))
-    except Exception as exc:
-        return rpc_error(INTERNAL_ERROR, f"Error configurando el visor de diffs: {exc}", str(exc))
 
 
 def _web_fetch(params: dict, _ctx: SecurityContext) -> RpcOutcome:
@@ -261,7 +252,6 @@ LOCAL_METHODS = {
     "zerochat/project/secrets/set": _set_project_secret,
     "zerochat/project/secrets/delete": _delete_project_secret,
     "zerochat/diff/open": _open_diff,
-    "zerochat/diff/configure": _configure_diff,
     "zerochat/web/fetch": _web_fetch,
     "zerochat/cli/models": _cli_models,
     "zerochat/sandbox/execute": _sandbox_execute,

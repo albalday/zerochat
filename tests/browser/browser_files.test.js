@@ -1,44 +1,55 @@
 const { describe, test, after } = require('node:test');
 const assert = require('node:assert/strict');
-const { createTestBrowser, closeGlobalBrowser, startStaticServer, stopStaticServer } = require('../helpers/browser-env.js');
+const { createTestBrowser, closeGlobalBrowser, startStaticServer, stopStaticServer, waitForAppReady } = require('../helpers/browser-env.js');
 
-const BACKEND = 'http://127.0.0.1:6399';
 const PROJECT = '/home/yo/app';
 
 /**
- * Página de ficheros contra un servidor falso: `handle(method, params, headers)` devuelve el resultado
- * JSON-RPC o lanza `{ code, message }` como error.
+ * Abre la aplicación conectada al proyecto de prueba y entra en la pestaña «Ficheros» del diálogo de Proyecto,
+ * redirigiendo `zerochat/files/*` a un manejador de pruebas (que puede devolver datos o lanzar `{ rpcError }` / error).
  */
-async function openFilesPage(handle, { session = true, query = `?project=${encodeURIComponent(PROJECT)}` } = {}) {
+async function openFilesTab(handle) {
   const server = await startStaticServer();
   const browser = await createTestBrowser();
-  const context = await browser.newContext();
+  const page = await browser.newPage();
+  const errors = [];
   const calls = [];
-  await context.route(`${BACKEND}/**`, async route => {
-    const request = route.request();
-    const body = JSON.parse(request.postData() || '{}');
-    calls.push({ method: body.method, params: body.params, headers: request.headers() });
+  page.on('pageerror', error => errors.push(error.message));
+  await page.goto(`http://127.0.0.1:${server.address().port}/zerochat.html`, { waitUntil: 'load' });
+  await waitForAppReady(page);
+
+  await page.exposeFunction('__filesRpc', async (method, params) => {
+    calls.push({ method, params });
     try {
-      const result = await handle(body.method, body.params || {});
-      await route.fulfill({ contentType: 'application/json', body: JSON.stringify({ jsonrpc: '2.0', id: body.id, result }) });
+      return { ok: true, result: await handle(method, params || {}) };
     } catch (error) {
-      await route.fulfill({ contentType: 'application/json', body: JSON.stringify({ jsonrpc: '2.0', id: body.id, error }) });
+      return { ok: false, error: { code: error.code, message: error.message || String(error) } };
     }
   });
-  const page = await context.newPage();
-  const errors = [];
-  page.on('pageerror', error => errors.push(error.message));
-  const base = `http://127.0.0.1:${server.address().port}/files.html`;
-  if (session) {
-    await page.goto(base, { waitUntil: 'load' });
-    await page.evaluate(url => window.ChatStorage.setBackendSession({ token: 'tok-prueba', url }), BACKEND);
-  }
-  await page.goto(base + query, { waitUntil: 'load' });
+
+  await page.evaluate(project => {
+    window.ChatProjectContext.refresh = async () => window.ChatState.get('project');
+    window.ChatMCP.manager.requestExternalControl = async (method, params) => {
+      const response = await window.__filesRpc(method, params);
+      if (!response.ok) {
+        const message = response.error?.message || 'Error';
+        throw Object.assign(new Error(`MCP error (${response.error?.code ?? -32000}): ${message}`), {
+          rpcError: response.error
+        });
+      }
+      return response.result;
+    };
+    window.ChatState.set('mcp', { status: 'connected', serverInfo: { name: 'ZeroChat', cwd: project }, tools: [] });
+    window.ChatState.setProjectContext({ status: 'missing', cwd: project });
+  }, PROJECT);
+
+  await page.click('#btn-project');
+  await page.click('#project-tab-files');
+
   return {
     page,
     calls,
     errors,
-    base,
     close: async () => {
       await browser.close();
       await stopStaticServer(server);
@@ -46,42 +57,23 @@ async function openFilesPage(handle, { session = true, query = `?project=${encod
   };
 }
 
-const statusText = page => page.locator('#files-status').textContent();
-
-describe('Browser UI - navegador de ficheros', { concurrency: 2 }, () => {
+describe('Browser UI - pestaña Ficheros del panel de proyecto', { concurrency: 2 }, () => {
   after(async () => {
     await closeGlobalBrowser();
   });
 
-  test('Browser UI - la página de ficheros explica por qué no puede mostrar el proyecto', async () => {
-    const noProject = await openFilesPage(() => ({}), { query: '' });
+  test('Browser UI - la pestaña Ficheros explica los errores del servidor (proyecto inexistente)', async () => {
+    const files = await openFilesTab(() => { throw { code: -32003, message: 'gone' }; });
     try {
-      assert.match(await statusText(noProject.page), /Falta el proyecto/);
-      assert.equal(noProject.calls.length, 0);
+      await files.page.waitForFunction(() => /ya no existe/.test(document.getElementById('project-files-status')?.textContent || ''));
+      assert.deepEqual(files.calls[0], { method: 'zerochat/files/list', params: { path: '' } });
+      assert.deepEqual(files.errors, []);
     } finally {
-      await noProject.close();
-    }
-    const noSession = await openFilesPage(() => ({}), { session: false });
-    try {
-      assert.match(await statusText(noSession.page), /No hay sesión con el servidor local/);
-      assert.equal(await noSession.page.locator('#files-project').textContent(), 'app');
-    } finally {
-      await noSession.close();
-    }
-    const gone = await openFilesPage(() => { throw { code: -32003, message: 'gone' }; });
-    try {
-      await gone.page.waitForFunction(() => /ya no existe/.test(document.getElementById('files-status').textContent));
-      // Cada petición lleva el token de la sesión y el proyecto de la URL.
-      const [call] = gone.calls;
-      assert.deepEqual([call.method, call.params, call.headers['x-zerochat-token'], decodeURIComponent(call.headers['x-zerochat-project'])],
-        ['zerochat/files/list', { path: '' }, 'tok-prueba', PROJECT]);
-      assert.deepEqual(gone.errors, []);
-    } finally {
-      await gone.close();
+      await files.close();
     }
   });
 
-  test('Browser UI - la lista de ficheros pone las carpetas primero y se recorre con las migas y el botón Atrás', async () => {
+  test('Browser UI - la lista de ficheros pone las carpetas primero y se recorre con las migas', async () => {
     const tree = {
       '': [
         { name: 'src', type: 'dir', size: null, modified: Date.UTC(2026, 10, 1) },
@@ -90,37 +82,39 @@ describe('Browser UI - navegador de ficheros', { concurrency: 2 }, () => {
       src: [{ name: 'util', type: 'dir', size: null, modified: Date.UTC(2026, 10, 3) }],
       'src/util': []
     };
-    const files = await openFilesPage((method, params) => ({ path: params.path, entries: tree[params.path], total: tree[params.path].length, truncated: false }));
+    const files = await openFilesTab((method, params) => ({
+      path: params.path,
+      entries: tree[params.path],
+      total: tree[params.path].length,
+      truncated: false
+    }));
     const { page } = files;
     try {
-      const rows = () => page.locator('#files-list .files-entry').evaluateAll(items => items.map(item => ({
-        name: item.querySelector('.files-entry-name').textContent,
-        link: item.querySelector('.files-entry-name').tagName === 'A',
-        icon: Boolean(item.querySelector('.files-entry-icon svg')),
-        size: item.querySelector('.files-entry-size').textContent
+      const rows = () => page.locator('#project-files-list .project-files-entry').evaluateAll(items => items.map(item => ({
+        name: item.querySelector('.project-files-name').textContent,
+        dir: item.classList.contains('project-files-entry-dir'),
+        icon: Boolean(item.querySelector('.project-files-icon svg')),
+        size: item.querySelector('.project-files-size').textContent
       })));
-      const crumbs = () => page.locator('#files-breadcrumbs').evaluate(nav => Array.from(nav.querySelectorAll('.files-crumb'), node => node.textContent));
-      await page.waitForFunction(() => document.querySelectorAll('#files-list .files-entry').length === 2);
+      const crumbs = () => page.locator('#project-files-breadcrumbs .project-crumb').evaluateAll(nodes => nodes.map(n => n.textContent));
+
+      await page.waitForFunction(() => document.querySelectorAll('#project-files-list .project-files-entry').length === 2);
       assert.deepEqual(await rows(), [
-        { name: 'src', link: true, icon: true, size: '' },
-        { name: 'README.md', link: false, icon: false, size: '2 KB' }
+        { name: 'src', dir: true, icon: true, size: '' },
+        { name: 'README.md', dir: false, icon: true, size: '2 KB' }
       ]);
       assert.deepEqual(await crumbs(), ['app']);
 
-      await page.locator('#files-list a.files-entry-name', { hasText: 'src' }).click();
-      await page.waitForFunction(() => document.querySelector('#files-list .files-entry-name')?.textContent === 'util');
-      await page.locator('#files-list a.files-entry-name', { hasText: 'util' }).click();
-      await page.waitForFunction(() => /vacía/.test(document.getElementById('files-status').textContent));
-      assert.match(page.url(), /path=src%2Futil$/);
+      await page.click('[data-files-dir="src"]');
+      await page.waitForFunction(() => document.querySelector('#project-files-list .project-files-name')?.textContent === 'util');
+      await page.click('[data-files-dir="src/util"]');
+      await page.waitForFunction(() => /vacía/.test(document.getElementById('project-files-status')?.textContent || ''));
       assert.deepEqual(await crumbs(), ['app', 'src', 'util']);
 
-      // Las migas suben, y Atrás vuelve a la carpeta anterior.
-      await page.locator('#files-breadcrumbs .files-crumb', { hasText: 'src' }).click();
-      await page.waitForFunction(() => document.querySelector('#files-list .files-entry-name')?.textContent === 'util');
-      await page.goBack();
-      await page.waitForFunction(() => /vacía/.test(document.getElementById('files-status').textContent));
-      assert.match(page.url(), /path=src%2Futil$/);
-      assert.deepEqual(files.calls.map(call => call.params.path), ['', 'src', 'src/util', 'src', 'src/util']);
+      // Las migas suben directamente.
+      await page.click('#project-files-breadcrumbs [data-files-crumb="src"]');
+      await page.waitForFunction(() => document.querySelector('#project-files-list .project-files-name')?.textContent === 'util');
+      assert.deepEqual(files.calls.map(call => call.params.path), ['', 'src', 'src/util', 'src']);
       assert.deepEqual(files.errors, []);
     } finally {
       await files.close();
@@ -135,22 +129,19 @@ describe('Browser UI - navegador de ficheros', { concurrency: 2 }, () => {
     };
     let releaseSlow;
     const slow = new Promise(resolve => { releaseSlow = resolve; });
-    const files = await openFilesPage(async (method, params) => {
+    const files = await openFilesTab(async (method, params) => {
       if (params.path === 'lenta') await slow;
       return { path: params.path, entries: tree[params.path], total: tree[params.path].length, truncated: false };
     });
     const { page } = files;
     try {
-      await page.waitForFunction(() => document.querySelectorAll('#files-list .files-entry').length === 2);
-      await page.locator('#files-list a.files-entry-name', { hasText: 'lenta' }).click();
-      await page.locator('#files-list a.files-entry-name', { hasText: 'rapida' }).click();
-      await page.waitForFunction(() => document.querySelector('#files-list .files-entry-name')?.textContent === 'de-rapida.txt');
-      // La respuesta de la carpeta anterior llega ahora: una vez procesada, la lista sigue siendo la de la última.
-      const slowAnswered = page.waitForResponse(response => response.request().postData()?.includes('"lenta"'));
+      await page.waitForFunction(() => document.querySelectorAll('#project-files-list .project-files-entry').length === 2);
+      await page.click('[data-files-dir="lenta"]');
+      await page.click('[data-files-dir="rapida"]');
+      await page.waitForFunction(() => document.querySelector('#project-files-list .project-files-name')?.textContent === 'de-rapida.txt');
       releaseSlow();
-      await slowAnswered;
-      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-      assert.equal(await page.locator('#files-list .files-entry-name').first().textContent(), 'de-rapida.txt');
+      await page.evaluate(() => new Promise(resolve => setTimeout(resolve, 50)));
+      assert.equal(await page.locator('#project-files-list .project-files-name').first().textContent(), 'de-rapida.txt');
       assert.deepEqual(files.errors, []);
     } finally {
       await files.close();
@@ -160,15 +151,22 @@ describe('Browser UI - navegador de ficheros', { concurrency: 2 }, () => {
   test('Browser UI - un fichero de texto se abre con tamaño ajustable y descarga, y cualquier fichero se descarga desde la lista', async () => {
     const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0, 1, 2, 3, 250, 251]);
     const readme = Buffer.from('# Hola\n', 'utf-8');
-    const files = await openFilesPage((method, params) => {
+    const files = await openFilesTab((method, params) => {
       if (method === 'zerochat/files/list') {
-        return { path: '', total: 2, truncated: false, entries: [
-          { name: 'README.md', type: 'file', size: readme.length, modified: Date.UTC(2026, 10, 2) },
-          { name: 'logo.png', type: 'file', size: png.length, modified: Date.UTC(2026, 10, 2) }
-        ] };
+        return {
+          path: '',
+          total: 2,
+          truncated: false,
+          entries: [
+            { name: 'README.md', type: 'file', size: readme.length, modified: Date.UTC(2026, 10, 2) },
+            { name: 'logo.png', type: 'file', size: png.length, modified: Date.UTC(2026, 10, 2) }
+          ]
+        };
       }
       if (method === 'zerochat/files/read') {
-        return params.path === 'README.md' ? { path: 'README.md', size: readme.length, binary: false, text: '# Hola\n' } : { path: params.path, size: png.length, binary: true };
+        return params.path === 'README.md'
+          ? { path: 'README.md', size: readme.length, binary: false, text: '# Hola\n' }
+          : { path: params.path, size: png.length, binary: true };
       }
       if (params.path === 'README.md') {
         return { path: 'README.md', name: 'README.md', size: readme.length, data: readme.toString('base64'), next: readme.length, done: true };
@@ -180,10 +178,10 @@ describe('Browser UI - navegador de ficheros', { concurrency: 2 }, () => {
     const { page } = files;
     try {
       await page.context().grantPermissions(['clipboard-read', 'clipboard-write'], { origin: new URL(page.url()).origin });
-      await page.waitForFunction(() => document.querySelectorAll('#files-list button[data-file]').length === 2);
+      await page.waitForFunction(() => document.querySelectorAll('#project-files-list [data-files-open]').length === 2);
 
-      // Abrir texto en pestaña nueva: tamaño ajustable, copiar y descargar bajo la CSP de files.html.
-      const [popup] = await Promise.all([page.waitForEvent('popup'), page.locator('button[data-file="README.md"]').click()]);
+      // Abrir texto en pestaña nueva: tamaño ajustable, copiar y descargar.
+      const [popup] = await Promise.all([page.waitForEvent('popup'), page.click('[data-files-open="README.md"]')]);
       await popup.waitForFunction(() => document.getElementById('tv-content')?.textContent === '# Hola\n');
       assert.equal(await popup.locator('h1').textContent(), 'README.md');
       assert.equal(await popup.locator('#tv-font-size').textContent(), '15');
@@ -199,19 +197,22 @@ describe('Browser UI - navegador de ficheros', { concurrency: 2 }, () => {
       await popup.close();
 
       // Descargar un fichero de texto directamente desde la lista.
-      const [textDownload] = await Promise.all([page.waitForEvent('download'), page.locator('button[data-download="README.md"]').click()]);
+      const [textDownload] = await Promise.all([page.waitForEvent('download'), page.click('[data-files-download="README.md"]')]);
       assert.equal(textDownload.suggestedFilename(), 'README.md');
       const textChunks = [];
       for await (const chunk of await textDownload.createReadStream()) textChunks.push(chunk);
       assert.deepEqual(Buffer.concat(textChunks), readme);
 
-      const [download] = await Promise.all([page.waitForEvent('download'), page.locator('button[data-file="logo.png"]').click()]);
+      // Un fichero binario se descarga al pulsarlo, uniendo las páginas en orden.
+      const [download] = await Promise.all([page.waitForEvent('download'), page.click('[data-files-open="logo.png"]')]);
       assert.equal(download.suggestedFilename(), 'logo.png');
-      const stream = await download.createReadStream();
       const chunks = [];
-      for await (const chunk of stream) chunks.push(chunk);
+      for await (const chunk of await download.createReadStream()) chunks.push(chunk);
       assert.deepEqual(Buffer.concat(chunks), png);
-      assert.deepEqual(files.calls.filter(call => call.method === 'zerochat/files/download' && call.params.path === 'logo.png').map(call => call.params.offset), [0, 6]);
+      assert.deepEqual(
+        files.calls.filter(call => call.method === 'zerochat/files/download' && call.params.path === 'logo.png').map(call => call.params.offset),
+        [0, 6]
+      );
       assert.deepEqual(files.errors, []);
     } finally {
       await files.close();
