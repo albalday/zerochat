@@ -1533,7 +1533,7 @@ class ServerRunsInfrastructureTest(unittest.TestCase):
 
     def test_run_project_environment_y_aviso_del_runner(self):
         use_data_dir(self)
-        env = {"systemDataPrompt": "Del proyecto", "mcpServers": ["imap", "calendario"], "browser": "playwright",
+        env = {"systemDataPrompt": "Del proyecto", "mcpServers": ["imap", "calendario", "playwright"],
                "enabledTools": {"run_command": True, "search_web": False}, "activeRagBranchIds": []}
         zerochat.RUN_SESSION = None
         self.assertIs(zerochat.run_project_environment(env), env, "Fuera de una ejecución, el guardado tal cual")

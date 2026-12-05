@@ -15,7 +15,7 @@ import time
 import urllib.parse
 from pathlib import Path
 
-from browser.config import PLAYWRIGHT_SERVER_ID, SERVICE_LAUNCH, load_browser_config
+from browser.config import PLAYWRIGHT_SERVER_ID, SERVICE_LAUNCH, launched_browser_config
 from browser.engines import on_playwright_status
 from core.environment import DETECTED_OS, get_data_dir, get_venv_dir, get_venv_python
 from core.limits import LONG_POLL_MAX_WAIT_MS
@@ -108,12 +108,9 @@ def service_secret_key(server_id: str, name: str) -> str:
 
 
 def project_mcp_servers(environment: dict | None) -> list[str]:
-    """Servicios MCP requeridos por el entorno de un proyecto, incluido Playwright si es el navegador activo."""
+    """Servicios MCP requeridos por el entorno de un proyecto."""
     env = environment if isinstance(environment, dict) else {}
-    servers = [sid for sid in (env.get("mcpServers") or []) if isinstance(sid, str) and sid]
-    if env.get("browser") == PLAYWRIGHT_SERVER_ID and PLAYWRIGHT_SERVER_ID not in servers:
-        servers.append(PLAYWRIGHT_SERVER_ID)
-    return servers
+    return [sid for sid in (env.get("mcpServers") or []) if isinstance(sid, str) and sid]
 
 
 def service_status(record: McpServiceRecord, alive: bool, exit_code: int | None) -> tuple[str, str | None]:
@@ -579,7 +576,7 @@ class McpServiceManager:
         if server_id != PLAYWRIGHT_SERVER_ID or not (client and client.running()):
             return
         try:
-            if load_browser_config()["mode"] == "own":
+            if launched_browser_config()["mode"] == "own":
                 client.request("tools/call", {"name": "browser_close", "arguments": {}}, timeout=5.0)
         except Exception as exc:  # noqa: BLE001 - cierre mejor esfuerzo antes de detener el proceso
             self._trace(server_id, f"graceful browser_close skipped: {exc}")

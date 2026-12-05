@@ -72,7 +72,7 @@ def browser_session(name: str | None = None, ctx: SecurityContext | None = None)
     """Selecciona una sesión persistente nombrada de Playwright (--user-data-dir) o vuelve a modo aislado (name vacío)."""
     if ctx is None:
         return _tool_error("Project context is required to switch browser session.")
-    config = load_browser_config()
+    config = load_browser_config(ctx.key)
     if config["mode"] == "user":
         return json.dumps({
             "success": True,

@@ -83,16 +83,10 @@
   const PLAYWRIGHT_LOCAL_TOOLS = new Set(['browser_fill_secret', 'browser_session']);
 
   /**
-   * Navegador al que pertenece una herramienta: 'playwright' para las de Playwright MCP y sus locales
-   * (Ajustes › Navegador lo enciende o lo apaga); null para el resto de herramientas.
+   * Herramienta de Playwright MCP o una de sus locales: solo se ofrece con Playwright encendido en el proyecto
+   * (en sus servicios MCP), aunque el proceso siga en marcha para otro.
    */
-  function browserOfTool(tool) {
-    if (PLAYWRIGHT_LOCAL_TOOLS.has(tool.name) || tool.metadata.mcpServerId === 'playwright') return 'playwright';
-    return null;
-  }
-
-  /** Herramienta de navegación activa según la configuración de ejecución. */
-  const activeBrowserTool = appConfig => appConfig.browser;
+  const isPlaywrightTool = tool => PLAYWRIGHT_LOCAL_TOOLS.has(tool.name) || tool.metadata.mcpServerId === 'playwright';
 
   function withoutReasoningReplay(message) {
     if (!message.reasoningReplay) return message;
@@ -215,14 +209,12 @@
     /**
      * Una herramienta está activa si está disponible en su contexto (por ejemplo, RAG exige una
      * rama activa) y, cuando se configura en la interfaz, si su interruptor está encendido; las de
-     * navegador, si son de la herramienta de navegación elegida en Ajustes › Navegador.
+     * Playwright, además, si el proyecto tiene Playwright entre sus servicios MCP.
      */
     /** Disponible y encendida en Ajustes (o sin interruptor), sin contar si otra la sustituye. */
     isToolEnabledNow(tool, appConfig) {
       if (!tool.isAvailable(appConfig)) return false;
-      const browser = browserOfTool(tool);
-      // Las herramientas de un navegador (p. ej. browser_fill_secret o una de Playwright) pueden apagarse por separado en el proyecto.
-      if (browser) return browser === activeBrowserTool(appConfig) && (tool.name === browser || isToolEnabled(appConfig.enabledTools, tool.name, true));
+      if (isPlaywrightTool(tool)) return (appConfig.mcpServers || []).includes('playwright') && isToolEnabled(appConfig.enabledTools, tool.name, true);
       if (!tool.settings.showInSettings) return isToolEnabled(appConfig.enabledTools, tool.name, true);
       return isToolEnabled(appConfig.enabledTools, tool.name, tool.settings.defaultEnabled);
     }
@@ -995,7 +987,6 @@
     PLAYWRIGHT_LOCAL_TOOLS,
     TOOL_WORKFLOW_INSTRUCTION,
     isToolEnabled,
-    browserOfTool,
     Tool,
     ToolRegistry,
     ToolExecutor,

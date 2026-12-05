@@ -23,6 +23,9 @@
     return [...new Set(value.filter(id => typeof id === 'string').map(id => id.trim()).filter(Boolean))];
   }
 
+  /** Navegador de Playwright del proyecto tal como lo valida el servidor, o null si no lo hay. */
+  const normalizeBrowserConfig = value => (value && typeof value === 'object' && !Array.isArray(value) ? clone(value) : null);
+
   function normalizeProjectEnvironment(env = {}) {
     const source = env && typeof env === 'object' && !Array.isArray(env) ? env : {};
     const enabledTools = {};
@@ -36,7 +39,7 @@
       systemDataPrompt: typeof source.systemDataPrompt === 'string' ? source.systemDataPrompt.trim() : null,
       enabledTools,
       mcpServers: normalizeUniqueIdList(source.mcpServers),
-      browser: Defaults.BROWSER_TOOLS.includes(source.browser) ? source.browser : DEFAULTS.browser,
+      browserConfig: normalizeBrowserConfig(source.browserConfig),
       activeRagBranchIds: normalizeUniqueIdList(source.activeRagBranchIds),
       updatedAt: Number.isFinite(Number(source.updatedAt)) ? Number(source.updatedAt) : 0
     };
@@ -61,14 +64,14 @@
           systemDataPrompt: source.systemDataPrompt === null ? DEFAULTS.systemDataPrompt : source.systemDataPrompt,
           enabledTools: clone(source.enabledTools),
           mcpServers: clone(source.mcpServers),
-          browser: source.browser,
+          browserConfig: clone(source.browserConfig),
           activeRagBranchIds: clone(source.activeRagBranchIds)
         }
       : {
           systemDataPrompt: DEFAULTS.systemDataPrompt,
           enabledTools: {},
           mcpServers: [],
-          browser: DEFAULTS.browser,
+          browserConfig: DEFAULTS.browserConfig,
           activeRagBranchIds: []
         };
   }
@@ -113,7 +116,7 @@
     next.subagents = next.subagents === true;
     next.activeRagBranchIds = normalizeUniqueIdList(next.activeRagBranchIds);
     next.mcpServers = normalizeUniqueIdList(next.mcpServers);
-    next.browser = Defaults.BROWSER_TOOLS.includes(next.browser) ? next.browser : DEFAULTS.browser;
+    next.browserConfig = normalizeBrowserConfig(next.browserConfig);
     next.modelReasoningConfig = next.modelReasoningConfig && typeof next.modelReasoningConfig === 'object' ? clone(next.modelReasoningConfig) : null;
     const webllmConfig = next.webllmConfig && typeof next.webllmConfig === 'object' ? clone(next.webllmConfig) : clone(DEFAULTS.webllmConfig);
     // Solo se admiten los tamaños ofrecidos en la interfaz; cualquier otro pasa al predeterminado.

@@ -5,32 +5,23 @@ const Defaults = require('../../js/defaults.js');
 const CONTRACT = require('../fixtures/mcp/contract.json');
 
 const SAVED = { mode: 'own', engine: 'chromium', userBrowser: 'chrome', headless: true, userAgentMode: 'auto', userAgent: '' };
-const NOTHING = { userAgentInvalid: false, setConfig: false, offerRestart: false };
-const plan = (changes, status) => UIBrowser.getSavePlan({ tool: 'playwright', config: SAVED, savedConfig: SAVED, ...changes }, status);
+const toSave = config => UIBrowser.configToSave({ config, savedConfig: SAVED });
 
-test('UIBrowser.getSavePlan - decide validación, envío y reinicio según herramienta, cambios y estado', () => {
-  const invalid = { ...SAVED, userAgentMode: 'custom', userAgent: '' };
-  assert.deepEqual(plan({ tool: 'none', config: invalid }, 'stopped'), NOTHING);
-
+test('UIBrowser.configToSave - guarda solo una configuración del proyecto cambiada y válida', () => {
   const changed = { ...SAVED, headless: false };
-  assert.deepEqual(plan({ config: changed }, 'running'), { ...NOTHING, setConfig: true, offerRestart: true });
-  assert.deepEqual(plan({ config: changed }, 'stopped'), { ...NOTHING, setConfig: true });
-  assert.deepEqual(plan({ config: changed }, null), { ...NOTHING, setConfig: true });
-  assert.deepEqual(plan({}, 'running'), NOTHING);
-  assert.deepEqual(plan({ config: null, savedConfig: null }, 'running'), NOTHING);
-  assert.deepEqual(plan({ config: { ...SAVED, engine: 'firefox' } }, 'error'), { ...NOTHING, setConfig: true });
-  assert.deepEqual(plan({ config: { ...SAVED, userAgentMode: 'custom', userAgent: '' } }, 'running'), { ...NOTHING, userAgentInvalid: true });
+  assert.equal(toSave(changed), changed);
+  assert.equal(toSave({ ...SAVED }), null, 'Sin cambios no se guarda');
+  assert.equal(UIBrowser.configToSave({ config: null, savedConfig: null }), null);
+  assert.equal(toSave({ ...SAVED, userAgentMode: 'custom', userAgent: '' }), null);
   // Los navegadores instalados y el del usuario envían su User-Agent: el personalizado no se pide ni se valida.
-  assert.deepEqual(plan({ config: { ...SAVED, engine: 'chrome', userAgentMode: 'custom', userAgent: '' } }, 'running'), { ...NOTHING, setConfig: true, offerRestart: true });
-  assert.deepEqual(plan({ config: { ...SAVED, mode: 'user', userAgentMode: 'custom', userAgent: '' } }, 'running'), { ...NOTHING, setConfig: true, offerRestart: true });
-  assert.deepEqual(plan({ config: { ...SAVED, userAgentMode: 'custom', userAgent: 'UA\ninject' } }, 'running'), { ...NOTHING, userAgentInvalid: true });
-  assert.deepEqual(plan({ config: { ...SAVED, userAgentMode: 'custom', userAgent: 'Mozilla/5.0 Test/1.0' } }, 'running'), { ...NOTHING, setConfig: true, offerRestart: true });
-  assert.deepEqual(plan({ config: { ...SAVED, userAgentMode: 'custom', userAgent: 'x'.repeat(CONTRACT.userAgentMaxLength) } }, 'running'), { ...NOTHING, setConfig: true, offerRestart: true });
-  assert.deepEqual(plan({ config: { ...SAVED, userAgentMode: 'custom', userAgent: 'x'.repeat(CONTRACT.userAgentMaxLength + 1) } }, 'running'), { ...NOTHING, userAgentInvalid: true });
+  assert.notEqual(toSave({ ...SAVED, engine: 'chrome', userAgentMode: 'custom', userAgent: '' }), null);
+  assert.notEqual(toSave({ ...SAVED, mode: 'user', userAgentMode: 'custom', userAgent: '' }), null);
+  assert.equal(toSave({ ...SAVED, userAgentMode: 'custom', userAgent: 'UA\ninject' }), null);
+  assert.notEqual(toSave({ ...SAVED, userAgentMode: 'custom', userAgent: 'x'.repeat(CONTRACT.userAgentMaxLength) }), null);
+  assert.equal(toSave({ ...SAVED, userAgentMode: 'custom', userAgent: 'x'.repeat(CONTRACT.userAgentMaxLength + 1) }), null);
 });
 
 test('UIBrowser - motores, navegadores del usuario y tokens de la extensión coinciden con el backend (tests/fixtures/mcp/contract.json)', () => {
-  assert.deepEqual(Defaults.BROWSER_TOOLS, CONTRACT.browserTools);
   assert.deepEqual(Defaults.USER_BROWSERS, CONTRACT.userBrowsers);
   assert.deepEqual(Defaults.OWN_SYSTEM_ENGINES, CONTRACT.ownSystemEngines);
   assert.deepEqual(Defaults.USER_AGENT_MODES, CONTRACT.userAgentModes);

@@ -17,7 +17,7 @@
     ChatUISidebar: UISidebar, ChatUISettings: UISettings, ChatUIShell: UIShell,
     ChatUITransfer: UITransfer, ChatUIProfiles: UIProfiles, ChatUIComposer: UIComposer,
     ChatUICommandJobs: UICommandJobs, ChatUIConversation: UIConversation,
-    ChatUITelemetry: UITelemetry, ChatUIMcp: UIMcp, ChatUIBrowser: UIBrowser,
+    ChatUITelemetry: UITelemetry, ChatUIMcp: UIMcp,
     ChatUIConnection: UIConnection, ChatRagUI: RagUI, ChatRunMode: RunMode,
     ChatBackendSession: BackendSession, ChatServerRun: ServerRun, ChatTabAlert: TabAlert,
     ChatProfileCheck: ProfileCheck, ChatContextManager: ContextManager,
@@ -222,7 +222,6 @@
     temperatureHint: 'temperature-hint',
     inspectorResults: 'inspector-results',
     agentToolsContainer: 'agent-tools-container',
-    settingsBrowser: 'settings-browser',
     // Conexión con el servidor local e identificación
     settingLocalBackend: 'setting-local-backend',
     connectionRemoteFields: 'connection-remote-fields',
@@ -1026,7 +1025,6 @@
     if (UISidebar.isMobile()) UISidebar.closeSidebar(elements);
 
     RagUI.initRagUI();
-    UIBrowser.mountBrowserUI(elements.settingsBrowser, openSettingsSection);
     UIConnection.mount({
       openButton: elements.btnOpenConnection, local: elements.settingLocalBackend,
       remoteFields: elements.connectionRemoteFields, url: elements.settingBackendUrl,

@@ -791,8 +791,7 @@ class AcpToolServerTest(unittest.TestCase):
              "metadata": {"mcpServerId": "mail", "enabledByDefault": False}},
         ]
         zerochat.save_project_environment(self.ctx.key, {
-            "browser": "playwright",
-            "mcpServers": ["mail"],
+            "mcpServers": ["mail", "playwright"],
             "enabledTools": {"render_chart": False, "ask_user": False, "mail_send": True, "browser_session": False},
         })
         with unittest.mock.patch.object(zerochat.GLOBAL_MCP_MANAGER, "start") as start_mock, \
@@ -801,7 +800,7 @@ class AcpToolServerTest(unittest.TestCase):
         self.assertEqual([c.args[0] for c in start_mock.call_args_list], ["mail", "playwright"])
         self.assertEqual(pw_names, ["browser_fill_secret", "playwright_browser_navigate", "mail_read", "mail_send"])
         self.assertTrue(self.server().call("ask_user", {"question": "¿?", "options": ["A", "B"]})["isError"])
-        zerochat.save_project_environment(self.ctx.key, {"browser": "none"})
+        zerochat.save_project_environment(self.ctx.key, {"mcpServers": ["mail"]})
         with unittest.mock.patch.object(zerochat.GLOBAL_MCP_MANAGER, "tools", return_value=mcp_tools[:1]):
             none_names = self.names(self.server())
         self.assertNotIn("browser_fill_secret", none_names)
@@ -848,7 +847,7 @@ class AcpToolServerTest(unittest.TestCase):
         self.assertIsNone(zerochat.ask_user_of(json.dumps({"askUser": True})))
 
     def with_playwright_browser(self):
-        zerochat.save_project_environment(self.ctx.key, {"browser": "playwright"})
+        zerochat.save_project_environment(self.ctx.key, {"mcpServers": ["playwright"]})
         for name, value in (("start", None), ("tools", [])):
             patcher = unittest.mock.patch.object(zerochat.GLOBAL_MCP_MANAGER, name, return_value=value)
             patcher.start()

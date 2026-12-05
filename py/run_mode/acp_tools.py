@@ -18,7 +18,7 @@ import threading
 import time
 from pathlib import Path
 
-from browser.config import PLAYWRIGHT_SERVER_ID, set_active_browser_session
+from browser.config import PLAYWRIGHT_SERVER_ID, set_active_browser_session, set_browser_project
 from core.environment import get_data_dir
 from mcp.manager import GLOBAL_MCP_MANAGER, project_mcp_servers
 from run_mode.acp import ACP_METHOD_NOT_FOUND
@@ -161,6 +161,7 @@ class AcpToolServer:
         self.own_id = str(config.get("ownId") or "")
         self.out = out
         self.write_lock = threading.Lock()
+        set_browser_project(self.ctx.key)
         browser_session = config.get("browserSession")
         if isinstance(browser_session, str) and browser_session:
             set_active_browser_session(self.ctx.key, browser_session)
@@ -182,11 +183,11 @@ class AcpToolServer:
             persist_state=False,
         )
 
-    def _external_tools(self, enabled: dict, browser: str | None) -> list[dict]:
+    def _external_tools(self, enabled: dict, servers: list[str]) -> list[dict]:
         tools = []
         for tool in GLOBAL_MCP_MANAGER.tools():
             meta = tool.get("metadata") or {}
-            if meta.get("mcpServerId") == PLAYWRIGHT_SERVER_ID and browser != PLAYWRIGHT_SERVER_ID:
+            if meta.get("mcpServerId") == PLAYWRIGHT_SERVER_ID and PLAYWRIGHT_SERVER_ID not in servers:
                 continue
             if _is_tool_enabled(enabled, tool["name"], meta.get("enabledByDefault") is not False):
                 tools.append({key: value for key, value in tool.items() if key != "metadata"})
@@ -194,17 +195,17 @@ class AcpToolServer:
 
     def tools(self) -> list[dict]:
         enabled = self.environment.get("enabledTools") or {}
-        browser = self.environment.get("browser")
+        servers = project_mcp_servers(self.environment)
         tools = [CHART_TOOL_DEFINITION] if _is_tool_enabled(enabled, CHART_TOOL) else []
         if _is_tool_enabled(enabled, ASK_USER_TOOL):
             tools.append(ASK_USER_TOOL_DEFINITION)
-        if browser == PLAYWRIGHT_SERVER_ID:
+        if PLAYWRIGHT_SERVER_ID in servers:
             tools += [_mcp_definition(item) for item in LOCAL_TOOLS_DEFINITIONS
                       if item["name"] in PLAYWRIGHT_LOCAL_TOOLS and _is_tool_enabled(enabled, item["name"])]
         if self.controller:
             tools += [_mcp_definition(item) for item in CONTROLLER_TOOL_DEFINITIONS
                       if _is_tool_enabled(enabled, item["name"])]
-        return tools + self._external_tools(enabled, browser)
+        return tools + self._external_tools(enabled, servers)
 
     def offered(self) -> set[str]:
         return {tool["name"] for tool in self.tools()}

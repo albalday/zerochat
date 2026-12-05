@@ -10,20 +10,14 @@ import sys
 import threading
 from pathlib import Path
 
-from browser.config import (
-    PLAYWRIGHT_EXTENSION_ID,
-    USER_BROWSERS,
-    chromium_install,
-    extension_token_configured,
-    has_graphical_display,
-    load_browser_config,
-    save_browser_config,
-)
+from browser.config import PLAYWRIGHT_EXTENSION_ID, chromium_install, extension_token_configured, has_graphical_display
+from browser.options import USER_BROWSERS
 from core.environment import DETECTED_OS, get_data_dir
 from core.limits import LONG_POLL_MAX_WAIT_MS
 from core.live_events import notify_live_change
 from core.logging import format_log_error, log_event
 from core.process import _kill_process_tree
+from storage.db import replace_project_browser_engine
 
 
 # Si Playwright MCP está en marcha: lo registra el gestor de servicios MCP (on_playwright_status).
@@ -192,7 +186,6 @@ class BrowserEngines:
         result: dict = {
             "rev": rev,
             "engines": [],
-            "config": load_browser_config(),
             "extensionTokenConfigured": extension_token_configured(),
             "displayAvailable": has_graphical_display(),
         }
@@ -278,11 +271,11 @@ class BrowserEngines:
             self._notify_locked()
         notify_live_change()
         result = self.list()
-        # La configuración no se queda con un motor quitado si hay otro instalado.
-        config = result["config"]
+        # Ningún proyecto se queda con un motor quitado si hay otro instalado.
         replacement = next((item["id"] for item in result["engines"] if item["installed"]), None)
-        if config["engine"] == engine and replacement:
-            result["config"] = save_browser_config({**config, "engine": replacement})
+        if replacement:
+            replace_project_browser_engine(engine, replacement)
+        result["replacement"] = replacement
         return result
 
 

@@ -1,18 +1,17 @@
 /**
- * Sección Navegador de los ajustes: la herramienta de navegación (configuración del cliente) y,
- * con Playwright MCP, su navegador (guardado en SQLite del servidor local): el propio de ZeroChat
- * con sus motores y sus datos, o el del usuario (Chrome, Edge o Chromium) mediante la extensión de Playwright.
- * Se organiza en tres zonas: el modelo (estado de la sección y consultas al estado MCP), la vista
- * (plantillas que pintan ese estado) y el controlador (acciones, peticiones al servidor local y
- * eventos delegados del montaje).
+ * Navegador de Playwright MCP, dentro de su tarjeta en Ajustes › MCP: el del proyecto (browserConfig de su
+ * entorno: el propio de ZeroChat con su motor, o el del usuario —Chrome, Edge o Chromium— mediante la extensión
+ * de Playwright), que se guarda al cambiarlo, y lo común a todos los proyectos (motores instalados y token de la
+ * extensión). Se organiza en tres zonas: el modelo (estado del bloque y consultas al estado MCP), la vista
+ * (plantillas que pintan ese estado) y el controlador (acciones, peticiones al servidor local y eventos).
  */
 (function (root, factory) {
   if (typeof exports === 'object' && typeof module !== 'undefined') {
-    module.exports = factory(require('./utils.js'), require('./i18n.js'), require('./icons.js'), require('./defaults.js'), require('./mcp-status.js'));
+    module.exports = factory(require('./utils.js'), require('./i18n.js'), require('./icons.js'), require('./defaults.js'));
   } else {
-    root.ChatUIBrowser = factory(root.ChatUtils, root.ChatI18n, root.ChatIcons, root.ChatDefaults, root.ChatMcpStatus);
+    root.ChatUIBrowser = factory(root.ChatUtils, root.ChatI18n, root.ChatIcons, root.ChatDefaults);
   }
-})(typeof self !== 'undefined' ? self : this, function (Utils, I18n, Icons, Defaults, McpStatus) {
+})(typeof self !== 'undefined' ? self : this, function (Utils, I18n, Icons, Defaults) {
   'use strict';
 
   const { resolveDep, escapeHtml, runLongPoll, LONG_POLL_WAIT_MS, LONG_POLL_MARGIN_MS } = Utils;
@@ -39,16 +38,14 @@
   const TOKEN_ENV_PREFIX = /^PLAYWRIGHT_MCP_EXTENSION_TOKEN\s*=\s*/;
   const TOKEN_PATTERN = /^[A-Za-z0-9_-]{1,256}$/;
 
-  // Lo que muestra la sección: la herramienta y la configuración en edición, la guardada y los motores.
-  let section = { tool: null, config: null, savedConfig: null, engines: null, notice: null };
+  // Lo que muestra el bloque: la configuración del proyecto en edición, la guardada y los motores.
+  let section = { config: null, savedConfig: null, engines: null, notice: null };
   let waitAbort = null;
-  // Fijados al montar: el contenedor que se pinta y cómo abrir otra sección de los ajustes.
+  // El contenedor que se pinta: lo crea la tarjeta de Playwright en cada repintado de la lista MCP.
   let container = null;
-  let openSection = null;
 
   const request = (method, params = {}, options = {}) => getMCP().manager.requestExternalControl(method, params, options);
   const isConnected = () => getState().get('mcp').status === 'connected';
-  const playwrightStatus = () => getState().get('mcp').externalServers.find(server => server.id === 'playwright')?.status || null;
 
   /** Playwright en el servidor local según el estado global de MCP: 'disconnected', 'loading', 'missing' o 'installed'. */
   function playwrightState() {
@@ -58,14 +55,6 @@
     return installed ? 'installed' : 'missing';
   }
 
-  /** Playwright MCP solo se elige con Playwright instalado; mientras se consulta se respeta la elección. */
-  function selectable(tool) {
-    const state = playwrightState();
-    return tool === 'none' || state === 'loading' || state === 'installed';
-  }
-
-  // Si no se puede elegir se muestra «Ninguna», pero se conserva la elección guardada para cuando se pueda.
-  const shownTool = () => (selectable(section.tool) ? section.tool : 'none');
   const sameConfig = (a, b) => CONFIG_KEYS.every(key => a[key] === b[key]);
   // Solo los motores de Playwright llevan el User-Agent de ZeroChat: los navegadores instalados y el
   // del usuario son reales y actualizados y envían el suyo (playwright_launch_args en el servidor).
@@ -79,27 +68,10 @@
     return TOKEN_PATTERN.test(token) ? token : null;
   }
 
-  /**
-   * Qué hace Guardar en la sección según lo elegido y el estado de Playwright MCP en el servidor
-   * (`status`, null sin conexión). La configuración del navegador solo se valida y se envía con
-   * Playwright MCP elegido; un cambio con el servidor en marcha ofrece reiniciarlo. El arranque y la
-   * parada de Playwright MCP los concilia `reconcileProjectServers`. El token de la extensión no pasa
-   * por aquí: se guarda o se borra al momento con sus botones.
-   */
-  function getSavePlan({ tool, config, savedConfig }, status) {
-    const plan = { userAgentInvalid: false, setConfig: false, offerRestart: false };
-    if (tool !== 'playwright') return plan;
-    if (config && !userAgentValid(config)) return { ...plan, userAgentInvalid: true };
-    const setConfig = Boolean(config && savedConfig) && !sameConfig(config, savedConfig);
-    return {
-      ...plan,
-      setConfig,
-      offerRestart: setConfig && McpStatus.isRunning(status)
-    };
-  }
-
-  function getTool() {
-    return section.tool ?? getConfig().getActive().browser;
+  /** La configuración que se guarda tras un cambio, o null si no cambió o no es válida. */
+  function configToSave({ config, savedConfig }) {
+    if (!config || !savedConfig || !userAgentValid(config) || sameConfig(config, savedConfig)) return null;
+    return config;
   }
 
   // ==========================================================================
@@ -111,7 +83,6 @@
       <input type="radio" name="${name}" value="${escapeHtml(value)}"${checked ? ' checked' : ''}${disabled ? ' disabled' : ''}>
       <span class="browser-choice-text"><strong>${escapeHtml(title)}</strong><span class="label-hint">${escapeHtml(hint)}</span></span>
     </label>`;
-  const openMcpButton = () => `<button type="button" class="btn-secondary" data-browser-action="open-mcp">${escapeHtml(t('browser_open_mcp'))}</button>`;
 
   function renderEngine(engine) {
     const installing = engine.status === 'installing';
@@ -202,33 +173,23 @@
       </div>`;
   }
 
-  function renderPlaywright() {
+  function renderModes() {
+    if (playwrightState() === 'missing') return `<p class="label-hint">${escapeHtml(t('browser_playwright_missing'))}</p>`;
     if (!section.config || !section.engines) return `<p class="label-hint">${escapeHtml(t('browser_loading'))}</p>`;
-    return `<div class="browser-modes" role="radiogroup" aria-label="${escapeHtml(t('browser_mode_aria'))}">
+    return `<p class="label-hint">${escapeHtml(t('browser_scope_note'))}</p>
+      <div class="browser-modes" role="radiogroup" aria-label="${escapeHtml(t('browser_mode_aria'))}">
         ${card(section.config.mode === 'own', renderOwnMode())}
         ${card(section.config.mode === 'user', renderUserMode())}
-      </div>
-      <p class="label-hint">${escapeHtml(t('browser_save_note'))}</p>`;
+      </div>`;
   }
 
   function render() {
-    if (!container || section.tool === null) return;
-    const shown = shownTool();
-    const tools = Defaults.BROWSER_TOOLS.map(tool => {
-      const unavailable = !selectable(tool);
-      return card(shown === tool, choice('browser-tool', tool, shown === tool, t(`browser_tool_${tool}`), t(`browser_tool_${tool}_hint`), unavailable));
-    }).join('');
-    const missingKey = { disconnected: 'browser_needs_server', missing: 'browser_playwright_missing' }[playwrightState()];
-    const missing = missingKey ? `<div class="browser-notice"><span>${escapeHtml(t(missingKey))}</span>${openMcpButton()}</div>` : '';
+    if (!container) return;
     const notice = section.notice ? `<p class="server-query-status status-${section.notice.type}" role="status">${escapeHtml(section.notice.text)}</p>` : '';
     container.innerHTML = `<div class="browser-section">
-        <div class="browser-tools" role="radiogroup" aria-label="${escapeHtml(t('browser_tool_title'))}">
-          <strong>${escapeHtml(t('browser_tool_title'))}</strong>
-          <div class="browser-tool-grid">${tools}</div>
-        </div>
-        ${missing}
+        <strong>${escapeHtml(t('browser_project_title'))}</strong>
         ${notice}
-        ${shown === 'playwright' ? renderPlaywright() : `<p class="label-hint">${escapeHtml(t(`browser_other_${shown}`))}</p>`}
+        ${renderModes()}
       </div>`;
   }
 
@@ -244,10 +205,6 @@
     try {
       section.engines = await request('zerochat/browser/engines/list', {}, { signal: abortController.signal });
       if (abortController.signal.aborted) return;
-      if (section.engines?.config && !section.savedConfig) {
-        section.savedConfig = section.engines.config;
-        section.config = { ...section.engines.config };
-      }
       render();
       const { signal } = abortController;
       await runLongPoll({
@@ -275,27 +232,40 @@
     }
   }
 
-  /** Configuración guardada y motores: solo con Playwright instalado y con la sección abierta. */
-  async function refreshServerData() {
-    if (section.tool === null || playwrightState() !== 'installed') return;
-    await refreshEngines();
-  }
-
   function showError(error) {
     section.notice = { type: 'error', text: error?.message || String(error) };
     render();
   }
 
-  /** Carga la sección al abrir los ajustes con la herramienta de navegación de la configuración. */
-  function load(tool, { fetch = true } = {}) {
-    waitAbort?.abort();
-    section = { tool, config: null, savedConfig: null, engines: null, notice: null };
+  /**
+   * Pinta el bloque en `element`, el contenedor que acaba de crear la tarjeta de Playwright (sus eventos los
+   * delega la lista de servicios MCP en handleAction y handleChange). Toma la
+   * configuración del proyecto activo si es otra que la guardada (otro proyecto o recién cargada) y pide los
+   * motores la primera vez que Playwright está instalado.
+   */
+  function attach(element) {
+    container = element;
+    const projectConfig = getConfig().getActive().browserConfig;
+    if (projectConfig && (!section.savedConfig || !sameConfig(projectConfig, section.savedConfig))) {
+      section.savedConfig = { ...projectConfig };
+      section.config = { ...projectConfig };
+      section.notice = null;
+    }
     render();
-    if (fetch) refreshServerData().catch(showError);
+    if (!section.engines && !waitAbort && playwrightState() === 'installed') refreshEngines().catch(showError);
   }
 
-  function ensureLoaded() {
-    if (!section.engines) refreshServerData().catch(showError);
+  /** Guarda en el entorno del proyecto la configuración cambiada; Playwright la aplica en su siguiente acción. */
+  async function saveConfig() {
+    const config = configToSave(section);
+    if (!config) return;
+    try {
+      const env = await getMCP().manager.saveProjectEnvironment({ browserConfig: config });
+      section.savedConfig = { ...env.browserConfig };
+      getConfig().updateRuntime({ browserConfig: env.browserConfig });
+    } catch (error) {
+      showError(new Error(t('browser_save_error', { err: error?.message || String(error) })));
+    }
   }
 
   /**
@@ -324,10 +294,6 @@
 
   async function handleAction(button) {
     const action = button.dataset.browserAction;
-    if (action === 'open-mcp') {
-      openSection('mcp');
-      return;
-    }
     const engine = button.dataset.engine || section.config.engine;
     const name = ownEngineName(engine);
     section.notice = null;
@@ -340,10 +306,14 @@
       } else if (action === 'remove') {
         if (!await getDialogs().confirm(t('browser_engine_remove_confirm', { name }), { type: 'warning', acceptText: t('browser_engine_remove') })) return;
         await getMCP().manager.withExternalServerStopped('playwright', async () => {
-          section.engines = await request('zerochat/browser/engines/remove', { engine });
-          // El servidor pasa la configuración guardada a otro motor instalado.
-          section.savedConfig = section.engines.config;
-          if (section.config.engine === engine) section.config.engine = section.savedConfig.engine;
+          const result = await request('zerochat/browser/engines/remove', { engine });
+          section.engines = result;
+          // El servidor pasa a otro motor instalado los proyectos que usaban el quitado.
+          if (result.replacement && section.savedConfig.engine === engine) {
+            section.savedConfig = { ...section.savedConfig, engine: result.replacement };
+            section.config = { ...section.config, engine: result.replacement };
+            getConfig().updateRuntime({ browserConfig: section.savedConfig });
+          }
         });
         render();
       }
@@ -353,77 +323,21 @@
   }
 
   function handleChange(target) {
-    if (target.name === 'browser-tool') {
-      section.tool = target.value;
-    } else if (target.name === 'browser-mode') section.config.mode = target.value;
+    if (target.name === 'browser-mode') section.config.mode = target.value;
     else if (target.name === 'browser-engine') section.config.engine = target.value;
     else if (target.name === 'browser-user-browser') section.config.userBrowser = target.value;
     else if (target.name === 'browser-show-window') section.config.headless = !target.checked;
     else if (target.name === 'browser-user-agent-mode') section.config.userAgentMode = target.value;
     else if (target.name === 'browser-user-agent') section.config.userAgent = target.value.trim();
     else return;
+    section.notice = null;
     render();
-  }
-
-  function validate() {
-    const plan = getSavePlan(section, isConnected() ? playwrightStatus() : null);
-    if (!plan.userAgentInvalid) return true;
-    render();
-    container.querySelector('#browser-user-agent')?.focus();
-    return false;
-  }
-
-  /**
-   * Guarda la configuración del navegador al guardar los ajustes; la herramienta la guarda la
-   * configuración del cliente. Devuelve false si el User-Agent no es válido o el servidor rechaza la configuración.
-   */
-  async function save() {
-    if (!validate()) return false;
-    const manager = getMCP().manager;
-    const plan = getSavePlan(section, isConnected() ? playwrightStatus() : null);
-    if (plan.setConfig) {
-      try {
-        section.savedConfig = await request('zerochat/browser/config/set', { config: section.config });
-      } catch (error) {
-        showError(new Error(t('browser_save_error', { err: error?.message || String(error) })));
-        return false;
-      }
+    if (!userAgentValid(section.config)) {
+      container.querySelector('#browser-user-agent')?.focus();
+      return;
     }
-    if (plan.offerRestart && await getDialogs().confirm(t('browser_restart_confirm'), {
-      type: 'info', acceptText: t('browser_restart'), cancelText: t('browser_restart_later')
-    })) {
-      manager.withExternalServerStopped('playwright');
-    }
-    return true;
+    saveConfig();
   }
 
-  /**
-   * Monta la sección: eventos delegados en su contenedor y repintado al cambiar conexión o idioma.
-   * `onOpenSection(id)` abre otra sección de los ajustes.
-   */
-  function mountBrowserUI(element, onOpenSection) {
-    container = element;
-    openSection = onOpenSection;
-    container.addEventListener('change', event => handleChange(event.target));
-    container.addEventListener('click', event => {
-      const button = event.target.closest('[data-browser-action]');
-      if (button) handleAction(button);
-    });
-    // Se repinta al cambiar la conexión o Playwright; los datos de Playwright se piden al quedar instalado.
-    let last = playwrightState();
-    getState().subscribe('mcp', () => {
-      const next = playwrightState();
-      if (next === last) return;
-      const installedNow = next === 'installed';
-      last = next;
-      render();
-      if (installedNow) refreshServerData().catch(showError);
-    });
-    I18n.onChange(render);
-  }
-
-  return {
-    getSavePlan, parseExtensionToken,
-    load, ensureLoaded, getTool, validate, save, mountBrowserUI
-  };
+  return { configToSave, parseExtensionToken, attach, handleAction, handleChange };
 });

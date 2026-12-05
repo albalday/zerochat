@@ -12,7 +12,7 @@ from pathlib import Path
 from urllib.parse import urlencode
 
 from auth.tokens import current_session_token, issue_runner_token, on_token_rotation
-from browser.config import set_active_browser_session
+from browser.config import set_active_browser_session, set_browser_project
 from browser.launch import launch_browser
 from cli.console import ConsoleControl
 from core.environment import (
@@ -550,6 +550,8 @@ def require_saved_environment():
 
 def _prepare_run_environment(parser: ZeroChatArgumentParser, args, session: RunSession | None):
     _apply_conversation_project(parser, session)
+    if session:
+        set_browser_project(project_context().key)
     if session and session.browser_session:
         set_active_browser_session(project_context().key, session.browser_session)
     if args.run_file is not None:

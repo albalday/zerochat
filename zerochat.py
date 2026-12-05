@@ -69,6 +69,69 @@ from pathlib import Path
 from typing import Callable, IO
 from urllib.parse import urlencode
 
+# --- browser.options ---
+"""Configuración del navegador de Playwright MCP de un proyecto: valores admitidos y validación, sin SQLite, para
+que el entorno del proyecto (storage/db.py) la valide como sus demás campos."""
+
+
+
+# Modo propio: un motor de Playwright o canal del sistema en memoria (--isolated), sin datos guardados al cerrar.
+# Modo del usuario: su Chrome, Edge o Chromium mediante la extensión de Playwright (--extension).
+BROWSER_MODES = ("own", "user")
+OWN_BROWSER_ENGINES = ("chromium", "firefox", "webkit")
+OWN_SYSTEM_ENGINES = ("chrome", "msedge", "system-chromium")
+ALL_OWN_ENGINES = (*OWN_BROWSER_ENGINES, *OWN_SYSTEM_ENGINES)
+USER_BROWSERS = ("chrome", "msedge", "chromium")
+USER_AGENT_MODES = ("auto", "rotate", "custom")
+USER_AGENT_MAX_LEN = 512
+BROWSER_CONFIG_DEFAULTS = {
+    "mode": "own",
+    "engine": "chromium",
+    "userBrowser": "chrome",
+    "headless": True,
+    "userAgentMode": "auto",
+    "userAgent": "",
+}
+_BROWSER_CONFIG_CHOICES = {
+    "mode": BROWSER_MODES,
+    "engine": ALL_OWN_ENGINES,
+    "userBrowser": USER_BROWSERS,
+    "userAgentMode": USER_AGENT_MODES,
+}
+
+
+def sets_user_agent(config: dict) -> bool:
+    """Solo los motores de Playwright llevan el User-Agent de ZeroChat: los navegadores instalados y el
+    del usuario son navegadores reales y actualizados que envían el suyo."""
+    return config["mode"] == "own" and config["engine"] in OWN_BROWSER_ENGINES
+
+
+def validate_user_agent(value) -> str:
+    if not isinstance(value, str):
+        raise ValueError("userAgent debe ser una cadena")
+    if len(value) > USER_AGENT_MAX_LEN or any(ch in value for ch in ("\r", "\n", "\x00")):
+        raise ValueError(f"userAgent debe tener hasta {USER_AGENT_MAX_LEN} caracteres sin saltos de línea")
+    return value.strip()
+
+
+def validate_browser_config(raw) -> dict:
+    """Devuelve la configuración completa o lanza ValueError; los campos que faltan toman su valor por defecto."""
+    if not isinstance(raw, dict):
+        raise ValueError("browserConfig debe ser un objeto")
+    unknown = sorted(set(raw) - set(BROWSER_CONFIG_DEFAULTS))
+    if unknown:
+        raise ValueError(f"Campos desconocidos en browserConfig: {', '.join(unknown)}")
+    config = {**BROWSER_CONFIG_DEFAULTS, **raw}
+    for key, choices in _BROWSER_CONFIG_CHOICES.items():
+        if config[key] not in choices:
+            raise ValueError(f"{key} debe ser uno de: {', '.join(choices)}")
+    if not isinstance(config["headless"], bool):
+        raise ValueError("headless debe ser un booleano")
+    config["userAgent"] = validate_user_agent(config["userAgent"])
+    if sets_user_agent(config) and config["userAgentMode"] == "custom" and not config["userAgent"]:
+        raise ValueError("userAgent es obligatorio cuando userAgentMode es custom")
+    return config
+
 # --- core.limits ---
 """Topes compartidos por varios módulos: tamaño de las peticiones HTTP, rutas, comandos y nombres JSON-RPC."""
 
@@ -3048,18 +3111,10 @@ STORAGE_MIGRATIONS: list[tuple[int, str, str]] = [
             usage_json TEXT
         );
     """),
-    # browser_action se retira: los proyectos que la tenían como navegador pasan a Playwright MCP.
-    (15, "015_browser_action_to_playwright", """
-        UPDATE project_environments
-        SET config_json = json_set(config_json, '$.browser', 'playwright')
-        WHERE json_extract(config_json, '$.browser') = 'browser_action';
-    """),
 ]
 # Tope de un secreto guardado (una API key cabe de sobra).
 MAX_SECRET_LENGTH = 4096
-# Herramienta de navegación de cada proyecto (sección Navegador de Ajustes).
-BROWSER_TOOLS = ("none", "playwright")
-PROJECT_ENVIRONMENT_FIELDS = ("systemDataPrompt", "enabledTools", "mcpServers", "browser", "activeRagBranchIds")
+PROJECT_ENVIRONMENT_FIELDS = ("systemDataPrompt", "enabledTools", "mcpServers", "browserConfig", "activeRagBranchIds")
 PROJECT_ENVIRONMENT_KEYS = frozenset(PROJECT_ENVIRONMENT_FIELDS)
 MAX_PROJECT_PROMPT_LENGTH = 32768
 MAX_PROJECT_MCP_SERVERS = 64
@@ -4311,7 +4366,7 @@ def _empty_project_environment() -> dict:
         "systemDataPrompt": None,
         "enabledTools": {},
         "mcpServers": [],
-        "browser": "none",
+        "browserConfig": dict(BROWSER_CONFIG_DEFAULTS),
         "activeRagBranchIds": [],
         "saved": False,
         "updatedAt": 0,
@@ -4362,17 +4417,11 @@ def _validate_project_id_list(raw, label: str, max_items: int) -> list[str]:
     return unique_items
 
 
-def _validate_project_browser(browser) -> str:
-    if browser not in BROWSER_TOOLS:
-        raise ValueError(f"browser debe ser uno de: {', '.join(BROWSER_TOOLS)}")
-    return browser
-
-
 _PROJECT_ENV_VALIDATORS = {
     "systemDataPrompt": validate_project_prompt,
     "enabledTools": _validate_enabled_tools,
     "mcpServers": lambda raw: _validate_project_id_list(raw, "mcpServers", MAX_PROJECT_MCP_SERVERS),
-    "browser": _validate_project_browser,
+    "browserConfig": validate_browser_config,
     "activeRagBranchIds": lambda raw: _validate_project_id_list(raw, "activeRagBranchIds", MAX_PROJECT_RAG_BRANCHES),
 }
 
@@ -4431,6 +4480,17 @@ def save_project_environment(project_key: str, raw_patch: dict) -> dict:
                     updated_at = excluded.updated_at;
             """, (clean_key, json.dumps(stored, ensure_ascii=False), now))
             return {**stored, "saved": True, "updatedAt": now}
+
+
+def replace_project_browser_engine(engine: str, replacement: str) -> None:
+    """Pasa a `replacement` los navegadores de proyecto que usan el motor `engine`, que se ha quitado."""
+    with open_storage() as conn:
+        with _immediate_transaction(conn):
+            conn.execute("""
+                UPDATE project_environments
+                SET config_json = json_set(config_json, '$.browserConfig.engine', ?)
+                WHERE json_extract(config_json, '$.browserConfig.engine') = ?;
+            """, (replacement, engine))
 
 
 MAX_PROJECT_SECRETS = 50
@@ -4553,31 +4613,12 @@ def has_nested_project_data(project_key: str) -> bool:
         return any(_has_prefix_match(conn, *check) for check in checks)
 
 # --- browser.config ---
-"""Navegador de Playwright MCP: configuración guardada y argumentos de arranque."""
+"""Navegador de Playwright MCP: la configuración de cada proyecto, el proyecto en uso y los argumentos de arranque."""
 
 
 
 
 
-# Configuración del navegador de Playwright MCP (sección Navegador de Ajustes).
-# Modo propio: un motor de Playwright o canal del sistema en memoria (--isolated), sin datos guardados al cerrar.
-# Modo del usuario: su Chrome, Edge o Chromium mediante la extensión de Playwright (--extension).
-BROWSER_MODES = ("own", "user")
-OWN_BROWSER_ENGINES = ("chromium", "firefox", "webkit")
-OWN_SYSTEM_ENGINES = ("chrome", "msedge", "system-chromium")
-ALL_OWN_ENGINES = (*OWN_BROWSER_ENGINES, *OWN_SYSTEM_ENGINES)
-USER_BROWSERS = ("chrome", "msedge", "chromium")
-USER_AGENT_MODES = ("auto", "rotate", "custom")
-USER_AGENT_MAX_LEN = 512
-BROWSER_CONFIG_DEFAULTS = {
-    "mode": "own",
-    "engine": "chromium",
-    "userBrowser": "chrome",
-    "headless": True,
-    "userAgentMode": "auto",
-    "userAgent": "",
-}
-BROWSER_CONFIG_KEY = "browser"
 LAST_FRONTEND_USER_AGENT_KEY = "browser:last_user_agent"
 BROWSER_EXTENSION_TOKEN_KEY = "browser:extension_token"  # noqa: S105 - nombre de fila en la tabla secrets
 # Identificador de la extensión de Playwright en la tienda de Chrome, que también usa Edge.
@@ -4628,12 +4669,6 @@ def set_active_browser_session(project_key: str | None, name: str | None) -> Non
 # Token que muestra la extensión: con él la conexión no pide aceptarla en el navegador. Es de solo
 # escritura, como los secretos MCP: ningún método lo devuelve, solo si está guardado.
 _EXTENSION_TOKEN = re.compile(r"[A-Za-z0-9_-]{1,256}")
-_BROWSER_CONFIG_CHOICES = {
-    "mode": BROWSER_MODES,
-    "engine": ALL_OWN_ENGINES,
-    "userBrowser": USER_BROWSERS,
-    "userAgentMode": USER_AGENT_MODES,
-}
 MODERN_USER_AGENTS = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.0.0 Safari/537.36",
     "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.0.0 Safari/537.36",
@@ -4644,52 +4679,44 @@ MODERN_USER_AGENTS = (
 DEFAULT_USER_AGENT = MODERN_USER_AGENTS[0]
 
 
-def sets_user_agent(config: dict) -> bool:
-    """Solo los motores de Playwright llevan el User-Agent de ZeroChat: los navegadores instalados y el
-    del usuario son navegadores reales y actualizados que envían el suyo."""
-    return config["mode"] == "own" and config["engine"] in OWN_BROWSER_ENGINES
+# Un proceso tiene un solo Playwright MCP, que usa el navegador del proyecto de quien lo arranca o lo usa
+# (browser_project_changes), y recuerda con qué configuración arrancó para saber si hay que reiniciarlo.
+BROWSER_PROJECT: str | None = None
+LAUNCHED_BROWSER_CONFIG: dict | None = None
 
 
-def _validate_user_agent(value) -> str:
-    if not isinstance(value, str):
-        raise ValueError("userAgent debe ser una cadena")
-    if len(value) > USER_AGENT_MAX_LEN or any(ch in value for ch in ("\r", "\n", "\x00")):
-        raise ValueError(f"userAgent debe tener hasta {USER_AGENT_MAX_LEN} caracteres sin saltos de línea")
-    return value.strip()
-
-
-def validate_browser_config(raw) -> dict:
-    """Devuelve la configuración completa o lanza ValueError; los campos que faltan toman su valor por defecto."""
-    if not isinstance(raw, dict):
-        raise ValueError("La configuración del navegador debe ser un objeto")
-    unknown = sorted(set(raw) - set(BROWSER_CONFIG_DEFAULTS))
-    if unknown:
-        raise ValueError(f"Campos desconocidos en la configuración del navegador: {', '.join(unknown)}")
-    config = {**BROWSER_CONFIG_DEFAULTS, **raw}
-    for key, choices in _BROWSER_CONFIG_CHOICES.items():
-        if config[key] not in choices:
-            raise ValueError(f"{key} debe ser uno de: {', '.join(choices)}")
-    if not isinstance(config["headless"], bool):
-        raise ValueError("headless debe ser un booleano")
-    config["userAgent"] = _validate_user_agent(config["userAgent"])
-    if sets_user_agent(config) and config["userAgentMode"] == "custom" and not config["userAgent"]:
-        raise ValueError("userAgent es obligatorio cuando userAgentMode es custom")
-    return config
-
-
-def load_browser_config() -> dict:
+def load_browser_config(project_key: str | None) -> dict:
+    """Configuración del navegador del proyecto; sin proyecto, o si su entorno no se puede leer, la de por defecto."""
+    if not project_key:
+        return dict(BROWSER_CONFIG_DEFAULTS)
     try:
-        stored = get_setting(BROWSER_CONFIG_KEY)
-        return dict(BROWSER_CONFIG_DEFAULTS) if stored is None else validate_browser_config(stored)
-    except (OSError, ValueError, TypeError) as err:
-        log_event(f"[zerochat] Configuración del navegador no válida en SQLite, se usan los valores por defecto: {err}", level="warning")
+        return get_project_environment(project_key)["browserConfig"]
+    except (OSError, RuntimeError, ValueError, sqlite3.Error) as err:
+        log_event(f"[zerochat] No se pudo leer el navegador del proyecto, se usa el de por defecto: {err}", level="warning")
         return dict(BROWSER_CONFIG_DEFAULTS)
 
 
-def save_browser_config(raw) -> dict:
-    config = validate_browser_config(raw)
-    set_setting(BROWSER_CONFIG_KEY, config)
-    return config
+def set_browser_project(project_key: str | None) -> None:
+    """Fija el proyecto cuyo navegador usará Playwright MCP en este proceso al arrancar."""
+    global BROWSER_PROJECT
+    BROWSER_PROJECT = project_key
+
+
+def launched_browser_config() -> dict:
+    """La configuración con la que arrancó Playwright MCP o, si aún no arrancó, la del proyecto en uso."""
+    return LAUNCHED_BROWSER_CONFIG or load_browser_config(BROWSER_PROJECT)
+
+
+def browser_project_changes(project_key: str) -> bool:
+    """Pasa Playwright MCP al proyecto `project_key` y suelta la sesión nombrada de otro proyecto. True si arrancó
+    con otro navegador o con esa sesión, y hay que reiniciarlo para que use el del proyecto."""
+    set_browser_project(project_key)
+    session = active_browser_session()
+    foreign_session = session is not None and session[0] != project_key
+    if foreign_session:
+        set_active_browser_session(None, None)
+    return foreign_session or (LAUNCHED_BROWSER_CONFIG is not None
+                               and LAUNCHED_BROWSER_CONFIG != load_browser_config(project_key))
 
 
 def extension_token_configured() -> bool:
@@ -4727,7 +4754,7 @@ def chromium_install() -> tuple[str, Path] | None:
 def _require_chromium_install() -> tuple[str, Path]:
     install = chromium_install()
     if not install:
-        raise RuntimeError("No se encuentra Chromium en el sistema: elige otro navegador en Ajustes › Navegador.")
+        raise RuntimeError("No se encuentra Chromium en el sistema: elige otro navegador en Ajustes › MCP › Playwright.")
     return install
 
 
@@ -4774,8 +4801,10 @@ def has_graphical_display() -> bool:
 
 
 def _playwright_launch(service_user_agent: str | None = None) -> tuple[list[str], dict[str, str]]:
-    """Argumentos y entorno de Playwright MCP según la configuración guardada y la sesión nombrada activa."""
-    config = load_browser_config()
+    """Argumentos y entorno de Playwright MCP según el navegador del proyecto en uso y la sesión nombrada activa."""
+    global LAUNCHED_BROWSER_CONFIG
+    config = load_browser_config(BROWSER_PROJECT)
+    LAUNCHED_BROWSER_CONFIG = config
     effective_ua = resolve_playwright_user_agent(config, service_user_agent)
     session = active_browser_session()
     if config["mode"] == "own" and session is not None:
@@ -4807,7 +4836,7 @@ def load_last_frontend_user_agent() -> str | None:
     except (OSError, ValueError, TypeError, sqlite3.Error):
         return None
     try:
-        return _validate_user_agent(stored) or None
+        return validate_user_agent(stored) or None
     except ValueError:
         return None
 
@@ -4815,7 +4844,7 @@ def load_last_frontend_user_agent() -> str | None:
 def save_last_frontend_user_agent(user_agent: str) -> None:
     """Persiste en SQLite el User-Agent real del navegador para reutilizarlo en ejecuciones desatendidas."""
     try:
-        cleaned = _validate_user_agent(user_agent)
+        cleaned = validate_user_agent(user_agent)
         if cleaned:
             set_setting(LAST_FRONTEND_USER_AGENT_KEY, cleaned)
     except (OSError, ValueError, TypeError, sqlite3.Error):
@@ -5017,7 +5046,6 @@ class BrowserEngines:
         result: dict = {
             "rev": rev,
             "engines": [],
-            "config": load_browser_config(),
             "extensionTokenConfigured": extension_token_configured(),
             "displayAvailable": has_graphical_display(),
         }
@@ -5103,18 +5131,18 @@ class BrowserEngines:
             self._notify_locked()
         notify_live_change()
         result = self.list()
-        # La configuración no se queda con un motor quitado si hay otro instalado.
-        config = result["config"]
+        # Ningún proyecto se queda con un motor quitado si hay otro instalado.
         replacement = next((item["id"] for item in result["engines"] if item["installed"]), None)
-        if config["engine"] == engine and replacement:
-            result["config"] = save_browser_config({**config, "engine": replacement})
+        if replacement:
+            replace_project_browser_engine(engine, replacement)
+        result["replacement"] = replacement
         return result
 
 
 BROWSER_ENGINES = BrowserEngines()
 
 # --- browser.rpc ---
-"""Métodos JSON-RPC de la sección Navegador de Ajustes: configuración y motores propios de Playwright."""
+"""Métodos JSON-RPC del navegador de Playwright MCP para todos los proyectos: token de la extensión y motores propios."""
 
 
 
@@ -5130,7 +5158,6 @@ def _engines_list(params: dict) -> RpcOutcome:
 
 
 BROWSER_METHODS = {
-    "zerochat/browser/config/set": lambda params: rpc_result(save_browser_config(params.get("config"))),
     "zerochat/browser/extension_token/set": lambda params: rpc_result({"extensionTokenConfigured": save_extension_token(params.get("token"))}),
     "zerochat/browser/engines/list": _engines_list,
     "zerochat/browser/engines/install": lambda params: rpc_result(BROWSER_ENGINES.install(params.get("engine"))),
@@ -5219,12 +5246,9 @@ def service_secret_key(server_id: str, name: str) -> str:
 
 
 def project_mcp_servers(environment: dict | None) -> list[str]:
-    """Servicios MCP requeridos por el entorno de un proyecto, incluido Playwright si es el navegador activo."""
+    """Servicios MCP requeridos por el entorno de un proyecto."""
     env = environment if isinstance(environment, dict) else {}
-    servers = [sid for sid in (env.get("mcpServers") or []) if isinstance(sid, str) and sid]
-    if env.get("browser") == PLAYWRIGHT_SERVER_ID and PLAYWRIGHT_SERVER_ID not in servers:
-        servers.append(PLAYWRIGHT_SERVER_ID)
-    return servers
+    return [sid for sid in (env.get("mcpServers") or []) if isinstance(sid, str) and sid]
 
 
 def service_status(record: McpServiceRecord, alive: bool, exit_code: int | None) -> tuple[str, str | None]:
@@ -5690,7 +5714,7 @@ class McpServiceManager:
         if server_id != PLAYWRIGHT_SERVER_ID or not (client and client.running()):
             return
         try:
-            if load_browser_config()["mode"] == "own":
+            if launched_browser_config()["mode"] == "own":
                 client.request("tools/call", {"name": "browser_close", "arguments": {}}, timeout=5.0)
         except Exception as exc:  # noqa: BLE001 - cierre mejor esfuerzo antes de detener el proceso
             self._trace(server_id, f"graceful browser_close skipped: {exc}")
@@ -8314,7 +8338,7 @@ def browser_session(name: str | None = None, ctx: SecurityContext | None = None)
     """Selecciona una sesión persistente nombrada de Playwright (--user-data-dir) o vuelve a modo aislado (name vacío)."""
     if ctx is None:
         return _tool_error("Project context is required to switch browser session.")
-    config = load_browser_config()
+    config = load_browser_config(ctx.key)
     if config["mode"] == "user":
         return json.dumps({
             "success": True,
@@ -13019,6 +13043,9 @@ def execute_tool(origin: str, tool_name: str, args: dict, ctx: SecurityContext,
                    "seconds after its last action; tell the user or try again later. To use a browser at the same "
                    "time as that conversation, run this one on the server: it gets a browser of its own.")
         return {"content": [{"type": "text", "text": _tool_error(message)}], "isError": True}, None, message
+    # Playwright usa el navegador del proyecto que lo pide: si arrancó con el de otro, se reinicia con este.
+    if browser and browser_project_changes(ctx.key):
+        GLOBAL_MCP_MANAGER.restart_if_running(PLAYWRIGHT_SERVER_ID)
     try:
         return run_tool(origin, tool_name, args, ctx)
     finally:
@@ -13031,7 +13058,7 @@ def _reset_browser() -> None:
     """Deja en blanco el navegador que pasa a otra conversación (M98-D17): sin cookies, sesiones ni páginas de la
     anterior. Playwright con «Tu navegador» es el del usuario y no se toca."""
     try:
-        if load_browser_config()["mode"] == "own":
+        if launched_browser_config()["mode"] == "own":
             if active_browser_session() is not None:
                 # La conversación anterior usaba una sesión nombrada: volver a --isolated para no heredarla.
                 set_active_browser_session(None, None)
@@ -13406,6 +13433,7 @@ class AcpToolServer:
         self.own_id = str(config.get("ownId") or "")
         self.out = out
         self.write_lock = threading.Lock()
+        set_browser_project(self.ctx.key)
         browser_session = config.get("browserSession")
         if isinstance(browser_session, str) and browser_session:
             set_active_browser_session(self.ctx.key, browser_session)
@@ -13427,11 +13455,11 @@ class AcpToolServer:
             persist_state=False,
         )
 
-    def _external_tools(self, enabled: dict, browser: str | None) -> list[dict]:
+    def _external_tools(self, enabled: dict, servers: list[str]) -> list[dict]:
         tools = []
         for tool in GLOBAL_MCP_MANAGER.tools():
             meta = tool.get("metadata") or {}
-            if meta.get("mcpServerId") == PLAYWRIGHT_SERVER_ID and browser != PLAYWRIGHT_SERVER_ID:
+            if meta.get("mcpServerId") == PLAYWRIGHT_SERVER_ID and PLAYWRIGHT_SERVER_ID not in servers:
                 continue
             if _is_tool_enabled(enabled, tool["name"], meta.get("enabledByDefault") is not False):
                 tools.append({key: value for key, value in tool.items() if key != "metadata"})
@@ -13439,17 +13467,17 @@ class AcpToolServer:
 
     def tools(self) -> list[dict]:
         enabled = self.environment.get("enabledTools") or {}
-        browser = self.environment.get("browser")
+        servers = project_mcp_servers(self.environment)
         tools = [CHART_TOOL_DEFINITION] if _is_tool_enabled(enabled, CHART_TOOL) else []
         if _is_tool_enabled(enabled, ASK_USER_TOOL):
             tools.append(ASK_USER_TOOL_DEFINITION)
-        if browser == PLAYWRIGHT_SERVER_ID:
+        if PLAYWRIGHT_SERVER_ID in servers:
             tools += [_mcp_definition(item) for item in LOCAL_TOOLS_DEFINITIONS
                       if item["name"] in PLAYWRIGHT_LOCAL_TOOLS and _is_tool_enabled(enabled, item["name"])]
         if self.controller:
             tools += [_mcp_definition(item) for item in CONTROLLER_TOOL_DEFINITIONS
                       if _is_tool_enabled(enabled, item["name"])]
-        return tools + self._external_tools(enabled, browser)
+        return tools + self._external_tools(enabled, servers)
 
     def offered(self) -> set[str]:
         return {tool["name"] for tool in self.tools()}
@@ -15970,8 +15998,13 @@ LOCAL_METHODS = {
 }
 
 
-def _server_control(method: str, params: dict, _ctx: SecurityContext) -> RpcOutcome:
-    return dispatch_server_control(method, params) if method in SERVER_CONTROL_METHODS else rpc_not_supported(method)
+def _server_control(method: str, params: dict, ctx: SecurityContext) -> RpcOutcome:
+    if method not in SERVER_CONTROL_METHODS:
+        return rpc_not_supported(method)
+    # Playwright arranca con el navegador del proyecto que lo enciende.
+    if method == "zerochat/external/servers/start" and params.get("serverId") == PLAYWRIGHT_SERVER_ID:
+        browser_project_changes(ctx.key)
+    return dispatch_server_control(method, params)
 
 
 # Grupos de métodos, por prefijo: cada despachador recibe (method, params, ctx).
@@ -16970,6 +17003,8 @@ def require_saved_environment():
 
 def _prepare_run_environment(parser: ZeroChatArgumentParser, args, session: RunSession | None):
     _apply_conversation_project(parser, session)
+    if session:
+        set_browser_project(project_context().key)
     if session and session.browser_session:
         set_active_browser_session(project_context().key, session.browser_session)
     if args.run_file is not None:

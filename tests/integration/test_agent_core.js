@@ -164,17 +164,16 @@ test('AgentCore - las definiciones y la guía del prompt siguen los interruptore
   assert.doesNotMatch(guide, /search_web/);
   assert.match(guide, new RegExp(AgentCore.TOOL_WORKFLOW_INSTRUCTION.slice(0, 30).replace(/[*]/g, '\\*')));
 
-  // La herramienta de navegación de Ajustes › Navegador: Playwright MCP con sus locales, o ninguna.
+  // Las herramientas de Playwright y sus locales solo con Playwright entre los servicios MCP del proyecto.
   registry.registerTool(makeTool({ name: 'browser_fill_secret', category: 'mcp', settings: { showInSettings: true }, metadata: { mcpServerId: 'mcp_proxy' }, execute: async () => '' }));
   registry.registerTool(makeTool({ name: 'browser_session', category: 'mcp', settings: { showInSettings: true }, metadata: { mcpServerId: 'mcp_proxy' }, execute: async () => '' }));
   registry.registerTool(makeTool({ name: 'playwright_browser_click', category: 'mcp', settings: { showInSettings: true }, metadata: { mcpServerId: 'playwright' }, execute: async () => '' }));
-  const browserTools = (browser, enabledTools = {}) => registry.getActiveDefinitions(ConfigStore.normalize({ browser, enabledTools }))
+  const browserTools = (mcpServers, enabledTools = {}) => registry.getActiveDefinitions(ConfigStore.normalize({ mcpServers, enabledTools }))
     .map(d => d.function.name).filter(name => ['browser_fill_secret', 'browser_session', 'playwright_browser_click'].includes(name));
-  assert.deepEqual(browserTools('playwright'), ['browser_fill_secret', 'browser_session', 'playwright_browser_click']);
-  assert.deepEqual(browserTools('playwright', { browser_fill_secret: false }), ['browser_session', 'playwright_browser_click'],
+  assert.deepEqual(browserTools(['playwright']), ['browser_fill_secret', 'browser_session', 'playwright_browser_click']);
+  assert.deepEqual(browserTools(['playwright'], { browser_fill_secret: false }), ['browser_session', 'playwright_browser_click'],
     'enabledTools puede quitar herramientas concretas de Playwright sin apagar el navegador');
-  assert.deepEqual(browserTools('none'), []);
-  assert.deepEqual(browserTools('otro'), [], 'Un valor desconocido toma el predeterminado');
+  assert.deepEqual(browserTools(['memory']), []);
 
   // enabledTools también desactiva herramientas sin interruptor en Ajustes (p. ej. RAG o del controlador).
   const ragOff = registry.getActiveDefinitions(config({ list_documents: false })).map(d => d.function.name);
