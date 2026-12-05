@@ -1321,7 +1321,7 @@ def parse_nonneg_int(value, label: str, default: int = 0) -> int:
 
 
 
-SOURCE_BACKEND_VERSION = "11.19.0"
+SOURCE_BACKEND_VERSION = "11.20.0"
 
 
 def _read_source_version(filename: str) -> str | None:
@@ -7471,7 +7471,7 @@ def launch_run_file(request: dict, cwd: Path) -> dict:
     effective_profile, _, _, _ = resolve_run_profiles(request.get("profile"), request.get("fallbackProfile"), for_model=True)
     require_run_executable(effective_profile, for_model=True)
     run_id = secrets.token_urlsafe(24)
-    env = {key: value for key, value in os.environ.items() if not key.startswith("ZEROCHAT_RUN_")}
+    env = {key: value for key, value in os.environ.items() if key != "ZEROCHAT_ACP_TOOLS" and not key.startswith("ZEROCHAT_RUN_")}
     env["ZEROCHAT_RUN_ID"] = run_id
     proc = subprocess.Popen(
         [sys.executable, str(Path(__file__).resolve()), "--run-file", "-"],
@@ -13670,7 +13670,7 @@ def serve_acp_tools() -> None:
     # En MCP stdio stdout es el canal JSON-RPC: cualquier registro o print del backend va a stderr.
     sys.stdout = sys.stderr
     try:
-        config = json.loads(os.environ.get(ACP_TOOLS_ENV) or "{}")
+        config = json.loads(os.environ.pop(ACP_TOOLS_ENV, None) or "{}")
         set_default_project_dir(Path(config["project"]))
         AcpToolServer(config, out=out).serve(sys.stdin)
     finally:
