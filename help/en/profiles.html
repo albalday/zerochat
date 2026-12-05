@@ -87,10 +87,9 @@
     </div>
 
     <div class="card">
-      <h2>5. Inspecting a profile</h2>
-      <p>The magnifying glass in the selector queries the configured model and displays availability, context and capability diagnostics. If it fails, check the URL, key, running service and browser access.</p>
-      <p>Vision is marked as confirmed or unsupported when the server declares which inputs the model accepts (llama.cpp, LM Studio, Ollama and OpenRouter do); otherwise the adapter's declaration or the model-name hint is shown.</p>
-      <p>Diagnostics help locate problems but do not certify compatibility with every feature. Try a simple conversation before adding images or tools.</p>
+      <h2>5. Profile check</h2>
+      <p>When you activate a profile, or change its connection, ZeroChat queries the server's model list with its key and checks that the configured model is available; the selector dot shows the result and its context is used by telemetry. To repeat the check, for example after starting a local server, click the active profile in the menu.</p>
+      <p>If it fails, check the URL, key, running service and browser access. The check does not certify every feature: try a simple conversation before adding images or tools.</p>
     </div>
 
     <div class="card">

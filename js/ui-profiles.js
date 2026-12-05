@@ -288,7 +288,6 @@
           ${description ? `<span class="header-profile-option-description">${escapeHtml(description)}</span>` : ''}
         </button>
         <div class="header-profile-item-actions">
-          ${actionButton(profile, 'inspect', 'search', 'btn_inspect_profile_title')}
           ${actionButton(profile, 'edit', 'edit', 'btn_edit_profile_title')}
           ${profile.id === READONLY_PROFILE_ID ? '' : actionButton(profile, 'delete', 'trash', 'btn_delete_profile_item_title')}
         </div>
@@ -604,17 +603,6 @@
     return true;
   }
 
-  async function handleInspectProfile(profileId) {
-    try {
-      const profile = await getProfiles().load(profileId);
-      if (!profile) return;
-      closeProfileMenu();
-      await options.inspectProfile(profile);
-    } catch (error) {
-      showProfileFeedback(t('err_profile_api_key', { err: error?.message || t('notice_error') }), 'error');
-    }
-  }
-
   function hideEditorStatus() {
     els.serverQueryStatus.hidden = true;
     els.profileActionFeedback.hidden = true;
@@ -803,7 +791,6 @@
         event.stopPropagation();
         const { profileAction, targetId } = actionBtn.dataset;
         if (profileAction === 'edit') openProfilesModal(targetId);
-        else if (profileAction === 'inspect') await handleInspectProfile(targetId);
         else if (profileAction === 'delete') await handleDeleteProfileById(targetId);
         return;
       }
@@ -856,7 +843,7 @@
 
   /**
    * Conecta el menú y el editor de perfiles. `callbacks` aporta getRuntimeConfig, updateUIFromConfig,
-   * loadCachedModels, resetTelemetryDisplay, closeSettingsModal e inspectProfile.
+   * loadCachedModels, resetTelemetryDisplay y closeSettingsModal.
    */
   function mount({ elements, ...callbacks }) {
     listeners.dispose();

@@ -76,7 +76,7 @@ test('Estilos - los elementos se ocultan con hidden, no con style.display ni est
 
 // Clases que el código compone con un prefijo y un estado (`debug-entry-${type}`), en lugar de
 // citarlas literalmente.
-const DYNAMIC_CLASS_PREFIXES = ['active-', 'align-', 'btn-profile-item-', 'cap-badge-', 'debug-entry-', 'mcp-status-', 'status-'];
+const DYNAMIC_CLASS_PREFIXES = ['active-', 'align-', 'btn-profile-item-', 'debug-entry-', 'mcp-status-', 'status-'];
 
 test('Estilos - toda clase o id de un selector CSS aparece en el HTML o en JavaScript', () => {
   const consumers = `${HTML}\n${allJs}`;

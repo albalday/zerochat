@@ -95,7 +95,7 @@ const PRECACHE_ASSETS = [
   './js/ui-project-panel.js',
   './js/ui-folder-picker.js',
   './js/ui-project.js',
-  './js/ui-inspector.js',
+  './js/ui-models.js',
   './js/ui-sidebar.js',
   './js/pwa-install.js',
   './js/ui-settings.js',

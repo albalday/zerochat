@@ -311,16 +311,7 @@ test('Capabilities - Utilización en buildPayload para filtrar parámetros no so
   });
   assert.equal(noReasoningPayload.reasoning_effort, undefined, 'No debe inyectar reasoning si reasoning=false');
 
-  // 4. Proveedor con capability jsonMode: true y jsonMode solicitado
-  const jsonAdapter = new BaseProviderAdapter();
-  const jsonPayload = jsonAdapter.buildPayload({
-    model: 'gpt-4o',
-    messages: [{ role: 'user', content: 'test' }],
-    jsonMode: true
-  });
-  assert.deepEqual(jsonPayload.response_format, { type: 'json_object' });
-
-  // 5. Proveedor con vision: false debe filtrar o degradar imágenes
+  // 4. Proveedor con vision: false debe filtrar o degradar imágenes
   const noVisionAdapter = new BaseProviderAdapter({
     capabilities: { vision: false }
   });

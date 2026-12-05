@@ -46,7 +46,7 @@ export const GROUPS = {
     'tests/integration/test_profiles.js',
     'tests/infrastructure/py/test_storage.py',
     'tests/browser/browser_profiles_settings.test.js',
-    'tests/browser/browser_inspector.test.js'
+    'tests/browser/browser_models.test.js'
   ],
   mcp: [
     'tests/unit/test_ui_mcp.js',

@@ -87,10 +87,9 @@
     </div>
 
     <div class="card">
-      <h2>5. Inspección del perfil</h2>
-      <p>La lupa del selector consulta el modelo configurado y muestra su disponibilidad, contexto y diagnóstico de capacidades. Si falla, comprueba URL, clave, servicio en ejecución y acceso desde el navegador.</p>
-      <p>La visión se marca como comprobada o no soportada cuando el servidor declara qué entradas acepta el modelo (llama.cpp, LM Studio, Ollama y OpenRouter lo hacen); si no lo declara, se muestra la del adaptador o la que sugiere el nombre del modelo.</p>
-      <p>El diagnóstico ayuda a localizar problemas, pero no certifica la compatibilidad de cada función. Prueba una conversación sencilla antes de añadir imágenes o herramientas.</p>
+      <h2>5. Comprobación del perfil</h2>
+      <p>Al activar un perfil, o al cambiar su conexión, ZeroChat consulta con su clave el listado de modelos del servidor y comprueba que el modelo configurado está disponible; el punto del selector indica el resultado y su contexto se usa en la telemetría. Para repetir la comprobación, por ejemplo tras arrancar un servidor local, pulsa el perfil activo en el menú.</p>
+      <p>Si falla, comprueba URL, clave, servicio en ejecución y acceso desde el navegador. La comprobación no certifica cada función: prueba una conversación sencilla antes de añadir imágenes o herramientas.</p>
     </div>
 
     <div class="card">

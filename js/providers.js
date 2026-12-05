@@ -24,9 +24,7 @@
     textTools: false,     // Herramientas mediante bloques <tool_call> en texto cuando no hay soporte nativo
     reasoning: true,      // Soporte para control de razonamiento (thinking / reasoning_effort)
     temperature: true,    // Admite el parámetro de muestreo temperature
-    jsonMode: true,       // Soporte para structured outputs / response_format: { type: "json_object" }
     promptCaching: true,  // Soporte para Context / Prompt Caching efímero o persistente
-    embeddings: true,     // Soporte para endpoints de generación de embeddings
     modelListing: true,   // Soporte para descubrimiento automático de modelos (/models, /api/tags)
     contextWindow: true,  // El perfil fija o publica una ventana de contexto (un agente CLI gestiona la suya)
     serverOnly: false,    // Solo se ejecuta en el servidor local (un agente CLI): ni chat en el navegador ni lista sin modo servidor
@@ -39,7 +37,7 @@
   // reasoning (Ollama, OpenRouter).
   const REASONING_REPLAY_FIELDS = ['reasoning_content', 'reasoning'];
 
-  const { serializeContent, fetchWithTimeout } = Utils;
+  const { serializeContent } = Utils;
   const REASONING_LEVELS = Object.keys(Utils.resolveDep('ChatDefaults', './defaults.js').REASONING_LEVEL_LABEL_KEYS);
 
   /**
@@ -62,28 +60,6 @@
     return best < 0 ? '' : REASONING_LEVELS[best];
   }
 
-  // Capacidades que el inspector infiere del nombre de los modelos.
-  const MODEL_NAME_INFERENCES = [
-    ['vision', /(?:-vl|-vision|vision|4o|sonnet|opus|flash|pixtral|llava|cogvlm|gemini|qwen.*vl)/i, 'inspector_detail_vision_inferred'],
-    ['reasoning', /(?:-r1|r1|qwq|o1|o3|reasoning|thinking|gemma-4|deepseek)/i, 'inspector_detail_reasoning_inferred'],
-    ['embeddings', /(?:embedding|embed|bge|nomic|e5|text-embedding)/i, 'inspector_detail_embeddings_inferred']
-  ];
-
-  /**
-   * Visión que el servidor declara para un modelo: true, false o null si no la declara. Lee
-   * architecture.input_modalities (llama.cpp, OpenRouter), type de LM Studio (vlm, llm) y
-   * capabilities de Ollama (vision).
-   */
-  function declaredVision(details) {
-    if (!details || typeof details !== 'object') return null;
-    const inputs = details.architecture?.input_modalities;
-    if (Array.isArray(inputs)) return inputs.includes('image');
-    if (details.type === 'vlm') return true;
-    if (details.type === 'llm') return false;
-    if (Array.isArray(details.capabilities)) return details.capabilities.includes('vision');
-    return null;
-  }
-
   /** Temperatura del perfil como número; 0 es válida y solo un valor vacío o no numérico usa 0,7. */
   function profileTemperature(temperature) {
     const parsed = parseFloat(temperature);
@@ -103,10 +79,6 @@
     if (usage.cache_read_input_tokens) result.cachedTokens = usage.cache_read_input_tokens;
     if (usage.cache_creation_input_tokens) result.cacheCreationTokens = usage.cache_creation_input_tokens;
   }
-
-  /** Estado de una capacidad en el informe del inspector; la interfaz traduce `detailKey`. */
-  const capability = (status, detailKey, detailParams, source) => ({ status, detailKey, detailParams, source });
-
 
   /** Marca como punto de caché efímero el último bloque de un contenido (Anthropic y OpenRouter). */
   function attachCacheControl(content) {
@@ -250,13 +222,6 @@
     }
 
     /**
-     * Aplica el modo de respuesta estructurada en formato JSON.
-     */
-    applyJsonMode(payload) {
-      payload.response_format = { type: 'json_object' };
-    }
-
-    /**
      * Inyecta las definiciones de herramientas agénticas.
      */
     applyTools(payload, toolsList, toolChoice = 'auto') {
@@ -277,8 +242,7 @@
         reasoningEffort = 'medium',
         toolsList = [],
         toolChoice = 'auto',
-        stream = true,
-        jsonMode = false
+        stream = true
       } = params;
 
       const capabilities = this.getCapabilities(model);
@@ -310,10 +274,6 @@
 
       if (capabilities.promptCaching) {
         this.applyContextCache(payload, { toolsList, messages: formattedMessages, stream: stream !== false });
-      }
-
-      if (capabilities.jsonMode && jsonMode) {
-        this.applyJsonMode(payload);
       }
 
       return payload;
@@ -447,14 +407,6 @@
     }
 
     /**
-     * Petición con los detalles de un modelo cuando el listado no los incluye; null si el servidor
-     * no la tiene.
-     */
-    getModelInfoRequest() {
-      return null;
-    }
-
-    /**
      * Parsea la respuesta del endpoint de modelos.
      */
     parseModelsResponse(data) {
@@ -480,153 +432,6 @@
         }).filter(m => !!m.id);
       }
       return [];
-    }
-
-    /**
-     * Diagnostica el endpoint y sus capacidades. Cada capacidad lleva su estado ('declared' por el
-     * adaptador, 'inferred' por el nombre de los modelos, 'confirmed' o 'unsupported' por una sonda
-     * con max_tokens: 1, o 'unknown') y la clave i18n que lo explica.
-     */
-    async inspect({ apiUrl = '', apiKey = '', model = '', runProbes = true, timeoutMs = 6000 } = {}) {
-      const startTime = performance.now();
-      const normalizedEndpoint = this.normalizeEndpoint(apiUrl);
-      const cleanBase = apiUrl.trim().replace(/\/+$/, '').replace(/\/chat\/completions$/, '');
-      const adapterCaps = this.getCapabilities(model);
-      const headers = this.buildHeaders(apiKey);
-
-      const declared = (supported, otherwise = 'unsupported') => supported
-        ? capability('declared', 'inspector_detail_declared', {}, 'adapter')
-        : capability(otherwise, otherwise === 'unknown' ? 'inspector_detail_undetermined' : 'inspector_detail_unsupported', {}, 'adapter');
-      const capabilities = {
-        streaming: declared(adapterCaps.streaming),
-        tools: declared(adapterCaps.tools),
-        vision: declared(adapterCaps.vision),
-        reasoning: declared(adapterCaps.reasoning),
-        jsonMode: declared(adapterCaps.jsonMode),
-        promptCaching: declared(adapterCaps.promptCaching, 'unknown'),
-        embeddings: declared(adapterCaps.embeddings, 'unknown'),
-        modelListing: declared(adapterCaps.modelListing)
-      };
-
-      let discoveredModels = [];
-      let connectionSuccess = false;
-      let authError = null;
-      let lastNetworkError = null;
-      let lastHttpStatus = null;
-
-      /** Petición de una sonda; un 401/403 se recuerda como error de autenticación. */
-      const request = async (url, init, requestHeaders = headers) => {
-        try {
-          const res = await fetchWithTimeout(url, { ...init, headers: { ...init.headers, ...requestHeaders } }, timeoutMs);
-          if (res.status !== 404) lastHttpStatus = res.status;
-          if (res.status === 401 || res.status === 403) authError = `Authentication error (HTTP ${res.status}): invalid API key or access denied.`;
-          return res;
-        } catch (error) {
-          lastNetworkError = error;
-          return null;
-        }
-      };
-
-      if (runProbes) {
-        for (const endpoint of this.getModelEndpoints(cleanBase)) {
-          const res = await request(endpoint, { method: 'GET', headers: { Accept: 'application/json' } }, this.buildModelHeaders(endpoint, apiKey));
-          if (!res?.ok) continue;
-          connectionSuccess = true;
-          const parsed = this.parseModelsResponse(await res.json());
-          if (parsed.length > 0) {
-            discoveredModels = parsed;
-            capabilities.modelListing = capability('confirmed', 'inspector_detail_models_found', { count: parsed.length, endpoint }, 'probe');
-            break;
-          }
-        }
-        if (!discoveredModels.length && adapterCaps.modelListing) {
-          capabilities.modelListing = capability('unknown', 'inspector_detail_models_unavailable', {}, 'probe');
-        }
-      }
-
-      // Inferencias por el modelo elegido y los nombres del catálogo.
-      const probeModel = model || discoveredModels[0]?.id || '';
-      const modelNames = [probeModel, ...discoveredModels.map(item => item.id || item.name || '')].join(' ').toLowerCase().trim();
-      for (const [key, pattern, detailKey] of MODEL_NAME_INFERENCES) {
-        if (modelNames && pattern.test(modelNames)) capabilities[key] = capability('inferred', detailKey, {}, 'model_name');
-      }
-
-      // La visión que declara el servidor manda sobre la inferida por el nombre.
-      let vision = declaredVision(discoveredModels.find(item => item.id === probeModel)?.details);
-      const infoRequest = vision === null && connectionSuccess && probeModel ? this.getModelInfoRequest(cleanBase, probeModel) : null;
-      if (infoRequest) {
-        const res = await request(infoRequest.url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(infoRequest.body) });
-        if (res?.ok) vision = declaredVision(await res.json().catch(() => null));
-      }
-      if (vision !== null) {
-        capabilities.vision = vision
-          ? capability('confirmed', 'inspector_detail_vision_server', {}, 'server')
-          : capability('unsupported', 'inspector_detail_vision_text_only', {}, 'server');
-      }
-
-      if (runProbes) {
-        /** Sonda de chat: un 200 confirma la capacidad y un 400/422 que menciona `rejectWords` la descarta. */
-        const chatProbe = async (key, payloadOptions, rejectWords, confirmedKey, confirmed = () => true) => {
-          const payload = this.buildPayload({ model: probeModel, messages: [{ role: 'user', content: 'hi' }], ...payloadOptions });
-          payload.max_tokens = 1;
-          if (payloadOptions.toolsList) payload.tool_choice = 'none';
-          const res = await request(normalizedEndpoint, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
-          if (!res) return;
-          if (res.ok) {
-            connectionSuccess = true;
-            if (confirmed(res)) capabilities[key] = capability('confirmed', confirmedKey, {}, 'probe');
-          } else if (res.status === 400 || res.status === 422) {
-            connectionSuccess = true;
-            const errText = (await res.text().catch(() => '')).toLowerCase();
-            if (rejectWords.some(word => errText.includes(word))) {
-              capabilities[key] = capability('unsupported', 'inspector_detail_rejected', { error: errText.substring(0, 80) }, 'probe');
-            }
-          }
-        };
-        await chatProbe('streaming', { stream: true, temperature: 0.1, reasoningEffort: '' }, ['stream'], 'inspector_detail_streaming_confirmed',
-          res => (res.headers.get('content-type') || '').includes('event-stream') || Boolean(res.body));
-        await chatProbe('tools', {
-          stream: false,
-          toolsList: [{ type: 'function', function: { name: 'ping_test', description: 'Inspector ping test', parameters: { type: 'object', properties: {} } } }]
-        }, ['tool', 'function', 'schema'], 'inspector_detail_tools_confirmed');
-        await chatProbe('jsonMode', { stream: false, jsonMode: true }, ['response_format', 'json'], 'inspector_detail_json_confirmed');
-
-        // La sonda de embeddings no cuenta como conexión fallida: muchos servidores no la tienen.
-        const embUrl = cleanBase.endsWith('/v1') ? `${cleanBase}/embeddings` : `${cleanBase}/v1/embeddings`;
-        const previousError = lastNetworkError;
-        const res = await request(embUrl, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ input: 'ping', model: probeModel }) });
-        lastNetworkError = previousError;
-        if (res?.ok) {
-          connectionSuccess = true;
-          capabilities.embeddings = capability('confirmed', 'inspector_detail_embeddings_confirmed', { endpoint: embUrl }, 'probe');
-        } else if (res?.status === 404) {
-          capabilities.embeddings = capability('unsupported', 'inspector_detail_embeddings_missing', { endpoint: embUrl }, 'probe');
-        } else if (res?.status === 400 || res?.status === 422) {
-          connectionSuccess = true;
-        }
-      }
-
-      // Resultado estructurado de la inspección, sin apiKey.
-      const buildInspection = ({ discovered, ...status }) => ({
-        ...status,
-        provider: { id: this.id, label: this.label },
-        endpoint: { raw: apiUrl, normalized: normalizedEndpoint, base: cleanBase },
-        model: { selected: probeModel, totalDiscovered: discovered.length, discovered },
-        capabilities,
-        inspectionTimeMs: Math.round(performance.now() - startTime)
-      });
-
-      if (runProbes && !connectionSuccess) {
-        let errorMsg;
-        if (authError) errorMsg = authError;
-        else if (lastNetworkError) errorMsg = `Connection error: could not reach the server at ${normalizedEndpoint} (${lastNetworkError.message || String(lastNetworkError)}). Check that the server is running and the URL is correct.`;
-        else if (lastHttpStatus) errorMsg = `Connection error: the server answered HTTP ${lastHttpStatus} at ${normalizedEndpoint}. Check the endpoint and the configuration.`;
-        else errorMsg = `Connection error: could not communicate with the server at ${normalizedEndpoint}.`;
-        for (const key of Object.keys(capabilities)) capabilities[key] = capability('unknown', 'inspector_detail_not_checked', {}, 'probe');
-        return buildInspection({ success: false, connected: false, error: errorMsg, discovered: [], probesRun: true });
-      }
-
-      return buildInspection({ success: true, connected: runProbes ? true : null, discovered: discoveredModels, probesRun: runProbes });
     }
   }
 
@@ -685,9 +490,7 @@
           vision: true,
           tools: true,
           reasoning: true,
-          jsonMode: false,
           promptCaching: true,
-          embeddings: false,
           modelListing: true
         }
       });
@@ -989,9 +792,7 @@
           tools: true,
           // Google rechazará temperature, top_p y top_k en los próximos modelos Gemini
           temperature: false,
-          jsonMode: true,
           promptCaching: true,
-          embeddings: true,
           modelListing: true
         }
       });
@@ -1197,9 +998,7 @@
           vision: true,
           tools: true,
           reasoning: true,
-          jsonMode: true,
           promptCaching: false,
-          embeddings: true,
           modelListing: true
         }
       });
@@ -1217,11 +1016,6 @@
       const baseWithoutV1 = cleanUrl.replace(/\/v1$/, '');
       const v1Url = cleanUrl.endsWith('/v1') ? cleanUrl : `${cleanUrl}/v1`;
       return [`${baseWithoutV1}/api/tags`, `${v1Url}/models`];
-    }
-
-    /** /api/tags no incluye las capacidades del modelo; /api/show sí. */
-    getModelInfoRequest(cleanUrl, model) {
-      return { url: `${cleanUrl.replace(/\/v1$/, '')}/api/show`, body: { model } };
     }
 
     parseModelsResponse(data) {
@@ -1253,9 +1047,7 @@
           vision: true,
           tools: true,
           reasoning: true,
-          jsonMode: true,
           promptCaching: true,
-          embeddings: false,
           modelListing: true
         }
       });
@@ -1319,14 +1111,10 @@
    */
   class MirrorProviderAdapter extends BaseProviderAdapter {
     constructor() {
-      super({ id: 'mirror', label: 'Espejo', connection: { endpoint: 'mirror://local', endpointReadOnly: true, credentials: false }, capabilities: { modelListing: false, embeddings: false } });
+      super({ id: 'mirror', label: 'Espejo', connection: { endpoint: 'mirror://local', endpointReadOnly: true, credentials: false }, capabilities: { modelListing: false } });
     }
 
     normalizeEndpoint() { return 'mirror://local'; }
-
-    async inspect() {
-      return { success: false, error: 'Mirror is a local request preview and has no server to inspect.' };
-    }
   }
 
   /** Base común para agentes CLI con su propio bucle (agy, codex, claude): corren en el servidor local. */
@@ -1337,17 +1125,13 @@
         label,
         connection: { endpoint, endpointReadOnly: true, credentials: false },
         capabilities: {
-          modelListing: true, embeddings: false, temperature: false, contextWindow: false,
+          modelListing: true, temperature: false, contextWindow: false,
           reasoning: true, serverOnly: true, modelOptional: true, requiresProjectWrite
         }
       });
     }
 
     normalizeEndpoint() { return this.connection.endpoint; }
-
-    async inspect() {
-      return { success: false, error: `${this.label} runs on the local server and has no endpoint to inspect.` };
-    }
 
     /** Catálogo de modelos del CLI, consultado a través del servidor local. */
     async listModels() {
@@ -1445,19 +1229,6 @@
           return [connection.endpoint, ...(connection.knownEndpoints || [])];
         })
         .filter(Boolean);
-    }
-
-    /**
-     * Inspecciona y diagnostica el endpoint del proveedor delegando en el adaptador correspondiente.
-     */
-    async inspect(rawUrl, apiKey, model, explicitType, options = {}) {
-      const adapter = this.resolve(rawUrl, explicitType);
-      return adapter.inspect({
-        ...options,
-        apiUrl: rawUrl,
-        apiKey: apiKey,
-        model: model
-      });
     }
   }
 

@@ -13,7 +13,7 @@
     ChatProfileRepository: ProfileRepo, ChatProviders: Providers, ChatMCP: MCP,
     ChatUIProject: UIProject, ChatUIFolderPicker: UIFolderPicker, ChatMessageTurns: MessageTurns,
     ChatConversationService: ConversationService, ChatGenerationController: GenerationController,
-    ChatUIReasoning: UIReasoning, ChatUIProjectPanel: UIProjectPanel, ChatUIInspector: UIInspector,
+    ChatUIReasoning: UIReasoning, ChatUIProjectPanel: UIProjectPanel, ChatUIModels: UIModels,
     ChatUISidebar: UISidebar, ChatUISettings: UISettings, ChatUIShell: UIShell,
     ChatUITransfer: UITransfer, ChatUIProfiles: UIProfiles, ChatUIComposer: UIComposer,
     ChatUICommandJobs: UICommandJobs, ChatUIConversation: UIConversation,
@@ -63,7 +63,7 @@
     btnExportJson: 'btn-export-json',
     btnExportHtml: 'btn-export-html',
     btnExportPrint: 'btn-export-print',
-    // Perfil activo e inspector
+    // Perfil activo
     headerProfileMenu: 'header-profile-menu',
     headerReadonlyBadge: 'header-readonly-badge',
     activeProfileTrigger: 'active-profile-trigger',
@@ -72,9 +72,6 @@
     toggleBackgroundRun: 'toggle-background-run',
     profileBackgroundHint: 'profile-background-hint',
     activeProfileList: 'active-profile-list',
-    inspectorDialog: 'inspector-dialog',
-    inspectorProfileName: 'inspector-profile-name',
-    btnCloseInspector: 'btn-close-inspector',
     btnMenuNewProfile: 'btn-menu-new-profile',
     btnMenuCloseProfiles: 'btn-menu-close-profiles',
     // Telemetría de contexto
@@ -215,7 +212,6 @@
     btnResetSystemDataPrompt: 'btn-reset-system-data-prompt',
     settingTemperature: 'setting-temperature',
     temperatureVal: 'temperature-val',
-    inspectorResults: 'inspector-results',
     agentToolsContainer: 'agent-tools-container',
     // Conexión con el servidor local e identificación
     settingLocalBackend: 'setting-local-backend',
@@ -528,7 +524,7 @@
   }
 
   // ==========================================================================
-  // Modelos, perfiles e inspector
+  // Modelos y perfiles
   // ==========================================================================
 
   function loadCachedModels(targetConfig) {
@@ -536,15 +532,7 @@
       apiUrl: elements.settingApiUrl.value || getRuntimeConfig().apiUrl,
       apiType: elements.settingApiType.value || getRuntimeConfig().apiType
     };
-    return UIInspector.loadCachedModels(elements, config);
-  }
-
-  async function inspectProfile(profile) {
-    if (profile.id === getRuntimeConfig().activeProfile?.id) ProfileCheck.recheck();
-    elements.inspectorProfileName.textContent = profile.name || '';
-    elements.inspectorResults.innerHTML = '';
-    if (!elements.inspectorDialog.open) elements.inspectorDialog.showModal();
-    await UIInspector.handleRunInspector(elements, getRuntimeConfig(), profile);
+    return UIModels.loadCachedModels(elements, config);
   }
 
   const isBusy = () => State.isConversationBusy();
@@ -841,7 +829,6 @@
       loadCachedModels,
       resetTelemetryDisplay,
       updateUIFromConfig,
-      inspectProfile,
       onServerModeChanged: active => {
         persistActiveSessionSettings({
           serverRun: active,
@@ -857,11 +844,10 @@
 
     elements.btnQueryServer.addEventListener('click', async event => {
       event.preventDefault();
-      if (await UIInspector.handleQueryServer(elements, getRuntimeConfig())) {
+      if (await UIModels.handleQueryServer(elements, getRuntimeConfig())) {
         UIProfiles.setProfileQueryState(true);
       }
     });
-    elements.btnCloseInspector.addEventListener('click', () => elements.inspectorDialog.close());
 
     const bindPreference = (buttons, attribute, apply, key) => buttons.forEach(button => {
       button.addEventListener('click', event => {

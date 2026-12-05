@@ -437,7 +437,7 @@
       super({
         id: 'webllm', label: 'WebLLM (local)', reasoningLevels: ['none'],
         connection: { endpoint: 'webllm://local', endpointReadOnly: true, credentials: false, localModelManagement: true },
-        capabilities: { vision: false, tools: false, textTools: true, reasoning: false, jsonMode: false, promptCaching: false, embeddings: false, modelListing: true }
+        capabilities: { vision: false, tools: false, textTools: true, reasoning: false, promptCaching: false, modelListing: true }
       });
       this.engines = new WebLLMEngineManager();
     }

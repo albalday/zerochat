@@ -1,12 +1,11 @@
 /**
- * Consulta de modelos del servidor, caché de modelos por conexión, modelos locales de WebLLM e
- * inspector de capacidades del proveedor.
+ * Consulta de modelos del servidor, caché de modelos por conexión y modelos locales de WebLLM.
  */
 (function (root, factory) {
   if (typeof exports === 'object' && typeof module !== 'undefined') {
     module.exports = factory(require('./utils.js'), require('./i18n.js'), require('./icons.js'));
   } else {
-    root.ChatUIInspector = factory(root.ChatUtils, root.ChatI18n, root.ChatIcons);
+    root.ChatUIModels = factory(root.ChatUtils, root.ChatI18n, root.ChatIcons);
   }
 })(typeof self !== 'undefined' ? self : this, function (Utils, I18n, Icons) {
   'use strict';
@@ -19,17 +18,12 @@
   const getDialogs = () => resolveDep('ChatDialogs', './ui-dialogs.js');
   const getState = () => resolveDep('ChatState', './state.js');
   const getProviders = () => resolveDep('ChatProviders', './providers.js');
-  const getConfig = () => resolveDep('ChatConfig', './config-store.js');
-  const getUITelemetry = () => resolveDep('ChatUITelemetry', './ui-telemetry.js');
-  const getUIReasoning = () => resolveDep('ChatUIReasoning', './ui-reasoning.js');
-  const getContextManager = () => resolveDep('ChatContextManager', './context-manager.js');
   const getModelCatalog = () => resolveDep('ChatModelCatalog', './model-catalog.js');
   const getWebLLM = () => resolveDep('ChatWebLLM', './providers-webllm.js');
 
   const addDebugLog = (type, text) => getDebug().addLog(type, text);
   const modelId = model => getModelCatalog().modelId(model);
   const spinner = size => Icons.get('spinner', { size, className: 'ui-icon-spin' });
-  const statusHtml = (message, className = 'status-error') => `<div class="server-query-status inspector-status ${className}">${message}</div>`;
 
   const getWebLLMState = () => getState().get('ui').webllm;
 
@@ -324,7 +318,7 @@
       }
       return true;
     } catch (err) {
-      console.error('[UIInspector] Model query failed:', err);
+      console.error('[UIModels] Model query failed:', err);
       status.className = 'server-query-status status-error';
       status.innerHTML = getOllamaConnectionHelp(apiType, err) || t('err_api_connect', { err: escapeHtml(err.message || String(err)) });
       return false;
@@ -335,174 +329,8 @@
     }
   }
 
-  const BADGES = {
-    confirmed: ['✓', 'inspector_status_confirmed'],
-    inferred: ['✦', 'inspector_status_inferred'],
-    declared: ['ℹ', 'inspector_status_declared'],
-    unsupported: ['✕', 'inspector_status_unsupported'],
-    unknown: ['?', 'inspector_status_unknown']
-  };
-
-  function renderBadge(status) {
-    const known = status in BADGES ? status : 'unknown';
-    const [icon, labelKey] = BADGES[known];
-    return `<span class="cap-badge cap-badge-${known}">${icon} ${escapeHtml(t(labelKey))}</span>`;
-  }
-
-  const CAPABILITIES = [
-    ['streaming', 'radio', 'inspector_cap_streaming'], ['tools', 'settings', 'inspector_cap_tools'],
-    ['vision', 'eye', 'inspector_cap_vision'], ['reasoning', 'brain', 'inspector_cap_reasoning'],
-    ['jsonMode', 'code', 'inspector_cap_jsonMode'], ['promptCaching', 'zap', 'inspector_cap_promptCaching'],
-    ['embeddings', 'hash', 'inspector_cap_embeddings'], ['modelListing', 'bot', 'inspector_cap_modelListing']
-  ];
-
-  /** Informe del inspector: metadatos del endpoint y una tarjeta por capacidad. */
-  function renderInspectorReport(elements, report, modelSectionHtml) {
-    if (report.success === false || report.connected === false) {
-      elements.inspectorResults.innerHTML = `${modelSectionHtml}${statusHtml(escapeHtml(report.error || t('inspector_conn_failed')))}`;
-      return;
-    }
-    const provider = report.provider || {};
-    const endpoint = report.endpoint || {};
-    const model = report.model || {};
-    const caps = report.capabilities || {};
-    const cards = CAPABILITIES.map(([key, icon, titleKey]) => {
-      const capability = caps[key] || { status: 'unknown' };
-      return `<div class="inspector-cap-card">
-          <div class="cap-card-header">
-            <span class="cap-card-title">${Icons.get(icon, { size: 14 })} ${escapeHtml(t(titleKey))}</span>
-            ${renderBadge(capability.status)}
-          </div>
-          <div class="cap-card-detail">${capability.detailKey ? escapeHtml(t(capability.detailKey, capability.detailParams)) : ''}</div>
-        </div>`;
-    }).join('');
-    const modelInfo = model.totalDiscovered > 0
-      ? t('inspector_discovered_models', { count: model.totalDiscovered })
-      : (model.selected ? t('inspector_model_selected', { model: model.selected }) : t('inspector_no_models'));
-    const metaItem = (labelKey, value, className = '') => `<div class="inspector-meta-item">
-            <span class="meta-label">${escapeHtml(t(labelKey))}</span>
-            <span class="meta-value${className}">${escapeHtml(value)}</span>
-          </div>`;
-
-    elements.inspectorResults.innerHTML = `${modelSectionHtml}
-      <div class="inspector-endpoint-section">
-        <div class="inspector-section-title">${escapeHtml(t('inspector_endpoint_title'))}</div>
-        <div class="inspector-header-meta">
-          ${metaItem('inspector_meta_provider', provider.label || provider.id || t('inspector_unknown'))}
-          ${metaItem('inspector_meta_endpoint', endpoint.normalized || endpoint.raw || '', ' inspector-endpoint')}
-          ${metaItem('inspector_meta_models', modelInfo)}
-          ${metaItem('inspector_meta_latency', `${report.inspectionTimeMs || 0} ms`)}
-        </div>
-        <div class="inspector-cap-grid">${cards}</div>
-      </div>`;
-  }
-
-  function renderModelSection(displayName, contextLabel, reasoningLabel) {
-    return `<div class="inspector-model-section">
-        <div class="inspector-model-header">
-          <div class="inspector-model-title">
-            ${Icons.get('check-circle', { size: 16 })}
-            <span>${escapeHtml(t('inspector_model_title'))}: <strong>${escapeHtml(displayName)}</strong></span>
-          </div>
-          ${renderBadge('confirmed')}
-        </div>
-        <div class="inspector-model-grid">
-          <div class="inspector-meta-item">
-            <span class="meta-label">${escapeHtml(t('inspector_meta_context'))}</span>
-            <span class="meta-value">${escapeHtml(contextLabel)}</span>
-          </div>
-          <div class="inspector-meta-item">
-            <span class="meta-label">${escapeHtml(t('inspector_meta_reasoning'))}</span>
-            <span class="meta-value">${escapeHtml(reasoningLabel)}</span>
-          </div>
-        </div>
-      </div>`;
-  }
-
-  /** Resumen del razonamiento del modelo: niveles que admite el proveedor y el configurado. */
-  function describeReasoning(adapter, model, effort) {
-    if (adapter.id === 'webllm' || adapter.getCapabilities(model).reasoning === false) {
-      return t('inspector_reasoning_none');
-    }
-    return t('inspector_reasoning_supported', { levels: adapter.reasoningLevels.join(', '), effort: getUIReasoning().getReasoningLevelLabel(effort) });
-  }
-
-  const loadingHtml = (size, message) => `<div class="inspector-loading">${spinner(size)}<p>${escapeHtml(message)}</p></div>`;
-
-  /**
-   * Inspecciona una conexión: comprueba que el servidor tiene el modelo, muestra su contexto y su
-   * razonamiento y diagnostica las capacidades del endpoint. Sin `connection` usa el editor.
-   */
-  async function handleRunInspector(elements, appConfig, connection = null) {
-    const source = connection?.settings || connection;
-    const apiUrl = String(source ? source.apiUrl : elements.settingApiUrl.value).trim();
-    const apiType = source ? source.apiType : elements.settingApiType.value;
-    const apiKey = String(source ? source.apiKey : elements.settingApiKey.value).trim();
-    const model = String(source ? source.model : elements.settingModel.value).trim();
-    const results = elements.inspectorResults;
-
-    if (!apiUrl || !model) {
-      results.innerHTML = statusHtml(escapeHtml(t(apiUrl ? 'inspector_err_no_model' : 'err_invalid_url')));
-      return false;
-    }
-
-    results.innerHTML = loadingHtml(24, t('inspector_querying_model', { model }));
-
-    const API = getApi();
-    try {
-      addDebugLog('network', `[Inspector] Querying models at ${apiUrl} [${apiType}] for model ${model}`);
-      let queryRes;
-      try {
-        queryRes = await API.fetchServerModels(apiUrl, apiKey, apiType);
-      } catch (err) {
-        queryRes = { success: false, error: err?.message || String(err) };
-      }
-      if (!queryRes.success) {
-        const errorMsg = queryRes.error || 'Could not connect to the model server.';
-        results.innerHTML = statusHtml(getOllamaConnectionHelp(apiType, errorMsg) || escapeHtml(t('inspector_err_query_failed', { err: errorMsg })));
-        return false;
-      }
-
-      const models = Array.isArray(queryRes.models) ? queryRes.models : [];
-      const sortedModels = isLocallyManaged(apiType) ? getModelCatalog().sortWebLLMModels(models) : models;
-      getModelCatalog().save(sortedModels, { apiUrl, apiType });
-      const ContextManager = getContextManager();
-      const foundModel = ContextManager.findModelInCatalog(sortedModels, model);
-      if (!foundModel) {
-        results.innerHTML = statusHtml(escapeHtml(t('inspector_err_model_not_found', { model })));
-        return false;
-      }
-
-      // Solo informa: el límite del modelo activo lo publica la comprobación del perfil (ChatProfileCheck).
-      const contextLimit = ContextManager.getModelContextLimit(model, sortedModels);
-      const runtimeConfig = getConfig().getActive();
-      const contextLabel = contextLimit
-        ? `${getUITelemetry().formatContextCapacity(contextLimit)} (${contextLimit.toLocaleString()} tokens)`
-        : t('inspector_context_unknown');
-      const adapter = getProviders().registry.resolve(apiUrl, apiType);
-      const effort = String(source?.reasoningEffort || runtimeConfig.reasoningEffort || 'medium').toLowerCase();
-      const modelSectionHtml = renderModelSection(modelId(foundModel) || model, contextLabel, describeReasoning(adapter, model, effort));
-
-      results.innerHTML = `${modelSectionHtml}${loadingHtml(20, t('inspector_diagnosing_endpoint'))}`;
-      addDebugLog('network', `Running the provider inspector on ${apiUrl} [${apiType}]`);
-      let report;
-      try {
-        report = await API.inspectProvider({ apiUrl, apiType, apiKey, model });
-      } catch (probeErr) {
-        report = { success: false, connected: false, error: probeErr?.message || String(probeErr) };
-      }
-      renderInspectorReport(elements, report, modelSectionHtml);
-      return true;
-    } catch (err) {
-      console.error('[UIInspector] Provider inspection failed:', err);
-      results.innerHTML = statusHtml(getOllamaConnectionHelp(apiType, err) || escapeHtml(err.message || String(err)));
-      return false;
-    }
-  }
-
   return {
     loadCachedModels,
-    handleQueryServer,
-    handleRunInspector
+    handleQueryServer
   };
 });

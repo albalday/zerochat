@@ -196,7 +196,7 @@ test('Browser UI - menú de perfiles: activar perfil, comprobarlo con el límite
     assert.equal(await mirror.locator('[role="menuitemradio"]').getAttribute('aria-checked'), 'true');
     assert.deepEqual(
       await page.$$eval('.header-profile-item:has([data-profile-id="profile:local"]) [data-profile-action]', b => b.map(x => x.dataset.profileAction)),
-      ['inspect', 'edit', 'delete']
+      ['edit', 'delete']
     );
 
     await page.click('[data-profile-id="profile:remote"]');
@@ -510,7 +510,7 @@ test('Browser UI - abrir una conversación guardada con otro perfil no cambia el
 });
 
 
-test('Browser UI - el perfil activo se vuelve a comprobar al pulsarlo o inspeccionarlo', async () => {
+test('Browser UI - el perfil activo se vuelve a comprobar al pulsarlo', async () => {
   const browser = await createTestBrowser();
   try {
     const page = await browser.newPage();
@@ -534,20 +534,6 @@ test('Browser UI - el perfil activo se vuelve a comprobar al pulsarlo o inspecci
     await page.click('#active-profile-trigger');
     await page.click('[data-profile-id="profile:remote"]');
     assert.equal(await rechecks(), 1);
-
-    // Inspeccionar el perfil activo lo comprueba; otro perfil, no.
-    await page.click('#active-profile-trigger');
-    await page.click('[data-profile-id="profile:local"]');
-    await page.waitForFunction(() => window.ChatState.get('ui').profileCheck.status === 'ready');
-    await page.click('#active-profile-trigger');
-    await page.click('.header-profile-item:has([data-profile-id="profile:remote"]) [data-profile-action="inspect"]');
-    await page.waitForFunction(() => document.getElementById('inspector-dialog').open);
-    assert.equal(await rechecks(), 1);
-    await page.evaluate(() => document.getElementById('inspector-dialog').close());
-    await page.click('#active-profile-trigger');
-    await page.click('.header-profile-item:has([data-profile-id="profile:local"]) [data-profile-action="inspect"]');
-    await page.waitForFunction(() => document.getElementById('inspector-dialog').open);
-    assert.equal(await rechecks(), 2);
   } finally {
     await browser.close();
   }
