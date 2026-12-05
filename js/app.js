@@ -200,11 +200,9 @@
     modelDatalist: 'model-datalist',
     modelSelectHelper: 'model-select-helper',
     webllmParamsPanel: 'webllm-params-panel',
-    profileChapterBehavior: 'profile-chapter-behavior',
     profileChapterConnection: 'profile-chapter-connection',
     profileSummaryConnection: 'profile-summary-connection',
     profileSummaryWebllm: 'profile-summary-webllm',
-    profileSummaryBehavior: 'profile-summary-behavior',
     webllmLocalHint: 'webllm-local-hint',
     webllmHelpLink: 'webllm-help-link',
     apiKeyHintText: 'api-key-hint-text',
@@ -214,12 +212,11 @@
     mcpDirectoryRulesError: 'mcp-directory-rules-error',
     settingWebllmContextWindow: 'setting-webllm-context-window',
     settingWebllmPrefillChunk: 'setting-webllm-prefill-chunk',
-    settingSystemPrompt: 'setting-system-prompt',
     settingContextWindow: 'setting-context-window',
     settingSystemDataPrompt: 'setting-system-data-prompt',
+    btnResetSystemDataPrompt: 'btn-reset-system-data-prompt',
     settingTemperature: 'setting-temperature',
     temperatureVal: 'temperature-val',
-    temperatureHint: 'temperature-hint',
     inspectorResults: 'inspector-results',
     agentToolsContainer: 'agent-tools-container',
     // Conexión con el servidor local e identificación
@@ -673,7 +670,7 @@
     else UISidebar.setActiveSettingsSection(elements, '');
   }
 
-  function openSettingsSection(sectionId = 'model') {
+  function openSettingsSection(sectionId = 'instructions') {
     if (sectionId === 'rag') return showSidebarNav(sectionId);
     if (sectionId === 'rag-manage') return RagUI.openManageModal();
     UISettings.openSettingsSection(elements, getRuntimeConfig(), sectionId);

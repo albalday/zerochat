@@ -105,7 +105,6 @@ test('ChatEngine - buildEffectiveMessages inyecta fecha estable, RAG, directorio
 
   const history = [{ role: 'user', content: '¿Qué manuales tengo disponibles?' }];
   const appConfig = {
-    systemPrompt: 'Eres un asistente experto.',
     systemDataPrompt: '[Format: Always use standard Markdown and plain text.]',
     language: 'es',
     activeRagBranchIds: ['branch_123']
@@ -119,7 +118,6 @@ test('ChatEngine - buildEffectiveMessages inyecta fecha estable, RAG, directorio
   assert.equal(messages[0].role, 'system');
   assert.ok(messages[0].content.includes('[BASE DE CONOCIMIENTO ACTIVA: Manual GA-Z77P-D3]'));
   assert.ok(messages[0].content.includes('Conversation start date:'));
-  assert.ok(messages[0].content.includes('Eres un asistente experto.'));
   assert.ok(messages[0].content.includes('[Format: Always use standard Markdown and plain text.]'));
   assert.ok(messages[0].content.includes('Knowledge Base active'));
   assert.ok(messages[0].content.includes('*Project directory:* /home/u/app.'));

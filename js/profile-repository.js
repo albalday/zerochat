@@ -15,7 +15,7 @@
   const SCHEMA_VERSION = 1;
   const READONLY_PROFILE_ID = 'profile:mirror';
   const PROFILE_FIELDS = Object.freeze([
-    'apiUrl', 'apiType', 'model', 'contextWindow', 'systemPrompt', 'temperature',
+    'apiUrl', 'apiType', 'model', 'contextWindow', 'temperature',
     'reasoningEffort', 'modelReasoningConfig',
     'enableRawLogs', 'enableContextCache', 'webllmConfig', 'apiKeyLocked'
   ]);
@@ -32,7 +32,7 @@
   const DEFAULT_SERVER_PROFILE_ID = createId('local');
 
   const NEW_PROFILE_SETTINGS = Object.freeze({
-    apiUrl: 'http://localhost:1234/v1', apiType: 'openai', model: '', contextWindow: null, systemPrompt: '',
+    apiUrl: 'http://localhost:1234/v1', apiType: 'openai', model: '', contextWindow: null,
     temperature: '0.7', reasoningEffort: 'medium', modelReasoningConfig: null,
     enableRawLogs: false, enableContextCache: true, apiKeyLocked: false,
     webllmConfig: {

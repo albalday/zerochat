@@ -101,7 +101,6 @@
     next.modelContextLimit = Number.isFinite(contextLimit) && contextLimit > 0 ? Math.floor(contextLimit) : null;
     const contextWindow = Number(next.contextWindow);
     next.contextWindow = Number.isFinite(contextWindow) && contextWindow > 0 ? Math.floor(contextWindow) : null;
-    next.systemPrompt = String(next.systemPrompt || '').trim();
     next.systemDataPrompt = String(next.systemDataPrompt || '').trim();
     next.temperature = String(next.temperature ?? DEFAULTS.temperature);
     next.reasoningEffort = String(next.reasoningEffort || DEFAULTS.reasoningEffort);

@@ -53,18 +53,18 @@ test('Browser UI - perfiles: teclado, alineación, solo lectura y borrado', asyn
     assert.equal(await page.inputValue('#setting-api-url'), 'webllm://local');
     assert.equal(await page.inputValue('#setting-model'), 'model-cached');
     assert.deepEqual(await page.locator('#model-select-helper option').evaluateAll(options => options.map(option => option.value)), ['', 'model-cached']);
-    // Un agente CLI gestiona su contexto, su prompt y su muestreo: el editor no muestra esos campos y limpia la clave.
+    // Un agente CLI gestiona su contexto y su muestreo: el editor no muestra esos campos y limpia la clave.
     await page.selectOption('#setting-api-type', 'openai');
     await page.fill('#setting-api-key', 'sk-previa');
     await page.selectOption('#setting-api-type', 'agy-cli');
     assert.equal(await page.inputValue('#setting-api-url'), 'agy-cli://local');
     assert.equal(await page.inputValue('#setting-api-key'), '');
     assert.equal(await page.locator('#setting-context-window').isHidden(), true);
-    assert.equal(await page.locator('#profile-chapter-behavior').isHidden(), true);
+    assert.equal(await page.locator('#setting-temperature').isHidden(), true);
     assert.equal(await page.locator('.api-key-field').isHidden(), true);
     await page.selectOption('#setting-api-type', 'openai');
     assert.equal(await page.locator('#setting-context-window').isVisible(), true);
-    assert.equal(await page.locator('#profile-chapter-behavior').isVisible(), true);
+    assert.equal(await page.locator('#setting-temperature').isVisible(), true);
     assert.equal(await page.inputValue('#setting-api-url'), 'http://localhost:1234/v1');
     assert.equal(await page.inputValue('#setting-api-key'), '');
     assert.equal(await page.locator('.api-key-field').isVisible(), true);
@@ -102,7 +102,7 @@ test('Browser UI - editor de perfiles: modelo libre, bloqueo, cierre con confirm
     await openProfileEditor(page, 'profile:locked-test');
     assert.equal(await page.locator('#api-key-locked-status').isVisible(), true);
     assert.equal(await page.locator('#api-key-lock-control').isVisible(), false);
-    for (const selector of ['#setting-profile-name', '#setting-api-url', '#setting-api-key', '#setting-model', '#setting-system-prompt', '#setting-temperature']) {
+    for (const selector of ['#setting-profile-name', '#setting-api-url', '#setting-api-key', '#setting-model', '#setting-temperature']) {
       assert.equal(await page.locator(selector).isDisabled(), true, `${selector} debe quedar bloqueado`);
     }
     await page.click('#btn-save-profile');
@@ -141,11 +141,6 @@ test('Browser UI - editor de perfiles: modelo libre, bloqueo, cierre con confirm
     assert.equal(await page.textContent('#profile-save-query-hint'), 'Hay cambios pendientes. Guarda el perfil para conservarlos.');
     await page.fill('#setting-model', initialModel);
     assert.equal(await page.textContent('#profile-save-query-hint'), 'Hay cambios pendientes. Guarda el perfil para conservarlos.');
-    assert.equal(await page.locator('#profile-chapter-behavior').evaluate(c => c.open), false);
-    await page.click('#profile-chapter-behavior summary');
-    await page.fill('#setting-system-prompt', 'Instrucción personalizada');
-    await page.click('#profile-chapter-behavior summary');
-    assert.match(await page.textContent('#profile-summary-behavior'), /^Prompt propio · temperatura /);
 
     await page.click('#btn-close-profiles');
     await page.waitForFunction(() => document.getElementById('notice-dialog').open);
@@ -218,7 +213,7 @@ test('Browser UI - menú de perfiles: activar perfil, comprobarlo con el límite
     await openProfileEditor(page, 'profile:remote');
     await closeProfileEditor(page);
     await page.click('#btn-open-settings');
-    await page.locator('#sidebar-settings-nav [data-section="model"]').evaluate(item => item.click());
+    await page.locator('#sidebar-settings-nav [data-section="instructions"]').evaluate(item => item.click());
     await page.waitForFunction(() => document.getElementById('settings-dialog').open);
     await page.fill('#setting-system-data-prompt', 'Datos propios');
     await page.click('#btn-save-settings');

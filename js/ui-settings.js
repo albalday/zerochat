@@ -1,5 +1,5 @@
 /**
- * Diálogo de ajustes (modelo, herramientas, servidor local y permisos), tema e idioma.
+ * Diálogo de ajustes (instrucciones, herramientas, servidor local y permisos), tema e idioma.
  */
 (function (root, factory) {
   if (typeof exports === 'object' && typeof module !== 'undefined') {
@@ -24,9 +24,10 @@
   const getToolSecurity = () => resolveDep('ChatToolSecurity', './tool-security.js');
   const getSidebar = () => resolveDep('ChatUISidebar', './ui-sidebar.js');
   const getUIConnection = () => resolveDep('ChatUIConnection', './ui-connection.js');
+  const getDefaultInstructions = () => resolveDep('ChatDefaults', './defaults.js').CONFIG_DEFAULTS.systemDataPrompt;
 
-  const SECTION_TITLES = { model: 'settings_model', tools: 'settings_tools', connection: 'settings_connection', mcp: 'settings_mcp', permissions: 'settings_permissions' };
-  const PROJECT_SECTIONS = new Set(['model', 'tools', 'mcp', 'permissions']);
+  const SECTION_TITLES = { instructions: 'settings_instructions', tools: 'settings_tools', connection: 'settings_connection', mcp: 'settings_mcp', permissions: 'settings_permissions' };
+  const PROJECT_SECTIONS = new Set(['instructions', 'tools', 'mcp', 'permissions']);
 
   const markActive = (buttons, attribute, value) => buttons.forEach(button => button.classList.toggle('active', button.getAttribute(attribute) === value));
 
@@ -85,7 +86,8 @@
   function gatherSettingsFormConfig(elements, appConfig, connection) {
     return {
       ...connection,
-      systemDataPrompt: elements.settingSystemDataPrompt.value.trim(),
+      // Sin instrucciones escritas rigen las predeterminadas.
+      systemDataPrompt: elements.settingSystemDataPrompt.value.trim() || getDefaultInstructions(),
       enabledTools: {
         ...appConfig.enabledTools,
         ...gatherEnabledToolsFromUI(elements.agentToolsContainer),
@@ -216,8 +218,8 @@
    * Abre los ajustes en una sección. Si ya estaban abiertos con cambios sin guardar, los conserva y
    * solo cambia de sección.
    */
-  function openSettingsSection(elements, appConfig, sectionId = 'model') {
-    const targetId = SECTION_TITLES[sectionId] ? sectionId : 'model';
+  function openSettingsSection(elements, appConfig, sectionId = 'instructions') {
+    const targetId = SECTION_TITLES[sectionId] ? sectionId : 'instructions';
     const preservePendingChanges = elements.settingsDialog.open && isSettingsFormDirty(elements);
     if (!preservePendingChanges) {
       elements.settingSystemDataPrompt.value = appConfig.systemDataPrompt || '';
@@ -299,7 +301,8 @@
     await saveAllowAllFromSettings(elements);
     const savedConfig = getConfig().updateRuntime(gatherSettingsFormConfig(elements, appConfig, connection));
     await getMCP().manager.saveProjectEnvironment({
-      systemDataPrompt: savedConfig.systemDataPrompt,
+      // Las predeterminadas se guardan como null: el proyecto sigue al texto de defaults.js si cambia.
+      systemDataPrompt: savedConfig.systemDataPrompt === getDefaultInstructions() ? null : savedConfig.systemDataPrompt,
       enabledTools: savedConfig.enabledTools,
       mcpServers: savedConfig.mcpServers
     });
@@ -333,6 +336,10 @@
     };
 
     listen(elements.btnCloseSettings, 'click', () => closeSettingsPanelOnly(elements));
+    listen(elements.btnResetSystemDataPrompt, 'click', () => {
+      elements.settingSystemDataPrompt.value = getDefaultInstructions();
+      markModified();
+    });
     listen(elements.settingsForm, 'submit', event => {
       event.preventDefault();
       saveCurrentSettings(elements, getRuntimeConfig(), callbacks)
@@ -387,7 +394,7 @@
   function getSettingsDialogHTML() {
     return `<div class="modal-header settings-section-header">
       <div class="modal-title">
-        <h3 id="settings-section-title" data-i18n="settings_model">Modelo</h3>
+        <h3 id="settings-section-title" data-i18n="settings_instructions">Instrucciones</h3>
         <span id="settings-project-badge" class="settings-project-badge" hidden></span>
       </div>
       <div class="settings-header-actions">
@@ -403,19 +410,22 @@
 
     <form id="settings-form" class="settings-form-wrapper">
       <div class="modal-body">
-        <!-- Sección: Modelo y Prompt -->
-        <div id="settings-model" class="settings-section-pane active">
+        <!-- Sección: Instrucciones del proyecto -->
+        <div id="settings-instructions" class="settings-section-pane active">
           <div class="form-field">
             <label for="setting-system-data-prompt">
-              <strong data-i18n="field_system_data_prompt">Perfil del sistema · datos ZeroChat</strong>
-              <span class="label-hint" data-i18n="field_system_data_prompt_hint">Instrucciones internas de ZeroChat. Es mejor no modificarlas; añade lo que veas necesario.</span>
+              <strong data-i18n="field_system_data_prompt">Instrucciones del sistema</strong>
+              <span class="label-hint" data-i18n="field_system_data_prompt_hint">Se envían al modelo en cada conversación de este proyecto, con cualquier perfil. Si lo dejas vacío, se usan las predeterminadas.</span>
             </label>
             <textarea
               id="setting-system-data-prompt"
               rows="5"
               data-i18n-placeholder="field_system_data_prompt_placeholder"
-              placeholder="Instrucciones internas de ZeroChat..."
+              placeholder="Vacío: se usan las instrucciones predeterminadas"
             ></textarea>
+            <div>
+              <button type="button" id="btn-reset-system-data-prompt" class="btn-secondary" data-i18n="btn_reset_system_data_prompt">Restablecer predeterminadas</button>
+            </div>
           </div>
 
           <div class="cookie-notice">

@@ -13,7 +13,7 @@ const OFFICE = {
   id: 'office', name: 'Servidor Oficina',
   settings: {
     apiUrl: 'http://office.test/v1', apiType: 'openai',
-    model: 'qwen-office', systemPrompt: 'Oficina', temperature: '0.2',
+    model: 'qwen-office', temperature: '0.2',
     reasoningEffort: 'high',
     enableRawLogs: true
   }

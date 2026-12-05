@@ -499,7 +499,7 @@ test('ContextManager - compressHistory encadena checkpoints acumulativos conserv
 
   const prepared = ChatEngine.buildEffectiveMessages(
     [{ role: 'system', content: 'Checkpoint acumulativo', _isSummaryBlock: true }],
-    require('../../js/config-store.js').normalize({ systemPrompt: 'Sistema de la aplicación' })
+    require('../../js/config-store.js').normalize({ systemDataPrompt: 'Sistema de la aplicación' })
   );
   assert.ok(prepared[0].content.includes('Sistema de la aplicación'));
   assert.equal(prepared[1].content, 'Checkpoint acumulativo');

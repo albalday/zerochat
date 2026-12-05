@@ -32,7 +32,7 @@ describe('Browser UI - Navegación de Configuración Móvil y Sidebar', { concur
       await page.waitForFunction(() => !document.getElementById('settings-dialog').open);
       assert.equal(await page.evaluate(() => document.getElementById('notice-dialog').open), false, 'Cerrar no pide confirmación');
 
-      await openSettings(page, 'model');
+      await openSettings(page, 'instructions');
       assert.equal(await page.locator('#btn-save-settings').isVisible(), true);
       await page.fill('#setting-system-data-prompt', 'Datos propios');
       await openSettings(page, 'mcp');
@@ -76,7 +76,7 @@ describe('Browser UI - Navegación de Configuración Móvil y Sidebar', { concur
       assert.equal(await page.inputValue('#mcp-directory-rules'), 'RWX:/workspace/**', 'El campo arranca con la regla editable del proyecto');
       await page.fill('#mcp-directory-rules', 'R:/workspace/**\nW:/tmp\n\n');
       await page.locator('.switch:has(#mcp-allow-all)').click();
-      await openSettings(page, 'model');
+      await openSettings(page, 'instructions');
       await page.fill('#setting-system-data-prompt', 'Datos propios');
       await page.click('#btn-save-settings');
       await page.waitForFunction(() => !document.getElementById('settings-dialog').open);
@@ -86,6 +86,16 @@ describe('Browser UI - Navegación de Configuración Móvil y Sidebar', { concur
         dataPrompt: window.ChatConfig.getActive().systemDataPrompt,
         searchWeb: window.ChatConfig.getActive().enabledTools.search_web
       })), { rules: ['R:/workspace/**', 'W:/tmp'], allowAll: true, dataPrompt: 'Datos propios', searchWeb: false });
+
+      // Vacío rigen las predeterminadas, que el proyecto guarda como null para seguir a defaults.js.
+      await openSettings(page, 'instructions');
+      await page.fill('#setting-system-data-prompt', '');
+      await page.click('#btn-save-settings');
+      await page.waitForFunction(() => !document.getElementById('settings-dialog').open);
+      assert.deepEqual(await page.evaluate(() => ({
+        active: window.ChatConfig.getActive().systemDataPrompt === window.ChatDefaults.CONFIG_DEFAULTS.systemDataPrompt,
+        saved: Object.values(window.ChatStorage.loadProjectEnvironments()).map(env => env.systemDataPrompt)
+      })), { active: true, saved: [null] });
 
       await openSettings(page, 'permissions');
       assert.equal(await page.locator('#mcp-directory-rules-project').isVisible(), true);
@@ -97,7 +107,7 @@ describe('Browser UI - Navegación de Configuración Móvil y Sidebar', { concur
 
       assert.deepEqual(
         await page.$$eval('.sidebar-settings-project-group .sidebar-settings-item', els => els.map(el => el.dataset.section)),
-        ['model', 'tools', 'mcp', 'permissions'],
+        ['instructions', 'tools', 'mcp', 'permissions'],
         'El bloque de proyecto agrupa exactamente las cuatro secciones de proyecto'
       );
       assert.equal(await page.locator('.sidebar-settings-project-group [data-section="rag"]').count(), 0);

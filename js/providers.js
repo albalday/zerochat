@@ -29,7 +29,6 @@
     embeddings: true,     // Soporte para endpoints de generación de embeddings
     modelListing: true,   // Soporte para descubrimiento automático de modelos (/models, /api/tags)
     contextWindow: true,  // El perfil fija o publica una ventana de contexto (un agente CLI gestiona la suya)
-    behavior: true,       // El perfil lleva prompt del sistema y temperatura (un agente CLI usa los suyos)
     serverOnly: false,    // Solo se ejecuta en el servidor local (un agente CLI): ni chat en el navegador ni lista sin modo servidor
     modelOptional: false, // Sin modelo usa el suyo por defecto: no hay nada que comprobar en su lista
     requiresProjectWrite: false // El agente edita dentro de la carpeta del proyecto sin pedir permiso cada vez
@@ -1339,7 +1338,7 @@
         connection: { endpoint, endpointReadOnly: true, credentials: false },
         capabilities: {
           modelListing: true, embeddings: false, temperature: false, contextWindow: false,
-          behavior: false, reasoning: true, serverOnly: true, modelOptional: true, requiresProjectWrite
+          reasoning: true, serverOnly: true, modelOptional: true, requiresProjectWrite
         }
       });
     }

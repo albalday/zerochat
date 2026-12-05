@@ -32,7 +32,7 @@
 
 Goal: Simplificar la experiencia de uso y reducir código redundante o heredado en la interfaz web y el backend, alineando la UI con el modelo `Perfil = Modelo` / `Proyecto = Entorno` y retirando subsistemas solapados.
 Done when: Cada propuesta ha sido discutida y ejecutada (o descartada) con el usuario, con todas las pruebas aplicables de `AGENTS.md` §4, ayuda ES/EN y documentación actualizadas.
-- [ ] M104-T1 Unificar prompt del sistema en Proyecto (retirar systemPrompt del perfil, Ajustes › Modelo pasa a Instrucciones con restablecer predeterminado, temperatura al capítulo de conexión)
+- [x] M104-T1 Unificar prompt del sistema en Proyecto (retirar systemPrompt del perfil, Ajustes › Modelo pasa a Instrucciones con restablecer predeterminado, temperatura al capítulo de conexión) (2026-12-05)
 - [ ] M104-T2 Separar la gestión de Proyecto del modal Nivel de Razonamiento (mover Proyecto a la cabecera con su propio diálogo y dejar Razonamiento + Subagentes en el compositor)
 - [ ] M104-T3 Unificar Conocimiento (RAG) en un único modal y un único acceso desde el compositor (retirar #sidebar-rag-nav y fusionar activación y gestión de ramas)
 - [ ] M104-T4 Sacar «Ejecución en segundo plano» del selector de Perfiles (mover el conmutador o unificar ejecución con servidor cuando está conectado)

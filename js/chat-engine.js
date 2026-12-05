@@ -65,11 +65,9 @@
   }
 
 
+  /** Instrucciones del proyecto activo (las predeterminadas si el proyecto no las ha cambiado). */
   function getConfiguredSystemPrompt(appConfig = {}) {
-    return [appConfig.systemPrompt, appConfig.systemDataPrompt]
-      .map(value => String(value || '').trim())
-      .filter(Boolean)
-      .join('\n\n');
+    return String(appConfig.systemDataPrompt || '').trim();
   }
 
   /**
