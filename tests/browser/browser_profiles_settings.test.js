@@ -368,7 +368,7 @@ test('Browser UI - el selector único incluye switch superior de ejecución en s
   }
 });
 
-test('Browser UI - un perfil agy-cli solo se lista en modo servidor y al guardarlo se avisa de dónde estará', async () => {
+test('Browser UI - un perfil agy-cli se lista siempre, sin conexión no se puede elegir y elegirlo enciende el modo servidor', async () => {
   const browser = await createTestBrowser();
   try {
     const page = await browser.newPage();
@@ -377,12 +377,9 @@ test('Browser UI - un perfil agy-cli solo se lista en modo servidor y al guardar
     await page.evaluate(async () => {
       const repo = window.ChatProfileRepository;
       await repo.saveEditable({ id: 'profile:claude', name: 'Claude', settings: { apiType: 'claude', model: 'claude-3-5-sonnet', apiKey: 'sk-1' } });
-      window.ChatMCP.manager.isProxyConnected = () => true;
-      window.ChatState.set('mcp', { status: 'connected' });
     });
-    const listed = () => page.locator('#active-profile-list [data-profile-id]').evaluateAll(items => items.map(item => item.dataset.profileId));
 
-    // Crear un perfil agy-cli fuera del modo servidor: se guarda, avisa y no se lista ni se activa.
+    // Crear un perfil agy-cli sin el servidor conectado: se guarda, avisa y no se activa.
     await page.click('#active-profile-trigger');
     await page.click('#btn-menu-new-profile');
     await page.waitForFunction(() => document.getElementById('profiles-dialog').open);
@@ -392,20 +389,25 @@ test('Browser UI - un perfil agy-cli solo se lista en modo servidor y al guardar
     await page.waitForSelector('#notice-dialog[open]');
     const noticeText = await page.locator('#notice-message').textContent();
     assert.match(noticeText, /Agy.*solo de servidor|server-only/);
-    assert.match(noticeText, /sincronizará|sync/);
     await page.click('#notice-accept');
     assert.notEqual(await page.evaluate(() => window.ChatProfileRepository.findByName('Agy')), null, 'El perfil se ha creado');
     assert.equal(await page.evaluate(() => window.ChatConfig.getActive().activeProfile?.name), 'Espejo', 'No se activa');
+    // Se lista con su marca, pero sin conexión no se puede elegir.
     await page.click('#active-profile-trigger');
-    assert.deepEqual((await listed()).filter(id => id.includes('Agy')), []);
+    assert.equal(await page.isDisabled('[data-profile-id="profile:Agy"]'), true);
+    assert.match(await page.textContent('[data-profile-id="profile:Agy"] .header-profile-option-tag'), /servidor|server/);
+    await page.click('#btn-menu-close-profiles');
 
-    // Con el modo servidor, que exige un perfil que lo admita, aparece y se puede activar; al salir del modo vuelve a ocultarse.
-    await page.click('[data-profile-id="profile:claude"]');
+    // Con conexión se puede elegir sin tocar el conmutador: elegirlo enciende el modo servidor.
+    await page.evaluate(() => {
+      window.ChatMCP.manager.isProxyConnected = () => true;
+      window.ChatState.set('mcp', { status: 'connected' });
+    });
     await page.click('#active-profile-trigger');
-    await page.click('.profile-background-bar .switch');
-    assert.equal((await listed()).filter(id => id.includes('Agy')).length, 1);
+    assert.equal(await page.evaluate(() => window.ChatUIProfiles.isServerMode()), false);
     await page.click('[data-profile-id="profile:Agy"]');
     assert.equal(await page.evaluate(() => window.ChatConfig.getActive().apiType), 'agy-cli');
+    assert.equal(await page.evaluate(() => window.ChatUIProfiles.isServerMode()), true);
     // Los perfiles CLI admiten tanto el selector de razonamiento como «Subagentes» en modo servidor.
     await page.click('#btn-reasoning');
     assert.equal(await page.locator('#reasoning-intensity').isHidden(), false);
@@ -432,13 +434,12 @@ test('Browser UI - un perfil agy-cli solo se lista en modo servidor y al guardar
     await page.waitForFunction(() => window.ChatUIProfiles.isServerMode());
     assert.equal(await page.locator('#active-profile-trigger.server-mode').count(), 1);
     await page.click('#active-profile-trigger');
-    // Eligiendo otro perfil se desbloquea y, al salir del modo, el de agy vuelve a ocultarse.
+    // Eligiendo otro perfil se desbloquea el conmutador y se puede volver al navegador.
     await page.click('[data-profile-id="profile:claude"]');
     await page.click('#active-profile-trigger');
     assert.equal(await page.isDisabled('#toggle-background-run'), false);
     await page.click('.profile-background-bar .switch');
     assert.equal(await page.evaluate(() => window.ChatUIProfiles.isServerMode()), false);
-    assert.deepEqual((await listed()).filter(id => id.includes('Agy')), []);
   } finally {
     await browser.close();
   }

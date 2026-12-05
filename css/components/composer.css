@@ -1406,6 +1406,21 @@
   white-space: nowrap;
 }
 
+.header-profile-option:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+
+.header-profile-option-tag {
+  margin-left: 0.4rem;
+  padding: 0 0.35rem;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-sm);
+  color: var(--text-muted);
+  font-size: 0.72rem;
+  font-weight: 500;
+}
+
 .header-profile-option-description {
   overflow: hidden;
   color: var(--text-muted);

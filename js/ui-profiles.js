@@ -263,25 +263,28 @@
     options.resetTelemetryDisplay();
   }
 
-  /** Un perfil de agente CLI solo se ejecuta en el servidor: sin el modo servidor no se ofrece en la lista. */
+  /** Un perfil de agente CLI solo se ejecuta en el servidor: elegirlo enciende el modo servidor y sin conexión no se puede elegir. */
   const isServerOnlyProfile = profile => getProviders().registry.isServerOnly(profile?.settings);
 
   /** Menú del perfil activo: cada perfil con inspeccionar, editar y, salvo Espejo, borrar. */
   function renderProfileMenu() {
     const { READONLY_PROFILE_ID } = getProfiles();
     const activeId = runtimeConfig().activeProfile?.id;
+    const connected = getMCP().manager.isProxyConnected();
     const actionButton = (profile, action, icon, titleKey) => {
       const title = t(titleKey);
       return `<button type="button" class="btn-profile-item-action btn-profile-item-${action}" data-profile-action="${action}" data-target-id="${escapeHtml(profile.id)}" title="${escapeHtml(title)}" aria-label="${escapeHtml(`${title}: ${profile.name}`)}">${Icons.get(icon, { size: 16 })}</button>`;
     };
-    const listed = getProfiles().list().filter(profile => serverModeActive || !isServerOnlyProfile(profile));
-    els.activeProfileList.innerHTML = listed.map(profile => {
+    els.activeProfileList.innerHTML = getProfiles().list().map(profile => {
       const active = profile.id === activeId;
       const description = profile.id === READONLY_PROFILE_ID ? t('profile_mirror_description') : profile.description;
       const displayName = formatProfileDisplayName(profile);
+      const serverOnly = isServerOnlyProfile(profile);
+      const unavailable = serverOnly && !connected && !active;
+      const title = unavailable ? `${displayName} · ${t('profile_server_only_disconnected')}` : displayName;
       return `<div class="header-profile-item${active ? ' active' : ''}">
-        <button type="button" class="header-profile-option${active ? ' active' : ''}" data-profile-id="${escapeHtml(profile.id)}" role="menuitemradio" aria-checked="${active}" title="${escapeHtml(displayName)}">
-          <span class="header-profile-option-name">${escapeHtml(displayName)}</span>
+        <button type="button" class="header-profile-option${active ? ' active' : ''}" data-profile-id="${escapeHtml(profile.id)}" role="menuitemradio" aria-checked="${active}" title="${escapeHtml(title)}"${unavailable ? ' disabled' : ''}>
+          <span class="header-profile-option-name">${escapeHtml(displayName)}${serverOnly ? `<span class="header-profile-option-tag">${escapeHtml(t('profile_server_only_tag'))}</span>` : ''}</span>
           ${description ? `<span class="header-profile-option-description">${escapeHtml(description)}</span>` : ''}
         </button>
         <div class="header-profile-item-actions">
@@ -481,7 +484,7 @@
     renderProfileMenu();
     syncBackgroundToggle();
     setProfileMenuOpen(true);
-    const firstOption = els.activeProfileList?.querySelector('button');
+    const firstOption = els.activeProfileList?.querySelector('button:not(:disabled)');
     if (firstOption) firstOption.focus();
   }
 
@@ -555,8 +558,8 @@
     updateEditor({ dirty: false, loadedApiKey: settings.apiKey });
     setProfileQueryState(false);
     const displayName = formatProfileDisplayName(saved);
-    // Un perfil solo de servidor no se activa ni se lista fuera del modo servidor: se avisa de dónde estará.
-    if (isServerOnlyProfile(saved) && !serverModeActive) {
+    // Un perfil solo de servidor no se activa sin el servidor conectado: se avisa de cuándo se podrá elegir.
+    if (isServerOnlyProfile(saved) && !getMCP().manager.isProxyConnected()) {
       renderProfileMenu();
       const serverOnlyNotice = t('msg_profile_server_only_saved', { name: displayName });
       const alertText = pendingSync
@@ -789,7 +792,6 @@
     });
     listen(els.toggleBackgroundRun, 'change', () => {
       setServerMode(els.toggleBackgroundRun.checked);
-      renderProfileMenu();
       if (typeof options.onServerModeChanged === 'function') {
         options.onServerModeChanged(serverModeActive);
       }
@@ -824,7 +826,7 @@
 
     listen(els.activeProfilePopover, 'keydown', event => {
       if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return;
-      const buttons = [...els.activeProfileList.querySelectorAll('button')];
+      const buttons = [...els.activeProfileList.querySelectorAll('button:not(:disabled)')];
       if (!buttons.length) return;
       event.preventDefault();
       const index = buttons.indexOf(document.activeElement);
