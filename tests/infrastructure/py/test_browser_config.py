@@ -35,6 +35,28 @@ wait();
 '''
 
 
+# Proyecto cuyo navegador usa Playwright en estas pruebas.
+PROJECT = "/proj/navegador"
+
+
+def save_config(raw, project=PROJECT):
+    """Guarda el navegador del proyecto en su entorno y devuelve la configuración validada."""
+    return zerochat.save_project_environment(project, {"browserConfig": raw})["browserConfig"]
+
+
+def use_browser_project(test):
+    """Playwright usa el navegador de PROJECT, sin configuración de arranque ni sesión de otra prueba."""
+    zerochat.set_browser_project(PROJECT)
+    zerochat.LAUNCHED_BROWSER_CONFIG = None
+    zerochat.set_active_browser_session(None, None)
+
+    def reset():
+        zerochat.set_browser_project(None)
+        zerochat.LAUNCHED_BROWSER_CONFIG = None
+        zerochat.set_active_browser_session(None, None)
+    test.addCleanup(reset)
+
+
 def playwright_running(status):
     return patch.object(zerochat.GLOBAL_MCP_MANAGER, "list_servers", return_value=[{"id": "playwright", "status": status}])
 
@@ -51,23 +73,24 @@ class PlaywrightLaunchTest(unittest.TestCase):
         self.client = Mock(tools=[])
         self.client.running.return_value = True
         self.launched_env = {}
+        use_browser_project(self)
 
-    def launch_args(self, config):
-        """Arranca Playwright MCP con esa configuración en SQLite y devuelve sus argumentos tras el ejecutable."""
-        if config is None:
-            with zerochat.open_storage() as conn:
-                conn.execute("DELETE FROM settings WHERE key = ?;", (zerochat.BROWSER_CONFIG_KEY,))
+    def launch_args(self, config, project=PROJECT):
+        """Arranca Playwright MCP con esa configuración en el entorno del proyecto (None: sin entorno; un texto: JSON
+        roto) y devuelve sus argumentos tras el ejecutable."""
+        with zerochat.open_storage() as conn:
+            conn.execute("DELETE FROM project_environments WHERE project_key = ?;", (project,))
+            if config is None:
                 conn.execute("DELETE FROM secrets WHERE name = ?;", (zerochat.BROWSER_EXTENSION_TOKEN_KEY,))
-                conn.commit()
-        elif isinstance(config, str):
-            with zerochat.open_storage() as conn:
-                conn.execute(
-                    "INSERT OR REPLACE INTO settings (key, value_json, updated_at) VALUES (?, ?, 0);",
-                    (zerochat.BROWSER_CONFIG_KEY, config),
-                )
-                conn.commit()
-        else:
-            zerochat.set_setting(zerochat.BROWSER_CONFIG_KEY, config)
+            else:
+                conn.execute("INSERT INTO project_environments (project_key, config_json, updated_at) VALUES (?, ?, 0);",
+                             (project, config if isinstance(config, str) else json.dumps({"browserConfig": config})))
+            conn.commit()
+        zerochat.set_browser_project(project)
+        return self.start_args()
+
+    def start_args(self):
+        """Arranca Playwright MCP con el navegador del proyecto en uso y devuelve sus argumentos tras el ejecutable."""
         with patch.object(self.manager, "_prepare_service", return_value={"serviceDir": "/svc", "nodeExecutable": "node", "pythonExecutable": "python"}), \
                 patch.object(zerochat, "StdioMcpClient", return_value=self.client) as constructor:
             self.manager.start("playwright")
@@ -125,7 +148,7 @@ class PlaywrightLaunchTest(unittest.TestCase):
             zerochat.playwright_launch_args({**zerochat.BROWSER_CONFIG_DEFAULTS, "mode": "user", "userBrowser": "chromium"})
 
     def test_lo_guardado_se_valida_solo_lo_lee_el_usuario_y_lo_usa_el_siguiente_arranque(self):
-        saved = zerochat.save_browser_config({"engine": "webkit", "headless": False})
+        saved = save_config({"engine": "webkit", "headless": False})
         self.assertEqual(saved, {
             "mode": "own",
             "engine": "webkit",
@@ -136,8 +159,8 @@ class PlaywrightLaunchTest(unittest.TestCase):
         })
         if os.name != "nt":  # Windows no aplica los permisos POSIX de chmod
             self.assertEqual(zerochat.get_storage_db_path().stat().st_mode & 0o777, 0o600)
-        self.assertEqual(zerochat.load_browser_config(), saved)
-        self.assertEqual(self.launch_args(saved), self.own_args("webkit"))
+        self.assertEqual(zerochat.load_browser_config(PROJECT), saved)
+        self.assertEqual(self.start_args(), self.own_args("webkit"))
         for raw, message in (
             ([], "objeto"),
             ({"mode": "own", "extra": 1}, "extra"),
@@ -151,8 +174,23 @@ class PlaywrightLaunchTest(unittest.TestCase):
             ({"userAgent": "x" * (zerochat.USER_AGENT_MAX_LEN + 1)}, str(zerochat.USER_AGENT_MAX_LEN)),
         ):
             with self.subTest(raw=raw), self.assertRaisesRegex(ValueError, message):
-                zerochat.save_browser_config(raw)
-        self.assertEqual(zerochat.load_browser_config(), saved, "un valor rechazado no cambia lo guardado")
+                save_config(raw)
+        self.assertEqual(zerochat.load_browser_config(PROJECT), saved, "un valor rechazado no cambia lo guardado")
+
+    def test_cada_proyecto_arranca_playwright_con_su_navegador_y_cambiar_a_otro_distinto_pide_reiniciarlo(self):
+        save_config({"engine": "firefox"}, "/a")
+        save_config({"mode": "user", "userBrowser": "msedge"}, "/b")
+        save_config({"mode": "user", "userBrowser": "msedge"}, "/c")
+        self.assertIs(zerochat.browser_project_changes("/a"), False, "sin arrancar no hay nada que reiniciar")
+        self.assertEqual(self.start_args(), [*self.own_args("firefox"), "--headless"])
+        self.assertIs(zerochat.browser_project_changes("/a"), False)
+        self.assertIs(zerochat.browser_project_changes("/b"), True)
+        self.assertEqual(self.start_args(), ["--extension", "--browser=msedge"])
+        self.assertIs(zerochat.browser_project_changes("/c"), False, "otro proyecto con el mismo navegador no reinicia")
+        # La sesión nombrada de otro proyecto se suelta, aunque el navegador sea el mismo.
+        zerochat.set_active_browser_session("/b", "banco")
+        self.assertIs(zerochat.browser_project_changes("/c"), True)
+        self.assertIsNone(zerochat.active_browser_session())
 
     def test_el_token_de_la_extension_es_de_solo_escritura(self):
         """Se guarda ofuscado y ningún método lo devuelve: solo si está guardado."""
@@ -162,11 +200,9 @@ class PlaywrightLaunchTest(unittest.TestCase):
         with zerochat.open_storage() as conn:
             stored = conn.execute("SELECT value FROM secrets WHERE name = ?;", (zerochat.BROWSER_EXTENSION_TOKEN_KEY,)).fetchone()["value"]
         self.assertTrue(stored.startswith(zerochat.OBFUSCATION_PREFIX))
-        saved, _, _ = zerochat.dispatch_browser("zerochat/browser/config/set", {"config": {"mode": "user"}})
         listing, _, _ = zerochat.dispatch_browser("zerochat/browser/engines/list", {"engines_only": True})
         self.assertIs(listing["extensionTokenConfigured"], True)
-        for response in (saved, listing):
-            self.assertNotIn(token, json.dumps(response))
+        self.assertNotIn(token, json.dumps(listing))
         self.assertEqual(zerochat.dispatch_browser("zerochat/browser/extension_token/set", {"token": None}),
                          ({"extensionTokenConfigured": False}, None, ""))
         self.assertIsNone(zerochat.get_secret(zerochat.BROWSER_EXTENSION_TOKEN_KEY))
@@ -177,10 +213,10 @@ class PlaywrightLaunchTest(unittest.TestCase):
     def test_canal_chrome_y_modos_de_user_agent_en_modo_propio(self):
         # Los navegadores instalados en modo propio son reales y actualizados: envían su User-Agent, aunque se pida uno
         # personalizado (que entonces puede quedar vacío).
-        chrome_cfg = zerochat.save_browser_config({"mode": "own", "engine": "chrome", "headless": True,
+        chrome_cfg = save_config({"mode": "own", "engine": "chrome", "headless": True,
                                                    "userAgentMode": "custom", "userAgent": ""})
         self.assertEqual(self.launch_args(chrome_cfg), ["--browser=chrome", "--isolated", "--headless"])
-        sys_chromium_cfg = zerochat.save_browser_config({"mode": "own", "engine": "system-chromium", "headless": True})
+        sys_chromium_cfg = save_config({"mode": "own", "engine": "system-chromium", "headless": True})
         with patch.object(zerochat, "chromium_install", return_value=("/usr/bin/chromium", Path("/home/u/.config/chromium"))):
             self.assertEqual(
                 self.launch_args(sys_chromium_cfg),
@@ -190,14 +226,14 @@ class PlaywrightLaunchTest(unittest.TestCase):
             zerochat.playwright_launch_args(sys_chromium_cfg)
 
         # Custom User-Agent prevalece sobre el del servidor.
-        custom_cfg = zerochat.save_browser_config({"userAgentMode": "custom", "userAgent": "Mozilla/5.0 Custom/99.0"})
+        custom_cfg = save_config({"userAgentMode": "custom", "userAgent": "Mozilla/5.0 Custom/99.0"})
         self.assertEqual(
             self.launch_args(custom_cfg),
             ["--browser=chromium", "--isolated", "--user-agent=Mozilla/5.0 Custom/99.0", "--headless"],
         )
 
         # Rotate elige dentro del conjunto de UAs modernos (y el guardado si existe).
-        rotate_cfg = zerochat.save_browser_config({"userAgentMode": "rotate"})
+        rotate_cfg = save_config({"userAgentMode": "rotate"})
         args_rotate = self.launch_args(rotate_cfg)
         ua_flag = next(a for a in args_rotate if a.startswith("--user-agent="))
         self.assertIn(ua_flag.split("=", 1)[1], (*zerochat.MODERN_USER_AGENTS, zerochat.SERVICE_USER_AGENT))
@@ -222,7 +258,7 @@ class PlaywrightLaunchTest(unittest.TestCase):
                 for _ in range(2):
                     self.assertEqual(zerochat.effective_user_agent(), "Mozilla/5.0 RealBrowser/144.0")
                 self.assertEqual(load.call_count, 1)
-            auto_cfg = zerochat.save_browser_config({"userAgentMode": "auto"})
+            auto_cfg = save_config({"userAgentMode": "auto"})
             self.assertEqual(
                 self.launch_args(auto_cfg),
                 ["--browser=chromium", "--isolated", "--user-agent=Mozilla/5.0 RealBrowser/144.0", "--headless"],
@@ -233,7 +269,6 @@ class PlaywrightLaunchTest(unittest.TestCase):
 
     def test_motores_navegadores_y_tokens_coinciden_con_el_cliente(self):
         # Fixture compartido con tests/unit/test_ui_browser.js.
-        self.assertEqual(list(zerochat.BROWSER_TOOLS), CONTRACT["browserTools"])
         self.assertEqual(list(zerochat.OWN_BROWSER_ENGINES), CONTRACT["playwrightEngines"])
         self.assertEqual(list(zerochat.OWN_SYSTEM_ENGINES), CONTRACT["ownSystemEngines"])
         self.assertEqual(list(zerochat.USER_AGENT_MODES), CONTRACT["userAgentModes"])
@@ -271,6 +306,7 @@ class BrowserEnginesTest(unittest.TestCase):
         self.cache.mkdir()
         (self.cache / "ffmpeg-1").mkdir()
         self.engines = zerochat.BrowserEngines()
+        use_browser_project(self)
 
     def engine(self, engine_id):
         return next(item for item in self.engines.list()["engines"] if item["id"] == engine_id)
@@ -316,16 +352,19 @@ class BrowserEnginesTest(unittest.TestCase):
         # Quitar un motor exige Playwright MCP detenido y conserva ffmpeg, común a todos.
         with playwright_running("running"), self.assertRaisesRegex(ValueError, "Detén Playwright MCP"):
             self.engines.remove("chromium")
-        # Al quitar el motor elegido, la configuración pasa a otro instalado.
+        # Al quitar un motor, los proyectos que lo usaban pasan a otro instalado.
+        save_config({"engine": "chromium"})
+        save_config({"engine": "webkit"}, "/otro")
         self.engines.install("firefox")
         self.assertTrue(self.settled("firefox")["installed"])
         removed = self.engines.remove("chromium")
         self.assertIs(next(item for item in removed["engines"] if item["id"] == "chromium")["installed"], False)
-        self.assertEqual(removed["config"]["engine"], "firefox")
+        self.assertEqual(removed["replacement"], "firefox")
         self.assertEqual(sorted(path.name for path in self.cache.iterdir()), ["ffmpeg-1", "firefox-1", "go"])
-        self.assertEqual(zerochat.load_browser_config()["engine"], "firefox")
-        self.engines.remove("firefox")
-        self.assertEqual(zerochat.load_browser_config()["engine"], "firefox", "sin otro instalado se conserva")
+        self.assertEqual(zerochat.load_browser_config(PROJECT)["engine"], "firefox")
+        self.assertEqual(zerochat.load_browser_config("/otro")["engine"], "webkit")
+        self.assertIsNone(self.engines.remove("firefox")["replacement"])
+        self.assertEqual(zerochat.load_browser_config(PROJECT)["engine"], "firefox", "sin otro instalado se conserva")
 
         self.cli.unlink()
         listing = self.engines.list()
@@ -333,13 +372,12 @@ class BrowserEnginesTest(unittest.TestCase):
             "systemBrowsers": zerochat.system_browsers(),
             "extensions": zerochat.user_browser_extensions(),
             "engines": [],
-            "config": zerochat.load_browser_config(),
             "extensionTokenConfigured": False,
             "displayAvailable": zerochat.has_graphical_display(),
         })
 
     def test_mostrar_ventana_sin_display_en_linux_registra_aviso_y_expone_display_available(self):
-        zerochat.save_browser_config({"mode": "own", "engine": "chromium", "headless": False})
+        save_config({"mode": "own", "engine": "chromium", "headless": False})
         warnings: list[tuple] = []
         base_env = {k: v for k, v in os.environ.items() if k not in ("DISPLAY", "WAYLAND_DISPLAY")}
         with patch.object(zerochat.sys, "platform", "linux"), \

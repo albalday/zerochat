@@ -116,7 +116,7 @@
     const ProfileRepo = resolveDep('ChatProfileRepository', './profile-repository.js');
     const activeProfile = config.activeProfile?.id === ProfileRepo.READONLY_PROFILE_ID ? null : config.activeProfile;
     // serverProfile: el perfil propio de la conversación (la de un agente), por encima del de la pestaña.
-    const targetProfile = options.serverProfile || activeProfile?.id || savedSession?.profileId || 'local';
+    const targetProfile = options.serverProfile || activeProfile?.id || savedSession?.profileId || ProfileRepo.DEFAULT_SERVER_PROFILE_ID;
     const profileSettings = options.serverProfile
       ? ProfileRepo.get(options.serverProfile)?.settings
       : (activeProfile ? config : ProfileRepo.get(savedSession?.profileId)?.settings);
@@ -431,10 +431,15 @@
         } else {
           UIConversation.renderConnectionError(parts, message, config.apiUrl);
         }
-        return { error: message };
+        if (loopResult.error.modelUnavailable === true) resolveDep('ChatProfileCheck', './profile-check.js').reportTurn(loopResult.error);
+        // Sin conexión con el modelo y sin ningún paso hecho: la ejecución puede repetir el turno con su perfil de respaldo.
+        const modelUnavailable = loopResult.error.modelUnavailable === true && loopResult.stepsCount === 0;
+        return modelUnavailable ? { error: message, errorKind: resolveDep('ChatAPI', './api.js').MODEL_UNAVAILABLE } : { error: message };
       } else {
         Debug.setStatus('done', t('debug_status_done'));
       }
+      // El modelo respondió: el punto del selector queda en verde aunque la comprobación al activarlo fallara.
+      resolveDep('ChatProfileCheck', './profile-check.js').reportTurn();
 
       if (loopResult.truncated) UIConversation.renderTruncationNotice(content);
 

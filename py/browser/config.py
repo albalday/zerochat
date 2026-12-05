@@ -1,4 +1,4 @@
-"""Navegador de Playwright MCP: configuración guardada y argumentos de arranque."""
+"""Navegador de Playwright MCP: la configuración de cada proyecto, el proyecto en uso y los argumentos de arranque."""
 
 from __future__ import annotations
 
@@ -11,30 +11,12 @@ import sqlite3
 import sys
 from pathlib import Path
 
+from browser.options import BROWSER_CONFIG_DEFAULTS, sets_user_agent, validate_user_agent
 from core.environment import get_data_dir
 from core.logging import log_event
-from storage.db import delete_secret, get_secret, get_setting, save_secret, set_setting
+from storage.db import delete_secret, get_project_environment, get_secret, get_setting, save_secret, set_setting
 
 
-# Configuración del navegador de Playwright MCP (sección Navegador de Ajustes).
-# Modo propio: un motor de Playwright o canal del sistema en memoria (--isolated), sin datos guardados al cerrar.
-# Modo del usuario: su Chrome, Edge o Chromium mediante la extensión de Playwright (--extension).
-BROWSER_MODES = ("own", "user")
-OWN_BROWSER_ENGINES = ("chromium", "firefox", "webkit")
-OWN_SYSTEM_ENGINES = ("chrome", "msedge", "system-chromium")
-ALL_OWN_ENGINES = (*OWN_BROWSER_ENGINES, *OWN_SYSTEM_ENGINES)
-USER_BROWSERS = ("chrome", "msedge", "chromium")
-USER_AGENT_MODES = ("auto", "rotate", "custom")
-USER_AGENT_MAX_LEN = 512
-BROWSER_CONFIG_DEFAULTS = {
-    "mode": "own",
-    "engine": "chromium",
-    "userBrowser": "chrome",
-    "headless": True,
-    "userAgentMode": "auto",
-    "userAgent": "",
-}
-BROWSER_CONFIG_KEY = "browser"
 LAST_FRONTEND_USER_AGENT_KEY = "browser:last_user_agent"
 BROWSER_EXTENSION_TOKEN_KEY = "browser:extension_token"  # noqa: S105 - nombre de fila en la tabla secrets
 # Identificador de la extensión de Playwright en la tienda de Chrome, que también usa Edge.
@@ -85,12 +67,6 @@ def set_active_browser_session(project_key: str | None, name: str | None) -> Non
 # Token que muestra la extensión: con él la conexión no pide aceptarla en el navegador. Es de solo
 # escritura, como los secretos MCP: ningún método lo devuelve, solo si está guardado.
 _EXTENSION_TOKEN = re.compile(r"[A-Za-z0-9_-]{1,256}")
-_BROWSER_CONFIG_CHOICES = {
-    "mode": BROWSER_MODES,
-    "engine": ALL_OWN_ENGINES,
-    "userBrowser": USER_BROWSERS,
-    "userAgentMode": USER_AGENT_MODES,
-}
 MODERN_USER_AGENTS = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.0.0 Safari/537.36",
     "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.0.0 Safari/537.36",
@@ -101,52 +77,44 @@ MODERN_USER_AGENTS = (
 DEFAULT_USER_AGENT = MODERN_USER_AGENTS[0]
 
 
-def sets_user_agent(config: dict) -> bool:
-    """Solo los motores de Playwright llevan el User-Agent de ZeroChat: los navegadores instalados y el
-    del usuario son navegadores reales y actualizados que envían el suyo."""
-    return config["mode"] == "own" and config["engine"] in OWN_BROWSER_ENGINES
+# Un proceso tiene un solo Playwright MCP, que usa el navegador del proyecto de quien lo arranca o lo usa
+# (browser_project_changes), y recuerda con qué configuración arrancó para saber si hay que reiniciarlo.
+BROWSER_PROJECT: str | None = None
+LAUNCHED_BROWSER_CONFIG: dict | None = None
 
 
-def _validate_user_agent(value) -> str:
-    if not isinstance(value, str):
-        raise ValueError("userAgent debe ser una cadena")
-    if len(value) > USER_AGENT_MAX_LEN or any(ch in value for ch in ("\r", "\n", "\x00")):
-        raise ValueError(f"userAgent debe tener hasta {USER_AGENT_MAX_LEN} caracteres sin saltos de línea")
-    return value.strip()
-
-
-def validate_browser_config(raw) -> dict:
-    """Devuelve la configuración completa o lanza ValueError; los campos que faltan toman su valor por defecto."""
-    if not isinstance(raw, dict):
-        raise ValueError("La configuración del navegador debe ser un objeto")
-    unknown = sorted(set(raw) - set(BROWSER_CONFIG_DEFAULTS))
-    if unknown:
-        raise ValueError(f"Campos desconocidos en la configuración del navegador: {', '.join(unknown)}")
-    config = {**BROWSER_CONFIG_DEFAULTS, **raw}
-    for key, choices in _BROWSER_CONFIG_CHOICES.items():
-        if config[key] not in choices:
-            raise ValueError(f"{key} debe ser uno de: {', '.join(choices)}")
-    if not isinstance(config["headless"], bool):
-        raise ValueError("headless debe ser un booleano")
-    config["userAgent"] = _validate_user_agent(config["userAgent"])
-    if sets_user_agent(config) and config["userAgentMode"] == "custom" and not config["userAgent"]:
-        raise ValueError("userAgent es obligatorio cuando userAgentMode es custom")
-    return config
-
-
-def load_browser_config() -> dict:
+def load_browser_config(project_key: str | None) -> dict:
+    """Configuración del navegador del proyecto; sin proyecto, o si su entorno no se puede leer, la de por defecto."""
+    if not project_key:
+        return dict(BROWSER_CONFIG_DEFAULTS)
     try:
-        stored = get_setting(BROWSER_CONFIG_KEY)
-        return dict(BROWSER_CONFIG_DEFAULTS) if stored is None else validate_browser_config(stored)
-    except (OSError, ValueError, TypeError) as err:
-        log_event(f"[zerochat] Configuración del navegador no válida en SQLite, se usan los valores por defecto: {err}", level="warning")
+        return get_project_environment(project_key)["browserConfig"]
+    except (OSError, RuntimeError, ValueError, sqlite3.Error) as err:
+        log_event(f"[zerochat] No se pudo leer el navegador del proyecto, se usa el de por defecto: {err}", level="warning")
         return dict(BROWSER_CONFIG_DEFAULTS)
 
 
-def save_browser_config(raw) -> dict:
-    config = validate_browser_config(raw)
-    set_setting(BROWSER_CONFIG_KEY, config)
-    return config
+def set_browser_project(project_key: str | None) -> None:
+    """Fija el proyecto cuyo navegador usará Playwright MCP en este proceso al arrancar."""
+    global BROWSER_PROJECT
+    BROWSER_PROJECT = project_key
+
+
+def launched_browser_config() -> dict:
+    """La configuración con la que arrancó Playwright MCP o, si aún no arrancó, la del proyecto en uso."""
+    return LAUNCHED_BROWSER_CONFIG or load_browser_config(BROWSER_PROJECT)
+
+
+def browser_project_changes(project_key: str) -> bool:
+    """Pasa Playwright MCP al proyecto `project_key` y suelta la sesión nombrada de otro proyecto. True si arrancó
+    con otro navegador o con esa sesión, y hay que reiniciarlo para que use el del proyecto."""
+    set_browser_project(project_key)
+    session = active_browser_session()
+    foreign_session = session is not None and session[0] != project_key
+    if foreign_session:
+        set_active_browser_session(None, None)
+    return foreign_session or (LAUNCHED_BROWSER_CONFIG is not None
+                               and LAUNCHED_BROWSER_CONFIG != load_browser_config(project_key))
 
 
 def extension_token_configured() -> bool:
@@ -184,7 +152,7 @@ def chromium_install() -> tuple[str, Path] | None:
 def _require_chromium_install() -> tuple[str, Path]:
     install = chromium_install()
     if not install:
-        raise RuntimeError("No se encuentra Chromium en el sistema: elige otro navegador en Ajustes › Navegador.")
+        raise RuntimeError("No se encuentra Chromium en el sistema: elige otro navegador en Ajustes › MCP › Playwright.")
     return install
 
 
@@ -231,8 +199,10 @@ def has_graphical_display() -> bool:
 
 
 def _playwright_launch(service_user_agent: str | None = None) -> tuple[list[str], dict[str, str]]:
-    """Argumentos y entorno de Playwright MCP según la configuración guardada y la sesión nombrada activa."""
-    config = load_browser_config()
+    """Argumentos y entorno de Playwright MCP según el navegador del proyecto en uso y la sesión nombrada activa."""
+    global LAUNCHED_BROWSER_CONFIG
+    config = load_browser_config(BROWSER_PROJECT)
+    LAUNCHED_BROWSER_CONFIG = config
     effective_ua = resolve_playwright_user_agent(config, service_user_agent)
     session = active_browser_session()
     if config["mode"] == "own" and session is not None:
@@ -264,7 +234,7 @@ def load_last_frontend_user_agent() -> str | None:
     except (OSError, ValueError, TypeError, sqlite3.Error):
         return None
     try:
-        return _validate_user_agent(stored) or None
+        return validate_user_agent(stored) or None
     except ValueError:
         return None
 
@@ -272,7 +242,7 @@ def load_last_frontend_user_agent() -> str | None:
 def save_last_frontend_user_agent(user_agent: str) -> None:
     """Persiste en SQLite el User-Agent real del navegador para reutilizarlo en ejecuciones desatendidas."""
     try:
-        cleaned = _validate_user_agent(user_agent)
+        cleaned = validate_user_agent(user_agent)
         if cleaned:
             set_setting(LAST_FRONTEND_USER_AGENT_KEY, cleaned)
     except (OSError, ValueError, TypeError, sqlite3.Error):

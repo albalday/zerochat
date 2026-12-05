@@ -158,7 +158,7 @@ test('ChatConfig - el respaldo offline de entornos por proyecto normaliza, separ
     systemDataPrompt: '  General prompt  ',
     enabledTools: { search_web: false, bad: 'nope' },
     mcpServers: [' memory ', 'memory', 'brave'],
-    browser: 'invalid_browser',
+    browserConfig: ['no es un objeto'],
     activeRagBranchIds: [' b1 ', 'b1', 'b2'],
     updatedAt: 100
   });
@@ -166,18 +166,18 @@ test('ChatConfig - el respaldo offline de entornos por proyecto normaliza, separ
     systemDataPrompt: 'General prompt',
     enabledTools: { search_web: false },
     mcpServers: ['memory', 'brave'],
-    browser: 'none',
+    browserConfig: null,
     activeRagBranchIds: ['b1', 'b2'],
     updatedAt: 100
   });
 
   for (let i = 1; i <= 50; i++) {
-    ChatConfig.saveProjectEnvironmentBackup(`/repo/${i}`, { browser: 'playwright', updatedAt: 1000 + i });
+    ChatConfig.saveProjectEnvironmentBackup(`/repo/${i}`, { mcpServers: ['playwright'], updatedAt: 1000 + i });
   }
   assert.equal(Object.keys(Storage.loadProjectEnvironments()).length, 50);
   // Al pasar de 50 se expulsa el más antiguo (general con updatedAt 100).
   assert.equal(ChatConfig.getProjectEnvironment(''), null);
-  assert.equal(ChatConfig.getProjectEnvironment('/repo/50').browser, 'playwright');
+  assert.deepEqual(ChatConfig.getProjectEnvironment('/repo/50').mcpServers, ['playwright']);
 });
 
 test('ChatConfig - applyProjectEnvironment aplica valores del proyecto, preserva cadena vacía y restablece proyectos sin guardar', () => {
@@ -187,28 +187,28 @@ test('ChatConfig - applyProjectEnvironment aplica valores del proyecto, preserva
     systemDataPrompt: '',
     enabledTools: { search_web: false },
     mcpServers: ['memory'],
-    browser: 'playwright',
+    browserConfig: { mode: 'own', engine: 'firefox', userBrowser: 'chrome', headless: false, userAgentMode: 'auto', userAgent: '' },
     activeRagBranchIds: ['rag-alpha'],
     updatedAt: 500
   });
   assert.equal(appliedA.systemDataPrompt, '');
   assert.deepEqual(appliedA.enabledTools, { search_web: false });
   assert.deepEqual(appliedA.mcpServers, ['memory']);
-  assert.equal(appliedA.browser, 'playwright');
+  assert.equal(appliedA.browserConfig.engine, 'firefox');
   assert.deepEqual(appliedA.activeRagBranchIds, ['rag-alpha']);
-  assert.equal(ChatConfig.getProjectEnvironment('/repo/alpha').browser, 'playwright');
+  assert.equal(ChatConfig.getProjectEnvironment('/repo/alpha').browserConfig.engine, 'firefox');
 
   // Proyecto nuevo sin entorno guardado en SQLite no hereda ajustes del proyecto anterior.
   const appliedB = ChatConfig.applyProjectEnvironment('/repo/beta', { saved: false });
   assert.equal(appliedB.systemDataPrompt, ChatConfig.DEFAULT_SYSTEM_DATA_PROMPT);
   assert.deepEqual(appliedB.enabledTools, {});
   assert.deepEqual(appliedB.mcpServers, []);
-  assert.equal(appliedB.browser, 'none');
+  assert.equal(appliedB.browserConfig, null);
   assert.deepEqual(appliedB.activeRagBranchIds, []);
 
   // Sin servidor (offline) recupera el respaldo local guardado previamente.
   const offlineA = ChatConfig.applyProjectEnvironment('/repo/alpha');
-  assert.equal(offlineA.browser, 'playwright');
+  assert.equal(offlineA.browserConfig.engine, 'firefox');
   assert.deepEqual(offlineA.mcpServers, ['memory']);
   assert.deepEqual(offlineA.activeRagBranchIds, ['rag-alpha']);
 
@@ -217,13 +217,12 @@ test('ChatConfig - applyProjectEnvironment aplica valores del proyecto, preserva
     systemDataPrompt: 'Solo general',
     enabledTools: { search_web: true },
     mcpServers: ['brave'],
-    browser: 'none',
     activeRagBranchIds: ['rag-general'],
     updatedAt: 900
   });
   const offlineInit = ChatConfig.initialize();
   assert.equal(offlineInit.systemDataPrompt, 'Solo general');
   assert.deepEqual(offlineInit.mcpServers, ['brave']);
-  assert.equal(offlineInit.browser, 'none');
+  assert.equal(offlineInit.browserConfig, null);
   assert.deepEqual(offlineInit.activeRagBranchIds, ['rag-general']);
 });

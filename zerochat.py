@@ -69,6 +69,69 @@ from pathlib import Path
 from typing import Callable, IO
 from urllib.parse import urlencode
 
+# --- browser.options ---
+"""Configuración del navegador de Playwright MCP de un proyecto: valores admitidos y validación, sin SQLite, para
+que el entorno del proyecto (storage/db.py) la valide como sus demás campos."""
+
+
+
+# Modo propio: un motor de Playwright o canal del sistema en memoria (--isolated), sin datos guardados al cerrar.
+# Modo del usuario: su Chrome, Edge o Chromium mediante la extensión de Playwright (--extension).
+BROWSER_MODES = ("own", "user")
+OWN_BROWSER_ENGINES = ("chromium", "firefox", "webkit")
+OWN_SYSTEM_ENGINES = ("chrome", "msedge", "system-chromium")
+ALL_OWN_ENGINES = (*OWN_BROWSER_ENGINES, *OWN_SYSTEM_ENGINES)
+USER_BROWSERS = ("chrome", "msedge", "chromium")
+USER_AGENT_MODES = ("auto", "rotate", "custom")
+USER_AGENT_MAX_LEN = 512
+BROWSER_CONFIG_DEFAULTS = {
+    "mode": "own",
+    "engine": "chromium",
+    "userBrowser": "chrome",
+    "headless": True,
+    "userAgentMode": "auto",
+    "userAgent": "",
+}
+_BROWSER_CONFIG_CHOICES = {
+    "mode": BROWSER_MODES,
+    "engine": ALL_OWN_ENGINES,
+    "userBrowser": USER_BROWSERS,
+    "userAgentMode": USER_AGENT_MODES,
+}
+
+
+def sets_user_agent(config: dict) -> bool:
+    """Solo los motores de Playwright llevan el User-Agent de ZeroChat: los navegadores instalados y el
+    del usuario son navegadores reales y actualizados que envían el suyo."""
+    return config["mode"] == "own" and config["engine"] in OWN_BROWSER_ENGINES
+
+
+def validate_user_agent(value) -> str:
+    if not isinstance(value, str):
+        raise ValueError("userAgent debe ser una cadena")
+    if len(value) > USER_AGENT_MAX_LEN or any(ch in value for ch in ("\r", "\n", "\x00")):
+        raise ValueError(f"userAgent debe tener hasta {USER_AGENT_MAX_LEN} caracteres sin saltos de línea")
+    return value.strip()
+
+
+def validate_browser_config(raw) -> dict:
+    """Devuelve la configuración completa o lanza ValueError; los campos que faltan toman su valor por defecto."""
+    if not isinstance(raw, dict):
+        raise ValueError("browserConfig debe ser un objeto")
+    unknown = sorted(set(raw) - set(BROWSER_CONFIG_DEFAULTS))
+    if unknown:
+        raise ValueError(f"Campos desconocidos en browserConfig: {', '.join(unknown)}")
+    config = {**BROWSER_CONFIG_DEFAULTS, **raw}
+    for key, choices in _BROWSER_CONFIG_CHOICES.items():
+        if config[key] not in choices:
+            raise ValueError(f"{key} debe ser uno de: {', '.join(choices)}")
+    if not isinstance(config["headless"], bool):
+        raise ValueError("headless debe ser un booleano")
+    config["userAgent"] = validate_user_agent(config["userAgent"])
+    if sets_user_agent(config) and config["userAgentMode"] == "custom" and not config["userAgent"]:
+        raise ValueError("userAgent es obligatorio cuando userAgentMode es custom")
+    return config
+
 # --- core.limits ---
 """Topes compartidos por varios módulos: tamaño de las peticiones HTTP, rutas, comandos y nombres JSON-RPC."""
 
@@ -565,7 +628,6 @@ RUNNER_ALLOWED_METHODS = frozenset({
     "tools/call",
     "zerochat/run/prompt",
     "zerochat/run/profile",
-    "zerochat/run/fallback",
     "zerochat/run/progress",
     "zerochat/run/usage",
     "zerochat/run/export",
@@ -1259,7 +1321,7 @@ def parse_nonneg_int(value, label: str, default: int = 0) -> int:
 
 
 
-SOURCE_BACKEND_VERSION = "11.16.0"
+SOURCE_BACKEND_VERSION = "11.17.0"
 
 
 def _read_source_version(filename: str) -> str | None:
@@ -3049,18 +3111,10 @@ STORAGE_MIGRATIONS: list[tuple[int, str, str]] = [
             usage_json TEXT
         );
     """),
-    # browser_action se retira: los proyectos que la tenían como navegador pasan a Playwright MCP.
-    (15, "015_browser_action_to_playwright", """
-        UPDATE project_environments
-        SET config_json = json_set(config_json, '$.browser', 'playwright')
-        WHERE json_extract(config_json, '$.browser') = 'browser_action';
-    """),
 ]
 # Tope de un secreto guardado (una API key cabe de sobra).
 MAX_SECRET_LENGTH = 4096
-# Herramienta de navegación de cada proyecto (sección Navegador de Ajustes).
-BROWSER_TOOLS = ("none", "playwright")
-PROJECT_ENVIRONMENT_FIELDS = ("systemDataPrompt", "enabledTools", "mcpServers", "browser", "activeRagBranchIds")
+PROJECT_ENVIRONMENT_FIELDS = ("systemDataPrompt", "enabledTools", "mcpServers", "browserConfig", "activeRagBranchIds")
 PROJECT_ENVIRONMENT_KEYS = frozenset(PROJECT_ENVIRONMENT_FIELDS)
 MAX_PROJECT_PROMPT_LENGTH = 32768
 MAX_PROJECT_MCP_SERVERS = 64
@@ -3781,12 +3835,13 @@ def _patch_conversation_extra(session_id: str, patch: dict) -> bool:
     return True
 
 
-def mark_conversation_server_run(session_id: str, profile_name: str | None = None,
+def mark_conversation_server_run(session_id: str, profile_id: str | None = None,
                                  reasoning_effort: str | None = None) -> bool:
-    """Marca la conversación en SQLite como ejecutada en servidor asociándole el perfil y, si se indica, el razonamiento."""
+    """Marca la conversación en SQLite como ejecutada en servidor asociándole el id del perfil (nunca su nombre) y, si se
+    indica, el razonamiento."""
     patch: dict = {"server_run": True}
-    if profile_name:
-        patch["profile_id"] = str(profile_name).strip()
+    if profile_id:
+        patch["profile_id"] = str(profile_id).strip()
     if reasoning_effort and reasoning_effort in RUN_REASONING_LEVELS:
         patch["reasoning_effort"] = reasoning_effort
     return _patch_conversation_extra(session_id, patch)
@@ -4311,7 +4366,7 @@ def _empty_project_environment() -> dict:
         "systemDataPrompt": None,
         "enabledTools": {},
         "mcpServers": [],
-        "browser": "none",
+        "browserConfig": dict(BROWSER_CONFIG_DEFAULTS),
         "activeRagBranchIds": [],
         "saved": False,
         "updatedAt": 0,
@@ -4362,17 +4417,11 @@ def _validate_project_id_list(raw, label: str, max_items: int) -> list[str]:
     return unique_items
 
 
-def _validate_project_browser(browser) -> str:
-    if browser not in BROWSER_TOOLS:
-        raise ValueError(f"browser debe ser uno de: {', '.join(BROWSER_TOOLS)}")
-    return browser
-
-
 _PROJECT_ENV_VALIDATORS = {
     "systemDataPrompt": validate_project_prompt,
     "enabledTools": _validate_enabled_tools,
     "mcpServers": lambda raw: _validate_project_id_list(raw, "mcpServers", MAX_PROJECT_MCP_SERVERS),
-    "browser": _validate_project_browser,
+    "browserConfig": validate_browser_config,
     "activeRagBranchIds": lambda raw: _validate_project_id_list(raw, "activeRagBranchIds", MAX_PROJECT_RAG_BRANCHES),
 }
 
@@ -4431,6 +4480,17 @@ def save_project_environment(project_key: str, raw_patch: dict) -> dict:
                     updated_at = excluded.updated_at;
             """, (clean_key, json.dumps(stored, ensure_ascii=False), now))
             return {**stored, "saved": True, "updatedAt": now}
+
+
+def replace_project_browser_engine(engine: str, replacement: str) -> None:
+    """Pasa a `replacement` los navegadores de proyecto que usan el motor `engine`, que se ha quitado."""
+    with open_storage() as conn:
+        with _immediate_transaction(conn):
+            conn.execute("""
+                UPDATE project_environments
+                SET config_json = json_set(config_json, '$.browserConfig.engine', ?)
+                WHERE json_extract(config_json, '$.browserConfig.engine') = ?;
+            """, (replacement, engine))
 
 
 MAX_PROJECT_SECRETS = 50
@@ -4553,31 +4613,12 @@ def has_nested_project_data(project_key: str) -> bool:
         return any(_has_prefix_match(conn, *check) for check in checks)
 
 # --- browser.config ---
-"""Navegador de Playwright MCP: configuración guardada y argumentos de arranque."""
+"""Navegador de Playwright MCP: la configuración de cada proyecto, el proyecto en uso y los argumentos de arranque."""
 
 
 
 
 
-# Configuración del navegador de Playwright MCP (sección Navegador de Ajustes).
-# Modo propio: un motor de Playwright o canal del sistema en memoria (--isolated), sin datos guardados al cerrar.
-# Modo del usuario: su Chrome, Edge o Chromium mediante la extensión de Playwright (--extension).
-BROWSER_MODES = ("own", "user")
-OWN_BROWSER_ENGINES = ("chromium", "firefox", "webkit")
-OWN_SYSTEM_ENGINES = ("chrome", "msedge", "system-chromium")
-ALL_OWN_ENGINES = (*OWN_BROWSER_ENGINES, *OWN_SYSTEM_ENGINES)
-USER_BROWSERS = ("chrome", "msedge", "chromium")
-USER_AGENT_MODES = ("auto", "rotate", "custom")
-USER_AGENT_MAX_LEN = 512
-BROWSER_CONFIG_DEFAULTS = {
-    "mode": "own",
-    "engine": "chromium",
-    "userBrowser": "chrome",
-    "headless": True,
-    "userAgentMode": "auto",
-    "userAgent": "",
-}
-BROWSER_CONFIG_KEY = "browser"
 LAST_FRONTEND_USER_AGENT_KEY = "browser:last_user_agent"
 BROWSER_EXTENSION_TOKEN_KEY = "browser:extension_token"  # noqa: S105 - nombre de fila en la tabla secrets
 # Identificador de la extensión de Playwright en la tienda de Chrome, que también usa Edge.
@@ -4628,12 +4669,6 @@ def set_active_browser_session(project_key: str | None, name: str | None) -> Non
 # Token que muestra la extensión: con él la conexión no pide aceptarla en el navegador. Es de solo
 # escritura, como los secretos MCP: ningún método lo devuelve, solo si está guardado.
 _EXTENSION_TOKEN = re.compile(r"[A-Za-z0-9_-]{1,256}")
-_BROWSER_CONFIG_CHOICES = {
-    "mode": BROWSER_MODES,
-    "engine": ALL_OWN_ENGINES,
-    "userBrowser": USER_BROWSERS,
-    "userAgentMode": USER_AGENT_MODES,
-}
 MODERN_USER_AGENTS = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.0.0 Safari/537.36",
     "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.0.0 Safari/537.36",
@@ -4644,52 +4679,44 @@ MODERN_USER_AGENTS = (
 DEFAULT_USER_AGENT = MODERN_USER_AGENTS[0]
 
 
-def sets_user_agent(config: dict) -> bool:
-    """Solo los motores de Playwright llevan el User-Agent de ZeroChat: los navegadores instalados y el
-    del usuario son navegadores reales y actualizados que envían el suyo."""
-    return config["mode"] == "own" and config["engine"] in OWN_BROWSER_ENGINES
+# Un proceso tiene un solo Playwright MCP, que usa el navegador del proyecto de quien lo arranca o lo usa
+# (browser_project_changes), y recuerda con qué configuración arrancó para saber si hay que reiniciarlo.
+BROWSER_PROJECT: str | None = None
+LAUNCHED_BROWSER_CONFIG: dict | None = None
 
 
-def _validate_user_agent(value) -> str:
-    if not isinstance(value, str):
-        raise ValueError("userAgent debe ser una cadena")
-    if len(value) > USER_AGENT_MAX_LEN or any(ch in value for ch in ("\r", "\n", "\x00")):
-        raise ValueError(f"userAgent debe tener hasta {USER_AGENT_MAX_LEN} caracteres sin saltos de línea")
-    return value.strip()
-
-
-def validate_browser_config(raw) -> dict:
-    """Devuelve la configuración completa o lanza ValueError; los campos que faltan toman su valor por defecto."""
-    if not isinstance(raw, dict):
-        raise ValueError("La configuración del navegador debe ser un objeto")
-    unknown = sorted(set(raw) - set(BROWSER_CONFIG_DEFAULTS))
-    if unknown:
-        raise ValueError(f"Campos desconocidos en la configuración del navegador: {', '.join(unknown)}")
-    config = {**BROWSER_CONFIG_DEFAULTS, **raw}
-    for key, choices in _BROWSER_CONFIG_CHOICES.items():
-        if config[key] not in choices:
-            raise ValueError(f"{key} debe ser uno de: {', '.join(choices)}")
-    if not isinstance(config["headless"], bool):
-        raise ValueError("headless debe ser un booleano")
-    config["userAgent"] = _validate_user_agent(config["userAgent"])
-    if sets_user_agent(config) and config["userAgentMode"] == "custom" and not config["userAgent"]:
-        raise ValueError("userAgent es obligatorio cuando userAgentMode es custom")
-    return config
-
-
-def load_browser_config() -> dict:
+def load_browser_config(project_key: str | None) -> dict:
+    """Configuración del navegador del proyecto; sin proyecto, o si su entorno no se puede leer, la de por defecto."""
+    if not project_key:
+        return dict(BROWSER_CONFIG_DEFAULTS)
     try:
-        stored = get_setting(BROWSER_CONFIG_KEY)
-        return dict(BROWSER_CONFIG_DEFAULTS) if stored is None else validate_browser_config(stored)
-    except (OSError, ValueError, TypeError) as err:
-        log_event(f"[zerochat] Configuración del navegador no válida en SQLite, se usan los valores por defecto: {err}", level="warning")
+        return get_project_environment(project_key)["browserConfig"]
+    except (OSError, RuntimeError, ValueError, sqlite3.Error) as err:
+        log_event(f"[zerochat] No se pudo leer el navegador del proyecto, se usa el de por defecto: {err}", level="warning")
         return dict(BROWSER_CONFIG_DEFAULTS)
 
 
-def save_browser_config(raw) -> dict:
-    config = validate_browser_config(raw)
-    set_setting(BROWSER_CONFIG_KEY, config)
-    return config
+def set_browser_project(project_key: str | None) -> None:
+    """Fija el proyecto cuyo navegador usará Playwright MCP en este proceso al arrancar."""
+    global BROWSER_PROJECT
+    BROWSER_PROJECT = project_key
+
+
+def launched_browser_config() -> dict:
+    """La configuración con la que arrancó Playwright MCP o, si aún no arrancó, la del proyecto en uso."""
+    return LAUNCHED_BROWSER_CONFIG or load_browser_config(BROWSER_PROJECT)
+
+
+def browser_project_changes(project_key: str) -> bool:
+    """Pasa Playwright MCP al proyecto `project_key` y suelta la sesión nombrada de otro proyecto. True si arrancó
+    con otro navegador o con esa sesión, y hay que reiniciarlo para que use el del proyecto."""
+    set_browser_project(project_key)
+    session = active_browser_session()
+    foreign_session = session is not None and session[0] != project_key
+    if foreign_session:
+        set_active_browser_session(None, None)
+    return foreign_session or (LAUNCHED_BROWSER_CONFIG is not None
+                               and LAUNCHED_BROWSER_CONFIG != load_browser_config(project_key))
 
 
 def extension_token_configured() -> bool:
@@ -4727,7 +4754,7 @@ def chromium_install() -> tuple[str, Path] | None:
 def _require_chromium_install() -> tuple[str, Path]:
     install = chromium_install()
     if not install:
-        raise RuntimeError("No se encuentra Chromium en el sistema: elige otro navegador en Ajustes › Navegador.")
+        raise RuntimeError("No se encuentra Chromium en el sistema: elige otro navegador en Ajustes › MCP › Playwright.")
     return install
 
 
@@ -4774,8 +4801,10 @@ def has_graphical_display() -> bool:
 
 
 def _playwright_launch(service_user_agent: str | None = None) -> tuple[list[str], dict[str, str]]:
-    """Argumentos y entorno de Playwright MCP según la configuración guardada y la sesión nombrada activa."""
-    config = load_browser_config()
+    """Argumentos y entorno de Playwright MCP según el navegador del proyecto en uso y la sesión nombrada activa."""
+    global LAUNCHED_BROWSER_CONFIG
+    config = load_browser_config(BROWSER_PROJECT)
+    LAUNCHED_BROWSER_CONFIG = config
     effective_ua = resolve_playwright_user_agent(config, service_user_agent)
     session = active_browser_session()
     if config["mode"] == "own" and session is not None:
@@ -4807,7 +4836,7 @@ def load_last_frontend_user_agent() -> str | None:
     except (OSError, ValueError, TypeError, sqlite3.Error):
         return None
     try:
-        return _validate_user_agent(stored) or None
+        return validate_user_agent(stored) or None
     except ValueError:
         return None
 
@@ -4815,7 +4844,7 @@ def load_last_frontend_user_agent() -> str | None:
 def save_last_frontend_user_agent(user_agent: str) -> None:
     """Persiste en SQLite el User-Agent real del navegador para reutilizarlo en ejecuciones desatendidas."""
     try:
-        cleaned = _validate_user_agent(user_agent)
+        cleaned = validate_user_agent(user_agent)
         if cleaned:
             set_setting(LAST_FRONTEND_USER_AGENT_KEY, cleaned)
     except (OSError, ValueError, TypeError, sqlite3.Error):
@@ -5017,7 +5046,6 @@ class BrowserEngines:
         result: dict = {
             "rev": rev,
             "engines": [],
-            "config": load_browser_config(),
             "extensionTokenConfigured": extension_token_configured(),
             "displayAvailable": has_graphical_display(),
         }
@@ -5103,18 +5131,18 @@ class BrowserEngines:
             self._notify_locked()
         notify_live_change()
         result = self.list()
-        # La configuración no se queda con un motor quitado si hay otro instalado.
-        config = result["config"]
+        # Ningún proyecto se queda con un motor quitado si hay otro instalado.
         replacement = next((item["id"] for item in result["engines"] if item["installed"]), None)
-        if config["engine"] == engine and replacement:
-            result["config"] = save_browser_config({**config, "engine": replacement})
+        if replacement:
+            replace_project_browser_engine(engine, replacement)
+        result["replacement"] = replacement
         return result
 
 
 BROWSER_ENGINES = BrowserEngines()
 
 # --- browser.rpc ---
-"""Métodos JSON-RPC de la sección Navegador de Ajustes: configuración y motores propios de Playwright."""
+"""Métodos JSON-RPC del navegador de Playwright MCP para todos los proyectos: token de la extensión y motores propios."""
 
 
 
@@ -5130,7 +5158,6 @@ def _engines_list(params: dict) -> RpcOutcome:
 
 
 BROWSER_METHODS = {
-    "zerochat/browser/config/set": lambda params: rpc_result(save_browser_config(params.get("config"))),
     "zerochat/browser/extension_token/set": lambda params: rpc_result({"extensionTokenConfigured": save_extension_token(params.get("token"))}),
     "zerochat/browser/engines/list": _engines_list,
     "zerochat/browser/engines/install": lambda params: rpc_result(BROWSER_ENGINES.install(params.get("engine"))),
@@ -5219,12 +5246,9 @@ def service_secret_key(server_id: str, name: str) -> str:
 
 
 def project_mcp_servers(environment: dict | None) -> list[str]:
-    """Servicios MCP requeridos por el entorno de un proyecto, incluido Playwright si es el navegador activo."""
+    """Servicios MCP requeridos por el entorno de un proyecto."""
     env = environment if isinstance(environment, dict) else {}
-    servers = [sid for sid in (env.get("mcpServers") or []) if isinstance(sid, str) and sid]
-    if env.get("browser") == PLAYWRIGHT_SERVER_ID and PLAYWRIGHT_SERVER_ID not in servers:
-        servers.append(PLAYWRIGHT_SERVER_ID)
-    return servers
+    return [sid for sid in (env.get("mcpServers") or []) if isinstance(sid, str) and sid]
 
 
 def service_status(record: McpServiceRecord, alive: bool, exit_code: int | None) -> tuple[str, str | None]:
@@ -5690,7 +5714,7 @@ class McpServiceManager:
         if server_id != PLAYWRIGHT_SERVER_ID or not (client and client.running()):
             return
         try:
-            if load_browser_config()["mode"] == "own":
+            if launched_browser_config()["mode"] == "own":
                 client.request("tools/call", {"name": "browser_close", "arguments": {}}, timeout=5.0)
         except Exception as exc:  # noqa: BLE001 - cierre mejor esfuerzo antes de detener el proceso
             self._trace(server_id, f"graceful browser_close skipped: {exc}")
@@ -6779,6 +6803,9 @@ RUN_EXIT_ARGS = 4
 # Pausada a la espera del usuario (ask_user o una herramienta por aprobar): se reanuda con la conversación.
 RUN_EXIT_NEEDS_INPUT = 5
 RUN_NEEDS_INPUT_KINDS = ("ask_user", "tool_approval")
+# Fallo de un turno que no llegó al modelo (red, clave, modelo, límite o caída del proveedor; o el agente CLI que no
+# arrancó) sin ningún paso hecho: con perfil de respaldo, la ejecución repite el turno con él.
+RUN_ERROR_MODEL_UNAVAILABLE = "model_unavailable"
 # Alcanzó maxSteps o timeout de --run-file: lo hecho queda grabado y se continúa con la conversación.
 RUN_EXIT_LIMIT = 6
 # Contadores de zerochat/run/usage (la suma de todas las llamadas al modelo de la ejecución) y su tope.
@@ -6793,7 +6820,8 @@ RUN_EXPORT_FORMATS = {".md": "markdown", ".json": "json", ".html": "html"}
 RUN_EXPORT_MAX_BODY_BYTES = 64 * 1024 * 1024
 # Petición de --run-file: lo que quien lanza la ejecución fija en ella. Nunca lleva permisos, herramientas ni servicios
 # MCP, que salen siempre del entorno guardado del proyecto, así que no puede ampliarlos.
-# fallbackProfile: el perfil de respaldo, que se usa solo si el modelo del principal (profile) no está listo al arrancar.
+# fallbackProfile: el perfil de respaldo (de modelo o CLI), con el que se repite el turno si el del principal (profile)
+# no llegó al modelo (RUN_ERROR_MODEL_UNAVAILABLE).
 RUN_FILE_TEXT_KEYS = ("conversation_id", "prompt", "profile", "fallbackProfile", "agent")
 # Límites opcionales de la ejecución: llamadas al modelo y segundos desde el arranque del proceso, con su máximo.
 RUN_FILE_LIMIT_KEYS = {"maxSteps": 1000, "timeout": 24 * 60 * 60}
@@ -7218,22 +7246,28 @@ def strip_implicit_cli_reasoning(data: dict, profile_name: str | None, explicit_
         data.pop("reasoning", None)
 
 
-# Lo que el bucle de un agente CLI (no el runner de Node) no puede cumplir: se rechaza en lugar de ignorarse en silencio.
-CLI_UNSUPPORTED_OPTIONS = ("maxSteps", "fallbackProfile")
+# Lo que el bucle de un agente CLI (no el runner de Node) no puede cumplir: se ignora con un aviso, no en silencio.
+CLI_IGNORED_OPTIONS = ("maxSteps",)
 
 
-def validate_run_profile_options(profile_name: str | None, options: dict, *, fallback_profile: str | None = None,
+def cli_ignored_options_warning(profile_name: str | None, options: dict, *, for_model: bool = False) -> str | None:
+    """El aviso de las opciones de la ejecución que un perfil de agente CLI ignora, o None si no ignora ninguna. Con
+    for_model va en inglés, para el modelo que llamó a launch_agent; si no, en castellano, para la ejecución."""
+    if not profile_uses_cli(profile_name):
+        return None
+    ignored = ", ".join(key for key in CLI_IGNORED_OPTIONS if options.get(key))
+    if not ignored:
+        return None
+    return (f"A CLI agent profile ignores: {ignored}." if for_model
+            else f"un perfil de agente CLI ignora: {ignored}")
+
+
+def validate_run_profile_options(profile_name: str | None, *, fallback_profile: str | None = None,
                                  export_requested: bool = False, for_model: bool = False) -> str | None:
     """Valida que el perfil principal y el de respaldo (si se indica) admitan las opciones de la ejecución."""
-    if profile_uses_cli(profile_name):
-        unsupported = [key for key in CLI_UNSUPPORTED_OPTIONS
-                       if options.get(key) or (key == "fallbackProfile" and fallback_profile)]
-        if export_requested:
-            unsupported.append("--export")
-        if unsupported:
-            items = ", ".join(unsupported)
-            raise ValueError(f"A CLI agent profile does not support: {items}." if for_model
-                             else f"un perfil de agente CLI no admite: {items}")
+    if profile_uses_cli(profile_name) and export_requested:
+        raise ValueError("A CLI agent profile does not support: --export." if for_model
+                         else "un perfil de agente CLI no admite: --export")
     if fallback_profile is None:
         return None
     match = get_general_profile_by_name(fallback_profile) or get_general_profile(fallback_profile)
@@ -7243,9 +7277,8 @@ def validate_run_profile_options(profile_name: str | None, options: dict, *, fal
     if match["name"] == profile_name:
         raise ValueError(f"The fallback profile '{fallback_profile}' is the same as the main profile." if for_model
                          else f"el perfil de respaldo '{fallback_profile}' es el mismo que el principal")
-    if profile_uses_cli(match["name"]):
-        raise ValueError("A CLI agent profile cannot be used as fallbackProfile." if for_model
-                         else "un perfil de agente CLI no puede usarse como perfil de respaldo")
+    # El respaldo tiene que poder arrancar: su ejecutable (agente CLI o Node) se exige al lanzar, como el del principal.
+    require_run_executable(match["name"], for_model=for_model)
     return match["name"]
 
 
@@ -7342,7 +7375,7 @@ def start_server_run(params: dict) -> dict:
     _set_run_flag(env, ZEROCHAT_RUN_PROJECT_WRITE_ENV, "1" if allow_project_write else None)
 
     now = int(time.time() * 1000)
-    mark_conversation_server_run(clean_conv_id, profile_id if is_chat else profile_name, reasoning if reasoning and is_chat else None)
+    mark_conversation_server_run(clean_conv_id, profile_id, reasoning if reasoning and is_chat else None)
 
     proc = subprocess.Popen(
         cmd,
@@ -7564,8 +7597,9 @@ class RunSession(ControllerState):
         # Perfil (nombre o id) que la interfaz usa solo en esta ejecución; por defecto, local del servidor.
         self.profile = profile
         self.profile_data = profile_data
-        # Perfil de respaldo de --run-file (nombre) y el que la ejecución usa de verdad: el principal salvo que el
-        # runner pase al de respaldo (zerochat/run/fallback). La conversación queda con el usado en profileId.
+        # Perfil de respaldo de --run-file (nombre) y el que la ejecución usa de verdad: el principal salvo que el turno
+        # no llegue a su modelo y se repita con el de respaldo (take_fallback). La conversación queda con el id del usado
+        # en profileId (used_profile_id).
         self.fallback_profile = fallback_profile
         self.used_profile = profile
         self.allow_project_write = bool(allow_project_write)
@@ -7597,6 +7631,8 @@ class RunSession(ControllerState):
         self.step_text = ""
         self.pending: dict | None = None
         self.error: str | None = None
+        # Tipo del fallo (RUN_ERROR_MODEL_UNAVAILABLE) o None: decide si se pasa al perfil de respaldo.
+        self.error_kind: str | None = None
         self.result_text: str | None = None
         self.warnings: list[str] = []
         self.warnings_omitted = 0
@@ -7653,8 +7689,8 @@ class RunSession(ControllerState):
     def complete(self, text: str) -> bool:
         return self._finish({"text": text}, "completed", result_text=text)
 
-    def fail(self, error: str) -> bool:
-        return self._finish({"error": error}, "error", error=error)
+    def fail(self, error: str, kind: str | None = None) -> bool:
+        return self._finish({"error": error}, "error", error=error, error_kind=kind)
 
     def pause(self, needs_input: dict) -> bool:
         """Termina la ejecución a la espera de la persona (ask_user o tool_approval)."""
@@ -7711,10 +7747,16 @@ def run_project_environment(env: dict) -> dict:
     return {**env, "systemDataPrompt": session.system_data_prompt}
 
 
+def used_profile_id(session: RunSession) -> str | None:
+    """Id del perfil que la ejecución usa de verdad (el de respaldo tras take_fallback): el `profileId` que se guarda en su
+    conversación, siempre id y nunca nombre, porque la interfaz lo busca por id. None si el perfil no está en el servidor."""
+    return (session.profile_data or {}).get("id")
+
+
 def run_conversation_meta(session_meta, session: RunSession | None = None):
     """La cabecera de una conversación que se guarda en una ejecución: añade `agent` a la nueva y, si tiene `launch`
-    (--run-file con agente, nueva o continuada), incluye `launch`, `serverRun` y `profileId` (el perfil usado) desde el
-    primer guardado."""
+    (--run-file con agente, nueva o continuada), incluye `launch`, `serverRun` y `profileId` (el id del perfil usado)
+    desde el primer guardado."""
     session = RUN_SESSION if session is None else session
     if session is None or not isinstance(session_meta, dict):
         return session_meta
@@ -7727,8 +7769,9 @@ def run_conversation_meta(session_meta, session: RunSession | None = None):
     if session.launch:
         patched["launch"] = session.launch
         patched["serverRun"] = True
-        if session.used_profile:
-            patched["profileId"] = session.used_profile
+        profile_id = used_profile_id(session)
+        if profile_id:
+            patched["profileId"] = profile_id
     return patched
 
 
@@ -7773,12 +7816,47 @@ def _rpc_prompt(params: dict, session: RunSession) -> RpcOutcome:
     # tarjeta pausada (take_approved_call), así que el runner no recibe nada de él.
     return rpc_result({"prompt": session.prompt, "conversation_id": session.conversation_id,
                        "new_conversation_id": session.new_conversation_id, "profile": session.profile,
-                       "profile_data": session.profile_data, "fallback_profile": session.fallback_profile,
+                       "profile_data": session.profile_data,
                        # Para switch_model, que busca por nombre: el runner no puede listar los perfiles con su credencial.
                        # El listado no lleva API keys; la del que active la pide con zerochat/run/profile.
                        "profiles": list_general_profiles(),
                        "export": export_format, "max_steps": session.max_steps, "project_mode": session.project_mode,
                        "reasoning": session.reasoning, "subagents": session.controller})
+
+
+def take_fallback(session: RunSession) -> bool:
+    """Si el turno no llegó al modelo (RUN_ERROR_MODEL_UNAVAILABLE) y la ejecución tiene perfil de respaldo sin usar,
+    prepara la sesión para repetirlo con él, una sola vez, por su motor (runner de Node o agente CLI): el perfil pasa a
+    ser el usado y el aviso queda en la fila de runs. Si el intento fallido ya guardó el mensaje del usuario, el de
+    respaldo continúa esa conversación en lugar de añadirlo otra vez."""
+    with session.lock:
+        if (session.error_kind != RUN_ERROR_MODEL_UNAVAILABLE or not session.fallback_profile
+                or session.used_profile == session.fallback_profile):
+            return False
+        failed_profile, reason = session.used_profile, session.error
+    match = get_general_profile_by_name(session.fallback_profile)
+    profile_data = get_general_profile_with_key(match["id"]) if match else None
+    if profile_data is None:
+        return False
+    target = session.conversation_id or session.new_conversation_id
+    stored = get_conversation(target) if target else None
+    history = stored.get("history") if isinstance(stored, dict) else None
+    saved_turn = bool(history) and history[-1].get("role") == "user"
+    with session.lock:
+        session.profile = session.used_profile = profile_data["name"]
+        session.profile_data = profile_data
+        if saved_turn:
+            session.prompt = None
+            session.conversation_id = target
+        session.result = session.error = session.error_kind = session.result_text = session.pending = session.stop_reason = None
+        session.status = "running"
+        session.step_text = ""
+        session.prompt_delivered = False
+        session.finished.clear()
+        write_run_state(session)
+    session.add_warning(f"El perfil {failed_profile} no llegó a su modelo ({reason}): se repite el turno con el de "
+                        f"respaldo {profile_data['name']}", label="Aviso")
+    return True
 
 
 def _rpc_profile(params: dict, session: RunSession) -> RpcOutcome:
@@ -7789,21 +7867,6 @@ def _rpc_profile(params: dict, session: RunSession) -> RpcOutcome:
         return rpc_error(INVALID_PARAMS, "Perfil del servidor no encontrado.")
     log_event(f"[run] Se entrega al runner el perfil {profile['name']} con su clave")
     return rpc_result({"profile": profile})
-
-
-def _rpc_fallback(params: dict, session: RunSession) -> RpcOutcome:
-    """El modelo del perfil principal no está listo al arrancar (reason, el motivo de la comprobación del perfil): el
-    runner pasa, una sola vez, al de respaldo de la ejecución, que queda como el perfil usado y en sus avisos."""
-    reason = params.get("reason")
-    if not isinstance(reason, str) or not RUN_PROGRESS_KIND_PATTERN.fullmatch(reason):
-        return rpc_error(INVALID_PARAMS, "Motivo no válido.")
-    with session.lock:
-        if not session.fallback_profile or session.used_profile == session.fallback_profile:
-            return rpc_error(INVALID_PARAMS, "La ejecución no tiene un perfil de respaldo al que pasar.")
-        session.used_profile = session.fallback_profile
-    session.add_warning(f"El perfil {session.profile} no está listo ({reason}): se usa el de respaldo {session.fallback_profile}",
-                        label="Aviso")
-    return rpc_result({"profile": session.fallback_profile})
 
 
 def _capped(text: str, limit: int) -> str:
@@ -7861,6 +7924,9 @@ def _rpc_export(params: dict, session: RunSession) -> RpcOutcome:
 def _rpc_result(params: dict, session: RunSession) -> RpcOutcome:
     text = params.get("text")
     error = params.get("error")
+    error_kind = params.get("error_kind")
+    if error_kind is not None and (error_kind != RUN_ERROR_MODEL_UNAVAILABLE or error is None):
+        return rpc_error(INVALID_PARAMS, f"error_kind solo puede ser {RUN_ERROR_MODEL_UNAVAILABLE}, junto a error.")
     needs_input = params.get("needs_input")
     is_text = isinstance(text, str) and error is None and needs_input is None
     is_error = isinstance(error, str) and bool(error) and text is None and needs_input is None
@@ -7877,7 +7943,7 @@ def _rpc_result(params: dict, session: RunSession) -> RpcOutcome:
         return rpc_result({"ok": True})
     if not (is_text or is_error or is_needs_input):
         return rpc_error(INVALID_PARAMS, "El resultado lleva text, error, needs_input con kind y text, o limit.")
-    recorded = session.complete(text) if is_text else session.pause(needs_input) if is_needs_input else session.fail(error)
+    recorded = session.complete(text) if is_text else session.pause(needs_input) if is_needs_input else session.fail(error, error_kind)
     if not recorded:
         return rpc_error(INVALID_PARAMS, "El resultado ya se recibió.")
     return rpc_result({"ok": True})
@@ -7889,7 +7955,6 @@ RUN_CONTROL_METHODS = {"zerochat/run/start": _rpc_start, "zerochat/run/cancel": 
 RUN_SESSION_METHODS = {
     "zerochat/run/prompt": _rpc_prompt,
     "zerochat/run/profile": _rpc_profile,
-    "zerochat/run/fallback": _rpc_fallback,
     "zerochat/run/progress": _rpc_progress,
     "zerochat/run/usage": _rpc_usage,
     "zerochat/run/export": _rpc_export,
@@ -8273,7 +8338,7 @@ def browser_session(name: str | None = None, ctx: SecurityContext | None = None)
     """Selecciona una sesión persistente nombrada de Playwright (--user-data-dir) o vuelve a modo aislado (name vacío)."""
     if ctx is None:
         return _tool_error("Project context is required to switch browser session.")
-    config = load_browser_config()
+    config = load_browser_config(ctx.key)
     if config["mode"] == "user":
         return json.dumps({
             "success": True,
@@ -10971,11 +11036,36 @@ def runner_exit_reason(proc: subprocess.Popen, stderr_log: IO[bytes] | None) -> 
     return f"{reason}: {tail}" if tail else f"{reason}."
 
 
+RunnerLaunch = Callable[[], "tuple[subprocess.Popen, IO[bytes]] | None"]
+
+
 def run_supervisor(server: ThreadingHTTPServer, session: RunSession, runner_proc: subprocess.Popen | None = None,
-                   runner_log: IO[bytes] | None = None):
+                   runner_log: IO[bytes] | None = None, relaunch: RunnerLaunch | None = None):
     """Detiene el servidor al recibir el resultado, si termina el runner propio o al vencer el timeout de --run-file,
     contado desde el arranque del proceso: entonces termina el runner, y lo hecho ya está grabado. Sin timeout, lo que
-    dura una ejecución lo decide quien la lanza (la cancela o la interrumpe)."""
+    dura una ejecución lo decide quien la lanza (la cancela o la interrumpe).
+
+    Si el turno no llegó al modelo y el perfil de respaldo también es de modelo, relaunch abre otro runner que lo
+    repite con él (take_fallback); con un respaldo CLI, lo repite quien lanzó el servidor al detenerse este."""
+    while _await_runner(session, runner_proc, runner_log):
+        if relaunch is None or runner_proc is None or profile_uses_cli(session.fallback_profile) or not take_fallback(session):
+            break
+        _kill_process_tree(runner_proc, grace_seconds=1.0)
+        if session.runner_token:
+            revoke_token(session.runner_token)
+        runner = relaunch()
+        if runner is None:
+            session.fail("No se pudo lanzar el runner de Node.js del perfil de respaldo.")
+            break
+        runner_proc, runner_log = runner
+    if session.runner_token:
+        revoke_token(session.runner_token)
+    stop_zerochat_server(server)
+
+
+def _await_runner(session: RunSession, runner_proc: subprocess.Popen | None, runner_log: IO[bytes] | None) -> bool:
+    """Espera el resultado, el final del runner o el timeout y anota el error de un final sin resultado; False si el
+    servidor ya se está deteniendo (el latido o una señal), que deja el resultado vacío."""
     wake = threading.Event()
     proc_done = threading.Event()
     session.set_wake_event(wake)
@@ -10993,7 +11083,7 @@ def run_supervisor(server: ThreadingHTTPServer, session: RunSession, runner_proc
         if _SERVER_SHUTTING_DOWN.is_set():
             if runner_proc is not None:
                 _kill_process_tree(runner_proc, grace_seconds=1.0)
-            return
+            return False
         if not woken and session.reach_limit(f"Límite de {session.timeout_seconds} s alcanzado."):
             if runner_proc is not None:
                 _kill_process_tree(runner_proc, grace_seconds=1.0)
@@ -11008,9 +11098,7 @@ def run_supervisor(server: ThreadingHTTPServer, session: RunSession, runner_proc
             session.status = "error"
             session.error = session.stop_reason or ("El runner se cerró sin resultado." if runner_proc else "La ejecución se interrumpió sin resultado.")
             write_run_state(session)
-    if session.runner_token:
-        revoke_token(session.runner_token)
-    stop_zerochat_server(server)
+    return True
 
 
 def _runner_cache_file() -> Path:
@@ -11664,9 +11752,8 @@ def _launch(request: dict, prompt: str | None, target: SecurityContext, own_id: 
                 raise ValueError(f"The profile {profile} does not exist on this server: use the name of one of its connection profiles.")
             resolved_profiles[key] = match["name"]
     main_profile = resolved_profiles.get("profile") or DEFAULT_RUN_PROFILE
-    validate_run_profile_options(
-        main_profile, request, fallback_profile=resolved_profiles.get("fallbackProfile"), for_model=True,
-    )
+    validate_run_profile_options(main_profile, fallback_profile=resolved_profiles.get("fallbackProfile"), for_model=True)
+    ignored_warning = cli_ignored_options_warning(main_profile, request, for_model=True)
     strip_implicit_cli_reasoning(request, main_profile, explicit_reasoning)
     request["conversation_id"] = conv_id or f"session_{uuid.uuid4()}"
     try:
@@ -11682,10 +11769,12 @@ def _launch(request: dict, prompt: str | None, target: SecurityContext, own_id: 
     state.remember_launch(request["conversation_id"], {
         "agent": agent, "project": conversation_project(target), "run_id": launched["run_id"],
         "updatedAt": int(time.time() * 1000)})
-    return json.dumps({"success": True, "agent": agent, "conversation_id": request["conversation_id"], "new": conv is None,
-                       "run_id": launched["run_id"], "project": target.key, "runs": _runs(),
-                       "note": "It runs on its own: follow it with check_agents (with the same project), which can wait for it."},
-                      ensure_ascii=False)
+    result = {"success": True, "agent": agent, "conversation_id": request["conversation_id"], "new": conv is None,
+              "run_id": launched["run_id"], "project": target.key, "runs": _runs(),
+              "note": "It runs on its own: follow it with check_agents (with the same project), which can wait for it."}
+    if ignored_warning:
+        result["warning"] = ignored_warning
+    return json.dumps(result, ensure_ascii=False)
 
 # --- tools.filesystem ---
 """Herramientas de archivos del servidor local: listar, leer, escribir, editar, buscar y diagnosticar dentro de las rutas que autoriza el proyecto."""
@@ -12852,7 +12941,7 @@ LAUNCH_AGENT_DEFINITION = {
             "agent": {"type": "string", "maxLength": MAX_AGENT_ID_LENGTH, "description": "Inline: agent id (<name> or <set>.<name>); default: the agent of conversation_id, or sub.<date and time> for a new one"},
             "system_prompt": {"type": "string", "maxLength": MAX_PROJECT_PROMPT_LENGTH, "description": "Inline: the agent's manual, instead of the project's system data prompt"},
             "profile": {"type": "string", "maxLength": MAX_PROFILE_NAME_LENGTH, "description": "Inline: server profile name or id (default: local)"},
-            "fallback_profile": {"type": "string", "maxLength": MAX_PROFILE_NAME_LENGTH, "description": "Inline: server profile used instead only if the model of profile is not ready when the run starts"},
+            "fallback_profile": {"type": "string", "maxLength": MAX_PROFILE_NAME_LENGTH, "description": "Inline: server profile (model or CLI agent) that repeats the turn once if profile could not reach its model"},
             "reasoning": {"type": "string", "enum": list(RUN_REASONING_LEVELS), "description": f"Inline: reasoning level (default {DEFAULT_RUN_REASONING})"},
             "max_steps": {"type": "integer", "description": f"Inline: at most this many model calls (1 to {RUN_FILE_LIMIT_KEYS['maxSteps']})"},
             "timeout": {"type": "integer", "description": f"Inline: seconds from the start before it stops (1 to {RUN_FILE_LIMIT_KEYS['timeout']})"},
@@ -12954,6 +13043,9 @@ def execute_tool(origin: str, tool_name: str, args: dict, ctx: SecurityContext,
                    "seconds after its last action; tell the user or try again later. To use a browser at the same "
                    "time as that conversation, run this one on the server: it gets a browser of its own.")
         return {"content": [{"type": "text", "text": _tool_error(message)}], "isError": True}, None, message
+    # Playwright usa el navegador del proyecto que lo pide: si arrancó con el de otro, se reinicia con este.
+    if browser and browser_project_changes(ctx.key):
+        GLOBAL_MCP_MANAGER.restart_if_running(PLAYWRIGHT_SERVER_ID)
     try:
         return run_tool(origin, tool_name, args, ctx)
     finally:
@@ -12966,7 +13058,7 @@ def _reset_browser() -> None:
     """Deja en blanco el navegador que pasa a otra conversación (M98-D17): sin cookies, sesiones ni páginas de la
     anterior. Playwright con «Tu navegador» es el del usuario y no se toca."""
     try:
-        if load_browser_config()["mode"] == "own":
+        if launched_browser_config()["mode"] == "own":
             if active_browser_session() is not None:
                 # La conversación anterior usaba una sesión nombrada: volver a --isolated para no heredarla.
                 set_active_browser_session(None, None)
@@ -13341,6 +13433,7 @@ class AcpToolServer:
         self.own_id = str(config.get("ownId") or "")
         self.out = out
         self.write_lock = threading.Lock()
+        set_browser_project(self.ctx.key)
         browser_session = config.get("browserSession")
         if isinstance(browser_session, str) and browser_session:
             set_active_browser_session(self.ctx.key, browser_session)
@@ -13362,11 +13455,11 @@ class AcpToolServer:
             persist_state=False,
         )
 
-    def _external_tools(self, enabled: dict, browser: str | None) -> list[dict]:
+    def _external_tools(self, enabled: dict, servers: list[str]) -> list[dict]:
         tools = []
         for tool in GLOBAL_MCP_MANAGER.tools():
             meta = tool.get("metadata") or {}
-            if meta.get("mcpServerId") == PLAYWRIGHT_SERVER_ID and browser != PLAYWRIGHT_SERVER_ID:
+            if meta.get("mcpServerId") == PLAYWRIGHT_SERVER_ID and PLAYWRIGHT_SERVER_ID not in servers:
                 continue
             if _is_tool_enabled(enabled, tool["name"], meta.get("enabledByDefault") is not False):
                 tools.append({key: value for key, value in tool.items() if key != "metadata"})
@@ -13374,17 +13467,17 @@ class AcpToolServer:
 
     def tools(self) -> list[dict]:
         enabled = self.environment.get("enabledTools") or {}
-        browser = self.environment.get("browser")
+        servers = project_mcp_servers(self.environment)
         tools = [CHART_TOOL_DEFINITION] if _is_tool_enabled(enabled, CHART_TOOL) else []
         if _is_tool_enabled(enabled, ASK_USER_TOOL):
             tools.append(ASK_USER_TOOL_DEFINITION)
-        if browser == PLAYWRIGHT_SERVER_ID:
+        if PLAYWRIGHT_SERVER_ID in servers:
             tools += [_mcp_definition(item) for item in LOCAL_TOOLS_DEFINITIONS
                       if item["name"] in PLAYWRIGHT_LOCAL_TOOLS and _is_tool_enabled(enabled, item["name"])]
         if self.controller:
             tools += [_mcp_definition(item) for item in CONTROLLER_TOOL_DEFINITIONS
                       if _is_tool_enabled(enabled, item["name"])]
-        return tools + self._external_tools(enabled, browser)
+        return tools + self._external_tools(enabled, servers)
 
     def offered(self) -> set[str]:
         return {tool["name"] for tool in self.tools()}
@@ -14995,7 +15088,7 @@ def _save(session: RunSession, stored: dict | None, history: list[dict]) -> str:
         project = conversation_project(ctx)
     first_user = next((m["content"] for m in history if m.get("role") == "user" and isinstance(m.get("content"), str)), "")
     title = (stored or {}).get("title") or next((line for line in first_user.splitlines() if line.strip()), "").strip()
-    profile_id = session.used_profile if session.agent else ((session.profile_data or {}).get("id") or session.used_profile)
+    profile_id = used_profile_id(session)
     valid_reasoning = session.reasoning if session.reasoning in RUN_REASONING_LEVELS else None
     reasoning_effort = None if session.agent else (valid_reasoning or (stored or {}).get("reasoningEffort"))
     meta = run_conversation_meta({
@@ -15061,11 +15154,13 @@ class _CliProgressBuffer:
         self._publish(snapshot)
 
 
-def _cli_handlers(session: RunSession, ctx, cancel: threading.Event, blocked: dict):
-    """Callbacks de permisos y progreso en vivo de un turno CLI."""
+def _cli_handlers(session: RunSession, ctx, cancel: threading.Event, blocked: dict, activity: dict):
+    """Callbacks de permisos y progreso en vivo de un turno CLI; `activity["events"]` cuenta lo que el agente hizo
+    (pasos, texto o permisos), para saber si un fallo llegó antes de que hiciera nada."""
     progress = _CliProgressBuffer(session.set_step)
 
     def on_permission(call: dict) -> str:
+        activity["events"] += 1
         def ask(tool: str, args: dict, decision) -> str:
             # La llamada que la persona aprobó al reanudar pasa; otra que las reglas no decidan pausa la ejecución.
             if session.take_approved_call(tool, args):
@@ -15079,6 +15174,7 @@ def _cli_handlers(session: RunSession, ctx, cancel: threading.Event, blocked: di
         )
 
     def on_step(update: dict) -> None:
+        activity["events"] += 1
         kind = update.get("sessionUpdate")
         if kind == "tool_call":
             progress.add_tool(str(update.get("title") or ""))
@@ -15185,7 +15281,8 @@ def run_acp(session: RunSession) -> None:
 
     cancel = threading.Event()
     blocked: dict = {}
-    on_permission, on_step = _cli_handlers(session, ctx, cancel, blocked)
+    activity = {"events": 0}
+    on_permission, on_step = _cli_handlers(session, ctx, cancel, blocked, activity)
     remaining = None if session.timeout_seconds is None else max(1.0, session.started_monotonic + session.timeout_seconds - time.monotonic())
     try:
         turn = adapter.run_turn(CliTurnRequest(
@@ -15201,7 +15298,8 @@ def run_acp(session: RunSession) -> None:
         saved_id = _save(session, stored, history)
         if project_write:
             set_conversation_acp(saved_id, {**state, "projectWrite": True})
-        session.fail(str(exc)[:500])
+        # El agente que no arrancó, no abrió sesión o falló antes de hacer nada: el modelo no estuvo disponible.
+        session.fail(str(exc)[:500], RUN_ERROR_MODEL_UNAVAILABLE if activity["events"] == 0 else None)
         return
     finally:
         cancel.set()
@@ -15900,8 +15998,13 @@ LOCAL_METHODS = {
 }
 
 
-def _server_control(method: str, params: dict, _ctx: SecurityContext) -> RpcOutcome:
-    return dispatch_server_control(method, params) if method in SERVER_CONTROL_METHODS else rpc_not_supported(method)
+def _server_control(method: str, params: dict, ctx: SecurityContext) -> RpcOutcome:
+    if method not in SERVER_CONTROL_METHODS:
+        return rpc_not_supported(method)
+    # Playwright arranca con el navegador del proyecto que lo enciende.
+    if method == "zerochat/external/servers/start" and params.get("serverId") == PLAYWRIGHT_SERVER_ID:
+        browser_project_changes(ctx.key)
+    return dispatch_server_control(method, params)
 
 
 # Grupos de métodos, por prefijo: cada despachador recibe (method, params, ctx).
@@ -16565,17 +16668,17 @@ def _run_profile(parser: ZeroChatArgumentParser, raw_profile: str | None, conv: 
 
 def _run_fallback_profile(parser: ZeroChatArgumentParser, raw_fallback: str | None, profile_name: str) -> str | None:
     """El nombre del perfil de respaldo de --run-file (o de su lanzamiento al continuarla): tiene que existir en el
-    servidor, ser otro que el principal y no ser un perfil CLI."""
+    servidor, ser otro que el principal y tener instalado su ejecutable (el agente CLI o Node)."""
     try:
-        return validate_run_profile_options(profile_name, {}, fallback_profile=raw_fallback, for_model=False)
+        return validate_run_profile_options(profile_name, fallback_profile=raw_fallback, for_model=False)
     except ValueError as exc:
         parser.error(str(exc))
 
 
-def _check_cli_run(parser: ZeroChatArgumentParser, args, options: dict, profile_name: str | None) -> None:
-    """Un perfil de agente CLI no admite exportar ni las opciones del runner de ZeroChat que el agente no puede cumplir."""
+def _check_cli_run(parser: ZeroChatArgumentParser, args, profile_name: str | None) -> None:
+    """Un perfil de agente CLI no admite exportar; las opciones del runner que no cumple las ignora con un aviso."""
     try:
-        validate_run_profile_options(profile_name, options, export_requested=args.export is not None, for_model=False)
+        validate_run_profile_options(profile_name, export_requested=args.export is not None, for_model=False)
     except ValueError as exc:
         parser.error(str(exc))
 
@@ -16638,11 +16741,11 @@ def run_session_from_args(parser: ZeroChatArgumentParser, args) -> RunSession | 
     _check_run_flags(parser, args)
     _require_no_active_run(conversation_id or new_conversation_id)
     profile_name, profile_data = _run_profile(parser, raw_profile, conv)
-    _check_cli_run(parser, args, options, profile_name)
+    _check_cli_run(parser, args, profile_name)
     fallback_profile = _run_fallback_profile(parser, options.get("fallbackProfile"), profile_name)
     export_path = _run_export_path(parser, args)
     if conversation_id and args.run_file is None:
-        mark_conversation_server_run(conversation_id, profile_name)
+        mark_conversation_server_run(conversation_id, (profile_data or {}).get("id"))
     launch = _build_run_launch(request, profile_name, fallback_profile, explicit_reasoning) if args.run_file is not None else None
     subagents_env = os.environ.pop(ZEROCHAT_RUN_SUBAGENTS_ENV, None)
     subagents = (args.run_file is None and conversation_id is not None and not (conv and conv.get("agent"))
@@ -16654,14 +16757,18 @@ def run_session_from_args(parser: ZeroChatArgumentParser, args) -> RunSession | 
         explicit_reasoning = True
     project_write_env = os.environ.pop(ZEROCHAT_RUN_PROJECT_WRITE_ENV, None)
     allow_project_write = args.run_file is None and conversation_id is not None and project_write_env == "1"
-    return RunSession(prompt, profile_name, export_path, conversation_id=conversation_id, profile_data=profile_data,
-                      new_conversation_id=new_conversation_id, system_data_prompt=options.get("systemDataPrompt"),
-                      max_steps=options.get("maxSteps"), timeout_seconds=options.get("timeout"),
-                      project_mode=options.get("projectMode"), agent=options.get("agent"), launch=launch,
-                      controller=bool(options.get("controller")), track_run=args.run_file is not None,
-                      reasoning=options.get("reasoning"), subagents=subagents, browser_session=options.get("browserSession"),
-                      fallback_profile=fallback_profile, reasoning_explicit=explicit_reasoning,
-                      allow_project_write=allow_project_write)
+    session = RunSession(prompt, profile_name, export_path, conversation_id=conversation_id, profile_data=profile_data,
+                                new_conversation_id=new_conversation_id, system_data_prompt=options.get("systemDataPrompt"),
+                                max_steps=options.get("maxSteps"), timeout_seconds=options.get("timeout"),
+                                project_mode=options.get("projectMode"), agent=options.get("agent"), launch=launch,
+                                controller=bool(options.get("controller")), track_run=args.run_file is not None,
+                                reasoning=options.get("reasoning"), subagents=subagents, browser_session=options.get("browserSession"),
+                                fallback_profile=fallback_profile, reasoning_explicit=explicit_reasoning,
+                                allow_project_write=allow_project_write)
+    ignored_warning = cli_ignored_options_warning(profile_name, options)
+    if ignored_warning:
+        session.add_warning(ignored_warning, label="Aviso")
+    return session
 
 
 def _require_no_active_run(conversation_id: str | None):
@@ -16796,16 +16903,21 @@ def start_interface(args, parser, server: ThreadingHTTPServer, ui_url: str):
         if not args.no_browser:
             launch_browser(launch_url(ui_url))
         return
-    session.runner_token = issue_runner_token(session.run_id, session.conversation_id or session.new_conversation_id,
-                                              project_context().key)
-    runner = launch_node_runner(launch_url(ui_url, token=session.runner_token))
+
+    def launch_runner():
+        """Un runner de Node con su credencial, atada a la conversación de la ejecución."""
+        session.runner_token = issue_runner_token(session.run_id, session.conversation_id or session.new_conversation_id,
+                                                  project_context().key)
+        return launch_node_runner(launch_url(ui_url, token=session.runner_token))
+
+    runner = launch_runner()
     if runner is None:
         server.server_close()
         mute_console()
         sys.exit(RUN_EXIT_SETUP)
     runner_proc, runner_log = runner
     session.runner_started = True
-    threading.Thread(target=run_supervisor, args=(server, session, runner_proc, runner_log), daemon=True).start()
+    threading.Thread(target=run_supervisor, args=(server, session, runner_proc, runner_log, launch_runner), daemon=True).start()
 
 
 def start_heartbeat_watchdog(server: ThreadingHTTPServer, require_initial: bool):
@@ -16849,7 +16961,7 @@ def finish_run(result_out):
     # Una conversación nueva de --run-file (ya guardada por el runner) la continúa la interfaz en el servidor con el
     # perfil que usó, como las de --conversation, que se marcan al empezar porque ya existen.
     if session.new_conversation_id == session.state_conversation_id and not is_cli_run(session):
-        mark_conversation_server_run(session.new_conversation_id, session.used_profile)
+        mark_conversation_server_run(session.new_conversation_id, used_profile_id(session))
     code, text = run_outcome(session)
     # El registro sigue donde estaba (stderr o nada): result_out solo recibe la respuesta.
     mute_console()
@@ -16891,12 +17003,14 @@ def require_saved_environment():
 
 def _prepare_run_environment(parser: ZeroChatArgumentParser, args, session: RunSession | None):
     _apply_conversation_project(parser, session)
+    if session:
+        set_browser_project(project_context().key)
     if session and session.browser_session:
         set_active_browser_session(project_context().key, session.browser_session)
     if args.run_file is not None:
         require_saved_environment()
         if session and session.conversation_id:
-            mark_conversation_server_run(session.conversation_id, session.profile)
+            mark_conversation_server_run(session.conversation_id, used_profile_id(session))
         if session:
             announce_run_conversation(session)
 
@@ -16914,21 +17028,36 @@ def main():
     session = run_session_from_args(parser, args)
     set_run_session(session)
     try:
-        if is_cli_run(session):
-            _start_acp(parser, args, session)
+        if session is None:
+            redirect_log(args)
+            _start(parser, args, None)
         else:
-            _start(parser, args, session)
+            _run(parser, args, session)
     except SystemExit:
         # Salir antes de lanzar el runner (entorno sin guardar, sin Node, puerto ocupado...) no deja fila en runs.
         discard_unstarted_run(session)
         raise
 
 
-def _start_acp(parser: ZeroChatArgumentParser, args, session: RunSession):
-    """Una ejecución con un perfil CLI: sin servidor ni runner de Node, el agente hace el turno por su protocolo stdio
-    y esta sale con su resultado. Una señal de parada mata antes al agente, que vive en su propia sesión de proceso."""
+def _run(parser: ZeroChatArgumentParser, args, session: RunSession):
+    """Una ejecución: el turno con su perfil, por el runner de Node o por el agente CLI, y, si no llegó al modelo y hay
+    perfil de respaldo, otra vez con él por su motor (take_fallback). El paso de Node a Node lo hace el supervisor sin
+    cerrar el servidor; los demás, aquí, tras terminar el primer intento. Sale con el resultado del último."""
     _prepare_run_environment(parser, args, session)
     result_out = redirect_log(args)
+    first = True
+    while first or take_fallback(session):
+        if is_cli_run(session):
+            _start_acp(session)
+        else:
+            _start(parser, args, session)
+        first = False
+    finish_run(result_out)
+
+
+def _start_acp(session: RunSession):
+    """Un turno con un perfil CLI: sin servidor ni runner de Node, el agente lo hace por su protocolo stdio. Una señal
+    de parada mata antes al agente, que vive en su propia sesión de proceso."""
     session.runner_started = True  # La fila de runs sigue aunque salga con error: es su resultado.
 
     def stop(_signum, _frame):
@@ -16945,14 +17074,10 @@ def _start_acp(parser: ZeroChatArgumentParser, args, session: RunSession):
         run_error(RUN_INTERRUPTED_ERROR)
         mute_console()
         raise
-    finish_run(result_out)
 
 
 def _start(parser: ZeroChatArgumentParser, args, session: RunSession | None):
-    """Prepara y arranca el servidor y, en modo ejecución, el runner de Node; vuelve al detenerse el servidor."""
-    _prepare_run_environment(parser, args, session)
-    result_out = redirect_log(args)
-
+    """Arranca el servidor y, en modo ejecución, el runner de Node; vuelve al detenerse el servidor."""
     if getattr(args, "list_profiles", False):
         profiles = list_general_profiles()
         if not profiles:
@@ -16992,9 +17117,6 @@ def _start(parser: ZeroChatArgumentParser, args, session: RunSession | None):
         start_heartbeat_watchdog(server, require_initial=not args.no_browser)
     install_signal_handlers(server)
     serve(server)
-
-    if current_run_session():
-        finish_run(result_out)
 
 if __name__ == "__main__":
     main()

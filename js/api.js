@@ -217,15 +217,39 @@
     }
   }
 
+  // Respuestas HTTP con las que el modelo no está disponible: clave rechazada, modelo o URL que no existe, plazo,
+  // límite de peticiones y, aparte, cualquier 5xx del proveedor. Un 400 (petición rechazada) no cuenta: con otro
+  // modelo fallaría igual.
+  const MODEL_UNAVAILABLE_HTTP_STATUSES = new Set([401, 403, 404, 408, 429]);
+  // Tipo de error que el runner entrega con zerochat/run/result (error_kind) para un turno que no llegó al modelo.
+  const MODEL_UNAVAILABLE = 'model_unavailable';
+
+  /** Marca el error como un fallo de conexión con el modelo (error.modelUnavailable), que permite pasar al perfil de respaldo. */
+  function markModelUnavailable(error) {
+    error.modelUnavailable = true;
+    return error;
+  }
+
+  /** POST de la petición: un fallo de red (no una cancelación) es un fallo de conexión con el modelo. */
+  async function postStream(endpoint, headers, payload, signal) {
+    try {
+      return await fetch(endpoint, { method: 'POST', headers, body: JSON.stringify(payload), signal });
+    } catch (error) {
+      throw error?.name === 'AbortError' ? error : markModelUnavailable(error);
+    }
+  }
+
   /**
    * Envía la petición de streaming. Si el servidor rechaza un parámetro, el adaptador lo retira del
-   * payload y se repite una vez; devuelve { response, recoveredReason } o lanza el error HTTP.
+   * payload (o, con el razonamiento, lo cambia al nivel admitido más cercano) y se repite una vez;
+   * devuelve { response, recoveredReason, adjustedReasoningEffort } o lanza el error HTTP.
    */
   async function fetchStreamResponse({ adapter, endpoint, headers, payload, signal, onProgress, onLog }) {
     let response = adapter.createStreamResponse
       ? await adapter.createStreamResponse({ payload, signal, onProgress })
-      : await fetch(endpoint, { method: 'POST', headers, body: JSON.stringify(payload), signal });
+      : await postStream(endpoint, headers, payload, signal);
     let recoveredReason = '';
+    let adjustedReasoningEffort = '';
 
     if (!response.ok) {
       const serverErrorMsg = await readServerError(response);
@@ -233,13 +257,15 @@
       const recovery = adapter.handleHttpError(response.status, serverErrorMsg, payload);
       if (recovery && recovery.retry) {
         recoveredReason = recovery.reason || '';
+        adjustedReasoningEffort = recovery.reasoningEffort || '';
         if (onLog) {
+          const retryWith = adjustedReasoningEffort ? ` with reasoning "${adjustedReasoningEffort}"` : '';
           onLog({
-            type: 'error',
-            text: `HTTP 400: the server rejected a parameter (${recovery.reason || 'incompatible parameter'}). Retrying without it...`
+            type: 'warning',
+            text: `HTTP ${response.status}: the server rejected a parameter (${recoveredReason || 'incompatible parameter'}): ${String(serverErrorMsg || '').slice(0, 300)}. Retrying${retryWith}...`
           });
         }
-        response = await fetch(endpoint, { method: 'POST', headers, body: JSON.stringify(payload), signal });
+        response = await postStream(endpoint, headers, payload, signal);
       }
 
       if (!response.ok) {
@@ -255,14 +281,15 @@
           onLog({ type: 'error', text: errorMessage });
           onLog({ type: 'raw', subtype: 'incoming', text: `<<< INCOMING HTTP ${response.status} ${response.statusText}\n${finalErrorMsg || errorMessage}` });
         }
-        throw new Error(errorMessage);
+        const error = Object.assign(new Error(errorMessage), { status: response.status });
+        throw MODEL_UNAVAILABLE_HTTP_STATUSES.has(response.status) || response.status >= 500 ? markModelUnavailable(error) : error;
       }
     }
 
     if (!response.body) {
       throw new Error('The server response does not support streaming.');
     }
-    return { response, recoveredReason };
+    return { response, recoveredReason, adjustedReasoningEffort };
   }
 
   /**
@@ -340,9 +367,10 @@
     stats = null,
     toolCalls = null,
     truncated = false,
-    recoveredReason = ''
+    recoveredReason = '',
+    adjustedReasoningEffort = ''
   } = {}) {
-    return { accumulatedText, accumulatedReasoning, reasoningReplay, stats, toolCalls, truncated, recoveredReason };
+    return { accumulatedText, accumulatedReasoning, reasoningReplay, stats, toolCalls, truncated, recoveredReason, adjustedReasoningEffort };
   }
 
   function createStreamAccumulator({
@@ -361,6 +389,7 @@
     let replaySignature = null;
     let truncated = false;
     let recoveredReason = '';
+    let adjustedReasoningEffort = '';
     let accumulatedToolCalls = {};
     // Firma de Gemini del paso, aunque llegue en un chunk sin llamadas: va en la primera llamada del lote.
     let stepSignature = '';
@@ -526,7 +555,8 @@
         stats: getStats(),
         toolCalls,
         truncated,
-        recoveredReason
+        recoveredReason,
+        adjustedReasoningEffort
       });
     }
 
@@ -596,7 +626,10 @@
 
     return {
       publishGenerationStatus,
-      setRecoveredReason(r) { recoveredReason = r; },
+      setRecovery(reason, reasoningEffort) {
+        recoveredReason = reason;
+        adjustedReasoningEffort = reasoningEffort;
+      },
       applyChunk,
       buildResult
     };
@@ -604,7 +637,7 @@
 
   /**
    * Orquestador común de streaming HTTP/SSE. Devuelve { accumulatedText, accumulatedReasoning,
-   * reasoningReplay, stats, toolCalls, truncated, recoveredReason }, también al cancelar (con lo recibido hasta entonces); un
+   * reasoningReplay, stats, toolCalls, truncated, recoveredReason, adjustedReasoningEffort }, también al cancelar (con lo recibido hasta entonces); un
    * error se entrega a onError y devuelve null.
    */
   async function streamChatCompletion(params) {
@@ -706,14 +739,14 @@
     });
 
     try {
-      const { response, recoveredReason } = await fetchStreamResponse({
+      const { response, recoveredReason, adjustedReasoningEffort } = await fetchStreamResponse({
         adapter, endpoint, headers, payload, signal, onLog,
         onProgress: progress => {
           accumulator.publishGenerationStatus(progress);
           onLog?.({ type: 'info', text: `${adapter.label || adapter.id}: ${String(progress?.detail || progress?.phase || 'preparing')}` });
         }
       });
-      accumulator.setRecoveredReason(recoveredReason);
+      accumulator.setRecovery(recoveredReason, adjustedReasoningEffort);
 
       const reader = response.body.getReader();
       for await (const line of readSseLines(reader, onLog)) {
@@ -782,6 +815,7 @@
     createReasoningTagSplitter,
     getProviderCapabilities,
     inspectProvider,
+    MODEL_UNAVAILABLE,
     registry
   };
 });

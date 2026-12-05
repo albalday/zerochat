@@ -43,6 +43,26 @@
   const { serializeContent, fetchWithTimeout } = Utils;
   const REASONING_LEVELS = Object.keys(Utils.resolveDep('ChatDefaults', './defaults.js').REASONING_LEVEL_LABEL_KEYS);
 
+  /**
+   * Nivel admitido más cercano a `sent` entre los que enumera el error del servidor tras su último
+   * «support…» (llama.cpp: "supported levels: low, high, xhigh"; plantillas Jinja: "Supported efforts
+   * are xhigh, high, low and off"); "off" cuenta como none. A igual distancia gana el superior; ''
+   * si el error no enumera ninguno.
+   */
+  function nearestSupportedReasoningLevel(sent, serverErrorMsg) {
+    const sentIndex = REASONING_LEVELS.indexOf(sent);
+    const text = String(serverErrorMsg || '').toLowerCase();
+    const listStart = text.lastIndexOf('support');
+    if (sentIndex < 0 || listStart < 0) return '';
+    const offered = new Set((text.slice(listStart).match(/\b[a-z]+\b/g) || []).map(word => (word === 'off' ? 'none' : word)));
+    let best = -1;
+    REASONING_LEVELS.forEach((level, index) => {
+      if (index === sentIndex || !offered.has(level)) return;
+      if (best < 0 || Math.abs(index - sentIndex) <= Math.abs(best - sentIndex)) best = index;
+    });
+    return best < 0 ? '' : REASONING_LEVELS[best];
+  }
+
   // Capacidades que el inspector infiere del nombre de los modelos.
   const MODEL_NAME_INFERENCES = [
     ['vision', /(?:-vl|-vision|vision|4o|sonnet|opus|flash|pixtral|llava|cogvlm|gemini|qwen.*vl)/i, 'inspector_detail_vision_inferred'],
@@ -194,7 +214,8 @@
     /**
      * Normaliza el nivel elegido y lo aplica si el modelo razona. "none" se pide de forma explícita:
      * sin parámetro el modelo razona según su valor por defecto. Un servidor que no admite apagarlo
-     * lo rechaza y handleHttpError reintenta sin él.
+     * lo rechaza y handleHttpError reintenta con el nivel admitido más cercano que enumere el error,
+     * o sin el parámetro.
      */
     applyReasoningEffort(payload, capabilities, reasoningEffort) {
       const effort = String(reasoningEffort || '').toLowerCase().trim();
@@ -391,9 +412,16 @@
 
       if (status === 400 && (payload.reasoning_effort || payload.thinking || payload.reasoning)) {
         if (errLower.includes('reasoning') || errLower.includes('thinking') || errLower.includes('unexpected') || errLower.includes('unrecognized') || errLower.includes('extra') || errLower.includes('unknown')) {
+          // Si el servidor enumera los niveles que admite, se reintenta con el más cercano en vez de
+          // quitar el parámetro: sin él el modelo razona con su nivel por defecto, no con el elegido.
+          const level = nearestSupportedReasoningLevel(payload.reasoning_effort || payload.reasoning?.effort, errLower);
           delete payload.reasoning_effort;
           delete payload.thinking;
           delete payload.reasoning;
+          if (level) {
+            this.applyReasoning(payload, level);
+            return { retry: true, reason: 'reasoning_level_adjusted', reasoningEffort: level };
+          }
           return { retry: true, reason: 'reasoning_rejected' };
         }
       }

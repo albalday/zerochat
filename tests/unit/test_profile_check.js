@@ -99,6 +99,19 @@ test('ProfileCheck - recheck vuelve a consultar el perfil activo sin que cambie 
   assert.equal(limit(), 32768);
 });
 
+test('ProfileCheck - reportTurn publica el resultado real del turno: listo, o el motivo de que no llegara al modelo', () => {
+  const failed = (message, status) => Object.assign(new Error(message), status ? { status } : {});
+  ProfileCheck.reportTurn();
+  assert.deepEqual(checkState(), { status: 'ready', reason: '', message: '' });
+  for (const [error, reason] of [
+    [failed('Invalid key', 401), 'auth'], [failed('Forbidden', 403), 'auth'],
+    [failed('Rate limited', 429), 'server'], [failed('Bad gateway', 502), 'server'], [failed('fetch failed'), 'unreachable']
+  ]) {
+    ProfileCheck.reportTurn(error);
+    assert.deepEqual(checkState(), { status: 'error', reason, message: error.message });
+  }
+});
+
 test('ChatProviders - agy-cli, codex-cli y claude-cli listan sus modelos pidiéndolos al servidor local e informan de sus fallos', async t => {
   const Providers = require('../../js/providers.js');
   const previous = globalThis.ChatMCP;

@@ -263,7 +263,7 @@
    * `params.onStepHistory(history)` recibe el historial tras cada paso con herramientas (el runner lo graba).
    * `params.onUsage(usage)` recibe el consumo acumulado del turno tras cada llamada al modelo (AgentRuntime).
    * @param {Object} params - Parámetros de ejecución.
-   * @returns {Promise<{ finalAssistantText?: string, accumulatedMarkdown?: string, loopDetected?: boolean, stepLimit?: boolean, truncated?: boolean, stats?: Object, chatHistory: Array, cancelled?: boolean, error?: any }>}
+   * @returns {Promise<{ finalAssistantText?: string, accumulatedMarkdown?: string, loopDetected?: boolean, stepLimit?: boolean, truncated?: boolean, stats?: Object, chatHistory: Array, cancelled?: boolean, error?: any, stepsCount?: number }>}
    */
   async function executeAgentTurnLoop(params) {
     const {
@@ -438,7 +438,7 @@
     }
     if (interrupted) turnBlocks.get(result.stepsCount)?.remove();
     if (cancelled) return { cancelled: true, chatHistory: history };
-    if (result.error) return { error: result.error, chatHistory: history };
+    if (result.error) return { error: result.error, stepsCount: result.stepsCount, chatHistory: history };
     // Texto y herramientas de cada paso, en orden; el último paso aporta la respuesta final.
     const accumulatedMarkdown = [...turnMarkdown.entries()]
       .sort(([left], [right]) => left - right)

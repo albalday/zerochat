@@ -27,7 +27,13 @@ from run_mode.acp_tools import (
 from run_mode.claude import list_claude_models, run_claude_turn
 from run_mode.codex import list_codex_models, run_codex_turn
 from run_mode.copilot import list_copilot_models, run_copilot_turn
-from run_mode.state import RUN_PROGRESS_TEXT_MAX, RunSession, run_conversation_meta
+from run_mode.state import (
+    RUN_ERROR_MODEL_UNAVAILABLE,
+    RUN_PROGRESS_TEXT_MAX,
+    RunSession,
+    run_conversation_meta,
+    used_profile_id,
+)
 from security.context import conversation_project, project_context
 from security.rules import POLICY_DENY, POLICY_ASK
 from server.tool_calls import awaiting_approval_payload, evaluate_project_write
@@ -278,7 +284,7 @@ def _save(session: RunSession, stored: dict | None, history: list[dict]) -> str:
         project = conversation_project(ctx)
     first_user = next((m["content"] for m in history if m.get("role") == "user" and isinstance(m.get("content"), str)), "")
     title = (stored or {}).get("title") or next((line for line in first_user.splitlines() if line.strip()), "").strip()
-    profile_id = session.used_profile if session.agent else ((session.profile_data or {}).get("id") or session.used_profile)
+    profile_id = used_profile_id(session)
     valid_reasoning = session.reasoning if session.reasoning in RUN_REASONING_LEVELS else None
     reasoning_effort = None if session.agent else (valid_reasoning or (stored or {}).get("reasoningEffort"))
     meta = run_conversation_meta({
@@ -344,11 +350,13 @@ class _CliProgressBuffer:
         self._publish(snapshot)
 
 
-def _cli_handlers(session: RunSession, ctx, cancel: threading.Event, blocked: dict):
-    """Callbacks de permisos y progreso en vivo de un turno CLI."""
+def _cli_handlers(session: RunSession, ctx, cancel: threading.Event, blocked: dict, activity: dict):
+    """Callbacks de permisos y progreso en vivo de un turno CLI; `activity["events"]` cuenta lo que el agente hizo
+    (pasos, texto o permisos), para saber si un fallo llegó antes de que hiciera nada."""
     progress = _CliProgressBuffer(session.set_step)
 
     def on_permission(call: dict) -> str:
+        activity["events"] += 1
         def ask(tool: str, args: dict, decision) -> str:
             # La llamada que la persona aprobó al reanudar pasa; otra que las reglas no decidan pausa la ejecución.
             if session.take_approved_call(tool, args):
@@ -362,6 +370,7 @@ def _cli_handlers(session: RunSession, ctx, cancel: threading.Event, blocked: di
         )
 
     def on_step(update: dict) -> None:
+        activity["events"] += 1
         kind = update.get("sessionUpdate")
         if kind == "tool_call":
             progress.add_tool(str(update.get("title") or ""))
@@ -468,7 +477,8 @@ def run_acp(session: RunSession) -> None:
 
     cancel = threading.Event()
     blocked: dict = {}
-    on_permission, on_step = _cli_handlers(session, ctx, cancel, blocked)
+    activity = {"events": 0}
+    on_permission, on_step = _cli_handlers(session, ctx, cancel, blocked, activity)
     remaining = None if session.timeout_seconds is None else max(1.0, session.started_monotonic + session.timeout_seconds - time.monotonic())
     try:
         turn = adapter.run_turn(CliTurnRequest(
@@ -484,7 +494,8 @@ def run_acp(session: RunSession) -> None:
         saved_id = _save(session, stored, history)
         if project_write:
             set_conversation_acp(saved_id, {**state, "projectWrite": True})
-        session.fail(str(exc)[:500])
+        # El agente que no arrancó, no abrió sesión o falló antes de hacer nada: el modelo no estuvo disponible.
+        session.fail(str(exc)[:500], RUN_ERROR_MODEL_UNAVAILABLE if activity["events"] == 0 else None)
         return
     finally:
         cancel.set()

@@ -1048,7 +1048,7 @@ test('MCP - deleteProjectDirectory sin carpeta de respaldo recarga la carpeta ac
   assert.deepEqual(reloaded.mock.calls.map(call => call.arguments[0]), ['/proj/a']);
 });
 
-test('MCP - setProjectDirectory aplica projectEnvironment guardado y concilia arranque/parada de MCPs y Navegador', async t => {
+test('MCP - setProjectDirectory aplica projectEnvironment guardado y concilia arranque/parada de MCPs', async t => {
   const ChatConfig = require('../../js/config-store.js');
   const previousMcp = ChatState.get('mcp');
   const manager = MCP.manager;
@@ -1058,11 +1058,10 @@ test('MCP - setProjectDirectory aplica projectEnvironment guardado y concilia ar
       saved: true,
       systemDataPrompt: 'Instrucciones proyecto A',
       enabledTools: { search_web: false },
-      mcpServers: ['memory'],
-      browser: 'playwright',
+      mcpServers: ['memory', 'playwright'],
       updatedAt: 100
     },
-    '/proj/b': { saved: false, systemDataPrompt: null, enabledTools: {}, mcpServers: [], browser: 'none', updatedAt: 0 }
+    '/proj/b': { saved: false, systemDataPrompt: null, enabledTools: {}, mcpServers: [], updatedAt: 0 }
   };
   const serverStates = { memory: 'stopped', playwright: 'stopped' };
   const listServers = () => [
@@ -1104,15 +1103,13 @@ test('MCP - setProjectDirectory aplica projectEnvironment guardado y concilia ar
   await manager.setProjectDirectory('/proj/a');
   assert.equal(ChatConfig.getActive().systemDataPrompt, 'Instrucciones proyecto A');
   assert.equal(ChatConfig.getActive().enabledTools.search_web, false);
-  assert.deepEqual(ChatConfig.getActive().mcpServers, ['memory']);
-  assert.equal(ChatConfig.getActive().browser, 'playwright');
+  assert.deepEqual(ChatConfig.getActive().mcpServers, ['memory', 'playwright']);
   assert.deepEqual(envEvents, ['start:memory', 'start:playwright']);
 
   envEvents.length = 0;
   await manager.setProjectDirectory('/proj/b');
   assert.equal(ChatConfig.getActive().systemDataPrompt, ChatConfig.DEFAULT_SYSTEM_DATA_PROMPT);
   assert.deepEqual(ChatConfig.getActive().mcpServers, []);
-  assert.equal(ChatConfig.getActive().browser, 'none');
   assert.deepEqual(envEvents, ['stop:memory', 'stop:playwright']);
 });
 
@@ -1158,6 +1155,6 @@ test('MCP - servicios lazy registran herramientas cacheadas sin arrancarse en re
   assert.ok(AgentCore.registry.getTool('brave_brave_web_search'));
   assert.deepEqual(ChatState.get('mcp').externalTools.map(tool => tool.name), ['brave_brave_web_search']);
 
-  await manager.reconcileProjectServers({ mcpServers: ['brave', 'memory'], browser: 'none' });
+  await manager.reconcileProjectServers({ mcpServers: ['brave', 'memory'] });
   assert.deepEqual(started, ['memory']);
 });

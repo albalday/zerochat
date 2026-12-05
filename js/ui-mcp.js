@@ -17,6 +17,7 @@
   const getSecurity = () => resolveDep('ChatToolSecurity', './tool-security.js').manager;
   const getDialogs = () => resolveDep('ChatDialogs', './ui-dialogs.js');
   const getAgentCore = () => resolveDep('ChatAgentCore', './agent-core.js');
+  const getUIBrowser = () => resolveDep('ChatUIBrowser', './ui-browser.js');
 
   const UNIX_TERMINAL_COMMAND = 'pip install zerochat\nzerochat';
   // En Windows, `zerochat` suele no estar en el PATH y PowerShell 5 no admite `&&`; el lanzador py funciona siempre.
@@ -117,7 +118,6 @@
    */
   function renderToolCard(tool, appConfig, { shortName = false, showBadge = true } = {}) {
     const AgentCore = getAgentCore();
-    const browser = AgentCore.browserOfTool(tool);
     const schema = tool.inputSchema || {};
     const required = Array.isArray(schema.required) ? schema.required : [];
     const paramsHint = Object.entries(schema.properties || {})
@@ -139,21 +139,17 @@
           </div>
           ${tool.description ? `<p class="mcp-tool-desc">${escapeHtml(tool.description)}</p>` : ''}
           ${paramsHint ? `<div class="mcp-tool-params"><code>${escapeHtml(paramsHint)}</code></div>` : ''}
-          ${browser ? `<p class="label-hint">${escapeHtml(t('mcp_tool_browser_setting'))}</p>` : ''}
         </div>
-        ${browser ? '' : `<div class="mcp-tool-action">
+        <div class="mcp-tool-action">
           <label class="switch switch-sm">
             <input type="checkbox" class="agent-tool-checkbox mcp-tool-checkbox" data-tool-id="${escapeHtml(tool.name)}" ${checked ? 'checked' : ''}>
             <span class="slider"></span>
           </label>
-        </div>`}
+        </div>
       </div>`;
   }
 
-  /**
-   * Lista de herramientas MCP con su interruptor; las de navegador (Playwright MCP)
-   * no tienen interruptor propio porque se eligen en Ajustes › Navegador.
-   */
+  /** Lista de herramientas MCP con su interruptor. */
   function renderToolsList(container, tools, appConfig) {
     if (tools.length === 0) {
       const msg = getState().get('mcp').status === 'connected' ? t('mcp_tools_empty_connected') : t('mcp_tools_empty_disconnected');
@@ -247,10 +243,7 @@
   function renderServerToolsSection(server, serverTools, appConfig, isOpen) {
     if (!serverTools || serverTools.length === 0) return '';
     const AgentCore = getAgentCore();
-    const enabledCount = serverTools.filter(tool => {
-      if (AgentCore.browserOfTool(tool)) return true;
-      return AgentCore.isToolEnabled(appConfig?.enabledTools, tool.name, tool.defaultEnabled !== false);
-    }).length;
+    const enabledCount = serverTools.filter(tool => AgentCore.isToolEnabled(appConfig?.enabledTools, tool.name, tool.defaultEnabled !== false)).length;
     const heading = escapeHtml(t('mcp_server_tools_heading', { enabled: enabledCount, total: serverTools.length }));
     const items = serverTools.map(tool => renderToolCard(tool, appConfig, { shortName: true, showBadge: false })).join('');
     return `
@@ -290,7 +283,7 @@
       description ? `<p class="mcp-server-desc">${escapeHtml(description)}</p>` : '',
       remote ? `<p class="mcp-server-remote"><span class="mcp-server-remote-badge">${escapeHtml(t('mcp_remote_transport'))}</span>${remoteEndpoint ? ` <span>${escapeHtml(remoteEndpoint)}</span>` : ''}</p>` : '',
       help ? `<p class="mcp-server-help"><a href="${escapeHtml(help.url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(help.label)}</a></p>` : '',
-      server.id === 'playwright' ? `<p class="label-hint mcp-server-browser-notice">${escapeHtml(t('mcp_playwright_browser_notice'))}</p>` : '',
+      server.id === 'playwright' ? '<div class="mcp-server-browser" data-browser-root></div>' : '',
       server.error ? `<div class="mcp-server-error"><p>${escapeHtml(server.error)}</p><a href="help/mcp.html" target="_blank" rel="noopener noreferrer">${escapeHtml(t('mcp_external_help'))}</a></div>` : '',
       server.oauthUrl ? `<div class="mcp-server-oauth-banner"><p class="mcp-server-oauth-msg">${escapeHtml(t('mcp_oauth_required_msg'))}</p><a class="btn-secondary btn-mcp-oauth-open" href="${sanitizeUrl(server.oauthUrl)}" target="_blank" rel="noopener noreferrer" data-server-id="${id}">${escapeHtml(t('mcp_btn_oauth_authorize'))}</a></div>` : '',
       renderServerSecrets(server, language),
@@ -351,11 +344,17 @@
       detailsOpen: openServers.has(server.id),
       toolsOpen: openServerTools.has(server.id)
     })).join('');
-
+    const browserRoot = container.querySelector('[data-browser-root]');
+    if (browserRoot) getUIBrowser().attach(browserRoot);
   }
 
   /** Clic en la lista de servidores: confiar en el servidor, iniciarlo/detenerlo o gestionar secretos. */
   async function handleServersClick(container, target, event) {
+    const browserAction = target.closest('[data-browser-action]');
+    if (browserAction) {
+      await getUIBrowser().handleAction(browserAction);
+      return;
+    }
     const trust = target.closest('.btn-mcp-server-trust');
     if (trust) {
       event?.preventDefault();
@@ -410,6 +409,10 @@
 
   /** Cambio en la lista de servidores: opción del servidor o política/interruptor de una de sus herramientas. */
   async function handleServerOptionChange(target) {
+    if (target.closest('[data-browser-root]')) {
+      getUIBrowser().handleChange(target);
+      return;
+    }
     if (target.matches('.mcp-auth-select, .mcp-tool-checkbox')) {
       await handleToolsChange(target);
       return;

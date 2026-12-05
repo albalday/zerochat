@@ -34,6 +34,9 @@ def prompt(msg):
         send({"jsonrpc": "2.0", "id": msg["id"], "result": {"stopReason": "cancelled"}}); return
     if mode == "stuck":
         threading.Event().wait(10); return
+    if mode == "crash":
+        update(session, {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "a medias"}})
+        os._exit(1)
     if mode in ("zcwait", "zcchart", "zcask", "cpchart", "cpask"):
         # Una herramienta del servidor MCP de ZeroChat: agy la llama mcp_zerochat_<herramienta> y da su salida en rawOutput.
         copilot = mode.startswith("cp")
@@ -280,7 +283,7 @@ class AcpRunTest(unittest.TestCase):
         self.addCleanup(command.stop)
 
     def session(self, conversation_id=None, new_id="session_acp_1", **options):
-        data = {"settings": {"apiType": "agy-cli", "apiUrl": "agy-cli://local", "model": "claude-sonnet-5-5-low"}}
+        data = {"id": "profile:Agy", "settings": {"apiType": "agy-cli", "apiUrl": "agy-cli://local", "model": "claude-sonnet-5-5-low"}}
         return zerochat.RunSession(profile="Agy", profile_data=data, conversation_id=conversation_id,
                                    new_conversation_id=None if conversation_id else new_id, **options)
 
@@ -307,7 +310,7 @@ class AcpRunTest(unittest.TestCase):
                          {"agentTurn": True, "promptTokens": 100, "completionTokens": 4, "cachedTokens": 90,
                           "cacheCreationTokens": 7, "reasoningTokens": 2, "contextTokens": 1500, "contextLimit": 200000})
         self.assertTrue(session.step_text.startswith("▸ ls"), f"step_text en vivo inesperado: {session.step_text!r}")
-        self.assertEqual((conv["agent"], conv["profileId"]), ("informes.linea", "Agy"))
+        self.assertEqual((conv["agent"], conv["profileId"]), ("informes.linea", "profile:Agy"))
         self.assertEqual(zerochat.get_conversation_acp("session_acp_1"), {"session": "sess-new", "seen": 2})
         prompts = [item["params"]["prompt"][0]["text"] for item in self.log_items() if item["method"] == "session/prompt"]
         self.assertEqual(prompts, ["Manual\n\n---\n\nHaz ls"])
@@ -369,6 +372,29 @@ class AcpRunTest(unittest.TestCase):
         # La misma llamada vuelve a pedir permiso (no hay aprobación): se pausa otra vez en lugar de ejecutarse.
         self.assertEqual(resumed.status, "needs_input")
 
+    def test_el_turno_que_no_llega_al_modelo_se_repite_una_vez_con_el_respaldo_por_su_motor(self):
+        zerochat.save_general_profile({"name": "Normal", "settings": {"apiType": "openai"}})
+        session = self.session(prompt="Hola", fallback_profile="Normal")
+        attempts = []
+
+        def cli_turn(s):
+            attempts.append(("cli", s.used_profile))
+            s.fail("could not start", zerochat.RUN_ERROR_MODEL_UNAVAILABLE)
+
+        def node_turn(_parser, _args, s):
+            attempts.append(("node", s.used_profile))
+            s.fail("fetch failed", zerochat.RUN_ERROR_MODEL_UNAVAILABLE)
+
+        with unittest.mock.patch.object(zerochat, "_prepare_run_environment"), \
+                unittest.mock.patch.object(zerochat, "redirect_log"), \
+                unittest.mock.patch.object(zerochat, "_start_acp", side_effect=cli_turn), \
+                unittest.mock.patch.object(zerochat, "_start", side_effect=node_turn), \
+                unittest.mock.patch.object(zerochat, "finish_run") as finish, \
+                unittest.mock.patch("sys.stderr", io.StringIO()):
+            zerochat._run(unittest.mock.Mock(), unittest.mock.Mock(), session)
+        self.assertEqual(attempts, [("cli", "Agy"), ("node", "Normal")], "Una sola vez, aunque el respaldo tampoco llegue")
+        finish.assert_called_once()
+
     def test_sin_tarea_o_con_un_agente_que_no_arranca_la_ejecucion_falla_con_su_motivo(self):
         # Un mensaje del usuario ya respondido, vacío o de evidencia visual no se lanza.
         for bad_id, bad_history in (
@@ -384,8 +410,14 @@ class AcpRunTest(unittest.TestCase):
         with unittest.mock.patch.object(zerochat, "agy_command", return_value=[str(self.dir / "no-existe")]):
             failed = self.session(prompt="x", new_id="session_acp_2")
             zerochat.run_acp(failed)
-        self.assertEqual(failed.status, "error")
+        self.assertEqual((failed.status, failed.error_kind), ("error", "model_unavailable"))
         self.assertIn("could not start", failed.error)
+        self.assertIsNone(empty.error_kind, "Sin tarea no es un fallo del modelo")
+        # El agente que cae tras hacer algo no se repite con otro perfil.
+        with unittest.mock.patch.dict(os.environ, {"FAKE_ACP_MODE": "crash"}):
+            crashed = self.session(prompt="x", new_id="session_acp_3")
+            zerochat.run_acp(crashed)
+        self.assertEqual((crashed.status, crashed.error_kind), ("error", None))
         self.assertEqual([m["role"] for m in zerochat.get_conversation("session_acp_2")["history"]], ["user"])
 
     def test_si_las_reglas_prohiben_escribir_en_el_proyecto_no_se_lanza_agy_que_edita_sin_preguntar(self):
@@ -622,7 +654,7 @@ class AcpRunTest(unittest.TestCase):
             zerochat.run_acp(timed_out)
         self.assertEqual(timed_out.status, "limit")
 
-    def test_un_perfil_agy_cli_rechaza_lo_que_agy_no_puede_cumplir(self):
+    def test_un_perfil_agy_cli_rechaza_export_e_ignora_maxsteps_con_aviso(self):
         class Parser:
             def error(self, message):
                 raise ValueError(message)
@@ -630,32 +662,36 @@ class AcpRunTest(unittest.TestCase):
         zerochat.save_general_profile({"name": "Agy", "settings": {"apiType": "agy-cli", "apiUrl": "agy-cli://local"}})
         zerochat.save_general_profile({"name": "Normal", "settings": {"apiType": "openai"}})
         args = unittest.mock.Mock(export=None)
-        zerochat._check_cli_run(Parser(), args, {"reasoning": "low", "projectMode": True, "browserSession": "wa"}, "Agy")
-        with self.assertRaises(ValueError) as raised:
-            zerochat._check_cli_run(Parser(), unittest.mock.Mock(export="x.md"), {"controller": True, "maxSteps": 5}, "Agy")
-        self.assertIn("maxSteps, --export", str(raised.exception))
-        self.assertNotIn("controller", str(raised.exception), "Con las herramientas de ZeroChat, agy puede ser controlador")
-        zerochat._check_cli_run(Parser(), args, {"controller": True}, "otro-perfil")
-        with self.assertRaisesRegex(ValueError, "perfil de respaldo"):
+        zerochat._check_cli_run(Parser(), args, "Agy")
+        with self.assertRaisesRegex(ValueError, "--export"):
+            zerochat._check_cli_run(Parser(), unittest.mock.Mock(export="x.md"), "Agy")
+        zerochat._check_cli_run(Parser(), unittest.mock.Mock(export="x.md"), "Normal")
+        self.assertIn("maxSteps", zerochat.cli_ignored_options_warning("Agy", {"controller": True, "maxSteps": 5}))
+        self.assertIsNone(zerochat.cli_ignored_options_warning("Agy", {"controller": True, "reasoning": "low"}))
+        self.assertIsNone(zerochat.cli_ignored_options_warning("Normal", {"maxSteps": 5}))
+        # Un perfil CLI vale de respaldo si su ejecutable está instalado, como el principal.
+        with unittest.mock.patch("shutil.which", return_value="/usr/bin/agy"):
+            self.assertEqual(zerochat._run_fallback_profile(Parser(), "Agy", "Normal"), "Agy")
+        with unittest.mock.patch("shutil.which", return_value=None), self.assertRaisesRegex(ValueError, "no está instalado"):
             zerochat._run_fallback_profile(Parser(), "Agy", "Normal")
 
         # launch_agent comparte la misma validación antes de lanzar procesos ni crear filas en runs.
         zerochat.save_project_environment(self.ctx.key, {})
         zerochat.RUN_SESSION = zerochat.RunSession(controller=True)
         self.addCleanup(setattr, zerochat, "RUN_SESSION", None)
-        with unittest.mock.patch.object(zerochat, "launch_run_file") as launch_mock:
-            bad_cli = json.loads(zerochat.launch_agent(agent="ops.a", prompt="Hola", profile="Agy", max_steps=5, ctx=self.ctx))
-            self.assertFalse(bad_cli["success"])
-            self.assertIn("maxSteps", bad_cli["error"])
-            bad_fb = json.loads(zerochat.launch_agent(agent="ops.b", prompt="Hola", profile="Normal", fallback_profile="Agy", ctx=self.ctx))
+        with unittest.mock.patch.object(zerochat, "launch_run_file", return_value={"run_id": "r1"}) as launch_mock:
+            with unittest.mock.patch("shutil.which", return_value=None):
+                bad_fb = json.loads(zerochat.launch_agent(agent="ops.b", prompt="Hola", profile="Normal", fallback_profile="Agy", ctx=self.ctx))
             self.assertFalse(bad_fb["success"])
-            self.assertIn("fallbackProfile", bad_fb["error"])
+            self.assertIn("not installed", bad_fb["error"])
             launch_mock.assert_not_called()
+            ignored = json.loads(zerochat.launch_agent(agent="ops.a", prompt="Hola", profile="Agy", max_steps=5, ctx=self.ctx))
+            self.assertTrue(ignored["success"], "maxSteps no impide lanzar un agente CLI")
+            self.assertIn("maxSteps", ignored["warning"])
+            launch_mock.assert_called_once()
 
     def test_interrupcion_de_start_acp_registra_error_y_mata_al_agente(self):
         session = self.session(prompt="Espera", new_id="session_sig")
-        parser = zerochat.build_parser()
-        args = parser.parse_args(["--prompt", "Espera"])
         installed = {}
 
         def record_signal(sig, handler):
@@ -671,7 +707,7 @@ class AcpRunTest(unittest.TestCase):
                 unittest.mock.patch.object(zerochat, "run_acp", side_effect=simulate_signal), \
                 unittest.mock.patch("sys.stderr", io.StringIO()), \
                 self.assertRaises(SystemExit) as exited:
-            zerochat._start_acp(parser, args, session)
+            zerochat._start_acp(session)
         self.assertEqual(exited.exception.code, zerochat.RUN_EXIT_NO_RESULT)
         kill_mock.assert_called_once_with()
         if hasattr(zerochat.signal, "SIGHUP"):
@@ -755,8 +791,7 @@ class AcpToolServerTest(unittest.TestCase):
              "metadata": {"mcpServerId": "mail", "enabledByDefault": False}},
         ]
         zerochat.save_project_environment(self.ctx.key, {
-            "browser": "playwright",
-            "mcpServers": ["mail"],
+            "mcpServers": ["mail", "playwright"],
             "enabledTools": {"render_chart": False, "ask_user": False, "mail_send": True, "browser_session": False},
         })
         with unittest.mock.patch.object(zerochat.GLOBAL_MCP_MANAGER, "start") as start_mock, \
@@ -765,7 +800,7 @@ class AcpToolServerTest(unittest.TestCase):
         self.assertEqual([c.args[0] for c in start_mock.call_args_list], ["mail", "playwright"])
         self.assertEqual(pw_names, ["browser_fill_secret", "playwright_browser_navigate", "mail_read", "mail_send"])
         self.assertTrue(self.server().call("ask_user", {"question": "¿?", "options": ["A", "B"]})["isError"])
-        zerochat.save_project_environment(self.ctx.key, {"browser": "none"})
+        zerochat.save_project_environment(self.ctx.key, {"mcpServers": ["mail"]})
         with unittest.mock.patch.object(zerochat.GLOBAL_MCP_MANAGER, "tools", return_value=mcp_tools[:1]):
             none_names = self.names(self.server())
         self.assertNotIn("browser_fill_secret", none_names)
@@ -812,7 +847,7 @@ class AcpToolServerTest(unittest.TestCase):
         self.assertIsNone(zerochat.ask_user_of(json.dumps({"askUser": True})))
 
     def with_playwright_browser(self):
-        zerochat.save_project_environment(self.ctx.key, {"browser": "playwright"})
+        zerochat.save_project_environment(self.ctx.key, {"mcpServers": ["playwright"]})
         for name, value in (("start", None), ("tools", [])):
             patcher = unittest.mock.patch.object(zerochat.GLOBAL_MCP_MANAGER, name, return_value=value)
             patcher.start()

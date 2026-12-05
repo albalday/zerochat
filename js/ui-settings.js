@@ -23,11 +23,10 @@
   const getUIMcp = () => resolveDep('ChatUIMcp', './ui-mcp.js');
   const getToolSecurity = () => resolveDep('ChatToolSecurity', './tool-security.js');
   const getSidebar = () => resolveDep('ChatUISidebar', './ui-sidebar.js');
-  const getUIBrowser = () => resolveDep('ChatUIBrowser', './ui-browser.js');
   const getUIConnection = () => resolveDep('ChatUIConnection', './ui-connection.js');
 
-  const SECTION_TITLES = { model: 'settings_model', tools: 'settings_tools', connection: 'settings_connection', mcp: 'settings_mcp', browser: 'settings_browser', permissions: 'settings_permissions' };
-  const PROJECT_SECTIONS = new Set(['model', 'tools', 'mcp', 'browser', 'permissions']);
+  const SECTION_TITLES = { model: 'settings_model', tools: 'settings_tools', connection: 'settings_connection', mcp: 'settings_mcp', permissions: 'settings_permissions' };
+  const PROJECT_SECTIONS = new Set(['model', 'tools', 'mcp', 'permissions']);
 
   const markActive = (buttons, attribute, value) => buttons.forEach(button => button.classList.toggle('active', button.getAttribute(attribute) === value));
 
@@ -87,7 +86,6 @@
     return {
       ...connection,
       systemDataPrompt: elements.settingSystemDataPrompt.value.trim(),
-      browser: getUIBrowser().getTool(),
       enabledTools: {
         ...appConfig.enabledTools,
         ...gatherEnabledToolsFromUI(elements.agentToolsContainer),
@@ -226,11 +224,8 @@
       applyTheme(elements, appConfig.theme);
       applyLanguage(elements, appConfig.language);
       renderAgentToolsUI(elements.agentToolsContainer, appConfig);
-      getUIBrowser().load(appConfig.browser, { fetch: targetId === 'browser' });
       getUIConnection().load(appConfig);
       loadPermissionControls(elements);
-    } else if (targetId === 'browser') {
-      getUIBrowser().ensureLoaded();
     }
     if (targetId === 'permissions') {
       refreshProjectSecrets(elements);
@@ -300,26 +295,13 @@
       openSettingsSection(elements, appConfig, 'connection');
       return false;
     }
-    if (!getUIBrowser().validate()) {
-      openSettingsSection(elements, appConfig, 'browser');
-      return false;
-    }
     if (!await saveDirectoryRulesFromSettings(elements)) return false;
     await saveAllowAllFromSettings(elements);
-    if (!await getUIBrowser().save()) {
-      openSettingsSection(elements, appConfig, 'browser');
-      return false;
-    }
-    const rawConfig = gatherSettingsFormConfig(elements, appConfig, connection);
-    const nextPatch = appConfig.browser === 'playwright' && rawConfig.browser !== 'playwright'
-      ? { ...rawConfig, mcpServers: (appConfig.mcpServers || []).filter(id => id !== 'playwright') }
-      : rawConfig;
-    const savedConfig = getConfig().updateRuntime(nextPatch);
+    const savedConfig = getConfig().updateRuntime(gatherSettingsFormConfig(elements, appConfig, connection));
     await getMCP().manager.saveProjectEnvironment({
       systemDataPrompt: savedConfig.systemDataPrompt,
       enabledTools: savedConfig.enabledTools,
-      mcpServers: savedConfig.mcpServers,
-      browser: savedConfig.browser
+      mcpServers: savedConfig.mcpServers
     });
     if (getState().get('mcp').status === 'connected') {
       getMCP().manager.reconcileProjectServers(savedConfig)
@@ -578,9 +560,6 @@ zerochat</code></pre>
             </div>
           </details>
         </div>
-
-        <!-- Sección: Navegador (la pinta ChatUIBrowser) -->
-        <div id="settings-browser" class="settings-section-pane"></div>
 
         <!-- Sección: Permisos de ejecución MCP -->
         <div id="settings-permissions" class="settings-section-pane">

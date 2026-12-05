@@ -355,7 +355,6 @@ class RealNodeRunTest(unittest.TestCase):
                 "systemDataPrompt": "Entorno exclusivo proyecto CLI",
                 "enabledTools": {"search_web": False},
                 "mcpServers": [],
-                "browser": "none",
             })
             zerochat.save_conversation({"id": "conv_proj_env", "title": "Proyecto CLI", "project": proj_dir}, [
                 {"id": "usr_1", "role": "user", "content": "primer turno"}

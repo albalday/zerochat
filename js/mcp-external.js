@@ -209,14 +209,12 @@
   /** Identificadores de servicios MCP externos requeridos por el entorno del proyecto activo. */
   function desiredExternalServers(appConfig = getConfig().getActive()) {
     const ids = Array.isArray(appConfig?.mcpServers) ? appConfig.mcpServers : [];
-    const desired = ids.filter(id => typeof id === 'string' && id.trim()).map(id => id.trim());
-    if (appConfig?.browser === 'playwright' && !desired.includes('playwright')) desired.push('playwright');
-    return [...new Set(desired)];
+    return [...new Set(ids.filter(id => typeof id === 'string' && id.trim()).map(id => id.trim()))];
   }
 
   /**
    * Concilia en serie los servicios externos en ejecución con el proyecto activo: detiene los que
-   * sobran (incluido Playwright si se cambia a otro navegador) y arranca los habilitados que siguen
+   * sobran y arranca los habilitados que siguen
    * detenidos. Devuelve `{ started, stopped, failed }` con sus ids.
    */
   function reconcileProjectServers(manager, appConfig = getConfig().getActive(), servers = getState().get('mcp').externalServers) {

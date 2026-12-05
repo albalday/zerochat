@@ -16,6 +16,7 @@ import urllib.parse
 import uuid
 from pathlib import Path
 
+from browser.options import BROWSER_CONFIG_DEFAULTS, validate_browser_config
 from core.environment import DETECTED_OS, get_data_dir
 from core.limits import MAX_PATH_LENGTH, RUN_REASONING_LEVELS
 from core.live_events import notify_live_change
@@ -166,18 +167,10 @@ STORAGE_MIGRATIONS: list[tuple[int, str, str]] = [
             usage_json TEXT
         );
     """),
-    # browser_action se retira: los proyectos que la tenían como navegador pasan a Playwright MCP.
-    (15, "015_browser_action_to_playwright", """
-        UPDATE project_environments
-        SET config_json = json_set(config_json, '$.browser', 'playwright')
-        WHERE json_extract(config_json, '$.browser') = 'browser_action';
-    """),
 ]
 # Tope de un secreto guardado (una API key cabe de sobra).
 MAX_SECRET_LENGTH = 4096
-# Herramienta de navegación de cada proyecto (sección Navegador de Ajustes).
-BROWSER_TOOLS = ("none", "playwright")
-PROJECT_ENVIRONMENT_FIELDS = ("systemDataPrompt", "enabledTools", "mcpServers", "browser", "activeRagBranchIds")
+PROJECT_ENVIRONMENT_FIELDS = ("systemDataPrompt", "enabledTools", "mcpServers", "browserConfig", "activeRagBranchIds")
 PROJECT_ENVIRONMENT_KEYS = frozenset(PROJECT_ENVIRONMENT_FIELDS)
 MAX_PROJECT_PROMPT_LENGTH = 32768
 MAX_PROJECT_MCP_SERVERS = 64
@@ -898,12 +891,13 @@ def _patch_conversation_extra(session_id: str, patch: dict) -> bool:
     return True
 
 
-def mark_conversation_server_run(session_id: str, profile_name: str | None = None,
+def mark_conversation_server_run(session_id: str, profile_id: str | None = None,
                                  reasoning_effort: str | None = None) -> bool:
-    """Marca la conversación en SQLite como ejecutada en servidor asociándole el perfil y, si se indica, el razonamiento."""
+    """Marca la conversación en SQLite como ejecutada en servidor asociándole el id del perfil (nunca su nombre) y, si se
+    indica, el razonamiento."""
     patch: dict = {"server_run": True}
-    if profile_name:
-        patch["profile_id"] = str(profile_name).strip()
+    if profile_id:
+        patch["profile_id"] = str(profile_id).strip()
     if reasoning_effort and reasoning_effort in RUN_REASONING_LEVELS:
         patch["reasoning_effort"] = reasoning_effort
     return _patch_conversation_extra(session_id, patch)
@@ -1428,7 +1422,7 @@ def _empty_project_environment() -> dict:
         "systemDataPrompt": None,
         "enabledTools": {},
         "mcpServers": [],
-        "browser": "none",
+        "browserConfig": dict(BROWSER_CONFIG_DEFAULTS),
         "activeRagBranchIds": [],
         "saved": False,
         "updatedAt": 0,
@@ -1479,17 +1473,11 @@ def _validate_project_id_list(raw, label: str, max_items: int) -> list[str]:
     return unique_items
 
 
-def _validate_project_browser(browser) -> str:
-    if browser not in BROWSER_TOOLS:
-        raise ValueError(f"browser debe ser uno de: {', '.join(BROWSER_TOOLS)}")
-    return browser
-
-
 _PROJECT_ENV_VALIDATORS = {
     "systemDataPrompt": validate_project_prompt,
     "enabledTools": _validate_enabled_tools,
     "mcpServers": lambda raw: _validate_project_id_list(raw, "mcpServers", MAX_PROJECT_MCP_SERVERS),
-    "browser": _validate_project_browser,
+    "browserConfig": validate_browser_config,
     "activeRagBranchIds": lambda raw: _validate_project_id_list(raw, "activeRagBranchIds", MAX_PROJECT_RAG_BRANCHES),
 }
 
@@ -1548,6 +1536,17 @@ def save_project_environment(project_key: str, raw_patch: dict) -> dict:
                     updated_at = excluded.updated_at;
             """, (clean_key, json.dumps(stored, ensure_ascii=False), now))
             return {**stored, "saved": True, "updatedAt": now}
+
+
+def replace_project_browser_engine(engine: str, replacement: str) -> None:
+    """Pasa a `replacement` los navegadores de proyecto que usan el motor `engine`, que se ha quitado."""
+    with open_storage() as conn:
+        with _immediate_transaction(conn):
+            conn.execute("""
+                UPDATE project_environments
+                SET config_json = json_set(config_json, '$.browserConfig.engine', ?)
+                WHERE json_extract(config_json, '$.browserConfig.engine') = ?;
+            """, (replacement, engine))
 
 
 MAX_PROJECT_SECRETS = 50

@@ -1,8 +1,4 @@
 {
-  "browserTools": [
-    "none",
-    "playwright"
-  ],
   "playwrightEngines": [
     "chromium",
     "firefox",

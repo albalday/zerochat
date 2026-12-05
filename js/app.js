@@ -17,7 +17,7 @@
     ChatUISidebar: UISidebar, ChatUISettings: UISettings, ChatUIShell: UIShell,
     ChatUITransfer: UITransfer, ChatUIProfiles: UIProfiles, ChatUIComposer: UIComposer,
     ChatUICommandJobs: UICommandJobs, ChatUIConversation: UIConversation,
-    ChatUITelemetry: UITelemetry, ChatUIMcp: UIMcp, ChatUIBrowser: UIBrowser,
+    ChatUITelemetry: UITelemetry, ChatUIMcp: UIMcp,
     ChatUIConnection: UIConnection, ChatRagUI: RagUI, ChatRunMode: RunMode,
     ChatBackendSession: BackendSession, ChatServerRun: ServerRun, ChatTabAlert: TabAlert,
     ChatProfileCheck: ProfileCheck, ChatContextManager: ContextManager,
@@ -222,7 +222,6 @@
     temperatureHint: 'temperature-hint',
     inspectorResults: 'inspector-results',
     agentToolsContainer: 'agent-tools-container',
-    settingsBrowser: 'settings-browser',
     // Conexión con el servidor local e identificación
     settingLocalBackend: 'setting-local-backend',
     connectionRemoteFields: 'connection-remote-fields',
@@ -554,9 +553,6 @@
   }
 
   const isBusy = () => State.isConversationBusy();
-  const recheckFailedProfile = () => {
-    if (State.get('ui').profileCheck.status === 'error') ProfileCheck.recheck();
-  };
   const renderProjectPanel = () => UIProject.renderProjectPanel(elements);
 
   // ==========================================================================
@@ -925,10 +921,6 @@
 
   function subscribeToState() {
     State.subscribe('streaming', syncComposerBusyControls);
-    // Un turno terminado puede indicar que el servidor ya responde: el perfil en error se vuelve a comprobar.
-    State.subscribe(state => state.streaming.isGenerating, (generating, wasGenerating) => {
-      if (wasGenerating && !generating) recheckFailedProfile();
-    });
     State.subscribe(state => state.sessions.activeId, () => {
       syncComposerBusyControls();
       syncLiveServerRun();
@@ -1033,7 +1025,6 @@
     if (UISidebar.isMobile()) UISidebar.closeSidebar(elements);
 
     RagUI.initRagUI();
-    UIBrowser.mountBrowserUI(elements.settingsBrowser, openSettingsSection);
     UIConnection.mount({
       openButton: elements.btnOpenConnection, local: elements.settingLocalBackend,
       remoteFields: elements.connectionRemoteFields, url: elements.settingBackendUrl,
@@ -1080,12 +1071,10 @@
         .then(() => ConversationService.switchToSession(launchChatId, getConversationServiceOptions()))
         .catch(error => console.warn('[App] Could not open the requested conversation:', error));
     }
-    // Al volver a la pestaña se relee enseguida el estado vivo del servidor local (o se reconecta) y se vuelve a
-    // comprobar el perfil si había fallado.
+    // Al volver a la pestaña se relee enseguida el estado vivo del servidor local (o se reconecta).
     document.addEventListener('visibilitychange', () => {
       if (document.visibilityState !== 'visible') return;
       MCP.manager.onPageVisible();
-      recheckFailedProfile();
     });
     TabAlert.mount();
     State.subscribe(state => getAttentionCounts(state.sessions, state.mcp), syncAttention);

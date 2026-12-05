@@ -138,7 +138,6 @@
         prompt,
         profile,
         profile_data: profileData,
-        fallback_profile: fallbackProfile = null,
         profiles: serverProfiles,
         export: exportFormat,
         conversation_id: conversationId,
@@ -180,21 +179,10 @@
       };
       if (profile) await activateNamed(profile);
 
-      // La comprobación del perfil, como en la interfaz: da el límite de contexto real y avisa si el modelo no está listo.
-      // Vuelve a comprobar sola al cambiar de perfil, así que settled() espera también la del de respaldo.
+      // La comprobación del perfil, como en la interfaz, solo para el límite de contexto real: si el turno no llega al
+      // modelo, lo dice su resultado (error_kind) y el servidor lo repite con el perfil de respaldo.
       getProfileCheck().start();
       await getProfileCheck().settled();
-      let check = getState().get('ui').profileCheck;
-      // Solo si el modelo del principal no está listo (unchecked cuenta como listo), y una vez: el servidor lo anota
-      // como el perfil usado de la ejecución y de su conversación.
-      if (check.status === 'error' && fallbackProfile) {
-        console.warn(`[RunMode] The model of ${profile} is not ready (${check.reason}): using the fallback profile ${fallbackProfile}`);
-        await activateNamed(fallbackProfile);
-        await send('zerochat/run/fallback', { reason: check.reason });
-        await getProfileCheck().settled();
-        check = getState().get('ui').profileCheck;
-      }
-      if (check.status === 'error') console.warn(`[RunMode] The model is not ready (${check.reason}): ${check.message}`);
       // El razonamiento de --run-file va después del perfil, que trae el suyo; sin él (null) queda el del perfil.
       if (typeof reasoning === 'string') getConfig().updateRuntime({ reasoningEffort: reasoning });
 
@@ -228,7 +216,7 @@
       // La conversación queda guardada con la pausa, nueva o no: se reanuda por su id.
       let result;
       if (generated?.error) {
-        result = { error: generated.error };
+        result = { error: generated.error, errorKind: generated.errorKind };
       } else if (generated?.limit) {
         result = { limit: generated.limit };
       } else if (question) {
@@ -253,7 +241,7 @@
       } else if (result.limit) {
         await send('zerochat/run/result', { limit: result.limit });
       } else if (result.error) {
-        await send('zerochat/run/result', { error: result.error });
+        await send('zerochat/run/result', { error: result.error, ...(result.errorKind ? { error_kind: result.errorKind } : {}) });
       } else {
         await send('zerochat/run/result', { text: result.text });
       }

@@ -53,7 +53,7 @@ test('ChatUIMcp - concilia servicios del proyecto en silencio, detiene los sobra
     { id: 'obsolete', status: 'running' }
   ];
   setup(t, { status: 'connected', externalServers: servers });
-  ChatConfig.updateRuntime({ mcpServers: ['memory', 'composio', 'running'], browser: 'playwright' });
+  ChatConfig.updateRuntime({ mcpServers: ['memory', 'composio', 'running', 'playwright'] });
   const started = [];
   const stopped = [];
   const alerts = [];
@@ -76,7 +76,7 @@ test('ChatUIMcp - concilia servicios del proyecto en silencio, detiene los sobra
   assert.match(alerts[0].message, /Composio/);
   assert.doesNotMatch(alerts[0].message, /Memoria/);
 
-  // Al cambiar de proyecto y desactivar Playwright, detiene playwright y arranca solo los del proyecto nuevo.
+  // Al cambiar a un proyecto sin Playwright, lo detiene y arranca solo los del proyecto nuevo.
   alerts.length = 0;
   started.length = 0;
   stopped.length = 0;
@@ -85,7 +85,7 @@ test('ChatUIMcp - concilia servicios del proyecto en silencio, detiene los sobra
     { id: 'playwright', status: 'running', displayName: { es: 'Playwright' } }
   ];
   setup(t, { status: 'connected', externalServers: switched });
-  ChatConfig.updateRuntime({ mcpServers: ['memory'], browser: 'none' });
+  ChatConfig.updateRuntime({ mcpServers: ['memory'] });
   assert.deepEqual(await ChatUIMcp.reconcileProjectServices(switched), ['memory']);
   assert.deepEqual(stopped, ['playwright']);
   assert.deepEqual(started, ['memory']);
@@ -95,7 +95,7 @@ test('ChatUIMcp - concilia servicios del proyecto en silencio, detiene los sobra
   started.length = 0;
   stopped.length = 0;
   setup(t, { status: 'connected', externalServers: [{ id: 'memory', status: 'running' }] });
-  ChatConfig.updateRuntime({ mcpServers: ['memory'], browser: 'none' });
+  ChatConfig.updateRuntime({ mcpServers: ['memory'] });
   await ChatUIMcp.reconcileProjectServices([{ id: 'memory', status: 'stopped' }]);
   assert.deepEqual(started, []);
   assert.deepEqual(stopped, []);
@@ -103,7 +103,7 @@ test('ChatUIMcp - concilia servicios del proyecto en silencio, detiene los sobra
 
 test('ChatUIMcp - renderExternalServers pinta opciones de texto (y secretos) escapando valores', () => {
   let html = '';
-  const container = { set innerHTML(v) { html = v; }, get innerHTML() { return html; }, querySelectorAll: () => [] };
+  const container = { set innerHTML(v) { html = v; }, get innerHTML() { return html; }, querySelectorAll: () => [], querySelector: () => null };
   ChatUIMcp.renderExternalServers(container, [{
     id: 'mail',
     status: 'stopped',

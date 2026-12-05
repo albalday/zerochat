@@ -8,7 +8,13 @@ from __future__ import annotations
 import inspect
 import json
 
-from browser.config import PLAYWRIGHT_SERVER_ID, active_browser_session, load_browser_config, set_active_browser_session
+from browser.config import (
+    PLAYWRIGHT_SERVER_ID,
+    active_browser_session,
+    browser_project_changes,
+    launched_browser_config,
+    set_active_browser_session,
+)
 from core.logging import log_event
 from core.rpc import INTERNAL_ERROR, INVALID_PARAMS, RpcOutcome, dispatch_table, rpc_error, rpc_result
 from mcp.manager import GLOBAL_MCP_MANAGER, public_tool_name
@@ -48,6 +54,9 @@ def execute_tool(origin: str, tool_name: str, args: dict, ctx: SecurityContext,
                    "seconds after its last action; tell the user or try again later. To use a browser at the same "
                    "time as that conversation, run this one on the server: it gets a browser of its own.")
         return {"content": [{"type": "text", "text": _tool_error(message)}], "isError": True}, None, message
+    # Playwright usa el navegador del proyecto que lo pide: si arrancó con el de otro, se reinicia con este.
+    if browser and browser_project_changes(ctx.key):
+        GLOBAL_MCP_MANAGER.restart_if_running(PLAYWRIGHT_SERVER_ID)
     try:
         return run_tool(origin, tool_name, args, ctx)
     finally:
@@ -60,7 +69,7 @@ def _reset_browser() -> None:
     """Deja en blanco el navegador que pasa a otra conversación (M98-D17): sin cookies, sesiones ni páginas de la
     anterior. Playwright con «Tu navegador» es el del usuario y no se toca."""
     try:
-        if load_browser_config()["mode"] == "own":
+        if launched_browser_config()["mode"] == "own":
             if active_browser_session() is not None:
                 # La conversación anterior usaba una sesión nombrada: volver a --isolated para no heredarla.
                 set_active_browser_session(None, None)

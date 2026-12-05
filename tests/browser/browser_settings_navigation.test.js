@@ -97,8 +97,8 @@ describe('Browser UI - Navegación de Configuración Móvil y Sidebar', { concur
 
       assert.deepEqual(
         await page.$$eval('.sidebar-settings-project-group .sidebar-settings-item', els => els.map(el => el.dataset.section)),
-        ['model', 'tools', 'mcp', 'browser', 'permissions'],
-        'El bloque de proyecto agrupa exactamente las cinco secciones de proyecto'
+        ['model', 'tools', 'mcp', 'permissions'],
+        'El bloque de proyecto agrupa exactamente las cuatro secciones de proyecto'
       );
       assert.equal(await page.locator('.sidebar-settings-project-group [data-section="rag"]').count(), 0);
 
@@ -136,28 +136,51 @@ describe('Browser UI - Navegación de Configuración Móvil y Sidebar', { concur
     });
   });
 
-  test('Browser UI - el token de la extensión solo muestra si está guardado y se guarda o borra al momento', async () => {
+  test('Browser UI - el navegador de la tarjeta de Playwright se guarda en el proyecto y el token al momento sin mostrarse', async () => {
     await withTestApp({ viewport: { width: 1280, height: 800 } }, async page => {
       page.setDefaultTimeout(5000);
       await page.evaluate(() => {
         window.__tokenCalls = [];
+        window.__envPatches = [];
         window.ChatDialogs.confirm = async () => true;
         window.ChatMCP.manager.clients.set('mcp_proxy', {
           async request(method, params) {
             if (method === 'zerochat/browser/engines/list') {
-              return { config: { mode: 'own', engine: 'chromium', userBrowser: 'chrome', headless: true, userAgentMode: 'auto', userAgent: '' }, extensionTokenConfigured: false, engines: [{ id: 'chromium', installed: true }], systemBrowsers: { chrome: true }, extensions: {} };
+              return { extensionTokenConfigured: false, engines: [{ id: 'chromium', installed: true }], systemBrowsers: { chrome: true }, extensions: {} };
             }
             if (method === 'zerochat/browser/extension_token/set') {
               window.__tokenCalls.push(params.token);
               return { extensionTokenConfigured: params.token !== null };
             }
+            if (method === 'zerochat/project/environment/set') {
+              window.__envPatches.push(params);
+              return { projectEnvironment: { saved: true, mcpServers: [], enabledTools: {}, browserConfig: params.browserConfig, updatedAt: 1 } };
+            }
             return {};
           }
         });
-        window.ChatState.set('mcp', { status: 'connected', serverInfo: { name: 'ZeroChat', cwd: '/p' }, playwright: { installed: true } });
+        window.ChatConfig.updateRuntime({ browserConfig: { mode: 'own', engine: 'chromium', userBrowser: 'chrome', headless: true, userAgentMode: 'auto', userAgent: '' } });
+        window.ChatState.set('mcp', {
+          status: 'connected', serverInfo: { name: 'ZeroChat', cwd: '/p' }, playwright: { installed: true },
+          externalServers: [{ id: 'playwright', status: 'stopped', displayName: { es: 'Playwright' } }]
+        });
       });
-      await openSettings(page, 'browser');
-      await page.locator('input[name="browser-tool"][value="playwright"]').check();
+      await openSettings(page, 'mcp');
+      await page.evaluate(() => { document.querySelector('details.mcp-server-item[data-server-id="playwright"]').open = true; });
+      await page.waitForSelector('[data-browser-root] input[name="browser-show-window"]');
+
+      await page.locator('[data-browser-root] input[name="browser-show-window"]').check();
+      await page.waitForFunction(() => window.__envPatches.length === 1);
+      assert.equal(await page.evaluate(() => window.__envPatches[0].browserConfig.headless), false, 'El cambio se guarda en el entorno del proyecto');
+      assert.equal(await page.evaluate(() => window.ChatConfig.getActive().browserConfig.headless), false);
+
+      await page.selectOption('#browser-user-agent-mode', 'custom');
+      await page.waitForSelector('#browser-user-agent-error');
+      assert.equal(await page.evaluate(() => window.__envPatches.length), 1, 'Un User-Agent personalizado vacío no se guarda');
+      await page.selectOption('#browser-user-agent-mode', 'rotate');
+      await page.waitForFunction(() => window.__envPatches.length === 2);
+
+      await page.locator('input[name="browser-mode"][value="user"]').check();
       const badge = '[data-browser-action="token-set"] >> xpath=preceding-sibling::span[@role="status"]';
       assert.equal(await page.textContent(badge), 'Sin guardar');
       assert.equal(await page.locator('[data-browser-action="token-delete"]').count(), 0);
@@ -167,16 +190,15 @@ describe('Browser UI - Navegación de Configuración Móvil y Sidebar', { concur
       assert.equal(await page.locator('#notice-input').getAttribute('type'), 'password');
       await page.locator('#notice-input').fill('mal token!');
       await page.locator('#notice-accept').click();
-      await page.waitForSelector('#settings-browser .status-error');
-      assert.match(await page.textContent('#settings-browser .status-error'), /letras, cifras/, 'un token no válido no se envía');
+      await page.waitForSelector('[data-browser-root] .status-error');
+      assert.match(await page.textContent('[data-browser-root] .status-error'), /letras, cifras/, 'un token no válido no se envía');
       await page.click('[data-browser-action="token-set"]');
       await page.waitForSelector('#notice-dialog[open] #notice-input');
-      assert.equal(await page.locator('#notice-input').getAttribute('type'), 'password');
       await page.locator('#notice-input').fill('PLAYWRIGHT_MCP_EXTENSION_TOKEN="tok_1"');
       await page.locator('#notice-accept').click();
       await page.waitForSelector('[data-browser-action="token-delete"]');
       assert.equal(await page.textContent(badge), 'Guardado');
-      assert.doesNotMatch(await page.innerHTML('#settings-browser'), /tok_1/, 'el token no queda en la página');
+      assert.doesNotMatch(await page.innerHTML('[data-browser-root]'), /tok_1/, 'el token no queda en la página');
 
       await page.click('[data-browser-action="token-delete"]');
       await page.waitForFunction(() => !document.querySelector('[data-browser-action="token-delete"]'));
@@ -184,20 +206,12 @@ describe('Browser UI - Navegación de Configuración Móvil y Sidebar', { concur
     });
   });
 
-  test('Browser UI - un error al guardar navegador no persiste permisos parciales y un fallo en MCP revierte el interruptor', async () => {
+  test('Browser UI - un fallo al guardar en MCP revierte el interruptor', async () => {
     await withTestApp({ viewport: { width: 1280, height: 800 } }, async page => {
       page.setDefaultTimeout(5000);
       await page.evaluate(() => {
-        window.__securityUpdateCalls = 0;
         window.ChatMCP.manager.clients.set('mcp_proxy', {
           async request(method) {
-            if (method === 'zerochat/security/update') {
-              window.__securityUpdateCalls += 1;
-              return { policies: { allowAll: false, tools: {}, servers: {}, directoryRules: ['RWX:/p/**'], commandPatterns: { global: [], project: [], session: [] } } };
-            }
-            if (method === 'zerochat/browser/engines/list') {
-              return { config: { mode: 'own', engine: 'chromium', userBrowser: 'chrome', headless: true, userAgentMode: 'auto', userAgent: '' }, extensionTokenConfigured: false, engines: [{ id: 'chromium', installed: true }], systemBrowsers: { chrome: true }, extensions: {} };
-            }
             if (method === 'zerochat/project/environment/set') {
               window.__envSetFailed = true;
               throw new Error('backend save failed');
@@ -214,16 +228,6 @@ describe('Browser UI - Navegación de Configuración Móvil y Sidebar', { concur
         });
         window.ChatToolSecurity.manager.applyPolicies({ allowAll: false, directoryRules: ['RWX:/p/**'] });
       });
-
-      // Cambiar permiso + User-Agent personalizado vacío en Navegador: no debe enviar zerochat/security/update.
-      await openSettings(page, 'permissions');
-      await page.fill('#mcp-directory-rules', 'R:/p/**');
-      await openSettings(page, 'browser');
-      await page.locator('input[name="browser-tool"][value="playwright"]').check();
-      await page.selectOption('#browser-user-agent-mode', 'custom');
-      await page.click('#btn-save-settings');
-      assert.equal(await page.evaluate(() => document.getElementById('settings-dialog').open), true);
-      assert.equal(await page.evaluate(() => window.__securityUpdateCalls), 0, 'Permisos no se guardan si Navegador falla validación');
 
       // Fallo al persistir interruptor en Ajustes › MCP revierte estado y checkbox.
       await openSettings(page, 'mcp');

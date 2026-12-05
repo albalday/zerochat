@@ -36,7 +36,7 @@
       <h2>2. Context indicator</h2>
       <p>The indicator, for example <code>~1.4k / 128k*</code>, compares used tokens with the model's capacity. <code>~</code> marks estimated usage and <code>*</code> marks a calculated capacity.</p>
       <p>At startup or when selecting a profile, ZeroChat queries the server's model list with its API key: a green dot next to the profile confirms it is ready (or red with the reason if the server is unreachable, rejects the key or lacks the model) and adopts the published capacity. If none is published, a calculated capacity is used; WebLLM profiles use their configured context window.</p>
-      <p>Capacity is not stored in the profile: it is checked every time. To recheck manually after starting a local server, click the active profile in the menu or use the magnifier; if it stayed red, it also rechecks automatically when returning to the tab and after each reply.</p>
+      <p>Capacity is not stored in the profile: it is checked every time. To recheck manually after starting a local server, click the active profile in the menu or use the magnifier; after that, each reply turns the dot green if the model answered, or red if it could not be reached.</p>
       <ul><li><strong>Normal:</strong> below 60%.</li>
       <li><strong>Warning:</strong> from 60% to below 85%.</li>
       <li><strong>Critical:</strong> 85% and above.</li></ul>

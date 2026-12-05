@@ -3,8 +3,8 @@
  * activo o su conexión (tipo, URL o modelo) consulta con su API key el listado de modelos del servidor y publica si
  * el modelo está listo (ui.profileCheck: estado y motivo) y su límite de contexto (config.modelContextLimit), real si
  * el servidor lo publica y, si no, null para que el gestor de contexto use el calculado. No guarda nada en el perfil.
- * La interfaz la repite con recheck() al pulsar el perfil activo o inspeccionarlo, y si quedó en error, al volver a
- * la pestaña o terminar un turno. Un perfil que solo funciona en el servidor local se repite además al conectar con él.
+ * La interfaz la repite con recheck() al pulsar el perfil activo o inspeccionarlo, y un perfil que solo funciona en el
+ * servidor local, al conectar con él. Después, el resultado real de cada turno (reportTurn) es el que pone el estado.
  */
 (function (root, factory) {
   if (typeof exports === 'object' && typeof module !== 'undefined') {
@@ -122,8 +122,21 @@
     return latest;
   }
 
+  /**
+   * El resultado real de un turno con el perfil activo: sin error, su modelo respondió (ready); con un fallo que no
+   * llegó al modelo (error.modelUnavailable de ChatAPI), error con su motivo según el código HTTP, si lo hubo.
+   */
+  function reportTurn(error = null) {
+    if (!error) {
+      getState().setProfileCheck({ status: 'ready' });
+      return;
+    }
+    const reason = error.status === 401 || error.status === 403 ? 'auth' : error.status ? 'server' : 'unreachable';
+    getState().setProfileCheck({ status: 'error', reason, message: error.message || String(error) });
+  }
+
   /** Espera a la última comprobación lanzada (el runner, antes de su primer turno). */
   const settled = () => latest;
 
-  return { start, recheck, settled };
+  return { start, recheck, reportTurn, settled };
 }));

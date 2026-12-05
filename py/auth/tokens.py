@@ -25,7 +25,6 @@ RUNNER_ALLOWED_METHODS = frozenset({
     "tools/call",
     "zerochat/run/prompt",
     "zerochat/run/profile",
-    "zerochat/run/fallback",
     "zerochat/run/progress",
     "zerochat/run/usage",
     "zerochat/run/export",

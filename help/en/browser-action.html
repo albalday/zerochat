@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Model browser · ZeroChat Help · 11.x</title>
-  <meta name="description" content="Choosing the browsing tool and the Playwright MCP browser in Settings › Browser.">
+  <meta name="description" content="The model browser with Playwright MCP: its service and each project’s browser in Settings › MCP.">
   <link rel="stylesheet" href="../help.css">
 </head>
 <body>
@@ -15,16 +15,12 @@
         <div class="header-actions"><a href="../browser-action.html" class="top-nav-link">Español</a><a href="mcp.html" class="top-nav-link">← MCP</a></div>
       </div>
       <h1>Model browser</h1>
-      <p class="subtitle">Choosing the browsing tool and the Playwright MCP browser in Settings › Browser.</p>
+      <p class="subtitle">The model browser with Playwright MCP: its service and each project’s browser in Settings › MCP.</p>
     </header>
 
     <div class="card">
-      <p>In <strong>Settings › Browser</strong> you choose whether the model browses. It needs the local server (<code>zerochat</code>) with Node.js and <code>npm</code>; on Windows, see <a href="mcp.html#nodejs-windows">Installing Node.js on Windows</a>. Playwright cannot currently be used on Termux, so there is no model browser on Android. No option controls the ZeroChat tab.</p>
-      <ul>
-        <li><strong>None:</strong> the model does not drive a browser, although it can still search and read pages.</li>
-        <li><strong>Playwright MCP:</strong> the complete Playwright toolset, with the browser you choose below. When you save this option, Playwright MCP starts if it is stopped (and stops when choosing None). New projects start with None.</li>
-      </ul>
-      <p>Even if Playwright MCP is running, its tools are not offered to the model if you choose None. The choice belongs to the active project’s environment (or <code>general</code> without a project), not the connection profile, and switching projects reconciles whether Playwright MCP starts or stops. Valid screenshots are shown in the tool card and handed to the model as visual evidence.</p>
+      <p>The model browses with the <strong>Playwright</strong> service in <strong>Settings › MCP</strong>: starting it in a project offers its tools to the model in that project, and stopping it stops offering them. It needs the local server (<code>zerochat</code>) with Node.js and <code>npm</code>; on Windows, see <a href="mcp.html#nodejs-windows">Installing Node.js on Windows</a>. Playwright cannot currently be used on Termux, so there is no model browser on Android. No setting controls the ZeroChat tab.</p>
+      <p>The browser is set up in the Playwright card, under <strong>Browser for this project</strong>. The mode, engine, window and User-Agent belong to each project (or to <code>general</code> without a project), so two projects can use different browsers; each change is saved right away and Playwright applies it on its next action, restarting if it was running with another browser. Installed engines and the extension token are shared by all projects. Valid screenshots are shown in the tool card and handed to the model as visual evidence.</p>
     </div>
 
     <div class="card" id="navegador-propio">
@@ -38,25 +34,21 @@
         <li><strong>User-Agent</strong> (only with Playwright’s Chromium, Firefox or WebKit; system Chrome, Edge and Chromium are real, up-to-date browsers and send their own): <strong>Automatic</strong> reuses the last real User-Agent captured from your browser and stored in SQLite (also in unattended runs), <strong>Rotate on each launch</strong> picks a different modern browser User-Agent on each session, and <strong>Custom</strong> uses the string you enter (up to 512 characters).</li>
         <li><strong>Show the window:</strong> by default the browser runs without a window (<code>--headless</code>); check it to watch what the model does.</li>
       </ul>
-      <p>Removing an engine stops Playwright MCP if it is running and starts it again when done.</p>
+      <p>Removing an engine stops Playwright MCP if it is running and starts it again when done; projects that used it switch to another installed engine.</p>
     </div>
 
     <div class="card" id="extension">
       <h2>Your browser</h2>
       <p>With this option, Playwright MCP connects to your Chrome, Edge or Chromium through the Playwright extension and uses your open tabs and sessions, without signing in again. You choose among the browsers detected on the system; it does not need to be the default one. Firefox and Safari do not support the extension; to use your Firefox sessions, sign in to those sites from the own browser.</p>
       <ol>
-        <li>In the chosen browser, open the <a href="https://chromewebstore.google.com/detail/playwright-extension/mmlmfjhmonkocbjadbfplnigmagldckm" target="_blank" rel="noopener noreferrer">Playwright extension in the Chrome Web Store</a> and click <strong>Add</strong>. In Edge, allow extensions from other stores first when asked. With Chromium, the profile where the extension is installed is used. Settings › Browser shows whether it is already installed in that browser.</li>
-        <li>Keep that browser open. In Settings › Browser choose <strong>Your browser</strong> and the browser, and save.</li>
+        <li>In the chosen browser, open the <a href="https://chromewebstore.google.com/detail/playwright-extension/mmlmfjhmonkocbjadbfplnigmagldckm" target="_blank" rel="noopener noreferrer">Playwright extension in the Chrome Web Store</a> and click <strong>Add</strong>. In Edge, allow extensions from other stores first when asked. With Chromium, the profile where the extension is installed is used. The Playwright card shows whether it is already installed in that browser.</li>
+        <li>Keep that browser open. In the Playwright card, under <strong>Browser for this project</strong>, choose <strong>Your browser</strong> and the browser.</li>
         <li>The first time the model browses after Playwright MCP starts, the extension asks you to accept the connection and choose the tab you share with it.</li>
       </ol>
       <p>To avoid accepting every connection, click <strong>Save token…</strong> in <strong>Extension token</strong> and paste the token shown in the extension window; pasting the whole <code>PLAYWRIGHT_MCP_EXTENSION_TOKEN=…</code> line works. It is saved right away and never shown again (Settings only shows whether it is saved; <strong>Delete</strong> removes it). It is saved obfuscated in the local SQLite database (<code>~/zerochat/storage/zerochat.db</code>), readable only by your user, and Playwright MCP receives it via environment variable when it starts. Whoever has the token can connect to your browser without your approval: do not share it.</p>
       <p>This mode always has a window: the model works in your open browser.</p>
     </div>
 
-    <div class="card">
-      <h2>On save</h2>
-      <p>With <strong>Save</strong>, the chosen tool is offered to the model in the active project, and the Playwright options are saved in SQLite and used the next time Playwright MCP starts; if it is running, ZeroChat asks whether to restart it now. Without the local server, the section only lets you choose the tool.</p>
-    </div>
 
     <div class="alert alert-warning">
       <strong>Privacy and security:</strong> the model can visit URLs and perform web actions. With <strong>Your browser</strong> it acts with your accounts: it can read what you see and submit forms on your behalf. Keep the permission policy on “Ask” and do not automate sensitive accounts or forms without reviewing them. In unattended runs the browser is not authorized on its own: without a saved authorization, the run pauses until you approve it.

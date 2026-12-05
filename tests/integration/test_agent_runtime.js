@@ -450,6 +450,21 @@ test('AgentRuntime - reenvía el razonamiento de cada paso dentro del turno, no 
   assert.equal(rejectedRes.status, 'completed');
   assert.deepEqual(efforts, ['xhigh', '', '']);
   assert.equal(logs.filter(entry => entry.type === 'warning' && /reasoning parameter/.test(entry.text)).length, 1);
+
+  const adjustedEfforts = [];
+  const adjustedRes = await runAgent(t, registry, {
+    api: {
+      streamChatCompletion: async params => {
+        adjustedEfforts.push(params.reasoningEffort);
+        if (adjustedEfforts.length === 1) return { accumulatedText: '', recoveredReason: 'reasoning_level_adjusted', adjustedReasoningEffort: 'high', toolCalls: [{ id: 'call_1', type: 'function', function: { name: 'lookup', arguments: '{}' } }] };
+        return { accumulatedText: 'Hecho.', toolCalls: [] };
+      }
+    },
+    reasoningEffort: 'medium',
+    messages: [{ role: 'user', content: 'Busca.' }]
+  });
+  assert.equal(adjustedRes.status, 'completed');
+  assert.deepEqual(adjustedEfforts, ['medium', 'high'], 'El resto del turno sigue con el nivel que admite el servidor');
 });
 
 test('AgentRuntime - cancelación manual con AbortSignal conserva el texto recibido sin ejecutar herramientas', async t => {

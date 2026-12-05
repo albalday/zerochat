@@ -10,6 +10,7 @@ from pathlib import Path
 import shutil
 
 from auth.login import LoginError, login
+from browser.config import PLAYWRIGHT_SERVER_ID, browser_project_changes
 from browser.rpc import dispatch_browser
 from core.environment import DETECTED_OS, get_no_project_dir
 from core.rpc import INTERNAL_ERROR, INVALID_PARAMS, RpcOutcome, parse_nonneg_int, rpc_error, rpc_not_supported, rpc_result
@@ -267,8 +268,13 @@ LOCAL_METHODS = {
 }
 
 
-def _server_control(method: str, params: dict, _ctx: SecurityContext) -> RpcOutcome:
-    return dispatch_server_control(method, params) if method in SERVER_CONTROL_METHODS else rpc_not_supported(method)
+def _server_control(method: str, params: dict, ctx: SecurityContext) -> RpcOutcome:
+    if method not in SERVER_CONTROL_METHODS:
+        return rpc_not_supported(method)
+    # Playwright arranca con el navegador del proyecto que lo enciende.
+    if method == "zerochat/external/servers/start" and params.get("serverId") == PLAYWRIGHT_SERVER_ID:
+        browser_project_changes(ctx.key)
+    return dispatch_server_control(method, params)
 
 
 # Grupos de métodos, por prefijo: cada despachador recibe (method, params, ctx).
