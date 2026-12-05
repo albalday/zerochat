@@ -364,6 +364,14 @@
   border-color: var(--border-strong);
 }
 
+/* En MCP los apartados plegables son secciones planas, como el del servidor local: las cajas son los servicios. */
+#settings-mcp .settings-collapsible-card {
+  padding: 0 0 0.85rem;
+  border: none;
+  border-bottom: 1px solid var(--border-color);
+  border-radius: 0;
+}
+
 .settings-collapsible-summary {
   cursor: pointer;
   list-style: none;
@@ -552,8 +560,20 @@
   border-radius: var(--radius-md);
 }
 
+/* Dentro de la caja de herramientas del servicio, filas separadas por líneas en vez de tarjetas. */
+.mcp-server-tools-list {
+  gap: 0;
+}
+
 .mcp-server-tools-list .mcp-tool-card {
-  background: var(--bg-surface);
+  padding: 0.5rem 0.15rem;
+  border: none;
+  border-radius: 0;
+  background: transparent;
+}
+
+.mcp-server-tools-list .mcp-tool-card + .mcp-tool-card {
+  border-top: 1px solid var(--border-subtle);
 }
 
 .mcp-tool-info {
@@ -1175,6 +1195,7 @@
   padding-top: 0.65rem;
   min-width: 0;
   overflow-wrap: anywhere;
+  container: mcp-server / inline-size;
 }
 
 .mcp-server-tools-details {
@@ -1397,8 +1418,16 @@
 
 @media (max-width: 640px) {
   #settings-mcp .mcp-server-summary,
-  #settings-mcp .mcp-tool-card {
+  #settings-mcp #mcp-tools-container .mcp-tool-card {
     padding: 0.65rem 0.75rem;
+  }
+
+  #settings-mcp .mcp-server-body {
+    padding: 0.6rem 0.65rem 0.7rem;
+  }
+
+  #settings-mcp .mcp-server-tools-details[open] {
+    padding: 0.45rem 0.55rem 0.55rem;
   }
 
   #settings-mcp .btn-mcp-server-trust,
