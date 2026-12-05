@@ -20,7 +20,6 @@
     ],
     category: 'web',
     settings: { titleKey: 'agent_web_title', descKey: 'agent_web_desc' },
-    promptGuide: '- `fetch_web_page(url="...")`: Downloads and extracts clean text from public web pages, HTML articles, PDFs and office documents (docx, xlsx, pptx, odt, ods, odp).',
     execute: (args, context) => context.services.webBrowser.fetchPage(Cards.getUrlArg(args)),
     result: {
       toModel: (_args, result) => JSON.stringify(result),

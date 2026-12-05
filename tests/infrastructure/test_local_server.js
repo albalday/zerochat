@@ -330,7 +330,7 @@ describe('Servidor local zerochat.py', () => {
     assert.equal(htmlRes.status, 200, 'Debe servir zerochat.html con 200 OK');
     assert.match(htmlRes.headers.get('content-type') || '', /text\/html/);
     assert.ok((await htmlRes.text()).includes('ZeroChat'), 'El contenido debe ser el HTML de ZeroChat');
-    for (const [file, type] of [['files.html', /text\/html/], ['js/app.js', /javascript/], ['css/tokens.css', /text\/css/], ['manifest.webmanifest', /manifest/]]) {
+    for (const [file, type] of [['js/app.js', /javascript/], ['css/tokens.css', /text\/css/], ['manifest.webmanifest', /manifest/]]) {
       const res = await fetch(`${baseUrl}/${file}`);
       assert.equal(res.status, 200, file);
       assert.match(res.headers.get('content-type') || '', type, file);
@@ -359,7 +359,7 @@ describe('Servidor local zerochat.py', () => {
       assert.deepEqual([res.status, res.body], [400, '{"error": "Invalid path"}'], `${method} ${rawPath}`);
     }
     // Un .. en la consulta no es una ruta.
-    assert.equal((await raw('GET', '/files.html?path=../x')).status, 200);
+    assert.equal((await raw('GET', '/zerochat.html?project=../x')).status, 200);
   });
 
   test('guarda por HTTP real conversaciones de más de 1 MiB en tramos sin recibir 413', async () => {

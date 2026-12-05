@@ -26,7 +26,6 @@
 
   const TOOL_CALLS_SVG = '<svg class="ui-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m14 6 4 4-8 8-4-4z"></path><path d="m5 19-2 2"></path><path d="m17 7 2-2"></path></svg>';
 
-  // Un subagente anida grupos dentro de su tarjeta: cada grupo solo gestiona sus zonas directas.
   const GROUP_CARDS = ':scope > .tool-call-group-history > .tool-call-group-cards';
   const GROUP_ACTIVE_CARDS = ':scope > .tool-call-group-active-cards';
   const MAX_CARDS_PER_GROUP = 20;
@@ -78,9 +77,7 @@
 
   function appendToolCard(container, card, options = {}) {
     // Las visualizaciones, las preguntas al usuario y las esperas son resultado principal, no ruido de ejecución.
-    // El subagente ya agrupa sus propias herramientas: dentro de un grupo quedaría doblemente
-    // enmarcado y, mientras se ejecuta, el grupo no podría ocultarlo.
-    if (card.querySelector('.chat-chart-card, .ask-user-card, .subagent-card, .wait-tool-card')) {
+    if (card.querySelector('.chat-chart-card, .ask-user-card, .wait-tool-card')) {
       container.appendChild(card);
       return null;
     }
@@ -811,8 +808,7 @@
 
   /**
    * Vista de tarjetas en vivo dentro de `container` para AgentCore.dispatchToolCall: cada tarjeta
-   * abierta pide en ella la autorización y se completa con el resultado. `nest` abre otra vista
-   * dentro de la tarjeta, donde el subagente pinta las suyas.
+   * abierta pide en ella la autorización y se completa con el resultado.
    */
   function createCardView(container, { attachListeners, scrollToBottom }) {
     return {
@@ -824,8 +820,6 @@
         scrollToBottom();
         return {
           element,
-          attachListeners,
-          nest: nestedContainer => createCardView(nestedContainer, { attachListeners, scrollToBottom }),
           requestAuthorization(toolCall, authorization) {
             scrollToBottom();
             return promptToolAuthorization(element, toolCall, authorization);

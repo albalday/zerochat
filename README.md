@@ -76,7 +76,7 @@ ZeroChat es un entorno personal y privado de IA que escala de forma progresiva e
 
 - **Perfiles de IA y WebLLM:** OpenAI y APIs compatibles, Ollama, OpenRouter, Claude, Gemini e inferencia local WebGPU en el navegador con WebLLM. Soporta razonamiento, visión y llamadas a herramientas (*tool calling*).
 - **Documentos y RAG:** Adjuntos y colecciones locales con extracción de texto en el cliente y búsqueda léxica mediante Orama (sin requerir *embeddings* externos).
-- **Herramientas agénticas y proyectos:** Entorno aislado de JavaScript, búsqueda/lectura web, gráficos interactivos y subagentes; con el backend local añade carpetas de proyecto, comandos, servicios MCP y plantillas de agente.
+- **Herramientas agénticas y proyectos:** Entorno aislado de JavaScript, búsqueda/lectura web y gráficos interactivos; con el backend local añade carpetas de proyecto, comandos, servicios MCP, plantillas de agente y subagentes.
 - **Diagnóstico e historial:** Ramas de conversación, exportación a JSON/Markdown, impresión en PDF, métricas de contexto e inspección de peticiones.
 
 ### Inicio rápido

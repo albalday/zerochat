@@ -56,7 +56,6 @@
     aliases: ['web_search', 'duckduckgo_search', 'duckduckgo', 'search_internet', 'internet_search', 'search'],
     category: 'web',
     settings: { titleKey: 'agent_search_title', descKey: 'agent_search_desc' },
-    promptGuide: '- `search_web(query="...")`: Searches up-to-date information, news, articles, and links on the internet using DuckDuckGo.',
     execute: (args, context) => context.services.webSearch.search(getQuery(args)),
     result: {
       toModel: (_args, result) => result.markdown || JSON.stringify(result),

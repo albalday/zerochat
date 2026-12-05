@@ -158,12 +158,6 @@ test('AgentCore - las definiciones y la guía del prompt siguen los interruptore
     assert.ok(ragNames.includes(name), name);
   }
 
-  const guide = registry.getActivePromptGuide(config({ search_web: false }));
-  assert.match(guide, /AVAILABLE TOOLS AND FUNCTIONS/);
-  assert.match(guide, /execute_javascript/);
-  assert.doesNotMatch(guide, /search_web/);
-  assert.match(guide, new RegExp(AgentCore.TOOL_WORKFLOW_INSTRUCTION.slice(0, 30).replace(/[*]/g, '\\*')));
-
   // Las herramientas de Playwright y sus locales solo con Playwright entre los servicios MCP del proyecto.
   registry.registerTool(makeTool({ name: 'browser_fill_secret', category: 'mcp', settings: { showInSettings: true }, metadata: { mcpServerId: 'mcp_proxy' }, execute: async () => '' }));
   registry.registerTool(makeTool({ name: 'browser_session', category: 'mcp', settings: { showInSettings: true }, metadata: { mcpServerId: 'mcp_proxy' }, execute: async () => '' }));
@@ -193,8 +187,6 @@ test('AgentCore - una herramienta MCP activa sustituye a las nativas que declara
   const web = enabledTools => active(enabledTools).filter(name => ['search_web', 'brave_brave_web_search', 'fetch_web_page', 'brave_brave_news_search'].includes(name));
 
   assert.deepEqual(web({}), ['fetch_web_page', 'brave_brave_web_search']);
-  assert.match(registry.getActivePromptGuide(config({})), /brave_brave_web_search/);
-  assert.doesNotMatch(registry.getActivePromptGuide(config({})), /search_web\b(?!_)/);
   assert.equal(registry.replacementOf(registry.getTool('search_web'), config({})).name, 'brave_brave_web_search');
   // Una herramienta sin interruptor en Ajustes (las de la base de conocimiento) no se puede sustituir.
   assert.equal(registry.replacementOf(registry.getTool('search_knowledge_base'), config({})), null);

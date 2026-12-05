@@ -92,7 +92,6 @@
     },
     category: 'interaction',
     settings: { titleKey: 'agent_ask_user_title', descKey: 'agent_ask_user_desc' },
-    promptGuide: '- `ask_user(question="...", options=[{"label": "...", "description": "..."}])`: Asks the user a multiple-choice question (2-4 options) and ends your turn. Use only when blocked on a decision that belongs to the user.',
     execute: async args => {
       const normalized = normalizeArgs(args);
       if (normalized.error) return { success: false, error: normalized.error };

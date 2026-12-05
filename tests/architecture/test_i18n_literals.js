@@ -52,7 +52,6 @@ test('ChatI18n - toda clave de los diccionarios se usa', () => {
   const corpus = [
     ...listAppSources(JS_DIR).map(file => fs.readFileSync(file, 'utf8')),
     fs.readFileSync(path.resolve(JS_DIR, '../zerochat.html'), 'utf8'),
-    fs.readFileSync(path.resolve(JS_DIR, '../files.html'), 'utf8'),
     i18nSource.slice(i18nSource.indexOf('function t('))
   ].join('\n');
 

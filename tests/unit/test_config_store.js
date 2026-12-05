@@ -29,7 +29,7 @@ test('ChatConfig - arranca sin perfil (conexión Espejo), conserva preferencias 
   assert.equal(initial.activeProfile, null);
   assert.deepEqual(Profiles.list(), []);
   assert.equal(initial.apiType, 'mirror');
-  assert.ok(initial.systemDataPrompt.includes('Format:'));
+  assert.equal(initial.systemDataPrompt, ChatConfig.DEFAULT_SYSTEM_DATA_PROMPT);
 
   Profiles.save(OFFICE);
   const storedBeforeSession = Storage.loadRuntimeConfigV2();
@@ -55,7 +55,7 @@ test('ChatConfig - arranca sin perfil (conexión Espejo), conserva preferencias 
   assert.deepEqual(config.activeRagBranchIds, ['rag-a', 'rag-b']);
   assert.deepEqual(config.enabledTools, { search_web: false });
   assert.equal(config.activeProfile.version, Profiles.get('office').version);
-  assert.ok(config.systemDataPrompt.includes('Format:'));
+  assert.equal(config.systemDataPrompt, ChatConfig.DEFAULT_SYSTEM_DATA_PROMPT);
 });
 
 test('ChatConfig - el límite detectado es volátil y se descarta al activar perfil o cambiar de conexión', () => {
@@ -126,18 +126,11 @@ test('ChatConfig - el modo proyecto es global: se normaliza y no cambia al activ
   assert.equal(config.projectMode, false);
 });
 
-test('ChatConfig - «Subagentes» es global y está apagado salvo un true explícito, y delegate_task solo se ofrece encendido', () => {
-  const AgentCore = require('../../js/agent-core.js');
-  require('../../js/tools/builtin/delegate-task.tool.js');
-  const delegate = AgentCore.registry.getTool('delegate_task');
+test('ChatConfig - «Subagentes» es global y está apagado salvo un true explícito', () => {
   for (const [value, expected] of [[undefined, false], [false, false], ['true', false], [1, false], [true, true]]) {
     const config = ChatConfig.normalize({ subagents: value });
     assert.equal(config.subagents, expected, String(value));
-    assert.equal(AgentCore.registry.isToolEnabledNow(delegate, config), expected, String(value));
   }
-  assert.equal(delegate.settings.showInSettings, false, 'No tiene interruptor en Ajustes › Herramientas');
-  assert.equal(AgentCore.registry.isToolEnabledNow(delegate, ChatConfig.normalize({ subagents: false, enabledTools: { delegate_task: true } })), false,
-    'Un enabledTools guardado antes no lo enciende');
 
   initializeWithOffice();
   ChatConfig.updateRuntime({ subagents: true });

@@ -1,12 +1,12 @@
 # Arquitectura y normas de frontend (JavaScript y UI)
 
-Este documento contiene las decisiones tácticas, contratos de módulos y normas de desarrollo para el cliente web (`js/`, `css/`, `zerochat.html` y `files.html`) y su ejecución en el runner de Node.js. Cuelga de la visión global en [`docs/architecture.md`](../docs/architecture.md) y complementa a [`AGENTS.md`](../AGENTS.md).
+Este documento contiene las decisiones tácticas, contratos de módulos y normas de desarrollo para el cliente web (`js/`, `css/` y `zerochat.html`) y su ejecución en el runner de Node.js. Cuelga de la visión global en [`docs/architecture.md`](../docs/architecture.md) y complementa a [`AGENTS.md`](../AGENTS.md).
 
 ---
 
 ## 1. Mapa de módulos y patrón UMD
 
-Todos los módulos de `js/` siguen el patrón de fábrica **UMD** sin bundler para ejecutarse idénticamente en el navegador (`zerochat.html`, `files.html`, `sw.js`) y en Node.js (pruebas y runner desatendido):
+Todos los módulos de `js/` siguen el patrón de fábrica **UMD** sin bundler para ejecutarse idénticamente en el navegador (`zerochat.html`, `sw.js`) y en Node.js (pruebas y runner desatendido):
 
 | Capa | Módulos principales (`js/`) | Responsabilidad táctica |
 |---|---|---|
@@ -15,13 +15,13 @@ Todos los módulos de `js/` siguen el patrón de fábrica **UMD** sin bundler pa
 | **Persistencia, perfiles y sesiones** | `storage-db.js`, `storage.js`, `ragStorage.js`, `profile-repository.js`, `profile-secrets.js`, `conversation-service.js`, `export.js`, `data-reset-service.js` | Conexión única `IndexedDB` (`ZeroChatDB`), frontera de almacenamiento (`ChatStorage` y `ChatRagStorage`), repositorio, ofuscación local de API keys y sincronización de perfiles, metadatos de conversaciones y exportación. |
 | **Documentos, RAG y transporte web** | `vendor-loader.js`, `file-parser.js`, `office-parser.js`, `html-document.js`, `attachments.js`, `ingestionEngine.js`, `rag-index.js`, `rag-service.js`, `web-browser.js`, `web-search.js` | Carga bajo demanda de bundles (`js/vendor/`), extracción de PDF/Office/HTML en cliente, ingesta y búsqueda léxica Orama, y transporte web unificado anti-SSRF (`ChatWebBrowser.webFetch`). |
 | **Backend, MCP, proyecto y runner** | `backend-session.js`, `mcp.js`, `mcp-external.js`, `mcp-results.js`, `mcp-status.js`, `tool-security.js`, `project-context.js`, `server-run.js`, `run-mode.js`, `run-node.js`, `headless-adapters.js`, `sandbox.js` | Sesión y login con `zerochat.py`, cliente JSON-RPC único y long-poll de `heartbeat`, conciliación de servicios MCP por proyecto, caché en memoria de permisos (`ChatToolSecurity`), detección de `.zerochat/` con plantillas bajo demanda (`templates/project/`) y ejecución desatendida en Node.js. |
-| **Interfaz de usuario (DOM)** | `ui-shell.js`, `ui-sidebar.js`, `ui-conversation.js`, `ui-composer.js`, `ui-generation-status.js`, `ui-reasoning.js`, `ui-project-panel.js`, `ui-settings.js`, `ui-profiles.js`, `ui-profile-test.js`, `ui-connection.js`, `ui-mcp.js`, `ui-browser.js`, `ui-project.js`, `ui-folder-picker.js`, `ui-command-jobs.js`, `ui-models.js`, `ui-telemetry.js`, `ui-transfer.js`, `ui-dialogs.js`, `tool-cards.js`, `command-card.js`, `rag-ui.js`, `markdown.js`, `charts.js`, `tab-alert.js`, `pwa-install.js`, `files-page.js` | Vistas y controladores de interfaz delegados en `mount()`, renderizado Markdown/gráficos, tarjetas de herramientas/comandos y navegador de ficheros del proyecto (`files.html`). |
+| **Interfaz de usuario (DOM)** | `ui-shell.js`, `ui-sidebar.js`, `ui-conversation.js`, `ui-composer.js`, `ui-generation-status.js`, `ui-reasoning.js`, `ui-project-panel.js`, `ui-settings.js`, `ui-profiles.js`, `ui-profile-test.js`, `ui-connection.js`, `ui-mcp.js`, `ui-browser.js`, `ui-project.js`, `ui-command-jobs.js`, `ui-models.js`, `ui-telemetry.js`, `ui-transfer.js`, `ui-dialogs.js`, `tool-cards.js`, `command-card.js`, `rag-ui.js`, `markdown.js`, `charts.js`, `tab-alert.js`, `pwa-install.js` | Vistas y controladores de interfaz delegados en `mount()`, renderizado Markdown/gráficos, tarjetas de herramientas/comandos y diálogo unificado de proyecto (carpetas, recientes, normas y navegador de ficheros). |
 
 ### Reglas de modularidad
 * **Inyección de dependencias:** las dependencias se inyectan en la fábrica UMD o se resuelven con `ChatUtils.resolveDep`. Está prohibido escribir `window.X || require(...)` a mano.
 * **I18n e Iconos:** `ChatI18n` y `ChatIcons` se cargan inmediatamente después de `utils.js` y se inyectan en la fábrica (`const { t } = I18n;`). No se crean envoltorios propios de `t()`. `t()` devuelve la clave si falta la traducción; toda clave debe existir en español e inglés en `js/i18n.js` sin textos de respaldo tras `t()`.
 * **Sin comprobaciones defensivas para componentes garantizados:** no se añaden respaldos para módulos base de `zerochat.html`, el contexto de `ChatToolCards`, elementos de `ELEMENT_IDS` en `app.js` ni diálogos insertados al arrancar por `ensureDialogMarkup()`. Ningún módulo inserta marcado al cargarse.
-* **Páginas de la aplicación (`zerochat.html` y `files.html`):** `files.html` es el navegador ligero de ficheros del proyecto actual (`?project=&path=`). No carga toda la aplicación: con `utils.js`, `storage.js`, el cliente MCP y `backend-session.js` reutiliza la sesión de la cookie y la clave del proxy (`BackendSession.sessionConnection`), enviando `X-ZeroChat-Project`. `js/files-page.js` solo se monta en su página (`zerochat.html` solo usa `FilesPage.pageUrl`).
+* **Diálogo unificado de proyecto (`js/ui-project-panel.js`):** concentra en `#project-modal` dos pestañas (**Proyecto** y **Ficheros**): el resumen con la carpeta activa, la lista de proyectos recientes y `general`, la subvista de exploración/creación de carpetas (`zerochat/project/browse` y `create_directory`) con migas de pan clicables, «Normas en sistema» y el navegador de ficheros del proyecto activo (`zerochat/files/list|read|download`) sobre el cliente MCP conectado.
 
 ---
 

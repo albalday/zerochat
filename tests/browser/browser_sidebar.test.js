@@ -375,25 +375,7 @@ test('Browser UI - confirmar cambio de proyecto al abrir chat, enlace de fichero
       };
     }, noProjectDir);
 
-    const headerFilesLink = () => page.evaluate(() => {
-      const link = document.getElementById('btn-open-project-files');
-      return {
-        hidden: link.hidden,
-        href: link.getAttribute('href'),
-        target: link.target,
-        rel: link.rel,
-        label: link.getAttribute('aria-label'),
-        icon: Boolean(link.querySelector('svg'))
-      };
-    });
-    assert.deepEqual(await headerFilesLink(), {
-      hidden: false,
-      href: 'files.html?project=%2Frepo%2Fa',
-      target: '_blank',
-      rel: 'noopener',
-      label: 'Ficheros de a',
-      icon: true
-    });
+    assert.equal(await page.textContent('#project-button-name'), 'a');
 
     await page.selectOption('#sidebar-project-filter', 'all');
 
@@ -415,14 +397,7 @@ test('Browser UI - confirmar cambio de proyecto al abrir chat, enlace de fichero
     await page.click('#notice-accept');
     await page.waitForFunction(() => window.__dirs.length === 1);
     assert.equal(await page.evaluate(() => window.ChatState.get('mcp').serverInfo.cwd), '/repo/b');
-    assert.deepEqual(await headerFilesLink(), {
-      hidden: false,
-      href: 'files.html?project=%2Frepo%2Fb',
-      target: '_blank',
-      rel: 'noopener',
-      label: 'Ficheros de b',
-      icon: true
-    });
+    assert.equal(await page.textContent('#project-button-name'), 'b');
     assert.match(await page.getAttribute('#btn-sidebar-new-tab', 'href'), /\?project=%2Frepo%2Fb$/);
 
     // Proyecto borrado: tras confirmar el cambio avisa de que la carpeta no existe.
@@ -444,14 +419,7 @@ test('Browser UI - confirmar cambio de proyecto al abrir chat, enlace de fichero
     assert.match(await page.textContent('#notice-message'), /\bgeneral\b/);
     await page.click('#notice-accept');
     await page.waitForFunction(dir => window.ChatState.get('mcp').serverInfo.cwd === dir, noProjectDir);
-    assert.deepEqual(await headerFilesLink(), {
-      hidden: false,
-      href: `files.html?project=${encodeURIComponent(noProjectDir)}`,
-      target: '_blank',
-      rel: 'noopener',
-      label: 'Ficheros de general',
-      icon: true
-    });
+    assert.equal(await page.textContent('#project-button-name'), 'general');
     assert.equal(await page.$eval('#sidebar-project-filter option[value="none"]', option => option.hidden), true);
 
     // En general el interruptor del modo proyecto está desactivado y no se puede cambiar.
@@ -475,6 +443,17 @@ test('Browser UI - confirmar cambio de proyecto al abrir chat, enlace de fichero
     assert.match(await page.locator('#btn-reasoning').getAttribute('title'), /Subagentes|Subagents/);
     await page.click('#btn-close-reasoning');
     assert.equal(await page.locator('#reasoning-subagents-badge').isVisible(), true);
+    // Sin servidor local no hay herramientas del controlador: se apaga el indicador y el panel no ofrece el interruptor.
+    const connectedMcp = await page.evaluate(() => {
+      const previous = window.ChatState.get('mcp');
+      window.ChatState.set('mcp', { ...previous, status: 'disconnected' });
+      return previous;
+    });
+    assert.equal(await page.locator('#reasoning-subagents-badge').isHidden(), true);
+    await page.click('#btn-reasoning');
+    assert.equal(await page.locator('#chk-subagents').evaluate(el => el.closest('.settings-section-card').hidden), true);
+    await page.click('#btn-close-reasoning');
+    await page.evaluate(previous => window.ChatState.set('mcp', previous), connectedMcp);
     await page.click('#btn-reasoning');
     assert.equal(await page.locator('#chk-subagents').isChecked(), true);
     await page.locator('#chk-subagents').evaluate(input => input.click());

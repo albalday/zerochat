@@ -127,9 +127,6 @@
     const AskUserTool = require('./tools/builtin/ask-user.tool.js');
     globalThis.ChatBuiltinAskUserTool = AskUserTool;
 
-    const DelegateTaskTool = require('./tools/builtin/delegate-task.tool.js');
-    globalThis.ChatBuiltinDelegateTaskTool = DelegateTaskTool;
-
     const SwitchModelTool = require('./tools/builtin/switch-model.tool.js');
     globalThis.ChatBuiltinSwitchModelTool = SwitchModelTool;
 

@@ -105,11 +105,9 @@ test('Browser UI - el modo proyecto se activa desde el diálogo de proyecto de l
       await path.waitFor();
       assert.equal(await path.textContent(), '~/repo');
       assert.equal(await path.getAttribute('title'), '/home/u/repo');
-      const changeButton = page.locator('[data-project-action="changeDirectory"]');
-      assert.equal(await changeButton.getAttribute('aria-label'), await changeButton.getAttribute('title'));
-      assert.ok((await changeButton.getAttribute('aria-label')).length > 0);
-      assert.equal(await changeButton.locator('svg.ui-icon').count(), 1, 'El botón es el icono de carpeta');
-      assert.equal((await changeButton.textContent()).trim(), '');
+      const changeButton = page.locator('[data-project-action="openBrowser"]');
+      assert.ok((await changeButton.textContent()).trim().length > 0);
+      assert.equal(await changeButton.locator('svg.ui-icon').count(), 1);
       // Sin servidor real que conteste zerochat/project/context: refrescar conserva el estado que fija la prueba.
       await page.evaluate(() => {
         window.__realRefresh = window.ChatProjectContext.refresh;
@@ -134,7 +132,7 @@ test('Browser UI - el modo proyecto se activa desde el diálogo de proyecto de l
       assert.equal(await page.locator('[data-project-action="compact"]').count(), 1, 'Ofrece compactar memoria cuando hay herramientas de escritura');
       assert.match(await page.locator('[data-project-action="compact"]').getAttribute('title'), /plan\.md/);
       assert.deepEqual(await page.locator('#project-mode-panel [data-project-action]').evaluateAll(buttons => buttons.map(b => b.dataset.projectAction)),
-        ['changeDirectory', 'deleteProject', 'updateRules', 'compact']);
+        ['openBrowser', 'deleteProject', 'updateRules', 'compact']);
       assert.match(await page.locator('[data-project-action="updateRules"]').getAttribute('title'), /AGENTS\.md/);
       // Abrir el panel relee las normas y el estado (no hay botón de recarga).
       await page.evaluate(() => {
@@ -155,11 +153,11 @@ test('Browser UI - el modo proyecto se activa desde el diálogo de proyecto de l
       assert.equal(await page.locator('.project-mode-path').textContent(), '~/repo');
 
       await page.evaluate(() => window.ChatState.set('streaming', { isGenerating: true }));
-      assert.equal(await page.locator('[data-project-action="changeDirectory"]').isDisabled(), true, 'Desactivado durante la generación');
+      assert.equal(await page.locator('[data-project-action="openBrowser"]').isDisabled(), true, 'Desactivado durante la generación');
       await page.evaluate(() => window.ChatState.set('streaming', { isGenerating: false }));
-      assert.equal(await page.locator('[data-project-action="changeDirectory"]').isDisabled(), false);
+      assert.equal(await page.locator('[data-project-action="openBrowser"]').isDisabled(), false);
 
-      // El icono abre el selector de carpetas en la actual, con general fija en los recientes.
+      // Recientes y general aparecen directamente en la pestaña Proyecto; «Cambiar carpeta…» abre la subvista integrada.
       await page.evaluate(() => {
         const dirs = { '/home/u/repo': ['src'], '/home/u': ['other', 'repo'], '/home/u/other': [], '/home/u/repo/src': [] };
         window.ChatState.set('mcp', { serverInfo: { ...window.ChatState.get('mcp').serverInfo, noProjectDir: '/home/u/zerochat/general' } });
@@ -180,56 +178,74 @@ test('Browser UI - el modo proyecto se activa desde el diálogo de proyecto de l
           return {};
         };
       });
-      const listed = selector => page.$$eval(`${selector} .folder-picker-item`, items => items.map(item => item.textContent));
-      const current = () => page.textContent('#folder-picker-current');
-      await page.click('[data-project-action="changeDirectory"]');
-      await page.waitForFunction(() => document.getElementById('folder-picker-current').textContent === '/home/u/repo');
-      assert.equal(await page.locator('#project-modal').isHidden(), true, 'El panel se cierra al abrir el selector');
-      assert.deepEqual(await listed('#folder-picker-list'), ['..', 'src']);
-      assert.deepEqual(await listed('#folder-picker-recent'), [await page.evaluate(() => window.ChatI18n.t('folder_picker_general', { name: 'general' })), 'lib']);
+      await page.click('#btn-close-project');
+      await page.click('#btn-project');
+      assert.deepEqual(
+        await page.$$eval('#project-recent-list .project-recent-name', items => items.map(item => item.textContent)),
+        ['lib', await page.evaluate(() => window.ChatI18n.t('folder_picker_general', { name: 'general' }))]
+      );
 
-      await page.click('#folder-picker-list .folder-picker-item:has-text("..")');
-      await page.waitForFunction(() => document.getElementById('folder-picker-current').textContent === '/home/u');
-      assert.deepEqual(await listed('#folder-picker-list'), ['..', 'other', 'repo']);
-      await page.click('#folder-picker-list .folder-picker-item:has-text("other")');
-      await page.waitForFunction(() => document.getElementById('folder-picker-current').textContent === '/home/u/other');
-      assert.equal(await page.textContent('#folder-picker-list .label-hint'), await page.evaluate(() => window.ChatI18n.t('folder_picker_empty')));
+      const listed = () => page.$$eval('#project-browse-list .project-browser-item span', items => items.map(item => item.textContent));
+      const crumbs = () => page.$$eval('#project-browse-breadcrumbs .project-crumb', items => items.map(item => item.textContent));
+      await page.click('[data-project-action="openBrowser"]');
+      await page.waitForFunction(() => document.querySelectorAll('#project-browse-list .project-browser-item').length === 1);
+      assert.equal(await page.locator('#project-modal').isVisible(), true, 'La exploración sigue en el mismo modal');
+      assert.deepEqual(await crumbs(), ['/', 'home', 'u', 'repo']);
+      assert.deepEqual(await listed(), ['src']);
+      assert.equal(await page.locator('#project-browse-use').isDisabled(), true, 'En la carpeta actual no hace falta seleccionarla de nuevo');
 
-      // Una ruta escrita que no existe avisa sin el prefijo técnico y se queda en la carpeta que se veía.
-      await page.fill('#folder-picker-path', '/nope');
-      await page.press('#folder-picker-path', 'Enter');
-      await page.waitForFunction(() => /'\/nope' no existe/.test(document.getElementById('folder-picker-error').textContent));
-      assert.doesNotMatch(await page.textContent('#folder-picker-error'), /MCP error/);
-      assert.equal(await current(), '/home/u/other');
+      // Las migas suben directamente a cualquier nivel padre.
+      await page.click('#project-browse-breadcrumbs [data-browse-path="/home/u"]');
+      await page.waitForFunction(() => document.querySelector('#project-browse-breadcrumbs .project-crumb-current')?.textContent === 'u');
+      assert.deepEqual(await listed(), ['other', 'repo']);
+      await page.click('#project-browse-list [data-browse-dir="/home/u/other"]');
+      await page.waitForFunction(() => document.querySelector('#project-browse-breadcrumbs .project-crumb-current')?.textContent === 'other');
+      assert.equal(await page.textContent('#project-browse-list .label-hint'), await page.evaluate(() => window.ChatI18n.t('folder_picker_empty')));
 
-      // Una carpeta nueva se crea en la que se ve y se entra en ella; «Usar» la elige.
-      await page.click('#folder-picker-new-toggle');
-      await page.fill('#folder-picker-new-name', 'nuevo');
-      await page.press('#folder-picker-new-name', 'Enter');
-      await page.waitForFunction(() => document.getElementById('folder-picker-current').textContent === '/home/u/other/nuevo');
-      assert.equal(await page.textContent('#folder-picker-error'), '');
+      // Editar ruta manualmente con una inexistente avisa sin el prefijo técnico y se queda en la carpeta actual.
+      await page.click('[data-project-action="toggleBrowsePathEdit"]');
+      await page.fill('#project-browse-path-input', '/nope');
+      await page.press('#project-browse-path-input', 'Enter');
+      await page.waitForFunction(() => /'\/nope' no existe/.test(document.getElementById('project-browse-error').textContent));
+      assert.doesNotMatch(await page.textContent('#project-browse-error'), /MCP error/);
+      await page.click('[data-project-action="toggleBrowsePathEdit"]');
+      assert.deepEqual(await crumbs(), ['/', 'home', 'u', 'other']);
+
+      // Una carpeta nueva se crea en la que se ve y se entra en ella; «Usar esta carpeta» la elige.
+      await page.click('#project-browse-new-toggle');
+      await page.fill('#project-browse-new-name', 'nuevo');
+      await page.press('#project-browse-new-name', 'Enter');
+      await page.waitForFunction(() => document.querySelector('#project-browse-breadcrumbs .project-crumb-current')?.textContent === 'nuevo');
+      assert.equal(await page.locator('#project-browse-error').isHidden(), true);
       const initialSessionId = await page.evaluate(() => window.ChatState.get('sessions').activeId);
-      await page.click('#folder-picker-use');
+      await page.click('#project-browse-use');
       await page.waitForFunction(() => window.__directoryCalls.length === 1);
       assert.deepEqual(await page.evaluate(() => window.__directoryCalls), ['/home/u/other/nuevo']);
       await page.waitForFunction(() => window.ChatState.get('project').cwd === '/home/u/other/nuevo');
       await page.waitForFunction(prevId => window.ChatState.get('sessions').activeId !== prevId, initialSessionId);
-      assert.equal(await page.locator('#folder-picker-dialog').isVisible(), false);
+      assert.equal(await page.locator('#project-modal').isVisible(), true, 'El panel sigue abierto para inspeccionar el proyecto recién elegido');
+      await page.waitForFunction(() => document.querySelector('.project-mode-path')?.textContent === '~/other/nuevo');
 
-      // Un reciente se elige con un toque; si el servidor la rechaza, se avisa sin el prefijo técnico.
+      // Un reciente se elige con un toque sin cerrar el panel; si el servidor la rechaza, avisa sin prefijo técnico.
       await page.evaluate(() => { window.__directoryError = "'/home/u/zerochat/general' no existe o no es un directorio."; });
-      await page.click('#btn-project');
-      await page.click('[data-project-action="changeDirectory"]');
-      await page.click('#folder-picker-recent .folder-picker-item[data-path="/home/u/zerochat/general"]');
+      await page.click('#project-recent-list [data-project-switch="/home/u/zerochat/general"]');
       await page.waitForFunction(() => /no existe/.test(document.getElementById('notice-message').textContent));
       assert.deepEqual(await page.evaluate(() => window.__directoryCalls), ['/home/u/other/nuevo', '/home/u/zerochat/general']);
       assert.doesNotMatch(await page.locator('#notice-message').textContent(), /MCP error/);
       await page.locator('#notice-accept').click();
+      assert.equal(await page.locator('#project-modal').isVisible(), true, 'El panel sigue abierto tras seleccionar un reciente');
 
-      // Cancelar no cambia nada.
-      await page.click('#btn-project');
-      await page.click('[data-project-action="changeDirectory"]');
-      await page.click('#folder-picker-cancel');
+      // Cancelar el borrado de un proyecto mantiene abierto el diálogo principal.
+      await page.click('[data-project-action="deleteProject"]');
+      await page.waitForFunction(() => document.getElementById('notice-dialog').open);
+      await page.click('#notice-cancel');
+      await page.waitForFunction(() => !document.getElementById('notice-dialog').open);
+      assert.equal(await page.locator('#project-modal').isVisible(), true, 'Cancelar borrar no cierra el diálogo de proyecto');
+
+      // Volver desde la subvista regresa al resumen sin cambiar nada.
+      await page.click('[data-project-action="openBrowser"]');
+      await page.click('[data-project-action="backToOverview"]');
+      assert.equal(await page.locator('#project-recent-list').isVisible(), true);
       assert.equal(await page.evaluate(() => window.__directoryCalls.length), 2);
       assert.deepEqual(errors, []);
     } finally {

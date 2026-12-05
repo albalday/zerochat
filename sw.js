@@ -8,10 +8,7 @@ const CACHE_NAME = 'zerochat-v11.20.1';
 
 const PRECACHE_ASSETS = [
   './zerochat.html',
-  './files.html',
-  './css/files.css',
   './css/text-view.css',
-  './js/files-page.js',
   './manifest.webmanifest',
   './css/tokens.css',
   './css/base.css',
@@ -72,7 +69,6 @@ const PRECACHE_ASSETS = [
   './js/tools/builtin/wait.tool.js',
   './js/tools/builtin/switch-model.tool.js',
   './js/tools/builtin/update-plan.tool.js',
-  './js/tools/builtin/delegate-task.tool.js',
   './js/tool-security.js',
   './js/agent-core.js',
   './js/mcp-results.js',
@@ -94,7 +90,6 @@ const PRECACHE_ASSETS = [
   './js/chat-engine.js',
   './js/ui-reasoning.js',
   './js/ui-project-panel.js',
-  './js/ui-folder-picker.js',
   './js/ui-project.js',
   './js/ui-models.js',
   './js/ui-sidebar.js',
@@ -163,8 +158,8 @@ self.addEventListener('fetch', event => {
     return;
   }
 
-  // Stale-While-Revalidate. La clave no lleva la consulta: zerochat.html?project=… y files.html?path=… son la
-  // misma página (sin copias repetidas ni rutas locales guardadas en Cache Storage, y abren sin conexión).
+  // Stale-While-Revalidate. La clave no lleva la consulta: zerochat.html?project=… es siempre la
+  // misma página (sin copias repetidas ni rutas locales guardadas en Cache Storage, y abre sin conexión).
   const key = url.origin + url.pathname;
   const cachePromise = caches.open(CACHE_NAME);
   const revalidatePromise = fetch(req).then(networkResponse => {

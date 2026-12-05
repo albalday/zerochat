@@ -13,7 +13,10 @@
   // Lo que admite el perfil activo: un agente CLI gestiona su razonamiento, y «Subagentes» pide capacidad de herramientas.
   const activeCapabilities = config => Utils.resolveDep('ChatProviders', './providers.js').registry
     .resolve(config?.apiUrl, config?.apiType).getCapabilities();
-  const isSubagentsActive = config => config?.subagents === true && activeCapabilities(config).tools !== false;
+  // «Subagentes» da las herramientas del controlador que publica el servidor local: sin él no hay nada que encender.
+  const subagentsOffered = config => activeCapabilities(config).tools !== false
+    && Utils.resolveDep('ChatState', './state.js').get('mcp').status === 'connected';
+  const isSubagentsActive = config => config?.subagents === true && subagentsOffered(config);
 
   function getReasoningIntensity(level) {
     const index = INTENSITY_LEVELS.indexOf(String(level || 'none').toLowerCase().trim());
@@ -54,7 +57,7 @@
     const capabilities = activeCapabilities(appConfig);
     const intensityCard = elements.reasoningIntensity.closest('.settings-section-card');
     intensityCard.hidden = capabilities.reasoning === false;
-    elements.chkSubagents.closest('.settings-section-card').hidden = capabilities.tools === false;
+    elements.chkSubagents.closest('.settings-section-card').hidden = !subagentsOffered(appConfig);
     (intensityCard.hidden ? elements.btnCloseReasoning : elements.reasoningIntensity).focus();
   }
 
@@ -71,7 +74,7 @@
     const subagentsOn = isSubagentsActive(config);
     button.toggleAttribute('data-subagents', subagentsOn);
     elements.reasoningSubagentsBadge.toggleAttribute('hidden', !subagentsOn);
-    const subagentsText = subagentsOn ? t('agent_delegate_task_title') : '';
+    const subagentsText = subagentsOn ? t('subagents_title') : '';
     elements.reasoningSubagentsLabel.textContent = subagentsText;
     button.setAttribute('title', [t('reasoning_btn_title'), subagentsText].filter(Boolean).join(' · '));
   }

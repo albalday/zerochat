@@ -280,15 +280,14 @@ test('AgentRuntime - cada ejecución tiene su propio corte de contexto y lo cons
   assert.notEqual(second[0], first[0], 'Otra ejecución con el mismo mensaje no hereda el corte');
 });
 
-test('AgentRuntime - la conexión del agente solo llega a las herramientas de categoría agent', async t => {
+test('AgentRuntime - las herramientas no reciben la conexión del agente ni su historial', async t => {
   const registry = new ToolRegistry();
   registry.unregisterProvider('builtin');
   const seen = {};
   const spy = (name, category) => makeTool({ name, category, execute: async (_args, context) => { seen[name] = context; return { success: true }; } });
   registry.registerTool(spy('plain_tool', 'general'));
   registry.registerTool(spy('mcp_tool', 'mcp'));
-  registry.registerTool(spy('spawning_tool', 'agent'));
-  const toolCalls = ['plain_tool', 'mcp_tool', 'spawning_tool'].map(name => ({ id: `call_${name}`, type: 'function', function: { name, arguments: '{}' } }));
+  const toolCalls = ['plain_tool', 'mcp_tool'].map(name => ({ id: `call_${name}`, type: 'function', function: { name, arguments: '{}' } }));
   let requests = 0;
   const controller = new AbortController();
 
@@ -305,8 +304,6 @@ test('AgentRuntime - la conexión del agente solo llega a las herramientas de ca
     assert.equal(JSON.stringify(seen[name]).includes('secret-key'), false, `${name} no recibe la API key`);
     assert.equal(seen[name].messages, undefined, `${name} no recibe el historial`);
   }
-  assert.equal(seen.spawning_tool.agent.apiKey, 'secret-key');
-  assert.equal(seen.spawning_tool.agent.model, 'main-model');
 });
 
 test('AgentRuntime - una herramienta registrada que no se ofreció en el paso se rechaza sin ejecutarla', async t => {

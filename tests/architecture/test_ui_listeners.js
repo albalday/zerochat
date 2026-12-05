@@ -11,7 +11,7 @@ const path = require('node:path');
 const ROOT = path.resolve(__dirname, '../..');
 const MOUNT = /^(?:mount\w*|initMcpUI|initRagUI)$/;
 // Módulos de interfaz que no siguen el prefijo ui-.
-const UI_MODULES = ['rag-ui.js', 'files-page.js', 'tool-cards.js', 'command-card.js', 'tab-alert.js', 'pwa-install.js', 'markdown.js', 'debug.js'];
+const UI_MODULES = ['rag-ui.js', 'tool-cards.js', 'command-card.js', 'tab-alert.js', 'pwa-install.js', 'markdown.js', 'debug.js'];
 // Excepciones revisadas: enlazan una sola vez por otra vía.
 const EXCEPTIONS = {
   'ui-conversation.js': {

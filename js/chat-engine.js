@@ -40,6 +40,10 @@
     return resolveDep('ChatProfileRepository', './profile-repository.js');
   }
 
+  function getMCP() {
+    return resolveDep('ChatMCP', './mcp.js');
+  }
+
 
   const { serializeContent, resolveDep } = Utils;
 
@@ -179,45 +183,27 @@
     const baseSystemPrompt = getConfiguredSystemPrompt(appConfig);
 
     const AgentCore = getAgentCore();
-    const isToolsEnabled = AgentCore.registry.getActiveTools(appConfig).length > 0;
-
-    // Las herramientas en texto (<tool_call>) reciben sus firmas en el payload del adaptador.
-    const caps = getAPI().getProviderCapabilities(appConfig.apiUrl, appConfig.apiType, appConfig.model);
-    const providerReceivesToolSignatures = caps.tools !== false || caps.textTools === true;
+    const activeTools = AgentCore.registry.getActiveTools(appConfig);
+    const isToolsEnabled = activeTools.length > 0;
+    const hasLocalTools = activeTools.some(tool => tool.category === 'mcp')
+      && activeTools.some(tool => tool.category === 'mcp' && tool.metadata?.mcpServerId === getMCP().PROXY_ID);
 
     // 2. Instrucción de flujo para herramientas (estable)
-    let toolsGuide = '';
-    if (isToolsEnabled) {
-      toolsGuide = providerReceivesToolSignatures
-        ? AgentCore.TOOL_WORKFLOW_INSTRUCTION
-        : AgentCore.registry.getActivePromptGuide(appConfig);
-    }
+    const toolsGuide = isToolsEnabled ? AgentCore.TOOL_WORKFLOW_INSTRUCTION : '';
 
-    // 3. Directiva proactiva de Base de Conocimiento activa (estable por rama)
-    if (appConfig.activeRagBranchIds.length > 0) {
-      const ragInstruction = `*Knowledge Base active:* Follow the document-consultation protocol above. Use 'list_documents' only when you explicitly need a complete inventory.`;
-      toolsGuide = toolsGuide ? `${toolsGuide}\n\n${ragInstruction}` : ragInstruction;
-    }
-
-    // Normas y estado del proyecto: estables mientras no cambien sus ficheros.
+    // 3. Contexto del proyecto: directorio (si hay herramientas locales) y normas/estado (modo proyecto).
     const projectBlock = options.projectContext ? getProjectContext().buildPromptBlock(options.projectContext) : '';
-    const directoryLine = isToolsEnabled && options.projectDirectory
+    const directoryLine = hasLocalTools && options.projectDirectory
       ? `*Project directory:* ${options.projectDirectory}. Relative paths in local tools resolve against it.`
       : '';
 
-    // Ensamblar bloque estable
-    let fullSystemPrompt = [baseSystemPrompt, toolsGuide, directoryLine, projectBlock].filter(Boolean).join('\n\n');
-
-    // 4. Inyección de contexto dinámico al final para preservar el prefijo en caché:
-    // a) Contexto RAG recuperado para esta consulta
+    // 4. Base de conocimiento (estable mientras no cambien las ramas) y fecha inicial persistida.
     const ragContext = options.currentRagSystemContext || '';
-    if (ragContext) {
-      fullSystemPrompt = fullSystemPrompt ? `${fullSystemPrompt}\n\n${ragContext}` : ragContext;
-    }
-
-    // b) Fecha inicial persistida de la conversación (siempre activa)
     const dateAnchor = ensureConversationDate(chatHistory);
-    fullSystemPrompt = fullSystemPrompt ? `${fullSystemPrompt}\n\n${dateAnchor}` : dateAnchor;
+
+    const fullSystemPrompt = [baseSystemPrompt, toolsGuide, directoryLine, projectBlock, ragContext, dateAnchor]
+      .filter(Boolean)
+      .join('\n\n');
 
     if (messages.length > 0 && messages[0].role === 'system' && !messages[0]._isSummaryBlock) {
       if (fullSystemPrompt) {
@@ -509,7 +495,6 @@
 
   return {
     getConversationDateAnchor,
-    createHistorySummarizer,
     createHistoryCompaction,
     ensureConversationDate,
     getConfiguredSystemPrompt,

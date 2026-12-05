@@ -12,7 +12,7 @@
 })(typeof self !== 'undefined' ? self : this, function (Utils, I18n) {
   'use strict';
 
-  const { resolveDep, projectName } = Utils;
+  const { resolveDep } = Utils;
   const { t } = I18n;
 
   const getState = () => resolveDep('ChatState', './state.js');
@@ -21,8 +21,6 @@
   const getMCP = () => resolveDep('ChatMCP', './mcp.js');
   const getProjectContext = () => resolveDep('ChatProjectContext', './project-context.js');
   const getUIProjectPanel = () => resolveDep('ChatUIProjectPanel', './ui-project-panel.js');
-  const getFolderPicker = () => resolveDep('ChatUIFolderPicker', './ui-folder-picker.js');
-  const getFilesPage = () => resolveDep('ChatFilesPage', './files-page.js');
 
   const getServerCwd = () => getState().get('mcp').serverInfo?.cwd || '';
 
@@ -48,22 +46,6 @@
     return openProjectDirectory(getMCP().directoryOfProject(conversation.project));
   }
 
-  /** Muestra en la cabecera el enlace a los ficheros del proyecto activo cuando hay conexión. */
-  function syncProjectFilesLink(elements) {
-    const link = elements.btnOpenProjectFiles;
-    const mcp = getState().get('mcp');
-    const cwd = mcp.status === 'connected' ? mcp.serverInfo?.cwd || '' : '';
-    link.hidden = !cwd;
-    if (!cwd) {
-      link.removeAttribute('href');
-      return;
-    }
-    const label = t('btn_project_files_title', { name: projectName(cwd) });
-    link.href = `files.html${getFilesPage().pageUrl(cwd, '')}`;
-    link.title = label;
-    link.setAttribute('aria-label', label);
-  }
-
   function refreshProjectContext() {
     getProjectContext().refresh().catch(error => console.warn('[App] Could not refresh project context:', error));
   }
@@ -71,6 +53,7 @@
   /** El botón de la cabecera siempre; el panel solo con el diálogo abierto (renderizado bajo demanda). */
   function renderProjectPanel(elements) {
     const State = getState();
+    const MCP = getMCP();
     const ProjectContext = getProjectContext();
     const UIProjectPanel = getUIProjectPanel();
     const config = getConfig().getActive();
@@ -81,6 +64,8 @@
     UIProjectPanel.renderProjectPanel(elements, {
       config,
       project,
+      recentProjects: State.get('sessions').list.map(session => session.project),
+      generalDir: MCP.directoryOfProject(''),
       canInitialize: ProjectContext.canInitialize(),
       canCompact: ProjectContext.canCompact(),
       canChangeDirectory: ProjectContext.canChangeDirectory(),
@@ -118,17 +103,10 @@
       toggle(enabled) {
         Config.updateRuntime({ projectMode: Boolean(enabled) });
       },
-      async changeDirectory() {
+      async selectDirectory(path) {
         try {
           const result = await ProjectContext.changeDirectory({
-            askPath: cwd => {
-              const MCP = getMCP();
-              return getFolderPicker().open({
-                current: cwd,
-                recent: State.get('sessions').list.map(session => session.project),
-                generalDir: MCP.directoryOfProject('')
-              });
-            },
+            askPath: () => path,
             isBusy
           });
           if (result?.reason === 'error') {
@@ -136,9 +114,11 @@
           }
           // En la carpeta nueva se empieza siempre un chat nuevo, también desde uno vacío.
           if (result?.ok) await createNewSession();
+          return result;
         } catch (error) {
           console.error('[App] Project directory change failed:', error);
           await Dialogs.alert(error?.message || String(error), { type: 'error' });
+          return { ok: false, reason: 'error' };
         }
       },
       initialize() {
@@ -217,17 +197,13 @@
     // El proyecto depende del servidor local: se recalcula al conectar, cambiar de cwd o de herramientas.
     State.subscribe(
       state => ({ status: state.mcp.status, cwd: state.mcp.serverInfo?.cwd || '', tools: state.mcp.tools.length }),
-      () => {
-        syncProjectFilesLink(elements);
-        refreshProjectContext();
-      }
+      () => refreshProjectContext()
     );
-    syncProjectFilesLink(elements);
     State.subscribe('project', render);
     // Al terminar un turno el agente puede haber creado o actualizado los ficheros del proyecto.
     State.subscribe(state => ({ generating: state.streaming.isGenerating }), ({ generating }) => {
       if (!generating && Config.getActive().projectMode === true) refreshProjectContext();
-      // «Cambiar…» solo está activo sin generación en curso.
+      // Los controles de cambio de carpeta solo están activos sin generación en curso.
       render();
     });
     Config.subscribe((nextConfig, previousConfig) => {
@@ -243,7 +219,6 @@
   return {
     openProjectDirectory,
     followConversationProject,
-    syncProjectFilesLink,
     refreshProjectContext,
     renderProjectPanel,
     createPanelHandlers,

@@ -130,10 +130,7 @@
     return canonicalJson(toolDecision.args) === canonicalJson(args || {});
   }
 
-  /**
-   * Ajustes de conexión de la configuración, normalizados: servidor local o remoto, su URL y la clave del
-   * proxy. Los usan la configuración de la aplicación y las páginas que conectan sin cargarla (files.html).
-   */
+  /** Ajustes de conexión de la configuración, normalizados: servidor local o remoto, su URL y la clave del proxy. */
   function normalizeConnectionSettings(config) {
     return {
       localBackend: config?.localBackend !== false,

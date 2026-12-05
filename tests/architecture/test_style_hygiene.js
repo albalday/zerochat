@@ -13,8 +13,7 @@ const read = file => fs.readFileSync(file, 'utf8');
 const relative = file => path.relative(ROOT, file);
 const CSS = new Map(listSourceFiles(path.join(ROOT, 'css'), '.css').map(file => [file, read(file)]));
 const JS = new Map(listSourceFiles(path.join(ROOT, 'js'), '.js').map(file => [file, read(file)]));
-// Páginas de la aplicación: la del chat y el navegador de ficheros del proyecto.
-const PAGES = ['zerochat.html', 'files.html'];
+const PAGES = ['zerochat.html'];
 const HTML = PAGES.map(page => read(path.join(ROOT, page))).join('\n');
 const allCss = [...CSS.values()].join('\n');
 const allJs = [...JS.values()].join('\n');

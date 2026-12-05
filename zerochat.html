@@ -295,9 +295,6 @@
           <svg class="ui-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true"><use href="#icon-folder"></use></svg>
           <span id="project-button-name" class="header-project-name" data-i18n="project_menu_title">Proyecto</span>
         </button>
-        <a id="btn-open-project-files" class="btn-header-icon" href="" target="_blank" rel="noopener" title="Ficheros del proyecto" aria-label="Ficheros del proyecto" hidden>
-          <svg class="ui-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor"><use href="#icon-file-text"></use></svg>
-        </a>
         <button type="button" id="btn-toggle-debug" class="btn-header-icon btn-debug-toggle" data-i18n-title="btn_logs_title" title="Abrir panel lateral de logs y depuración" aria-label="Abrir panel lateral de logs" aria-controls="debug-panel">
           <svg class="ui-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor"><use href="#icon-search"></use></svg>
         </button>
@@ -664,18 +661,18 @@
       <div class="settings-section-card">
         <div class="reasoning-agent-toggle-wrapper">
           <div class="reasoning-agent-toggle-info">
-            <div class="reasoning-agent-toggle-title"><svg class="ui-icon" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor"><use href="#icon-bot"></use></svg><span data-i18n="agent_delegate_task_title">Subagentes</span></div>
-            <div class="reasoning-agent-toggle-desc" data-i18n="agent_delegate_task_desc">Usar agentes para gestionar subtareas.</div>
+            <div class="reasoning-agent-toggle-title"><svg class="ui-icon" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor"><use href="#icon-bot"></use></svg><span data-i18n="subagents_title">Subagentes</span></div>
+            <div class="reasoning-agent-toggle-desc" data-i18n="subagents_desc">Usar agentes para gestionar subtareas.</div>
           </div>
           <label class="switch switch-sm">
-            <input type="checkbox" id="chk-subagents" data-i18n-aria="agent_delegate_task_title" aria-label="Subagentes">
+            <input type="checkbox" id="chk-subagents" data-i18n-aria="subagents_title" aria-label="Subagentes">
             <span class="slider"></span>
           </label>
         </div>
       </div>
     </div>
   </dialog>
-  <dialog id="project-modal" class="settings-modal reasoning-modal" closedby="any" aria-labelledby="project-modal-title">
+  <dialog id="project-modal" class="settings-modal project-modal" closedby="any" aria-labelledby="project-modal-title">
     <div class="modal-header settings-section-header">
       <div class="modal-title">
         <h3 id="project-modal-title" class="reasoning-modal-title">
@@ -683,7 +680,11 @@
           <span data-i18n="project_menu_title">Proyecto</span>
         </h3>
       </div>
-      <div class="settings-header-actions">
+      <div class="settings-header-actions project-modal-header-actions">
+        <div id="project-modal-tabs" class="project-modal-tabs" role="tablist" data-i18n-aria="project_modal_tabs_aria" aria-label="Vistas del proyecto" hidden>
+          <button type="button" id="project-tab-overview" class="project-modal-tab" role="tab" data-project-tab="overview" aria-selected="true" data-i18n="project_tab_overview">Proyecto</button>
+          <button type="button" id="project-tab-files" class="project-modal-tab" role="tab" data-project-tab="files" aria-selected="false" data-i18n="project_tab_files">Ficheros</button>
+        </div>
         <button type="button" id="btn-close-project" class="btn-close" data-i18n-aria="modal_close_aria" aria-label="Cerrar modal">
           <svg class="ui-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor"><use href="#icon-close"></use></svg>
         </button>
@@ -722,32 +723,6 @@
       </div>
       <div class="modal-footer"><button type="button" id="login-cancel" class="btn-secondary" data-i18n="notice_cancel">Cancelar</button><button type="submit" id="login-submit" class="btn-primary" data-i18n="login_submit">Identificarse</button></div>
     </form>
-  </dialog>
-
-  <dialog id="folder-picker-dialog" class="settings-modal notice-dialog folder-picker-dialog" aria-labelledby="folder-picker-title">
-    <div class="modal-header"><h3 id="folder-picker-title" data-i18n="folder_picker_title">Elegir carpeta de trabajo</h3></div>
-    <div class="modal-body">
-      <form id="folder-picker-path-form" class="folder-picker-path-form">
-        <input type="text" id="folder-picker-path" class="form-input" maxlength="4096" spellcheck="false" autocomplete="off" data-i18n-aria="folder_picker_path_label" aria-label="Ruta de la carpeta">
-        <button type="submit" class="btn-secondary" data-i18n="folder_picker_open">Abrir</button>
-      </form>
-      <section id="folder-picker-recent-section" class="folder-picker-section">
-        <h4 data-i18n="folder_picker_recent">Recientes</h4>
-        <div id="folder-picker-recent" class="folder-picker-items"></div>
-      </section>
-      <section class="folder-picker-section">
-        <h4 id="folder-picker-current" class="folder-picker-current"></h4>
-        <div id="folder-picker-list" class="folder-picker-items folder-picker-list"></div>
-        <p id="folder-picker-truncated" class="label-hint" hidden></p>
-      </section>
-      <button type="button" id="folder-picker-new-toggle" class="btn-secondary folder-picker-new-toggle" data-i18n="folder_picker_new">Nueva carpeta</button>
-      <form id="folder-picker-new-form" class="folder-picker-path-form" hidden>
-        <input type="text" id="folder-picker-new-name" class="form-input" maxlength="255" spellcheck="false" autocomplete="off" data-i18n-aria="folder_picker_new_name" aria-label="Nombre de la carpeta nueva">
-        <button type="submit" class="btn-secondary" data-i18n="folder_picker_create">Crear</button>
-      </form>
-      <p id="folder-picker-error" class="label-hint folder-picker-error" role="alert"></p>
-    </div>
-    <div class="modal-footer"><button type="button" id="folder-picker-cancel" class="btn-secondary" data-i18n="notice_cancel">Cancelar</button><button type="button" id="folder-picker-use" class="btn-primary" data-i18n="folder_picker_use">Usar esta carpeta</button></div>
   </dialog>
 
   <!-- Scripts de la aplicación con carga diferida (compatibles con file:// y http://) -->
@@ -796,7 +771,6 @@
   <script defer src="js/tools/builtin/wait.tool.js"></script>
   <script defer src="js/tools/builtin/switch-model.tool.js"></script>
   <script defer src="js/tools/builtin/update-plan.tool.js"></script>
-  <script defer src="js/tools/builtin/delegate-task.tool.js"></script>
   <script defer src="js/tool-security.js"></script>
   <script defer src="js/agent-core.js"></script>
   <script defer src="js/mcp-results.js"></script>
@@ -804,7 +778,6 @@
   <script defer src="js/mcp.js"></script>
   <script defer src="js/debug.js"></script>
   <script defer src="js/command-card.js"></script>
-  <script defer src="js/files-page.js"></script>
   <script defer src="js/ui-command-jobs.js"></script>
   <script defer src="js/attachments.js"></script>
   <script defer src="js/export.js"></script>
@@ -819,7 +792,6 @@
   <script defer src="js/chat-engine.js"></script>
   <script defer src="js/ui-reasoning.js"></script>
   <script defer src="js/ui-project-panel.js"></script>
-  <script defer src="js/ui-folder-picker.js"></script>
   <script defer src="js/ui-project.js"></script>
   <script defer src="js/ui-models.js"></script>
   <script defer src="js/ui-sidebar.js"></script>

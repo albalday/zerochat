@@ -397,7 +397,6 @@
       formatRemovedItemNotice
     },
     settings: { titleKey: 'agent_update_plan_title', descKey: 'agent_update_plan_desc' },
-    promptGuide: '- `update_plan(items=[{text, status?}], goal?)`: Lightweight scratchpad/plan for the current turn; skip on short tasks. With `pending`/`in_progress`/`done`, keep statuses current as steps finish; if you will not track progress, omit `status` for plain notes/facts. `[]` clears.',
     execute: async args => {
       const normalized = normalizePlanArgs(args);
       if (normalized.error) return { success: false, error: normalized.error };

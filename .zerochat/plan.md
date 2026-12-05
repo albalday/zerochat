@@ -40,7 +40,9 @@ Done when: Cada propuesta ha sido discutida y ejecutada (o descartada) con el us
 - [x] M104-T6 Retirar la vía git difftool --gui y la autoinstalación de webdiff en py/tools/diff.py, tool-cards.js y mcp.js (2026-12-05)
 - [x] M104-T7 Simplificar Espejo a estado «sin perfil activo» (sin perfil guardado ni casos de solo lectura) y retirar el adaptador custom (2026-12-05)
 - [x] M104-T8 Retirar la herramienta get_diagnostics (se mantienen la exportación en la interfaz, incluida Imprimir, y --export en la CLI) (2026-12-05)
-- [ ] M104-T9 Organizar panel del proyecto y navegación de ficheros
+- [x] M104-T9 Organizar panel del proyecto y navegación de ficheros (2026-12-05)
 - [x] M104-T10 Mostrar siempre los perfiles de solo servidor en el selector (seleccionables con conexión y activan el modo servidor; deshabilitados sin ella) (2026-12-05)
 - [x] M104-T11 Botón «Probar conexión» en el editor de perfiles que haga las sondas reales de streaming y herramientas (sustituto ligero del Inspector retirado en M104-T5) (2026-12-05)
+- [x] M104-T12 Simplificar prompt del sistema por defecto, protocolo RAG y retirar promptGuide huérfano (2026-12-05)
+- [x] M104-T13 Remove delegate_task; Subagentes only offers controller tools with the backend (2026-12-05)
 

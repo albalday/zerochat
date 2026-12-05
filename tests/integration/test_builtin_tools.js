@@ -44,7 +44,7 @@ test('Builtin Tools - execute_javascript limpia las marcas de código y formatea
   assert.equal(tool.toModel({}, { success: true, logs: ['a', 'b'] }), 'a\nb');
   assert.equal(tool.toModel({}, { success: false, error: 'boom' }), 'Error: boom');
   assert.match(tool.toMarkdown({ code: 'return 21 * 2;' }, result), /execute_javascript[\s\S]*return 21 \* 2;[\s\S]*42/);
-  assert.ok(!`${tool.description} ${tool.getPromptGuide()}`.toLowerCase().includes('sandbox'), 'El modelo no lee la palabra sandbox');
+  assert.ok(!tool.description.toLowerCase().includes('sandbox'), 'El modelo no lee la palabra sandbox');
 });
 
 test('Builtin Tools - fetch_web_page acepta los nombres de URL que usan los modelos', async () => {

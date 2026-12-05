@@ -58,7 +58,6 @@
     aliases: ['execute_js', 'run_javascript', 'run_js', 'javascript', 'evaljs', 'eval_javascript'],
     category: 'computation',
     settings: { titleKey: 'agent_js_title', descKey: 'agent_js_desc' },
-    promptGuide: '- `execute_javascript(code="...")`: Runs JavaScript locally in an isolated worker to assist with calculations and logic. Always use `return <value>` or `console.log(...)` to output results.',
     execute: (args, context) => context.services.sandbox.execute(getCode(args)),
     result: {
       toModel: (_args, result) => getOutput(result),

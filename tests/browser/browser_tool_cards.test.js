@@ -151,28 +151,6 @@ describe('Browser UI - tarjetas y contenido interactivo', { concurrency: 2 }, ()
     });
   });
 
-  test('Browser UI - la tarjeta de delegate_task escapa el encargo y el historial restaura el informe o el error', async () => {
-    await withTestApp(async page => {
-      const result = await page.evaluate(() => {
-        const cards = window.ChatToolCards;
-        const tool = window.ChatAgentCore.registry.getTool('delegate_task');
-        const args = { task: '<img src=x onerror=alert(1)>' };
-        const card = cards.createLiveToolCard('delegate_task', args);
-        const delegateCall = { function: { name: 'delegate_task', arguments: JSON.stringify(args) } };
-        const report = cards.renderHistoricalToolCard(delegateCall, { content: tool.toModel(args, { success: true, report: '**Informe**' }) });
-        const failed = cards.renderHistoricalToolCard(delegateCall, { content: tool.toModel(args, { success: false, error: 'boom' }) });
-        return {
-          img: Boolean(card.querySelector('img')),
-          task: card.querySelector('.subagent-task').textContent,
-          steps: Boolean(card.querySelector('.subagent-steps')),
-          report: report.querySelector('.subagent-report strong')?.textContent,
-          error: failed.querySelector('.subagent-error')?.textContent
-        };
-      });
-      assert.deepEqual(result, { img: false, task: '<img src=x onerror=alert(1)>', steps: true, report: 'Informe', error: 'boom' });
-    });
-  });
-
   test('Browser UI - la tarjeta de read_file solo muestra capturas Base64 válidas de imagen', async () => {
     await withTestApp(async page => {
       const shots = await page.evaluate(async () => {

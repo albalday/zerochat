@@ -65,7 +65,6 @@
     aliases: ['download_web_image', 'fetch_image', 'get_image'],
     category: 'web',
     settings: { titleKey: 'agent_image_title', descKey: 'agent_image_desc' },
-    promptGuide: '- `download_image(url="...")`: Downloads an image from a URL into the prompt context for visual inspection. Use only with vision.',
     execute: (args, context) => context.services.webBrowser.fetchImage(getCards().getUrlArg(args)),
     result: {
       toModel: (args, result) => (result.success

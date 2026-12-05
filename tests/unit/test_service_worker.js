@@ -166,13 +166,13 @@ test('Service Worker - una librería bajo demanda se guarda al primer uso y se s
   online = false;
   assert.equal((await request(url)).body, `bundle:${url}`, 'Sin red debe servirse desde la caché');
 
-  // Una página con consulta (proyecto, carpeta) es la misma entrada: se guarda sin consulta y abre sin red.
+  // Una página con consulta (proyecto) es la misma entrada: se guarda sin consulta y abre sin red.
   online = true;
-  const page = 'https://example.test/zerochat/files.html';
-  await request(`${page}?project=%2Fhome%2Fu%2Frepo&path=src`);
-  assert.deepEqual([...stored.keys()].filter(key => key.includes('files.html')), [page]);
+  const page = 'https://example.test/zerochat/zerochat.html';
+  await request(`${page}?project=%2Fhome%2Fu%2Frepo`);
+  assert.deepEqual([...stored.keys()].filter(key => key.includes('zerochat.html')), [page]);
   online = false;
-  assert.equal((await request(`${page}?project=%2Fotro`)).body, `bundle:${page}?project=%2Fhome%2Fu%2Frepo&path=src`);
+  assert.equal((await request(`${page}?project=%2Fotro`)).body, `bundle:${page}?project=%2Fhome%2Fu%2Frepo`);
   // Sin red ni copia guardada se responde con un error de red, no con undefined.
   assert.equal((await request('https://example.test/zerochat/help/nada.html')).type, 'error');
 });

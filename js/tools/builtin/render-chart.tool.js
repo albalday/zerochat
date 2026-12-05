@@ -34,7 +34,6 @@
     aliases: ['draw_chart', 'create_chart', 'plot_chart', 'generate_chart', 'show_chart', 'chart', 'grafico'],
     category: 'charts',
     settings: { titleKey: 'agent_chart_title', descKey: 'agent_chart_desc' },
-    promptGuide: '- `render_chart(type="...", title="...", labels=[...], datasets=[...])`: Generates and displays native interactive SVG charts (bar, line, pie, doughnut).',
     // El gráfico se dibuja en la tarjeta; el modelo solo necesita saber que se mostró.
     execute: async args => ({ success: true, type: args.type || 'bar', title: args.title || 'Chart' }),
     result: {

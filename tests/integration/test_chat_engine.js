@@ -119,24 +119,40 @@ test('ChatEngine - buildEffectiveMessages inyecta fecha estable, RAG, directorio
   assert.ok(messages[0].content.includes('[BASE DE CONOCIMIENTO ACTIVA: Manual GA-Z77P-D3]'));
   assert.ok(messages[0].content.includes('Conversation start date:'));
   assert.ok(messages[0].content.includes('[Format: Always use standard Markdown and plain text.]'));
-  assert.ok(messages[0].content.includes('Knowledge Base active'));
-  assert.ok(messages[0].content.includes('*Project directory:* /home/u/app.'));
+  assert.ok(messages[0].content.includes(ChatAgentCore.TOOL_WORKFLOW_INSTRUCTION));
+  // Sin herramientas del servidor local no inyecta Project directory aunque haya herramientas de navegador.
+  assert.ok(!messages[0].content.includes('Project directory'));
   assert.equal(messages[1].content, history[0].content);
 
-  // Sin herramientas o sin directorio no inyecta Project directory, pero sí la fecha
+  // Con una herramienta local activa sí inyecta Project directory.
+  const ChatMCP = require('../../js/mcp.js');
+  ChatAgentCore.registry.registerTool(new ChatAgentCore.Tool({
+    definition: { name: 'probe_local_fs', description: 'Probe local tool', parameters: { type: 'object', properties: {} } },
+    category: 'mcp',
+    metadata: { mcpServerId: ChatMCP.PROXY_ID },
+    execute: async () => ''
+  }));
+  try {
+    const withLocal = buildMessages(history, appConfig, { projectDirectory: '/home/u/app' });
+    assert.ok(withLocal[0].content.includes('*Project directory:* /home/u/app.'));
+  } finally {
+    ChatAgentCore.registry.unregisterTool('probe_local_fs');
+  }
+
+  // Sin herramientas activas no inyecta la guía ni el directorio, pero sí la fecha.
   const enabledTools = Object.fromEntries(ChatAgentCore.registry.getActiveDefinitions(config()).map(t => [t.function.name, false]));
   assert.equal(ChatAgentCore.registry.getActiveDefinitions(config({ enabledTools })).length, 0);
   const withoutTools = buildMessages(history, { ...appConfig, enabledTools }, { enableTools: false, projectDirectory: '/home/u/app' });
   assert.ok(!withoutTools[0].content.includes('Project directory'));
+  assert.ok(!withoutTools[0].content.includes(ChatAgentCore.TOOL_WORKFLOW_INSTRUCTION));
   assert.match(withoutTools[0].content, /Conversation start date/);
 
-  // Con herramientas en texto (WebLLM) no inyecta la guía de pseudo-firmas
+  // WebLLM (herramientas en texto) recibe también la instrucción de flujo.
   require('../../js/providers-webllm.js');
   const webllmMsgs = buildMessages([{ role: 'user', content: 'Hola' }], {
     apiType: 'webllm', apiUrl: 'webllm://local', model: 'Qwen3-4B-q4f16_1-MLC', language: 'es', enabledTools: { search_web: true }
   }, { enableTools: true });
-  assert.equal(webllmMsgs[0].content.includes('AVAILABLE TOOLS AND FUNCTIONS'), false);
-  assert.ok(webllmMsgs[0].content.includes('*Workflow instruction:*'));
+  assert.ok(webllmMsgs[0].content.includes(ChatAgentCore.TOOL_WORKFLOW_INSTRUCTION));
 
   // Fecha inicial estable al cambiar día y serializar el historial
   const datedHistory = [{ role: 'system', content: 'Sistema' }, { role: 'user', content: 'Hola' }];
@@ -335,13 +351,13 @@ test('ChatEngine - el bloque del proyecto sigue tras compactación y antepone la
   assert.equal(users[2].content, 'sin nota');
 });
 
-test('ChatEngine.createHistorySummarizer - pide el checkpoint sin herramientas ni razonamiento', async () => {
+test('ChatEngine.createHistoryCompaction - el resumidor pide el checkpoint sin herramientas ni razonamiento', async () => {
   const originalStream = ChatAPI.streamChatCompletion;
   let request = null;
   ChatAPI.streamChatCompletion = async params => { request = params; return { accumulatedText: 'checkpoint' }; };
   try {
     const signal = new AbortController().signal;
-    const summarize = ChatEngine.createHistorySummarizer({ apiUrl: 'https://x.test', apiType: 'openai', apiKey: 'k', model: 'm', signal });
+    const { summarizeFn: summarize } = ChatEngine.createHistoryCompaction({ config: { apiUrl: 'https://x.test', apiType: 'openai', model: 'm' }, apiKey: 'k', signal });
     const result = await summarize({ systemPrompt: 'SUMMARIZE', messages: [{ role: 'user', content: 'hola' }] });
     assert.equal(result, 'checkpoint');
     assert.equal(request.apiKey, 'k');

@@ -114,7 +114,6 @@
     aliases: ['sleep'],
     category: 'interaction',
     settings: { titleKey: 'agent_wait_title', descKey: 'agent_wait_desc' },
-    promptGuide: '- `wait(seconds=600)` or `wait(until="14:30")`: Waits while the chat stays open, then you carry on with what you were doing.',
     execute: async (args, context = {}) => {
       const started = Date.now();
       const { target, error } = resolveTarget(args, started);

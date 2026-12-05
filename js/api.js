@@ -791,13 +791,6 @@
     }
   }
 
-  /**
-   * Obtiene las capacidades del proveedor resuelto para una URL o tipo de API.
-   */
-  function getProviderCapabilities(rawUrl, explicitType, model) {
-    return registry.getCapabilities(rawUrl, model, explicitType);
-  }
-
   return {
     fetchServerModels,
     downloadLocalModel,
@@ -805,7 +798,6 @@
     cancelLocalModelOperation,
     streamChatCompletion,
     createReasoningTagSplitter,
-    getProviderCapabilities,
     MODEL_UNAVAILABLE,
     registry
   };
