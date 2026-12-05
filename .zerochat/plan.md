@@ -111,4 +111,5 @@ Done when: Un chat de servidor, un `--run-file` y `launch_agent` pueden usar un 
 - [x] M103-T79 Investigar por qué aparece tan a menudo el aviso 'El perfil guardado de esta conversación ya no existe. Se mantiene el perfil activo de la pestaña.' (2026-12-05)
 - [x] M103-T80 Revisar niveles de razonamiento con Qwen4 (2026-12-05)
 - [x] M103-T81 Navegador en la tarjeta MCP de Playwright: configuración del proyecto (modo, motor, ventana, User-Agent) y global (motores, token de la extensión); retirar Ajustes › Navegador, sus claves i18n y su ayuda (2026-12-05)
+- [ ] M103-T82 Mejorar la presentación del panel MCP (Playwright y vista general de servicios), aprovechando el ancho disponible
 
