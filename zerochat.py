@@ -7262,6 +7262,14 @@ def cli_ignored_options_warning(profile_name: str | None, options: dict, *, for_
             else f"un perfil de agente CLI ignora: {ignored}")
 
 
+def resolve_general_profile(name_or_id: str | None) -> dict | None:
+    """Busca un perfil de conexión del servidor por nombre o por id."""
+    if not isinstance(name_or_id, str) or not name_or_id.strip():
+        return None
+    clean = name_or_id.strip()
+    return get_general_profile_by_name(clean) or get_general_profile(clean)
+
+
 def validate_run_profile_options(profile_name: str | None, *, fallback_profile: str | None = None,
                                  export_requested: bool = False, for_model: bool = False) -> str | None:
     """Valida que el perfil principal y el de respaldo (si se indica) admitan las opciones de la ejecución."""
@@ -7270,7 +7278,7 @@ def validate_run_profile_options(profile_name: str | None, *, fallback_profile: 
                          else "un perfil de agente CLI no admite: --export")
     if fallback_profile is None:
         return None
-    match = get_general_profile_by_name(fallback_profile) or get_general_profile(fallback_profile)
+    match = resolve_general_profile(fallback_profile)
     if not match:
         raise ValueError(f"The fallback profile '{fallback_profile}' does not exist on this server." if for_model
                          else f"no existe el perfil de respaldo '{fallback_profile}' en el servidor")
@@ -7280,6 +7288,41 @@ def validate_run_profile_options(profile_name: str | None, *, fallback_profile: 
     # El respaldo tiene que poder arrancar: su ejecutable (agente CLI o Node) se exige al lanzar, como el del principal.
     require_run_executable(match["name"], for_model=for_model)
     return match["name"]
+
+
+def resolve_run_profiles(
+    raw_profile: str | None,
+    raw_fallback: str | None = None,
+    *,
+    export_requested: bool = False,
+    for_model: bool = False,
+) -> tuple[str, dict | None, str | None, str | None]:
+    """Resuelve el perfil principal y el de respaldo para una ejecución.
+
+    Devuelve `(effective_profile, effective_data, fallback_name, missing_warning)`. Si el perfil principal no existe
+    en el servidor pero hay un respaldo válido, devuelve el de respaldo como efectivo y el aviso en `missing_warning`.
+    """
+    clean_fallback = raw_fallback.strip() if isinstance(raw_fallback, str) and raw_fallback.strip() else None
+    clean_main = raw_profile.strip() if isinstance(raw_profile, str) and raw_profile.strip() else DEFAULT_RUN_PROFILE
+    main_match = resolve_general_profile(clean_main)
+    main_name = main_match["name"] if main_match else clean_main
+    fallback_name = validate_run_profile_options(
+        main_name, fallback_profile=clean_fallback, export_requested=export_requested, for_model=for_model)
+    if main_match is not None:
+        return main_name, get_general_profile_with_key(main_match["id"]), fallback_name, None
+    if fallback_name:
+        fallback_match = resolve_general_profile(fallback_name)
+        if fallback_match is not None:
+            if profile_uses_cli(fallback_match["name"]) and export_requested:
+                raise ValueError("A CLI agent profile does not support: --export." if for_model
+                                 else "un perfil de agente CLI no admite: --export")
+            warning = (
+                f"Main profile '{main_name}' does not exist on this server: using fallback '{fallback_match['name']}'."
+                if for_model
+                else f"No existe el perfil principal '{main_name}' en el servidor: se usa el de respaldo {fallback_match['name']}"
+            )
+            return fallback_match["name"], get_general_profile_with_key(fallback_match["id"]), fallback_name, warning
+    return main_name, None, fallback_name, None
 
 
 def require_run_executable(profile_name: str | None, *, for_model: bool) -> None:
@@ -7425,7 +7468,8 @@ def launch_run_file(request: dict, cwd: Path) -> dict:
     data = run_request_bytes(request)
     check_no_active_run(conv_id)
     check_run_capacity()
-    require_run_executable(request.get("profile") or DEFAULT_RUN_PROFILE, for_model=True)
+    effective_profile, _, _, _ = resolve_run_profiles(request.get("profile"), request.get("fallbackProfile"), for_model=True)
+    require_run_executable(effective_profile, for_model=True)
     run_id = secrets.token_urlsafe(24)
     env = {key: value for key, value in os.environ.items() if not key.startswith("ZEROCHAT_RUN_")}
     env["ZEROCHAT_RUN_ID"] = run_id
@@ -11743,18 +11787,15 @@ def _launch(request: dict, prompt: str | None, target: SecurityContext, own_id: 
     # razonamiento y límites) salvo lo que la llamada sobreescriba de forma explícita.
     if inline_keys is not None and conv is not None:
         explicit_reasoning = _apply_stored_launch(request, conv_id, inline_keys, explicit_reasoning)
-    resolved_profiles: dict[str, str] = {}
-    for key in ("profile", "fallbackProfile"):
-        profile = request.get(key)
-        if isinstance(profile, str) and profile.strip():
-            match = get_general_profile(profile) or get_general_profile_by_name(profile)
-            if not match:
-                raise ValueError(f"The profile {profile} does not exist on this server: use the name of one of its connection profiles.")
-            resolved_profiles[key] = match["name"]
-    main_profile = resolved_profiles.get("profile") or DEFAULT_RUN_PROFILE
-    validate_run_profile_options(main_profile, fallback_profile=resolved_profiles.get("fallbackProfile"), for_model=True)
-    ignored_warning = cli_ignored_options_warning(main_profile, request, for_model=True)
-    strip_implicit_cli_reasoning(request, main_profile, explicit_reasoning)
+    raw_profile = request.get("profile")
+    effective_profile, effective_data, _, missing_warning = resolve_run_profiles(
+        raw_profile, request.get("fallbackProfile"), for_model=True)
+    if isinstance(raw_profile, str) and raw_profile.strip() and effective_data is None:
+        raise ValueError(f"The profile {raw_profile} does not exist on this server: use the name of one of its connection profiles.")
+    if missing_warning:
+        require_run_executable(effective_profile, for_model=True)
+    ignored_warning = cli_ignored_options_warning(effective_profile, request, for_model=True)
+    strip_implicit_cli_reasoning(request, effective_profile, explicit_reasoning)
     request["conversation_id"] = conv_id or f"session_{uuid.uuid4()}"
     try:
         check_no_active_run(request["conversation_id"])
@@ -11772,8 +11813,9 @@ def _launch(request: dict, prompt: str | None, target: SecurityContext, own_id: 
     result = {"success": True, "agent": agent, "conversation_id": request["conversation_id"], "new": conv is None,
               "run_id": launched["run_id"], "project": target.key, "runs": _runs(),
               "note": "It runs on its own: follow it with check_agents (with the same project), which can wait for it."}
-    if ignored_warning:
-        result["warning"] = ignored_warning
+    warnings = [w for w in (missing_warning, ignored_warning) if w]
+    if warnings:
+        result["warning"] = " ".join(warnings)
     return json.dumps(result, ensure_ascii=False)
 
 # --- tools.filesystem ---
@@ -16642,26 +16684,32 @@ def _run_file_request(parser: ZeroChatArgumentParser, path: str) -> tuple[dict, 
         parser.error(f"--run-file: {exc}")
 
 
-def _run_profile(parser: ZeroChatArgumentParser, raw_profile: str | None, conv: dict | None) -> tuple[str, dict | None]:
+def _run_profile(parser: ZeroChatArgumentParser, raw_profile: str | None, conv: dict | None,
+                 *, allow_missing: bool = False) -> tuple[str, dict | None]:
     """El perfil de la ejecución (su nombre y, si existe en el servidor, el perfil con su API key, que el runner recibe
     en profile_data): el de --profile, el de la conversación o DEFAULT_RUN_PROFILE.
 
-    Un --profile que no existe en el servidor se pasa por su nombre; el de la conversación y el por defecto tienen que existir.
+    Un --profile que no existe en el servidor se pasa por su nombre; el de la conversación y el por defecto tienen que existir,
+    salvo cuando hay perfil de respaldo que los sustituya.
     """
     if raw_profile is not None:
         clean_profile = raw_profile.strip()
         if not clean_profile:
             parser.error("--profile no puede estar vacío")
-        match = get_general_profile_by_name(clean_profile) or get_general_profile(clean_profile)
+        match = resolve_general_profile(clean_profile)
         return (match["name"] if match else clean_profile), (get_general_profile_with_key(match["id"]) if match else None)
     conv_profile = conv.get("profileId") if conv else None
     if conv_profile:
-        match = get_general_profile_by_name(conv_profile) or get_general_profile(conv_profile)
+        match = resolve_general_profile(conv_profile)
         if not match:
+            if allow_missing:
+                return conv_profile, None
             parser.error(f"no existe el perfil '{conv_profile}' en el servidor; créalo o indica uno con --profile")
         return match["name"], get_general_profile_with_key(match["id"])
-    match = get_general_profile_by_name(DEFAULT_RUN_PROFILE)
+    match = resolve_general_profile(DEFAULT_RUN_PROFILE)
     if match is None:
+        if allow_missing:
+            return DEFAULT_RUN_PROFILE, None
         parser.error(f"no existe el perfil por defecto '{DEFAULT_RUN_PROFILE}' en el servidor; créalo o indica uno con --profile")
     return match["name"], get_general_profile_with_key(match["id"])
 
@@ -16704,6 +16752,15 @@ def _build_run_launch(request: dict, profile_name: str, fallback_profile: str | 
     return launch
 
 
+def _resolve_cli_run_profiles(parser: ZeroChatArgumentParser, args, requested_profile: str,
+                              raw_fallback: str | None) -> tuple[str, dict | None, str | None, str | None]:
+    try:
+        return resolve_run_profiles(
+            requested_profile, raw_fallback, export_requested=args.export is not None, for_model=False)
+    except ValueError as exc:
+        parser.error(str(exc))
+
+
 def run_session_from_args(parser: ZeroChatArgumentParser, args) -> RunSession | None:
     """Valida las combinaciones de opciones y devuelve la sesión de --prompt, --conversation o --run-file, si la hay."""
     request: dict = {}
@@ -16740,13 +16797,13 @@ def run_session_from_args(parser: ZeroChatArgumentParser, args) -> RunSession | 
         raw_profile = launch_profile or raw_profile
     _check_run_flags(parser, args)
     _require_no_active_run(conversation_id or new_conversation_id)
-    profile_name, profile_data = _run_profile(parser, raw_profile, conv)
-    _check_cli_run(parser, args, profile_name)
-    fallback_profile = _run_fallback_profile(parser, options.get("fallbackProfile"), profile_name)
+    requested_profile, _ = _run_profile(parser, raw_profile, conv, allow_missing=bool(options.get("fallbackProfile")))
+    profile_name, profile_data, fallback_profile, missing_profile_warning = _resolve_cli_run_profiles(
+        parser, args, requested_profile, options.get("fallbackProfile"))
     export_path = _run_export_path(parser, args)
+    launch = _build_run_launch(request, requested_profile, fallback_profile, explicit_reasoning) if args.run_file is not None else None
     if conversation_id and args.run_file is None:
         mark_conversation_server_run(conversation_id, (profile_data or {}).get("id"))
-    launch = _build_run_launch(request, profile_name, fallback_profile, explicit_reasoning) if args.run_file is not None else None
     subagents_env = os.environ.pop(ZEROCHAT_RUN_SUBAGENTS_ENV, None)
     subagents = (args.run_file is None and conversation_id is not None and not (conv and conv.get("agent"))
                  and subagents_env == "1")
@@ -16765,9 +16822,8 @@ def run_session_from_args(parser: ZeroChatArgumentParser, args) -> RunSession | 
                                 reasoning=options.get("reasoning"), subagents=subagents, browser_session=options.get("browserSession"),
                                 fallback_profile=fallback_profile, reasoning_explicit=explicit_reasoning,
                                 allow_project_write=allow_project_write)
-    ignored_warning = cli_ignored_options_warning(profile_name, options)
-    if ignored_warning:
-        session.add_warning(ignored_warning, label="Aviso")
+    for warning in filter(None, (missing_profile_warning, cli_ignored_options_warning(profile_name, options))):
+        session.add_warning(warning, label="Aviso")
     return session
 
 

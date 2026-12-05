@@ -517,6 +517,14 @@ def cli_ignored_options_warning(profile_name: str | None, options: dict, *, for_
             else f"un perfil de agente CLI ignora: {ignored}")
 
 
+def resolve_general_profile(name_or_id: str | None) -> dict | None:
+    """Busca un perfil de conexión del servidor por nombre o por id."""
+    if not isinstance(name_or_id, str) or not name_or_id.strip():
+        return None
+    clean = name_or_id.strip()
+    return get_general_profile_by_name(clean) or get_general_profile(clean)
+
+
 def validate_run_profile_options(profile_name: str | None, *, fallback_profile: str | None = None,
                                  export_requested: bool = False, for_model: bool = False) -> str | None:
     """Valida que el perfil principal y el de respaldo (si se indica) admitan las opciones de la ejecución."""
@@ -525,7 +533,7 @@ def validate_run_profile_options(profile_name: str | None, *, fallback_profile: 
                          else "un perfil de agente CLI no admite: --export")
     if fallback_profile is None:
         return None
-    match = get_general_profile_by_name(fallback_profile) or get_general_profile(fallback_profile)
+    match = resolve_general_profile(fallback_profile)
     if not match:
         raise ValueError(f"The fallback profile '{fallback_profile}' does not exist on this server." if for_model
                          else f"no existe el perfil de respaldo '{fallback_profile}' en el servidor")
@@ -535,6 +543,41 @@ def validate_run_profile_options(profile_name: str | None, *, fallback_profile: 
     # El respaldo tiene que poder arrancar: su ejecutable (agente CLI o Node) se exige al lanzar, como el del principal.
     require_run_executable(match["name"], for_model=for_model)
     return match["name"]
+
+
+def resolve_run_profiles(
+    raw_profile: str | None,
+    raw_fallback: str | None = None,
+    *,
+    export_requested: bool = False,
+    for_model: bool = False,
+) -> tuple[str, dict | None, str | None, str | None]:
+    """Resuelve el perfil principal y el de respaldo para una ejecución.
+
+    Devuelve `(effective_profile, effective_data, fallback_name, missing_warning)`. Si el perfil principal no existe
+    en el servidor pero hay un respaldo válido, devuelve el de respaldo como efectivo y el aviso en `missing_warning`.
+    """
+    clean_fallback = raw_fallback.strip() if isinstance(raw_fallback, str) and raw_fallback.strip() else None
+    clean_main = raw_profile.strip() if isinstance(raw_profile, str) and raw_profile.strip() else DEFAULT_RUN_PROFILE
+    main_match = resolve_general_profile(clean_main)
+    main_name = main_match["name"] if main_match else clean_main
+    fallback_name = validate_run_profile_options(
+        main_name, fallback_profile=clean_fallback, export_requested=export_requested, for_model=for_model)
+    if main_match is not None:
+        return main_name, get_general_profile_with_key(main_match["id"]), fallback_name, None
+    if fallback_name:
+        fallback_match = resolve_general_profile(fallback_name)
+        if fallback_match is not None:
+            if profile_uses_cli(fallback_match["name"]) and export_requested:
+                raise ValueError("A CLI agent profile does not support: --export." if for_model
+                                 else "un perfil de agente CLI no admite: --export")
+            warning = (
+                f"Main profile '{main_name}' does not exist on this server: using fallback '{fallback_match['name']}'."
+                if for_model
+                else f"No existe el perfil principal '{main_name}' en el servidor: se usa el de respaldo {fallback_match['name']}"
+            )
+            return fallback_match["name"], get_general_profile_with_key(fallback_match["id"]), fallback_name, warning
+    return main_name, None, fallback_name, None
 
 
 def require_run_executable(profile_name: str | None, *, for_model: bool) -> None:
@@ -680,7 +723,8 @@ def launch_run_file(request: dict, cwd: Path) -> dict:
     data = run_request_bytes(request)
     check_no_active_run(conv_id)
     check_run_capacity()
-    require_run_executable(request.get("profile") or DEFAULT_RUN_PROFILE, for_model=True)
+    effective_profile, _, _, _ = resolve_run_profiles(request.get("profile"), request.get("fallbackProfile"), for_model=True)
+    require_run_executable(effective_profile, for_model=True)
     run_id = secrets.token_urlsafe(24)
     env = {key: value for key, value in os.environ.items() if not key.startswith("ZEROCHAT_RUN_")}
     env["ZEROCHAT_RUN_ID"] = run_id

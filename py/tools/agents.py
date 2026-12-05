@@ -23,7 +23,6 @@ from core.limits import RUN_REASONING_LEVELS, TOOL_WAIT_MAX_SECONDS
 from core.live_events import live_change_seq, wait_live_change
 from core.process import _kill_process_tree
 from run_mode.state import (
-    DEFAULT_RUN_PROFILE,
     MAX_CONCURRENT_RUNS,
     RUN_FILE_LIMIT_KEYS,
     RUN_FILE_MAX_BYTES,
@@ -38,11 +37,12 @@ from run_mode.state import (
     launch_run_file,
     parse_run_request,
     parse_run_request_explicit,
+    require_run_executable,
+    resolve_run_profiles,
     run_request_bytes,
     run_process_alive,
     running_run_count,
     strip_implicit_cli_reasoning,
-    validate_run_profile_options,
     watch_run_exit,
 )
 from security.context import SecurityContext, conversation_project
@@ -56,8 +56,6 @@ from storage.db import (
     delete_run_state,
     get_conversation,
     get_conversation_launch,
-    get_general_profile,
-    get_general_profile_by_name,
     get_project_environment,
     get_run_state,
     list_conversations,
@@ -639,18 +637,15 @@ def _launch(request: dict, prompt: str | None, target: SecurityContext, own_id: 
     # razonamiento y límites) salvo lo que la llamada sobreescriba de forma explícita.
     if inline_keys is not None and conv is not None:
         explicit_reasoning = _apply_stored_launch(request, conv_id, inline_keys, explicit_reasoning)
-    resolved_profiles: dict[str, str] = {}
-    for key in ("profile", "fallbackProfile"):
-        profile = request.get(key)
-        if isinstance(profile, str) and profile.strip():
-            match = get_general_profile(profile) or get_general_profile_by_name(profile)
-            if not match:
-                raise ValueError(f"The profile {profile} does not exist on this server: use the name of one of its connection profiles.")
-            resolved_profiles[key] = match["name"]
-    main_profile = resolved_profiles.get("profile") or DEFAULT_RUN_PROFILE
-    validate_run_profile_options(main_profile, fallback_profile=resolved_profiles.get("fallbackProfile"), for_model=True)
-    ignored_warning = cli_ignored_options_warning(main_profile, request, for_model=True)
-    strip_implicit_cli_reasoning(request, main_profile, explicit_reasoning)
+    raw_profile = request.get("profile")
+    effective_profile, effective_data, _, missing_warning = resolve_run_profiles(
+        raw_profile, request.get("fallbackProfile"), for_model=True)
+    if isinstance(raw_profile, str) and raw_profile.strip() and effective_data is None:
+        raise ValueError(f"The profile {raw_profile} does not exist on this server: use the name of one of its connection profiles.")
+    if missing_warning:
+        require_run_executable(effective_profile, for_model=True)
+    ignored_warning = cli_ignored_options_warning(effective_profile, request, for_model=True)
+    strip_implicit_cli_reasoning(request, effective_profile, explicit_reasoning)
     request["conversation_id"] = conv_id or f"session_{uuid.uuid4()}"
     try:
         check_no_active_run(request["conversation_id"])
@@ -668,6 +663,7 @@ def _launch(request: dict, prompt: str | None, target: SecurityContext, own_id: 
     result = {"success": True, "agent": agent, "conversation_id": request["conversation_id"], "new": conv is None,
               "run_id": launched["run_id"], "project": target.key, "runs": _runs(),
               "note": "It runs on its own: follow it with check_agents (with the same project), which can wait for it."}
-    if ignored_warning:
-        result["warning"] = ignored_warning
+    warnings = [w for w in (missing_warning, ignored_warning) if w]
+    if warnings:
+        result["warning"] = " ".join(warnings)
     return json.dumps(result, ensure_ascii=False)
