@@ -662,7 +662,8 @@
         reasoningReplay: result.reasoningReplay || null,
         stats: result.stats,
         truncated: result.truncated === true,
-        reasoningRejected: result.recoveredReason === 'reasoning_rejected'
+        reasoningRejected: result.recoveredReason === 'reasoning_rejected',
+        adjustedReasoningEffort: result.adjustedReasoningEffort || ''
       };
     }
 
@@ -883,7 +884,10 @@
 
           let { text, toolCalls } = step;
           if (step.truncated) truncated = true;
-          if (step.reasoningRejected && stepReasoningEffort) {
+          if (step.adjustedReasoningEffort && stepReasoningEffort) {
+            callbacks.onLog?.({ type: 'warning', text: `The server does not accept reasoning "${stepReasoningEffort}": the rest of this turn uses "${step.adjustedReasoningEffort}".` });
+            stepReasoningEffort = step.adjustedReasoningEffort;
+          } else if (step.reasoningRejected && stepReasoningEffort) {
             stepReasoningEffort = '';
             callbacks.onLog?.({ type: 'warning', text: 'The server rejected the reasoning parameter: the rest of this turn is sent without it.' });
           }

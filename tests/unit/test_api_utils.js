@@ -11,7 +11,7 @@ test('Api - streamChatCompletion publica estados sin exponer el pensamiento, ree
   });
   assert.deepEqual(aborted, {
     accumulatedText: '', accumulatedReasoning: '', reasoningReplay: null,
-    stats: null, toolCalls: null, truncated: false, recoveredReason: ''
+    stats: null, toolCalls: null, truncated: false, recoveredReason: '', adjustedReasoningEffort: ''
   });
 
   const originalFetch = global.fetch;

@@ -110,6 +110,26 @@ test('OpenAIAdapter - Auto-recuperación de errores HTTP 400 en parámetros raí
   assert.equal(routerPayload.messages[0].reasoning, 'plan');
 });
 
+test('OpenAIAdapter - Un nivel de razonamiento rechazado pasa al admitido más cercano que enumera el servidor', () => {
+  const adapter = new BaseProviderAdapter();
+  const llamaPayload = { model: 'test', reasoning_effort: 'medium' };
+  const llama = adapter.handleHttpError(400, 'reasoning_effort "medium" is not supported by the chat template, supported levels: low, high, xhigh', llamaPayload);
+  assert.deepEqual(llama, { retry: true, reason: 'reasoning_level_adjusted', reasoningEffort: 'high' }, 'A igual distancia gana el nivel superior');
+  assert.equal(llamaPayload.reasoning_effort, 'high');
+
+  const templatePayload = { model: 'test', reasoning_effort: 'xhigh' };
+  adapter.handleHttpError(400, 'Unexpected reasoning effort xhigh. Supported efforts are low and off.', templatePayload);
+  assert.equal(templatePayload.reasoning_effort, 'low');
+
+  const routerPayload = { model: 'test', reasoning: { effort: 'medium' }, reasoning_effort: 'medium' };
+  adapter.handleHttpError(400, 'reasoning effort medium not supported; supported: off', routerPayload);
+  assert.equal(routerPayload.reasoning_effort, 'none', '"off" cuenta como none');
+
+  const silentPayload = { model: 'test', reasoning_effort: 'medium' };
+  assert.equal(adapter.handleHttpError(400, 'reasoning_effort "medium" is not supported', silentPayload).reason, 'reasoning_rejected');
+  assert.equal('reasoning_effort' in silentPayload, false, 'Sin niveles enumerados se quita el parámetro');
+});
+
 test('ClaudeAdapter - Formato de mensajes, bloques tool_use/tool_result, presupuesto de thinking, caché y streaming', () => {
   const adapter = new ClaudeProviderAdapter();
   assert.equal(adapter.normalizeEndpoint('https://api.anthropic.com/v1'), 'https://api.anthropic.com/v1/messages');
