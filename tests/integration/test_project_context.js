@@ -67,7 +67,7 @@ function createHarness({ config = {}, connected = true, cwd = '/repo', files = {
     return null;
   });
   const decide = authorize || (() => (approval ? 'ask' : 'allow'));
-  mock.method(MCP.manager, 'requestExternalControl', async (method, params) => {
+  mock.method(MCP.manager, 'request', async (method, params) => {
     calls.push({ method, params });
     if (method === 'zerochat/project/context') {
       return contextResponse(files, cwd, decide);
@@ -114,7 +114,7 @@ test('ProjectContext.refresh - estados previos (desactivado, sin servidor o read
   assert.equal(missing.state.get('project').cwd, '/repo');
 });
 
-test('ProjectContext.refresh - lee normas y estado en una sola llamada zerochat/project/context, o usa la instantánea de initialize/set_directory', async () => {
+test('ProjectContext.refresh - lee normas y estado en una sola llamada zerochat/project/context, o usa la instantánea de initialize/set_directory, y sin AGENTS.md sigue activo', async () => {
   const { context, calls, state } = createHarness({
     files: {
       '/repo/.zerochat/task.py': '# helper',
@@ -141,15 +141,12 @@ test('ProjectContext.refresh - lee normas y estado en una sola llamada zerochat/
   await fromSnapshot.context.refresh();
   assert.equal(fromSnapshot.calls.length, 0);
   assert.equal(fromSnapshot.state.get('project').rules.content, '# Rules from init');
-});
 
-test('ProjectContext.refresh - sin AGENTS.md el proyecto sigue activo y el bloque pide crearlo', async () => {
-  const { context, state } = createHarness({ files: { '/repo/.zerochat/task.py': 'helper', '/repo/.zerochat/state.md': 'state' } });
-  await context.refresh();
-  const project = state.get('project');
-  assert.equal(project.status, 'ready');
-  assert.equal(project.rules.content, '');
-  assert.match(ProjectContext.buildPromptBlock(project), /AGENTS\.md does not exist/);
+  // Sin AGENTS.md el proyecto sigue activo con normas vacías (el bloque pide crearlo).
+  const noRules = createHarness({ files: { '/repo/.zerochat/task.py': 'helper', '/repo/.zerochat/state.md': 'state' } });
+  await noRules.context.refresh();
+  assert.equal(noRules.state.get('project').status, 'ready');
+  assert.equal(noRules.state.get('project').rules.content, '');
 });
 
 test('ProjectContext.refresh - si la lectura de state.md falla, es denegada o queda unavailable, no publica estado listo', async (t) => {
@@ -257,6 +254,9 @@ test('ProjectContext.initialize - tras confirmar concede solo .zerochat y envía
   assert.match(agentInit.log.prompts[0], /Initialize project mode for the directory at \/repo/);
   assert.match(agentInit.log.prompts[0], /zerochat --run-file/);
   assert.match(agentInit.log.prompts[0], /agents\/template\.sh/);
+  // La base de normas es la misma en los dos modos: remitir los ficheros de otros agentes a AGENTS.md.
+  assert.match(agentInit.log.prompts[0], /in CLAUDE\.md use the line `@AGENTS\.md`/);
+  assert.match(agentInit.log.prompts[0], /agents\/README\.md/);
 });
 
 test('ProjectContext.initialize - cancelar, cambiar de estado o sin herramientas/missing no concede permisos', async () => {
@@ -359,6 +359,9 @@ test('ProjectContext.updateRules - tras confirmar pide sincronizar task.py, AGEN
   assert.ok(prompt.includes(ProjectContext.MEMORY_SECTION_TEMPLATE.trim().split('\n')[0]), 'Incluye la sección de memoria actual');
   assert.match(prompt, /agents\/template\.sh/);
   assert.match(prompt, /launch_agent/);
+  // Un proyecto sin agents/ puede añadir la extensión de agentes, con la misma base que el arranque.
+  assert.match(prompt, /ask the user whether this project should also run ZeroChat agents/);
+  assert.match(prompt, /agents\/README\.md`: create it with exactly the agents reference below/);
   assert.doesNotMatch(prompt, /\{\{[A-Z_]+\}\}/, 'Sin marcadores sin rellenar');
   assert.match(prompt, /Nothing is written until the user approves/);
 

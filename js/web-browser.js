@@ -184,7 +184,7 @@
     if (!validation.valid) return rejectedResponse(validation.error);
     const { url } = validation;
     const mcp = getMcpManager();
-    if (mcp.isProxyConnected()) {
+    if (mcp.isConnected()) {
       return backendResponse(await mcp.fetchWebResource(url, { accept, timeoutMs, maxBytes, binary }));
     }
 
@@ -539,7 +539,7 @@
         url,
         error: isTimeout
           ? `The download timed out after ${timeoutMs}ms.`
-          : `The ${resourceKind} could not be downloaded (${err?.message || 'connection error or network block'}).${getMcpManager().isProxyConnected() ? '' : ' Without the local ZeroChat server, only sites that allow CORS can be downloaded.'}`,
+          : `The ${resourceKind} could not be downloaded (${err?.message || 'connection error or network block'}).${getMcpManager().isConnected() ? '' : ' Without the local ZeroChat server, only sites that allow CORS can be downloaded.'}`,
         elapsedMs: calcElapsed()
       };
     }

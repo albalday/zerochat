@@ -1,6 +1,6 @@
 /**
  * Ciclo de vida de los servicios MCP externos gestionados por el servidor local:
- * registro de herramientas, arranque con long-poll por fases y OAuth, parada y configuración.
+ * arranque con long-poll por fases y OAuth, parada y configuración.
  */
 (function (root, factory) {
   if (typeof exports === 'object' && typeof module !== 'undefined') {
@@ -20,7 +20,6 @@
   // y la espera de la autorización OAuth.
   const EXTERNAL_LONG_START_MAX_MS = 1200000;
 
-  const getAgentCore = () => resolveDep('ChatAgentCore', './agent-core.js');
   const getConfig = () => resolveDep('ChatConfig', './config-store.js');
   const getState = () => resolveDep('ChatState', './state.js');
 
@@ -30,28 +29,6 @@
       ...current,
       externalServers: current.externalServers.map(server => (server.id === serverId ? { ...server, ...changes } : server))
     }));
-  }
-
-  /** Vuelve a registrar las herramientas de los servicios externos, o las retira si no hay ninguno en marcha. */
-  async function refreshExternalTools(manager, anyRunning, rawTools, { externalProviderId, proxyId, McpToolProvider, summarizeTool }) {
-    getAgentCore().registry.unregisterProvider(externalProviderId);
-    let tools = [];
-    const control = manager.clients.get(proxyId);
-    if (anyRunning && control) {
-      try {
-        const provider = new McpToolProvider(control, {
-          id: externalProviderId,
-          name: 'ZeroChat External MCP Host',
-          onTransportFailure: failure => manager.markProxyUnavailable(failure)
-        });
-        const discovered = await provider.discoverTools({ tools: rawTools });
-        getAgentCore().registry.registerProvider(provider);
-        tools = discovered.map(summarizeTool);
-      } catch (error) {
-        console.warn('[MCP] Could not list the external MCP tools:', error);
-      }
-    }
-    getState().set('mcp', { externalTools: tools });
   }
 
   /** Arranca un servicio externo y sigue su progreso con long-poll hasta estar en marcha. */
@@ -72,7 +49,7 @@
     let currentServer = null;
     let sinceRev = null;
     try {
-      const started = await manager.requestExternalControl(
+      const started = await manager.request(
         'zerochat/external/servers/start',
         { serverId, wait_ms: EXTERNAL_START_WAIT_MS },
         { timeoutMs: EXTERNAL_START_TIMEOUT_MS }
@@ -117,7 +94,7 @@
         const params = sinceRev === null
           ? { serverId, wait_ms: EXTERNAL_START_WAIT_MS }
           : { serverId, since_rev: sinceRev, wait_ms: EXTERNAL_START_WAIT_MS };
-        status = await manager.requestExternalControl(
+        status = await manager.request(
           'zerochat/external/servers/wait',
           params,
           { timeoutMs: EXTERNAL_START_TIMEOUT_MS }
@@ -135,20 +112,20 @@
   }
 
   async function stopExternalServer(manager, serverId) {
-    const result = await manager.requestExternalControl('zerochat/external/servers/stop', { serverId });
+    const result = await manager.request('zerochat/external/servers/stop', { serverId });
     await manager.applyLiveState(result);
     return result;
   }
 
   async function configureExternalServer(manager, serverId, options) {
-    const result = await manager.requestExternalControl('zerochat/external/servers/configure', { serverId, options });
+    const result = await manager.request('zerochat/external/servers/configure', { serverId, options });
     await manager.applyLiveState(result);
     return result;
   }
 
   /** Guarda (o borra con `value` null) un secreto que declara el servicio; la respuesta trae la lista sin valores. */
   async function setExternalServerSecret(manager, serverId, name, value) {
-    const result = await manager.requestExternalControl('zerochat/external/servers/secret', { serverId, name, value });
+    const result = await manager.request('zerochat/external/servers/secret', { serverId, name, value });
     await manager.applyLiveState(result);
     return result;
   }
@@ -250,7 +227,6 @@
   }
 
   return {
-    refreshExternalTools,
     startExternalServer,
     stopExternalServer,
     configureExternalServer,

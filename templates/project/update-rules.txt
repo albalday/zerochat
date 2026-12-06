@@ -5,15 +5,19 @@ Update the ZeroChat project rules of the repository at {{CWD}} to the current ve
 Follow these phases in order:
 
 PHASE 1 - READ-ONLY INSPECTION:
-Read without modifying anything: {{RULES_FILE}}, {{TASK_HELPER_FILE}}, and whether an `agents/` directory exists. If it exists, also read `agents/template.md`, `agents/template.sh`, every `agents/*.md` and any older `agents/*.json` run-file.
+Read without modifying anything: {{RULES_FILE}}, {{TASK_HELPER_FILE}}, and whether an `agents/` directory exists. If it exists, also read `agents/README.md`, `agents/template.md`, `agents/template.sh`, every other `agents/*.md` and any older `agents/*.json` run-file.
 
 PHASE 2 - PROPOSAL (show the exact changes and wait for the user's explicit approval; use the ask_user tool when available):
 1. {{TASK_HELPER_FILE}}: replace it with the current helper script below if it differs. It is generic: it holds nothing specific to the project.
 2. {{RULES_FILE}}: replace only the standard "## {{MEMORY_SECTION_TITLE}}" section with the current one below (add it if it is missing). Keep every other section, rule and wording of the project exactly as it is, and never move plans or logs into {{RULES_FILE}}.
 3. Only if `agents/` exists (an agent project):
+   - `agents/README.md`: replace it with the current agents reference below (create it if it is missing). It is generic: project-specific agent rules go in {{RULES_FILE}} or in each run-file.
+   - {{RULES_FILE}}: if it still carries the ZeroChat run contract (the `--run-file` format and header keys, the controller tools, exit codes, the credential and browser rules or the agent conventions now in `agents/README.md`), remove that copy and leave in its "## Agents" section (add it after the memory section if missing) the project's own agent rules and this line: "{{AGENTS_RULES_LINE}}"
    - `agents/template.md` and `agents/template.sh`: bring them to the current templates below (an older `agents/template.json` becomes `agents/template.md`), keeping the project's own values (set and role names, profile, prompts, limits, alert command).
-   - `agents/*.md` and any older `agents/*.json`: update only what describes the ZeroChat run contract (the Markdown run-file with its header keys such as `reasoning`, `controller`, `projectMode`, `maxSteps` and `timeout` and its `<!-- system -->` and `<!-- prompt -->` sections, which replace a JSON run-file and its `watchAgents`; the `launch_agent`, `check_agents`, `stop_agent` and `prune_agents` controller tools, waiting with `wait_seconds` and how results are read with `offset`/`next_offset`; exit codes and the stderr line) to match the current agent mode reference below. Keep each agent's role, steps, outputs, file conventions and any other project-specific instruction untouched.
-   If a file needs no change, say so instead of rewriting it. Do not create agents, plans or milestones.
+   - The other `agents/*.md` and any older `agents/*.json`: update only what describes the ZeroChat run contract (the Markdown run-file with its header keys and its `<!-- system -->` and `<!-- prompt -->` sections, which replace a JSON run-file and its `watchAgents`; the controller tools and how results are read; exit codes and the stderr line) to match `agents/README.md`. Keep each agent's role, steps, outputs, file conventions and any other project-specific instruction untouched.
+4. Only if `agents/` does not exist: ask the user whether this project should also run ZeroChat agents. Only if they say yes, add the agent system as follows (not creating any agent yet):
+{{AGENT_SETUP}}
+If a file needs no change, say so instead of rewriting it. Do not create agents, plans or milestones beyond the agent system milestone of step 4.
 
 PHASE 3 - APPLY (only after approval):
 Apply the approved changes with absolute paths under {{CWD}}, {{TASK_HELPER_FILE}} last, and finish by listing the files modified.
@@ -25,10 +29,5 @@ Memory section ({{RULES_FILE}}):
 Helper script ({{TASK_HELPER_FILE}}):
 ```python
 {{TASK_SCRIPT_TEMPLATE}}```
-
-Agent mode reference (only for agent projects with `agents/`; it is the text ZeroChat uses to set them up, not instructions to follow now):
-```text
-{{AGENT_MODE_REFERENCE}}
-```
 
 {{MODE_TEMPLATES}}

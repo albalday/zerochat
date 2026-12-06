@@ -129,7 +129,7 @@
   async function confirmAgyProjectWrite({ requiresProjectWrite, conversationId, toolDecision }) {
     if (!requiresProjectWrite || toolDecision) return { ok: true, allowProjectWrite: false };
     const mcp = resolveDep('ChatMCP', './mcp.js').manager;
-    if (!mcp.isProxyConnected()) {
+    if (!mcp.isConnected()) {
       return { ok: true, allowProjectWrite: false };
     }
     const check = await mcp.checkProjectWrite(conversationId);

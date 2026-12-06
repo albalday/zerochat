@@ -207,7 +207,7 @@ class PolicyEvaluationTest(ControllerTestCase):
             for tool in ("read_file", "write_file"):
                 self.assertTrue(self.evaluate(tool, {"path": parent_rel}).allowed, parent_rel)
 
-    def test_rules_starting_with_a_wildcard_stay_inside_the_project(self):
+    def test_wildcard_rules_stay_inside_the_project_and_double_star_also_matches_no_folder(self):
         (self.workspace / "src").mkdir()
         set_rules(self.controller, ["RW:**"], self.ctx)
         self.assertTrue(self.evaluate("read_file", {"path": "src/a.txt"}).allowed)
@@ -217,8 +217,7 @@ class PolicyEvaluationTest(ControllerTestCase):
         self.assertTrue(self.evaluate("read_file", {"path": "a.py"}).allowed)
         self.assertTrue(self.evaluate("read_file", {"path": "src/a.py"}).allowed)
         self.assertEqual(self.evaluate("read_file", {"path": str(self.base_dir / "a.py")}).status, "ask")
-
-    def test_double_star_segment_also_matches_no_folder(self):
+        # Un segmento ** también casa con ninguna carpeta.
         self.assertTrue(zerochat.matches_directory_pattern("/a/b", "/a/**/b"))
         self.assertTrue(zerochat.matches_directory_pattern("/a/x/y/b", "/a/**/b"))
         self.assertFalse(zerochat.matches_directory_pattern("/a/xb", "/a/**/b"))

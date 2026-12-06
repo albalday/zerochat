@@ -222,7 +222,7 @@ for (const outcome of ['later', 'reload', 'none', 'offline']) {
       await page.route('**/js/app.js', async route => {
         const source = fs.readFileSync(path.resolve(__dirname, '../../js/app.js'), 'utf8');
         await route.fulfill({ contentType: 'application/javascript', body: `
-          window.ChatMCP.manager.connectProxy = async () => {
+          window.ChatMCP.manager.connect = async () => {
             window.ChatConfig.updateRuntime({ mcpServers: ['memory'] });
             window.ChatState.set('mcp', { status: 'connected', externalServers: [
               { id: 'memory', status: 'stopped' }

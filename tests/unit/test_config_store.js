@@ -54,7 +54,7 @@ test('ChatConfig - arranca sin perfil (conexión Espejo), conserva preferencias 
   assert.equal(config.theme, 'dark');
   assert.deepEqual(config.activeRagBranchIds, ['rag-a', 'rag-b']);
   assert.deepEqual(config.enabledTools, { search_web: false });
-  assert.equal(config.activeProfile.version, Profiles.get('office').version);
+  assert.equal(config.activeProfile.updatedAt, Profiles.get('office').updatedAt);
   assert.equal(config.systemDataPrompt, ChatConfig.DEFAULT_SYSTEM_DATA_PROMPT);
 });
 
@@ -139,18 +139,11 @@ test('ChatConfig - «Subagentes» es global y está apagado salvo un true explí
   ChatConfig.updateRuntime({ subagents: false });
 });
 
-test('ChatDefaults - el contexto WebLLM predeterminado es 4K en móviles y 16K en el resto', () => {
-  const Defaults = require('../../js/defaults.js');
-  assert.equal(Defaults.getWebllmDefaultContextWindowSize({ userAgentData: { mobile: true }, userAgent: 'X11; Linux' }), 4096);
-  assert.equal(Defaults.getWebllmDefaultContextWindowSize({ userAgentData: { mobile: false }, userAgent: 'Android Mobile' }), 16384);
-  assert.equal(Defaults.getWebllmDefaultContextWindowSize({ userAgent: 'Mozilla/5.0 (Android 14; Mobile; rv:131.0) Gecko/131.0 Firefox/131.0' }), 4096);
-  assert.equal(Defaults.getWebllmDefaultContextWindowSize({ userAgent: 'Mozilla/5.0 (X11; Linux x86_64; rv:131.0) Gecko/20100101 Firefox/131.0' }), 16384);
-  assert.ok(Defaults.WEBLLM_CONTEXT_WINDOW_SIZES.includes(Defaults.WEBLLM_DEFAULT_CONTEXT_WINDOW_SIZE));
-});
-
-test('ChatConfig - el respaldo offline de entornos por proyecto normaliza, separa general y acota a 50 proyectos', () => {
-  assert.equal(ChatConfig.getProjectEnvironment(''), null);
-  ChatConfig.saveProjectEnvironmentBackup('', {
+test('ChatConfig - solo el entorno de general se respalda, normalizado, para usarlo sin conexión', () => {
+  assert.equal(ChatConfig.getGeneralEnvironment(), null);
+  ChatConfig.backupProjectEnvironment('/repo/otro', { mcpServers: ['playwright'] });
+  assert.equal(ChatConfig.getGeneralEnvironment(), null, 'Otro proyecto no se respalda: sin servidor no se usa');
+  ChatConfig.backupProjectEnvironment('', {
     systemDataPrompt: '  General prompt  ',
     enabledTools: { search_web: false, bad: 'nope' },
     mcpServers: [' memory ', 'memory', 'brave'],
@@ -158,7 +151,7 @@ test('ChatConfig - el respaldo offline de entornos por proyecto normaliza, separ
     activeRagBranchIds: [' b1 ', 'b1', 'b2'],
     updatedAt: 100
   });
-  assert.deepEqual(ChatConfig.getProjectEnvironment(''), {
+  assert.deepEqual(ChatConfig.getGeneralEnvironment(), {
     systemDataPrompt: 'General prompt',
     enabledTools: { search_web: false },
     mcpServers: ['memory', 'brave'],
@@ -166,14 +159,6 @@ test('ChatConfig - el respaldo offline de entornos por proyecto normaliza, separ
     activeRagBranchIds: ['b1', 'b2'],
     updatedAt: 100
   });
-
-  for (let i = 1; i <= 50; i++) {
-    ChatConfig.saveProjectEnvironmentBackup(`/repo/${i}`, { mcpServers: ['playwright'], updatedAt: 1000 + i });
-  }
-  assert.equal(Object.keys(Storage.loadProjectEnvironments()).length, 50);
-  // Al pasar de 50 se expulsa el más antiguo (general con updatedAt 100).
-  assert.equal(ChatConfig.getProjectEnvironment(''), null);
-  assert.deepEqual(ChatConfig.getProjectEnvironment('/repo/50').mcpServers, ['playwright']);
 });
 
 test('ChatConfig - applyProjectEnvironment aplica valores del proyecto, preserva cadena vacía y restablece proyectos sin guardar', () => {
@@ -192,7 +177,6 @@ test('ChatConfig - applyProjectEnvironment aplica valores del proyecto, preserva
   assert.deepEqual(appliedA.mcpServers, ['memory']);
   assert.equal(appliedA.browserConfig.engine, 'firefox');
   assert.deepEqual(appliedA.activeRagBranchIds, ['rag-alpha']);
-  assert.equal(ChatConfig.getProjectEnvironment('/repo/alpha').browserConfig.engine, 'firefox');
 
   // Proyecto nuevo sin entorno guardado en SQLite no hereda ajustes del proyecto anterior.
   const appliedB = ChatConfig.applyProjectEnvironment('/repo/beta', { saved: false });
@@ -202,14 +186,8 @@ test('ChatConfig - applyProjectEnvironment aplica valores del proyecto, preserva
   assert.equal(appliedB.browserConfig, null);
   assert.deepEqual(appliedB.activeRagBranchIds, []);
 
-  // Sin servidor (offline) recupera el respaldo local guardado previamente.
-  const offlineA = ChatConfig.applyProjectEnvironment('/repo/alpha');
-  assert.equal(offlineA.browserConfig.engine, 'firefox');
-  assert.deepEqual(offlineA.mcpServers, ['memory']);
-  assert.deepEqual(offlineA.activeRagBranchIds, ['rag-alpha']);
-
   // Arranque offline sin servidor: usa general (o defaults) y no hereda lo guardado en runtimeConfigV2 del último proyecto.
-  ChatConfig.saveProjectEnvironmentBackup('general', {
+  ChatConfig.backupProjectEnvironment('', {
     systemDataPrompt: 'Solo general',
     enabledTools: { search_web: true },
     mcpServers: ['brave'],

@@ -279,7 +279,7 @@ test('Browser UI - el editor guarda con un único botón en ambos repositorios y
     await page.evaluate(() => {
       window._savedServerProfiles = [];
       const mcp = window.ChatMCP.manager;
-      mcp.isProxyConnected = () => true;
+      mcp.isConnected = () => true;
       mcp.saveServerProfile = async record => {
         window._savedServerProfiles.push(record);
         return record;
@@ -319,7 +319,7 @@ test('Browser UI - el selector único incluye switch superior de ejecución en s
       await repo.saveEditable({ id: 'profile:claude', name: 'Claude', settings: { apiType: 'claude', model: 'claude-3-5-sonnet', apiKey: 'sk-1' } });
       await repo.saveEditable({ id: 'profile:webgpu', name: 'WebGPU', settings: { apiType: 'webllm', model: 'Phi-3', apiKey: '' } });
       const mcp = window.ChatMCP.manager;
-      mcp.isProxyConnected = () => true;
+      mcp.isConnected = () => true;
       mcp.deleteServerProfile = async id => {
         window.deletedServerProfileId = id;
         return true;
@@ -399,7 +399,7 @@ test('Browser UI - un perfil agy-cli se lista siempre, sin conexión no se puede
 
     // Con conexión se puede elegir sin tocar el conmutador: elegirlo enciende el modo servidor.
     await page.evaluate(() => {
-      window.ChatMCP.manager.isProxyConnected = () => true;
+      window.ChatMCP.manager.isConnected = () => true;
       window.ChatState.set('mcp', { status: 'connected' });
     });
     await page.click('#active-profile-trigger');
@@ -434,7 +434,7 @@ test('Browser UI - un perfil agy-cli se lista siempre, sin conexión no se puede
     assert.equal(await page.evaluate(() => window.ChatConfig.getActive().apiType), 'agy-cli');
     assert.equal(await page.evaluate(() => window.ChatUIProfiles.isServerMode()), false, 'Sin conexión no hay modo servidor');
     await page.evaluate(() => {
-      window.ChatMCP.manager.isProxyConnected = () => true;
+      window.ChatMCP.manager.isConnected = () => true;
       window.ChatState.set('mcp', { status: 'connected' });
     });
     await page.waitForFunction(() => window.ChatUIProfiles.isServerMode());
@@ -467,7 +467,7 @@ test('Browser UI - cambiar de serverId con perfiles previos pregunta antes de fu
         saveRemote: async p => p
       });
       const mcp = window.ChatMCP.manager;
-      mcp.clients.set('mcp_proxy', {
+      mcp.client = ({
         request: async method => {
           if (method === 'zerochat/profiles/list') {
             return { profiles: [{ id: 'profile:b', name: 'De B', hasApiKey: false, updatedAt: 2000, settings: { apiType: 'ollama', model: 'm-b' } }] };

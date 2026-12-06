@@ -44,7 +44,7 @@
   // El contenedor que se pinta: lo crea la tarjeta de Playwright en cada repintado de la lista MCP.
   let container = null;
 
-  const request = (method, params = {}, options = {}) => getMCP().manager.requestExternalControl(method, params, options);
+  const request = (method, params = {}, options = {}) => getMCP().manager.request(method, params, options);
   const isConnected = () => getState().get('mcp').status === 'connected';
 
   /** Playwright en el servidor local según el estado global de MCP: 'disconnected', 'loading', 'missing' o 'installed'. */

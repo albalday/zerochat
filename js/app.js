@@ -18,7 +18,7 @@
     ChatUITransfer: UITransfer, ChatUIProfiles: UIProfiles, ChatUIComposer: UIComposer,
     ChatUICommandJobs: UICommandJobs, ChatUIConversation: UIConversation,
     ChatUITelemetry: UITelemetry, ChatUIMcp: UIMcp,
-    ChatUIConnection: UIConnection, ChatRagUI: RagUI, ChatRunMode: RunMode,
+    ChatUIConnection: UIConnection, ChatRagUI: RagUI,
     ChatBackendSession: BackendSession, ChatServerRun: ServerRun, ChatTabAlert: TabAlert,
     ChatProfileCheck: ProfileCheck, ChatContextManager: ContextManager,
     ChatUIGenerationStatus: UIGenerationStatus, ChatUIProfileTest: UIProfileTest
@@ -384,7 +384,7 @@
    * pendiente, con el servidor conectado para reanudarla allí. Los retos de herramienta se responden en su tarjeta.
    */
   const isAgentComposerLocked = () => Boolean(activeAgentSession())
-    && !(ServerRun.isAvailable() && RunMode.pendingAskUserQuestion(getChatHistory()));
+    && !(ServerRun.isAvailable() && MessageTurns.pendingAskUserQuestion(getChatHistory()));
 
   function syncComposerBusyControls() {
     const agent = activeAgentSession();
@@ -403,7 +403,7 @@
     UIComposer.renderAgentSupervisionNotice(elements, agent ? agent.agent : '', {
       usage: historyUsage || liveRunUsage,
       running: Boolean(agent) && ServerRun.isActiveSessionRunning(),
-      needsServer: Boolean(agent) && !ServerRun.isAvailable() && Boolean(RunMode.pendingAskUserQuestion(getChatHistory()))
+      needsServer: Boolean(agent) && !ServerRun.isAvailable() && Boolean(MessageTurns.pendingAskUserQuestion(getChatHistory()))
     });
     UIComposer.renderPlanCard(elements, getChatHistory(), {
       editable: GenerationController.isGenerating() && !agent
@@ -433,7 +433,7 @@
         } catch (_) { /* texto plano */ }
         return msg;
       })
-      : RunMode.prepareConversationForContinuation(getChatHistory());
+      : MessageTurns.prepareConversationForContinuation(getChatHistory());
     State.replaceMessages(nextMessages);
     renderSessionMessages(getChatHistory());
     await saveCurrentSession();

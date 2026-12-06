@@ -9,6 +9,7 @@
   const getMcp = () => resolveDep('ChatMCP', './mcp.js');
   const getMcpResults = () => resolveDep('ChatMcpResults', './mcp-results.js');
   const getDialogs = () => resolveDep('ChatDialogs', './ui-dialogs.js');
+  const getDiffView = () => resolveDep('ChatDiffView', './diff-view.js');
   const getTabAlert = () => resolveDep('ChatTabAlert', './tab-alert.js');
   const getView = name => getRegistry().getTool(name)?.view || null;
 
@@ -255,14 +256,11 @@
     }
   }
 
-  /** Abre en una pestaña el diff HTML de `path`; sin cambios pendientes ofrece el del último commit. */
+  /** Abre en una pestaña el diff de `path`; sin cambios pendientes ofrece el del último commit. */
   async function openFileDiff(manager, path, t, commitFallback = false) {
     const res = await manager.openFileDiff(path, commitFallback);
-    if (res?.html) {
-      const blob = new Blob([res.html], { type: 'text/html' });
-      const url = URL.createObjectURL(blob);
-      setTimeout(() => URL.revokeObjectURL(url), 60000);
-      window.open(url, '_blank', 'noopener,noreferrer');
+    if (res?.has_diff) {
+      getDiffView().openDiffInNewTab(res);
       return;
     }
     if (res?.has_diff !== false) return;
@@ -293,7 +291,7 @@
     btn.addEventListener('click', async (e) => {
       e.stopPropagation();
       const manager = getMcp().manager;
-      if (!manager.isProxyConnected()) {
+      if (!manager.isConnected()) {
         await getDialogs().alert(t('tool_diff_file_no_backend'));
         return;
       }

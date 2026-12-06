@@ -19,8 +19,8 @@
     return /Android|iPhone|iPad|iPod|Mobile/i.test(String(nav.userAgent || ''));
   }
 
-  function getWebllmDefaultContextWindowSize(nav) {
-    return isMobileDevice(nav) ? WEBLLM_MOBILE_CONTEXT_WINDOW_SIZE : WEBLLM_DESKTOP_CONTEXT_WINDOW_SIZE;
+  function getWebllmDefaultContextWindowSize() {
+    return isMobileDevice() ? WEBLLM_MOBILE_CONTEXT_WINDOW_SIZE : WEBLLM_DESKTOP_CONTEXT_WINDOW_SIZE;
   }
 
   // Idioma inicial de la interfaz: el del navegador si es inglés; en otro caso, español.
@@ -91,7 +91,6 @@
     CONFIG_DEFAULTS,
     LOCAL_BACKEND_URL,
     WEBLLM_CONTEXT_WINDOW_SIZES: Object.freeze([4096, 8192, 16384, 32768, 65536, 131072]),
-    WEBLLM_DEFAULT_CONTEXT_WINDOW_SIZE: getWebllmDefaultContextWindowSize(),
-    getWebllmDefaultContextWindowSize
+    WEBLLM_DEFAULT_CONTEXT_WINDOW_SIZE: getWebllmDefaultContextWindowSize()
   });
 });

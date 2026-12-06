@@ -42,7 +42,6 @@ test.after(() => {
   global.ChatStorage = previousChatStorage;
 });
 
-
 /** Gestor real con la creación del motor sustituida: en Node no hay Worker ni GPU. */
 function engineManager(createEngine) {
   const manager = new WebLLM.WebLLMEngineManager();
@@ -327,15 +326,7 @@ test('WebLLM - ChatAPI usa el transporte local sin fetch y conserva el streaming
   }
 });
 
-test('WebLLM - solo se ejecuta la librería descargada si su huella SHA-384 coincide', async () => {
-  const bytes = new TextEncoder().encode('export const ok = true;');
-  const digest = Buffer.from(await crypto.subtle.digest('SHA-384', bytes)).toString('base64');
-  await WebLLM.verifyModuleIntegrity(bytes, digest);
-  const tampered = new TextEncoder().encode('export const ok = false;');
-  await assert.rejects(WebLLM.verifyModuleIntegrity(tampered, digest), /failed the integrity check/);
-});
-
-test('WebLLM - la librería descargada se rechaza sin ejecutarla si su huella no coincide o la descarga falla, y se puede reintentar', async () => {
+test('WebLLM - la librería descargada solo se ejecuta si su huella SHA-384 coincide; si no o si falla la descarga se rechaza y se puede reintentar', async () => {
   const originalFetch = global.fetch;
   const requested = [];
   try {
@@ -354,4 +345,6 @@ test('WebLLM - la librería descargada se rechaza sin ejecutarla si su huella no
   } finally {
     global.fetch = originalFetch;
   }
+  const bytes = new TextEncoder().encode('export const ok = true;');
+  await WebLLM.verifyModuleIntegrity(bytes, Buffer.from(await crypto.subtle.digest('SHA-384', bytes)).toString('base64'));
 });

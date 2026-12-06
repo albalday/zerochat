@@ -167,7 +167,7 @@ test('Browser UI - el modo proyecto se activa desde el diálogo de proyecto de l
         const dirs = { '/home/u/repo': ['src'], '/home/u': ['other', 'repo'], '/home/u/other': [], '/home/u/repo/src': [] };
         window.ChatState.set('mcp', { serverInfo: { ...window.ChatState.get('mcp').serverInfo, noProjectDir: '/home/u/zerochat/general' } });
         window.ChatState.set('sessions', { ...window.ChatState.get('sessions'), list: [{ id: 'l1', title: 'L', project: '/home/u/lib' }, { id: 'g1', title: 'G' }] });
-        window.ChatMCP.manager.requestExternalControl = async (method, params) => {
+        window.ChatMCP.manager.request = async (method, params) => {
           if (method === 'zerochat/project/browse') {
             if (!(params.path in dirs)) {
               const message = `'${params.path}' no existe o no es un directorio.`;
@@ -281,7 +281,7 @@ test('Browser UI - el modo proyecto se activa desde el diálogo de proyecto de l
           { id: 9, command: 'npm run build', status: 'running', started_at: Date.now() - 3000, background: false }
         ];
         window.__listCalls = 0;
-        window.ChatMCP.manager.requestExternalControl = async () => { window.__listCalls++; return { jobs: window.__running }; };
+        window.ChatMCP.manager.request = async () => { window.__listCalls++; return { jobs: window.__running }; };
         window.ChatState.set('mcp', { status: 'connected', serverInfo: { name: 'ZeroChat', cwd: '/tmp' }, tools: [] });
         window.__endTurn = () => {
           window.ChatState.set('streaming', { isGenerating: true });
@@ -336,7 +336,7 @@ test('Browser UI - el modo proyecto se activa desde el diálogo de proyecto de l
       // Un comando que termina con el turno ya acabado: su línea pasa a su final, con sus últimas líneas.
       await page.evaluate(() => {
         window.__getCalls = [];
-        window.ChatMCP.manager.requestExternalControl = async (method, params) => {
+        window.ChatMCP.manager.request = async (method, params) => {
           window.__listCalls++;
           if (method === 'zerochat/jobs/get') {
             window.__getCalls.push(params.id);

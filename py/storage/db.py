@@ -56,13 +56,10 @@ MAX_AGENT_ID_LENGTH = 64
 _AGENT_SEGMENT = r"[a-z0-9_-]+"
 _AGENT_ID_PATTERN = re.compile(rf"{_AGENT_SEGMENT}(?:\.{_AGENT_SEGMENT})?")
 MAX_BLOB_SIZE = 50 * 1024 * 1024
+# Cuerpo HTTP de zerochat/blobs/put: el blob en base64 y su envoltorio JSON-RPC.
 MAX_BLOB_HTTP_BYTES = 72 * 1024 * 1024
-CONVERSATION_UPLOAD_TTL_SECONDS = 300
-MAX_PENDING_CONVERSATION_UPLOADS = 16
-MAX_STAGED_CONVERSATION_BYTES = 64 * 1024 * 1024
-MAX_CONVERSATION_UPLOAD_CHUNKS = 512
-_UPLOAD_ID_PATTERN = re.compile(r"^[A-Za-z0-9_.:-]{1,128}$")
-_PENDING_CONVERSATION_UPLOADS: dict[str, dict] = {}
+# Cuerpo HTTP de zerochat/conversations/save: la conversación entera en una petición (las imágenes van aparte como blobs).
+MAX_CONVERSATION_SAVE_BYTES = 64 * 1024 * 1024
 
 
 # Esquema de la base. La 14 es el esquema completo: las bases que ya existían tienen apuntadas las versiones 1 a 14
@@ -75,7 +72,6 @@ STORAGE_MIGRATIONS: list[tuple[int, str, str]] = [
             description TEXT DEFAULT '',
             settings_json TEXT NOT NULL,
             api_key TEXT DEFAULT '',
-            version INTEGER DEFAULT 1,
             created_at INTEGER NOT NULL,
             updated_at INTEGER NOT NULL
         );
@@ -122,11 +118,9 @@ STORAGE_MIGRATIONS: list[tuple[int, str, str]] = [
 
         CREATE TABLE IF NOT EXISTS security_policies (
             id TEXT PRIMARY KEY,
-            user_id TEXT,
             data_json TEXT NOT NULL,
             updated_at INTEGER NOT NULL
         );
-        CREATE INDEX IF NOT EXISTS idx_security_policies_user ON security_policies(user_id);
 
         CREATE TABLE IF NOT EXISTS secrets (
             name TEXT PRIMARY KEY,
@@ -334,7 +328,6 @@ def _row_to_profile(row: sqlite3.Row) -> dict:
         "general": True,
         "hasApiKey": bool(row["api_key"]),
         "schemaVersion": 1,
-        "version": row["version"],
         "createdAt": row["created_at"],
         "updatedAt": row["updated_at"],
         "settings": settings
@@ -408,17 +401,16 @@ def save_general_profile(record: dict) -> dict:
                 raise ValueError(f"Ya existe un perfil con el nombre '{name}' en el servidor")
 
             if existing:
-                version = existing["version"] + 1
                 final_api_key = (existing["api_key"] or "") if api_key is None else obfuscate_secret(api_key)
                 conn.execute("""
                     UPDATE profiles
-                    SET name = ?, description = ?, settings_json = ?, api_key = ?, version = ?, updated_at = ?
+                    SET name = ?, description = ?, settings_json = ?, api_key = ?, updated_at = ?
                     WHERE id = ?;
-                """, (name, description, json.dumps(settings), final_api_key, version, updated_at, profile_id))
+                """, (name, description, json.dumps(settings), final_api_key, updated_at, profile_id))
             else:
                 conn.execute("""
-                    INSERT INTO profiles (id, name, description, settings_json, api_key, version, created_at, updated_at)
-                    VALUES (?, ?, ?, ?, ?, 1, ?, ?);
+                    INSERT INTO profiles (id, name, description, settings_json, api_key, created_at, updated_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?);
                 """, (profile_id, name, description, json.dumps(settings), obfuscate_secret(api_key or ""), created_at, updated_at))
 
         saved_row = conn.execute("SELECT * FROM profiles WHERE id = ?;", (profile_id,)).fetchone()
@@ -685,184 +677,6 @@ def save_conversation(session_meta: dict, messages: list[dict] | None = None) ->
         row = conn.execute("SELECT * FROM conversations WHERE id = ?;", (session_id,)).fetchone()
         saved = _row_to_conversation_header(row)
     notify_live_change()
-    return saved
-
-
-def _validate_int_in_range(value, name: str, min_value: int, max_value: int) -> int:
-    if isinstance(value, bool) or not isinstance(value, int):
-        raise ValueError(f"{name} debe ser un entero")
-    if value < min_value or value > max_value:
-        raise ValueError(f"{name} fuera de rango ({min_value}..{max_value})")
-    return value
-
-
-def _validate_upload_id(upload_id) -> str:
-    if not isinstance(upload_id, str) or not _UPLOAD_ID_PATTERN.fullmatch(upload_id):
-        raise ValueError("uploadId no válido")
-    return upload_id
-
-
-def _purge_expired_conversation_uploads(now: float):
-    expired = [
-        uid for uid, entry in _PENDING_CONVERSATION_UPLOADS.items()
-        if now - entry["updated_at"] > CONVERSATION_UPLOAD_TTL_SECONDS
-    ]
-    for uid in expired:
-        del _PENDING_CONVERSATION_UPLOADS[uid]
-
-
-def _parse_chunk_payload(messages, message_part) -> tuple[int, list[dict] | None, tuple | None]:
-    if messages is not None and message_part is not None:
-        raise ValueError("No se puede combinar messages y messagePart")
-    if messages is None and message_part is None:
-        raise ValueError("Cada tramo debe incluir messages o messagePart")
-    if messages is not None:
-        if not isinstance(messages, list) or not all(isinstance(msg, dict) for msg in messages):
-            raise ValueError("Los mensajes del tramo deben ser una lista de objetos")
-        return len(json.dumps(messages, ensure_ascii=False).encode("utf-8")), messages, None
-    if not isinstance(message_part, dict):
-        raise ValueError("messagePart debe ser un objeto")
-    total_parts = _validate_int_in_range(message_part.get("totalParts"), "totalParts", 1, MAX_CONVERSATION_UPLOAD_CHUNKS)
-    part_index = _validate_int_in_range(message_part.get("partIndex"), "partIndex", 0, total_parts - 1)
-    content = message_part.get("content")
-    if not isinstance(content, str):
-        raise ValueError("content de messagePart debe ser texto")
-    msg_shell = message_part.get("message")
-    if part_index == 0 and not isinstance(msg_shell, dict):
-        raise ValueError("El primer fragmento debe incluir message")
-    if part_index > 0 and msg_shell is not None:
-        raise ValueError("Solo el primer fragmento debe incluir message")
-    shell_bytes = len(json.dumps(msg_shell, ensure_ascii=False).encode("utf-8")) if part_index == 0 else 0
-    return len(content.encode("utf-8")) + shell_bytes, None, (part_index, total_parts, content, msg_shell)
-
-
-def _acquire_conversation_upload_entry(
-    upload_id: str,
-    conv_id: str,
-    chunk_index: int,
-    total_chunks: int,
-    chunk_bytes: int,
-    part_info: tuple | None,
-    now: float,
-) -> dict:
-    staged_bytes = sum(item["bytes"] for item in _PENDING_CONVERSATION_UPLOADS.values())
-    if staged_bytes + chunk_bytes > MAX_STAGED_CONVERSATION_BYTES:
-        raise ValueError("Se superó el límite temporal de subida de conversaciones")
-    if chunk_index == 0:
-        if upload_id in _PENDING_CONVERSATION_UPLOADS:
-            raise ValueError("uploadId ya existe")
-        if len(_PENDING_CONVERSATION_UPLOADS) >= MAX_PENDING_CONVERSATION_UPLOADS:
-            raise ValueError("Demasiadas subidas de conversación en curso")
-        if part_info is not None and part_info[0] != 0:
-            raise ValueError("El primer fragmento de un mensaje parcial debe tener partIndex 0")
-        entry = {
-            "conversation_id": conv_id,
-            "total_chunks": total_chunks,
-            "next_index": 0,
-            "messages": [],
-            "partial_message": None,
-            "bytes": 0,
-            "updated_at": now,
-        }
-        _PENDING_CONVERSATION_UPLOADS[upload_id] = entry
-        return entry
-    entry = _PENDING_CONVERSATION_UPLOADS.get(upload_id)
-    if not entry:
-        raise ValueError("Subida de conversación no encontrada o caducada")
-    if entry["conversation_id"] != conv_id or entry["total_chunks"] != total_chunks:
-        raise ValueError("La cabecera del tramo no coincide con la subida")
-    if entry["next_index"] != chunk_index:
-        raise ValueError("Tramo de conversación fuera de orden")
-    return entry
-
-
-def _apply_chunk_message_part(entry: dict, part_info: tuple):
-    part_index, total_parts, content, msg_shell = part_info
-    if part_index == 0:
-        if entry["partial_message"] is not None:
-            raise ValueError("Ya hay un mensaje parcial en curso")
-        entry["partial_message"] = {
-            "message": dict(msg_shell),
-            "parts": [content],
-            "next_part": 1,
-            "total_parts": total_parts,
-        }
-    else:
-        partial = entry["partial_message"]
-        if not partial or partial["total_parts"] != total_parts or partial["next_part"] != part_index:
-            raise ValueError("Fragmento de mensaje fuera de orden")
-        partial["parts"].append(content)
-        partial["next_part"] += 1
-    partial = entry["partial_message"]
-    if partial and partial["next_part"] == partial["total_parts"]:
-        full_msg = dict(partial["message"])
-        full_msg["content"] = "".join(partial["parts"])
-        entry["messages"].append(full_msg)
-        entry["partial_message"] = None
-
-
-def save_conversation_chunk(params: dict) -> dict:
-    """Almacena temporalmente un tramo de mensajes de una conversación para su guardado atómico final."""
-    if not isinstance(params, dict):
-        raise ValueError("Los parámetros deben ser un objeto")
-    upload_id = _validate_upload_id(params.get("uploadId"))
-    conv_id = _validate_conversation_id(params.get("conversationId"))
-    total_chunks = _validate_int_in_range(params.get("totalChunks"), "totalChunks", 1, MAX_CONVERSATION_UPLOAD_CHUNKS)
-    chunk_index = _validate_int_in_range(params.get("chunkIndex"), "chunkIndex", 0, total_chunks - 1)
-    chunk_bytes, messages, part_info = _parse_chunk_payload(params.get("messages"), params.get("messagePart"))
-
-    with _STORAGE_LOCK:
-        now = time.monotonic()
-        _purge_expired_conversation_uploads(now)
-        entry = _acquire_conversation_upload_entry(
-            upload_id, conv_id, chunk_index, total_chunks, chunk_bytes, part_info, now
-        )
-        if messages is not None:
-            if entry["partial_message"] is not None:
-                raise ValueError("Faltan fragmentos del mensaje parcial anterior")
-            entry["messages"].extend(messages)
-        elif part_info is not None:
-            _apply_chunk_message_part(entry, part_info)
-        entry["next_index"] = chunk_index + 1
-        entry["bytes"] += chunk_bytes
-        entry["updated_at"] = now
-        return {"ok": True, "uploadId": upload_id, "receivedChunks": entry["next_index"]}
-
-
-def cancel_conversation_upload(params: dict) -> dict:
-    """Libera la subida por tramos pendiente de una conversación (un tramo falló y no se va a consolidar)."""
-    if not isinstance(params, dict):
-        raise ValueError("Los parámetros deben ser un objeto")
-    upload_id = _validate_upload_id(params.get("uploadId"))
-    conv_id = _validate_conversation_id(params.get("conversationId"))
-    with _STORAGE_LOCK:
-        entry = _PENDING_CONVERSATION_UPLOADS.get(upload_id)
-        if not entry or entry["conversation_id"] != conv_id:
-            return {"cancelled": False}
-        del _PENDING_CONVERSATION_UPLOADS[upload_id]
-    return {"cancelled": True}
-
-
-def commit_conversation_upload(session_meta: dict, upload_id: str) -> dict:
-    """Consolida atómicamente en SQLite una conversación subida por tramos."""
-    if not isinstance(session_meta, dict):
-        raise ValueError("Los metadatos de la conversación deben ser un objeto")
-    session_id = _validate_conversation_id(session_meta.get("id"))
-    clean_upload_id = _validate_upload_id(upload_id)
-    with _STORAGE_LOCK:
-        _purge_expired_conversation_uploads(time.monotonic())
-        entry = _PENDING_CONVERSATION_UPLOADS.get(clean_upload_id)
-        if not entry:
-            raise ValueError("Subida de conversación no encontrada o caducada")
-        if entry["conversation_id"] != session_id:
-            raise ValueError("La conversación no coincide con la subida")
-        if entry["next_index"] != entry["total_chunks"] or entry["partial_message"] is not None:
-            raise ValueError("La subida de conversación está incompleta")
-        messages = entry["messages"]
-    saved = save_conversation(session_meta, messages)
-    # Solo tras guardar: si el guardado falla, la subida sigue completa para reintentarlo.
-    with _STORAGE_LOCK:
-        _PENDING_CONVERSATION_UPLOADS.pop(clean_upload_id, None)
     return saved
 
 

@@ -695,7 +695,7 @@ test('Browser UI - la conversación de un agente se supervisa en solo lectura si
     await page.evaluate(() => {
       window.__runs = [];
       window.ChatServerRun.start = async params => { window.__runs.push(params); return { run_id: 'r1' }; };
-      window.ChatMCP.manager.requestExternalControl = async () => ({ conversation: { id: 'ag1' } });
+      window.ChatMCP.manager.request = async () => ({ conversation: { id: 'ag1' } });
     });
     await page.fill('#user-input', 'Octubre');
     await page.click('#btn-send');

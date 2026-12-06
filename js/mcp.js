@@ -41,7 +41,9 @@
     return name;
   }
 
-  const PROXY_ID = 'mcp_proxy';
+  // Identificador del servidor local en las herramientas (mcpServerId) y sus dos proveedores en el registro.
+  const LOCAL_SERVER_ID = 'mcp_proxy';
+  const LOCAL_PROVIDER_ID = 'mcp_prov_mcp_proxy';
   const EXTERNAL_PROVIDER_ID = 'mcp_prov_mcp_external';
   const DEFAULT_TIMEOUT_MS = 15000;
   const LOCAL_COMMAND_TOOL = 'run_command';
@@ -183,7 +185,7 @@
 
     /** Solo el servidor local procesa llamadas internas con privilegios de sistema. */
     get isLocalServer() {
-      return this.id === PROXY_ID;
+      return this.id === LOCAL_SERVER_ID;
     }
 
     /**
@@ -320,16 +322,14 @@
   }
 
   /**
-   * Proveedor de herramientas MCP integrado en la arquitectura AgentCore (McpToolProvider).
+   * Proveedor de AgentCore con las herramientas del servidor local: las suyas (sin metadata.mcpServerId) o las de
+   * los servicios MCP externos que gestiona, todas por el mismo cliente.
    */
   class McpToolProvider {
-    constructor(client, options = {}) {
+    constructor(client, { id, onTransportFailure = null }) {
       this.client = client;
-      this.id = options.id || `mcp_prov_${client.id}`;
-      this.name = options.name || client.name;
-      this.serverName = client.name;
-      this.serverUrl = client.url;
-      this.onTransportFailure = options.onTransportFailure || null;
+      this.id = id;
+      this.onTransportFailure = onTransportFailure;
       this.cachedTools = [];
     }
 
@@ -343,18 +343,18 @@
 
       for (const rt of rawTools) {
         const external = Boolean(rt.metadata?.mcpServerId);
-        const isProxy = !external && this.client.id === PROXY_ID;
-        const sourceServer = external ? rt.metadata.mcpServerId : this.client.id;
-        const serverName = external ? sourceServer : this.serverName;
+        const isLocal = !external;
+        const sourceServer = external ? rt.metadata.mcpServerId : LOCAL_SERVER_ID;
+        const serverName = external ? sourceServer : this.client.name;
         const toolName = external ? rt.metadata.originalName : rt.name;
         // run_command del servidor local: tarjeta propia y detención del comando al abortar.
-        const isLocalCommand = isProxy && toolName === LOCAL_COMMAND_TOOL;
+        const isLocalCommand = isLocal && toolName === LOCAL_COMMAND_TOOL;
         // check_command: su tarjeta muestra la espera y abortar el turno corta la espera, no el comando.
-        const isLocalWait = isProxy && toolName === LOCAL_WAIT_TOOL;
-        const usesBrowser = (isProxy && getAgentCore().PLAYWRIGHT_LOCAL_TOOLS.has(toolName)) || (external && sourceServer === PLAYWRIGHT_SERVER_ID);
+        const isLocalWait = isLocal && toolName === LOCAL_WAIT_TOOL;
+        const usesBrowser = (isLocal && getAgentCore().PLAYWRIGHT_LOCAL_TOOLS.has(toolName)) || (external && sourceServer === PLAYWRIGHT_SERVER_ID);
         // check_agents, launch_agent…: el servidor las marca; se encienden con «Subagentes», no en Ajustes.
-        const isController = isProxy && rt.metadata?.controller === true;
-        const namespacedName = publicToolName(isProxy ? null : sourceServer, toolName);
+        const isController = isLocal && rt.metadata?.controller === true;
+        const namespacedName = publicToolName(isLocal ? null : sourceServer, toolName);
         if (external && rt.name !== namespacedName) throw new Error('Invalid external MCP public name');
         if (toolInstances.some(tool => tool.name === namespacedName)) throw new Error('Duplicate MCP public name');
 
@@ -372,14 +372,13 @@
           category: 'mcp',
           // Una espera tiene que verse sin desplegarla.
           displayMode: isLocalWait ? 'expanded' : undefined,
-          isAvailable: config => (!isProxy || localToolsAvailable())
+          isAvailable: config => (!isLocal || localToolsAvailable())
             && (!isController || config?.subagents === true),
           // Un servicio externo declara en su service.json si la herramienta empieza activada.
           settings: { showInSettings: !isController, defaultEnabled: !external || rt.metadata?.enabledByDefault !== false },
           metadata: {
             iconSvg: Icons.get('plug', { size: 14 }),
             mcpServerName: serverName,
-            mcpServerUrl: this.serverUrl,
             originalName: toolName,
             mcpServerId: sourceServer,
             // Herramientas nativas que esta sustituye mientras está activa (AgentCore.ToolRegistry.replacementOf).
@@ -400,7 +399,7 @@
                 meta: Object.keys(meta).length ? meta : undefined
               }), isLocalWait ? 'zerochat/jobs/end_wait' : undefined);
             } catch (error) {
-              if ((isProxy || external) && isTransportFailure(error)) await this.onTransportFailure?.(error);
+              if ((isLocal || external) && isTransportFailure(error)) await this.onTransportFailure?.(error);
               throw error;
             }
           },
@@ -412,7 +411,7 @@
             ? getCommandCard().createView()
             : isLocalWait
               ? getCommandCard().createWaitView()
-              : getToolCards().createMcpToolView(toolName, serverName, isProxy && FILE_WRITE_TOOLS.has(toolName))
+              : getToolCards().createMcpToolView(toolName, serverName, isLocal && FILE_WRITE_TOOLS.has(toolName))
         }));
       }
 
@@ -434,7 +433,8 @@
    */
   class McpManager {
     constructor() {
-      this.clients = new Map();
+      // Cliente del servidor local conectado, o null.
+      this.client = null;
       this.sessionToken = null;
       this.healthCheckPromise = null;
       this.projectRecovery = null;
@@ -476,16 +476,14 @@
       if (env && typeof env === 'object') getConfig().applyProjectEnvironment(projectOfDirectory(cwd), env);
     }
 
-    /** Guarda el entorno de ejecución del proyecto activo en SQLite (si conectado) y en el respaldo local offline. */
+    /** Guarda el entorno del proyecto activo en SQLite; sin conexión, en el respaldo local de general. */
     async saveProjectEnvironment(patch) {
       const Config = getConfig();
-      const projectKey = currentProject();
-      if (this.isProxyConnected()) {
-        const res = await this.requestExternalControl('zerochat/project/environment/set', patch);
-        if (res?.projectEnvironment) return Config.saveProjectEnvironmentBackup(projectKey, res.projectEnvironment);
+      if (this.isConnected()) {
+        const res = await this.request('zerochat/project/environment/set', patch);
+        return Config.backupProjectEnvironment(currentProject(), res.projectEnvironment);
       }
-      const base = Config.getProjectEnvironment(projectKey) || {};
-      return Config.saveProjectEnvironmentBackup(projectKey, { ...base, ...patch, updatedAt: Date.now() });
+      return Config.backupProjectEnvironment('', { ...Config.getGeneralEnvironment(), ...patch, updatedAt: Date.now() });
     }
 
     takeProjectContext(cwd) {
@@ -500,27 +498,44 @@
 
     setSessionToken(token) {
       this.sessionToken = token ? String(token).trim() : null;
-      for (const client of this.clients.values()) client.token = this.sessionToken;
+      if (this.client) this.client.token = this.sessionToken;
     }
 
-    /** Cierra el cliente y retira del registro las herramientas de su proveedor. */
-    dropClient(clientId) {
-      if (clientId === PROXY_ID) {
-        getSecurity().manager.setMcpClient(null);
-        getAgentCore().registry.unregisterProvider(EXTERNAL_PROVIDER_ID);
-      }
-      getAgentCore().registry.unregisterProvider(`mcp_prov_${clientId}`);
-      this.clients.delete(clientId);
+    /** Suelta el cliente y retira del registro las herramientas del servidor local y de sus servicios externos. */
+    dropClient() {
+      getSecurity().manager.setMcpClient(null);
+      getAgentCore().registry.unregisterProvider(LOCAL_PROVIDER_ID);
+      getAgentCore().registry.unregisterProvider(EXTERNAL_PROVIDER_ID);
+      this.client = null;
     }
 
-    /** Descubre las herramientas de un cliente y las registra; devuelve los resúmenes de las que ve Ajustes › MCP. */
-    async registerClient(client, options = {}) {
-      const provider = new McpToolProvider(client, options);
-      const tools = await provider.discoverTools(options);
+    /**
+     * Registra las herramientas del cliente recién conectado y lo deja como cliente del servidor local; devuelve
+     * los resúmenes de las que ve Ajustes › MCP (las del controlador las enciende «Subagentes» y no piden permiso).
+     */
+    async registerClient(client, rawTools) {
+      const provider = new McpToolProvider(client, { id: LOCAL_PROVIDER_ID, onTransportFailure: failure => this.markUnavailable(failure) });
+      const tools = await provider.discoverTools({ tools: rawTools });
       getAgentCore().registry.registerProvider(provider);
-      this.clients.set(client.id, client);
-      // Las del controlador no salen en Ajustes: las enciende «Subagentes» y no piden permiso.
+      this.client = client;
       return tools.filter(tool => !tool.metadata.controller).map(summarizeTool);
+    }
+
+    /** Vuelve a registrar las herramientas de los servicios externos, o las retira si no hay ninguno en marcha. */
+    async refreshExternalTools(anyRunning, rawTools) {
+      const registry = getAgentCore().registry;
+      registry.unregisterProvider(EXTERNAL_PROVIDER_ID);
+      let tools = [];
+      if (anyRunning && this.client) {
+        try {
+          const provider = new McpToolProvider(this.client, { id: EXTERNAL_PROVIDER_ID, onTransportFailure: failure => this.markUnavailable(failure) });
+          tools = (await provider.discoverTools({ tools: rawTools })).map(summarizeTool);
+          registry.registerProvider(provider);
+        } catch (error) {
+          console.warn('[MCP] Could not list the external MCP tools:', error);
+        }
+      }
+      getState().set('mcp', { externalTools: tools });
     }
 
     /**
@@ -619,14 +634,14 @@
       return true;
     }
 
-    async markProxyUnavailable(error) {
+    async markUnavailable(error) {
       const message = error?.message || String(error || 'MCP connection unavailable');
-      await this.disconnectProxy();
+      await this.disconnect();
       getState().set('mcp', { status: failureStatus(error), error: message });
       return { success: false, error: message };
     }
 
-    async verifyProxyConnection({ timeoutMs = PROBE_TIMEOUT_MS } = {}) {
+    async verifyConnection({ timeoutMs = PROBE_TIMEOUT_MS } = {}) {
       if (this.healthCheckPromise) return this.healthCheckPromise;
       const State = getState();
       const current = State.get('mcp');
@@ -634,7 +649,7 @@
       const run = (async () => {
         const probe = await this.probeTarget(timeoutMs);
         if (!probe.success) {
-          await this.markProxyUnavailable(Object.assign(new Error(probe.error), { status: probe.status }));
+          await this.markUnavailable(Object.assign(new Error(probe.error), { status: probe.status }));
           return { success: false, probe };
         }
         this.recordProjectContext(probe.serverInfo?.cwd, probe.projectContext);
@@ -679,7 +694,7 @@
     scheduleLiveWatch() {
       const watch = this.liveWatchAbort;
       if (!watch) return;
-      if (this.isProxyConnected()) {
+      if (this.isConnected()) {
         clearTimeout(this.reconnectTimer);
         this.reconnectTimer = null;
         if (!this.heartbeatLoop) {
@@ -706,14 +721,14 @@
         poll: () => this.heartbeatStep(signal),
         // Un latido fallido comprueba la conexión: si se perdió, toca reconectar.
         onError: async () => {
-          await this.verifyProxyConnection();
-          return !this.isProxyConnected();
+          await this.verifyConnection();
+          return !this.isConnected();
         }
       });
     }
 
     async heartbeatStep(signal) {
-      if (!this.isProxyConnected()) return { stop: true };
+      if (!this.isConnected()) return { stop: true };
       const request = new AbortController();
       this.heartbeatRequestAbort = request;
       const prevRev = this.liveStateRev;
@@ -725,7 +740,7 @@
         ...(prevRev ? { since_rev: prevRev, wait_ms: HEARTBEAT_WAIT_MS } : {})
       };
       try {
-        const payload = await this.requestExternalControl('zerochat/heartbeat', params, {
+        const payload = await this.request('zerochat/heartbeat', params, {
           timeoutMs: HEARTBEAT_TIMEOUT_MS,
           signal: AbortSignal.any([signal, request.signal])
         });
@@ -741,7 +756,7 @@
 
     /** Al volver a la pestaña se relee enseguida el estado vivo o se reconecta, en cualquier modo de servidor. */
     async onPageVisible() {
-      if (this.isProxyConnected() || this.target) await this.sendHeartbeat();
+      if (this.isConnected() || this.target) await this.sendHeartbeat();
     }
 
     /**
@@ -766,7 +781,7 @@
      * 'disconnected' en lugar de 'error'. El latido (o la vuelta a la pestaña) vigila este destino
      * aunque falle: conecta en cuanto el servidor arranca o vuelve.
      */
-    async connectProxy({ url, proxyKey = null, timeoutMs = PROBE_TIMEOUT_MS, silentOnFailure = false, token = null, reconcile = false }) {
+    async connect({ url, proxyKey = null, timeoutMs = PROBE_TIMEOUT_MS, silentOnFailure = false, token = null, reconcile = false }) {
       if (token) this.setSessionToken(token);
       this.target = { url, proxyKey };
       this.setLiveStateWatch(true);
@@ -775,7 +790,7 @@
 
       const probe = await this.probeTarget(timeoutMs);
       if (!probe.success) {
-        if (this.clients.has(PROXY_ID)) await this.disconnectProxy();
+        if (this.client) await this.disconnect();
         const status = probe.status === 401 ? 'login_required' : silentOnFailure ? 'disconnected' : 'error';
         State.set('mcp', {
           status,
@@ -787,15 +802,12 @@
         return { success: false, available: false, probe, error: probe.error };
       }
 
-      this.dropClient(PROXY_ID);
-      const client = new McpClient({ id: PROXY_ID, name: probe.serverInfo.name || 'zerochat', url, token: this.sessionToken, headers: proxyHeaders(proxyKey) });
+      this.dropClient();
+      const client = new McpClient({ id: LOCAL_SERVER_ID, name: probe.serverInfo.name || 'zerochat', url, token: this.sessionToken, headers: proxyHeaders(proxyKey) });
       let tools = [];
       let error = null;
       try {
-        tools = await this.registerClient(client, {
-          tools: probe.tools,
-          onTransportFailure: failure => this.markProxyUnavailable(failure)
-        });
+        tools = await this.registerClient(client, probe.tools);
         getSecurity().manager.setMcpClient(client);
         getSecurity().manager.applyPolicies(probe.policies);
       } catch (err) {
@@ -831,8 +843,8 @@
     /**
      * Desconecta el servidor local y sus servicios externos y deja el estado en desconectado.
      */
-    async disconnectProxy() {
-      this.dropClient(PROXY_ID);
+    async disconnect() {
+      this.dropClient();
       this.restartLiveWait();
       this.serverLogSeq = 0;
       this.projectSnapshot = null;
@@ -852,7 +864,7 @@
         log_seq: this.serverLogSeq,
         ...(focusId ? { focus_conversation_id: focusId } : {})
       };
-      const payload = await this.requestExternalControl('zerochat/heartbeat', params, { timeoutMs: HEARTBEAT_TIMEOUT_MS });
+      const payload = await this.request('zerochat/heartbeat', params, { timeoutMs: HEARTBEAT_TIMEOUT_MS });
       if (seq !== this.liveStateSeq) return payload;
       // Otra pestaña, el modelo o una instalación pueden haber cambiado el estado del servidor.
       await this.applyLiveState(payload);
@@ -869,11 +881,11 @@
       this.heartbeatCheckInFlight = true;
       let reconnect = false;
       try {
-        if (this.isProxyConnected()) {
+        if (this.isConnected()) {
           try {
             await this.readLiveState();
           } catch (_) {
-            await this.verifyProxyConnection();
+            await this.verifyConnection();
           }
         } else if (this.target) {
           const probe = await this.probeTarget();
@@ -886,8 +898,8 @@
       } finally {
         this.heartbeatCheckInFlight = false;
       }
-      // Fuera del bloqueo, para que connectProxy publique el estado vivo de la nueva conexión.
-      if (reconnect) await this.connectProxy({ ...this.target, silentOnFailure: true, reconcile: true });
+      // Fuera del bloqueo, para que connect publique el estado vivo de la nueva conexión.
+      if (reconnect) await this.connect({ ...this.target, silentOnFailure: true, reconcile: true });
     }
 
     /**
@@ -901,7 +913,7 @@
         const lost = getState().get('mcp').serverInfo?.cwd || '';
         const probe = await this.probeTarget();
         if (!probe.success) {
-          await this.verifyProxyConnection();
+          await this.verifyConnection();
           return false;
         }
         this.recordProjectContext(probe.serverInfo?.cwd, probe.projectContext);
@@ -929,8 +941,8 @@
     }
 
     /** Petición de control al servidor local (comandos, servicios externos, proyecto). */
-    async requestExternalControl(method, params = {}, options = {}) {
-      const client = this.clients.get(PROXY_ID);
+    async request(method, params = {}, options = {}) {
+      const client = this.client;
       if (!client) throw new Error('The local tool server is not connected.');
       try {
         return await client.request(method, params, options);
@@ -942,9 +954,9 @@
     }
 
     /** Comprueba si el proxy del backend local está conectado y activo. */
-    isProxyConnected() {
+    isConnected() {
       const State = getState();
-      return this.clients.has(PROXY_ID) && State.get('mcp')?.status === 'connected';
+      return Boolean(this.client) && State.get('mcp')?.status === 'connected';
     }
 
     /**
@@ -952,7 +964,7 @@
      * un margen sobre el plazo HTTP para recibir el error de plazo del propio backend.
      */
     async fetchWebResource(url, { accept, timeoutMs, maxBytes, binary }) {
-      return this.requestExternalControl('zerochat/web/fetch', {
+      return this.request('zerochat/web/fetch', {
         url,
         accept,
         timeout_s: timeoutMs / 1000,
@@ -964,7 +976,7 @@
     /** Vuelve a leer del servidor los comandos en marcha, tras lanzar o detener alguno. */
     async refreshCommandJobs() {
       try {
-        const result = await this.requestExternalControl('zerochat/jobs/list', {});
+        const result = await this.request('zerochat/jobs/list', {});
         return await this.applyLiveState({ jobs: result?.jobs });
       } catch (_) {
         return false;
@@ -978,14 +990,14 @@
     async buildCommandNotes(messages) {
       return getCommandCard().buildCommandNotes(
         messages,
-        ids => this.requestExternalControl('zerochat/jobs/report', { ids }, { timeoutMs: 3000 })
+        ids => this.request('zerochat/jobs/report', { ids }, { timeoutMs: 3000 })
       );
     }
 
     /** Cambia el proyecto de esta pestaña (las demás siguen en el suyo): a petición del usuario o al abrir una conversación de otro proyecto. */
     async setProjectDirectory(path) {
       this.liveStateSeq += 1;
-      const result = await this.requestExternalControl('zerochat/project/set_directory', { path });
+      const result = await this.request('zerochat/project/set_directory', { path });
       this.liveStateSeq += 1;
       this.restartLiveWait();
       this.recordProjectContext(result?.cwd, result?.projectContext);
@@ -998,7 +1010,7 @@
     /** Borra los datos de ZeroChat del proyecto actual y, si se confirma, también su directorio en disco. */
     async deleteProjectDirectory({ deleteDirectory = false, confirmPath = '' } = {}) {
       this.liveStateSeq += 1;
-      const result = await this.requestExternalControl('zerochat/project/delete', { deleteDirectory, confirmPath });
+      const result = await this.request('zerochat/project/delete', { deleteDirectory, confirmPath });
       // Sin carpeta de respaldo (la carpeta sigue en disco) se recarga la misma: políticas y entorno ya borrados.
       const nextDir = result?.fallback || directoryOfProject(currentProject());
       if (nextDir) {
@@ -1008,19 +1020,19 @@
     }
 
     listProjectSecrets() {
-      return this.requestExternalControl('zerochat/project/secrets/list', {});
+      return this.request('zerochat/project/secrets/list', {});
     }
 
     setProjectSecret(name, value) {
-      return this.requestExternalControl('zerochat/project/secrets/set', { name, value });
+      return this.request('zerochat/project/secrets/set', { name, value });
     }
 
     deleteProjectSecret(name) {
-      return this.requestExternalControl('zerochat/project/secrets/delete', { name });
+      return this.request('zerochat/project/secrets/delete', { name });
     }
 
     checkProjectWrite(conversationId = null) {
-      return this.requestExternalControl('zerochat/security/check_project_write', {
+      return this.request('zerochat/security/check_project_write', {
         ...(conversationId ? { conversation_id: conversationId } : {})
       });
     }
@@ -1039,7 +1051,7 @@
         ...(typeof reasoning === 'string' && reasoning ? { reasoning } : {}),
         ...(allowProjectWrite === true ? { allow_project_write: true } : {})
       };
-      const result = await this.requestExternalControl('zerochat/run/start', params);
+      const result = await this.request('zerochat/run/start', params);
       this.liveStateSeq += 1;
       const State = getState();
       const current = State.get('mcp');
@@ -1068,33 +1080,27 @@
 
     /** Cancela una ejecución de conversación en marcha en el servidor local (`zerochat/run/cancel`). */
     async cancelServerRun(conversationId) {
-      const result = await this.requestExternalControl('zerochat/run/cancel', { conversation_id: conversationId });
+      const result = await this.request('zerochat/run/cancel', { conversation_id: conversationId });
       await this.readLiveState().catch(() => { /* la espera del estado vivo lo trae en cuanto el servidor responda */ });
       return result;
     }
 
     /** Carga los perfiles de conexión almacenados en el backend local (SQLite). */
     async listServerProfiles() {
-      const client = this.clients.get(PROXY_ID);
-      if (!client) throw new Error('No local server connection.');
-      const result = await client.request('zerochat/profiles/list', {});
+      const result = await this.request('zerochat/profiles/list', {});
       return Array.isArray(result?.profiles) ? result.profiles : [];
     }
 
     /** Guarda (crea o actualiza) un perfil en el backend local. */
     async saveServerProfile(profileData) {
-      const client = this.clients.get(PROXY_ID);
-      if (!client) throw new Error('No local server connection.');
-      const result = await client.request('zerochat/profiles/save', { profile: profileData });
+      const result = await this.request('zerochat/profiles/save', { profile: profileData });
       if (!result?.profile) throw new Error('Invalid profile response from server.');
       return result.profile;
     }
 
     /** Elimina un perfil en el backend local. */
     async deleteServerProfile(profileId) {
-      const client = this.clients.get(PROXY_ID);
-      if (!client) throw new Error('No local server connection.');
-      const result = await client.request('zerochat/profiles/delete', { id: profileId });
+      const result = await this.request('zerochat/profiles/delete', { id: profileId });
       return result?.deleted === true;
     }
 
@@ -1103,9 +1109,7 @@
      * no lleva claves (hasApiKey) y el servidor deja constancia de esta entrega en su registro.
      */
     async revealServerProfile(profileId) {
-      const client = this.clients.get(PROXY_ID);
-      if (!client) throw new Error('No local server connection.');
-      const result = await client.request('zerochat/profiles/reveal', { id: profileId });
+      const result = await this.request('zerochat/profiles/reveal', { id: profileId });
       if (!result?.profile) throw new Error('Invalid profile response from server.');
       return result.profile;
     }
@@ -1114,8 +1118,7 @@
     async syncProfiles(serverId, options = {}) {
       if (!serverId || typeof serverId !== 'string') return null;
       if (this.profileSyncPromise) return this.profileSyncPromise;
-      const client = this.clients.get(PROXY_ID);
-      if (!client) return null;
+      if (!this.client) return null;
       const run = (async () => {
         const result = await getProfiles().syncWithBackend({
           serverId,
@@ -1140,16 +1143,7 @@
      * si no hay cambios pendientes, el del último commit que lo modificó.
      */
     async openFileDiff(path, commitFallback = false) {
-      return this.requestExternalControl('zerochat/diff/open', { path, commit_fallback: commitFallback });
-    }
-
-    refreshExternalTools(anyRunning, rawTools) {
-      return getMcpExternal().refreshExternalTools(this, anyRunning, rawTools, {
-        externalProviderId: EXTERNAL_PROVIDER_ID,
-        proxyId: PROXY_ID,
-        McpToolProvider,
-        summarizeTool
-      });
+      return this.request('zerochat/diff/open', { path, commit_fallback: commitFallback });
     }
 
     startExternalServer(serverId, onWait) {
@@ -1197,7 +1191,7 @@
     directoryOfProject,
     currentProject,
     withCommandJobStop,
-    PROXY_ID,
+    LOCAL_SERVER_ID,
     PROJECT_GONE_CODE,
     LOCAL_COMMAND_TOOL
   };

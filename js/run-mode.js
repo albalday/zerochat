@@ -1,5 +1,5 @@
 /**
- * Modo ejecución desatendida (zerochat.py --prompt, --conversation y --run-file) en el runner de
+ * Modo ejecución desatendida (zerochat.py --prompt, --conversation y --run-file), solo en el runner de
  * Node.js: pide el prompt o carga la conversación existente, informa del paso en curso, termina en
  * needs_input si el servidor pausa una herramienta sin permiso (tool_approval), exporta si se pidió
  * (--export) y devuelve el resultado o el estado de espera al usuario (needs_input).
@@ -20,6 +20,7 @@
   const getProfiles = () => resolveDep('ChatProfileRepository', './profile-repository.js');
   const getConfig = () => resolveDep('ChatConfig', './config-store.js');
   const getProfileCheck = () => resolveDep('ChatProfileCheck', './profile-check.js');
+  const getMessageTurns = () => resolveDep('ChatMessageTurns', './message-turns.js');
 
   // El streaming informa como mucho cada este intervalo; el resto de avisos, siempre.
   const STREAM_PROGRESS_INTERVAL_MS = 2000;
@@ -37,55 +38,6 @@
       }
       send(event);
     };
-  }
-
-  /**
-   * Pregunta de ask_user con la que terminó el turno (entre los mensajes tool del final del
-   * historial), o null. ask_user cede el turno, así que la generación ya terminó con ella.
-   */
-  function pendingAskUserQuestion(messages) {
-    // Solo cuenta un ask_user que llegó a mostrarse: uno fallido no cede el turno ni tapa una autorización pendiente.
-    const shown = message => {
-      try { return JSON.parse(message.content)?.status === 'shown_to_user'; } catch (_) { return false; }
-    };
-    const asked = [];
-    for (let i = messages.length - 1; i >= 0 && messages[i].role === 'tool'; i--) {
-      if (messages[i].name === 'ask_user' && shown(messages[i])) asked.push(messages[i]);
-    }
-    if (asked.length === 0) return null;
-    const assistant = messages.findLast(message => message.role === 'assistant' && Array.isArray(message.tool_calls));
-    const calls = (assistant?.tool_calls || []).filter(call => call.function?.name === 'ask_user');
-    const call = calls.find(item => asked.some(message => message.tool_call_id === item.id)) || calls[0];
-    try {
-      const question = JSON.parse(call?.function?.arguments || '{}').question;
-      if (typeof question === 'string' && question.trim()) return question.trim();
-    } catch (_) { /* argumentos sin JSON: basta el nombre de la herramienta */ }
-    return 'ask_user';
-  }
-
-  /**
-   * Nombre de la herramienta que quedó pendiente de autorización en el último turno, o null.
-   */
-  function pendingToolApproval(messages) {
-    if (!Array.isArray(messages)) return null;
-    for (let i = messages.length - 1; i >= 0 && messages[i].role === 'tool'; i--) {
-      try {
-        const parsed = JSON.parse(messages[i].content || '{}');
-        if (parsed?.awaitingApproval) return messages[i].name || 'tool';
-      } catch (_) { /* contenido no json */ }
-    }
-    return null;
-  }
-
-  /**
-   * Si el último turno se quedó pausado esperando autorización, retira ese paso incompleto
-   * (el assistant con sus llamadas y los mensajes tool correspondientes) para que la reanudación
-   * vuelva a invocar al modelo con las nuevas políticas concedidas.
-   */
-  function prepareConversationForContinuation(messages) {
-    if (!pendingToolApproval(messages)) return messages;
-    const lastAssistantIdx = messages.findLastIndex(m => m.role === 'assistant' && Array.isArray(m.tool_calls));
-    return lastAssistantIdx !== -1 ? messages.slice(0, lastAssistantIdx) : messages;
   }
 
   async function waitForBackend(startupConnection, connectBackend) {
@@ -115,7 +67,7 @@
     switchToSession,
     startNewSession
   }) {
-    const send = (method, params = {}) => getMcpManager().requestExternalControl(method, { run_id: runId, ...params });
+    const send = (method, params = {}) => getMcpManager().request(method, { run_id: runId, ...params });
     const report = createProgressReporter(event => {
       send('zerochat/run/progress', event).catch(error => console.warn('[RunMode] Could not report progress:', error));
     });
@@ -200,7 +152,7 @@
       if (isConversationMode && (!prompt || typeof prompt !== 'string')) {
         const State = getState();
         const messages = State.get('messages');
-        const cleaned = prepareConversationForContinuation(messages);
+        const cleaned = getMessageTurns().prepareConversationForContinuation(messages);
         if (cleaned.length !== messages.length) {
           State.replaceMessages(cleaned);
         }
@@ -209,8 +161,8 @@
         generated = await submitComposerText(prompt, { onProgress: report, onUsage: reportUsage, maxSteps });
       }
 
-      const question = pendingAskUserQuestion(getState().get('messages'));
-      const pendingAuth = pendingToolApproval(getState().get('messages'));
+      const question = getMessageTurns().pendingAskUserQuestion(getState().get('messages'));
+      const pendingAuth = getMessageTurns().pendingToolApproval(getState().get('messages'));
       if (question) report({ kind: 'user_request', text: question });
 
       // La conversación queda guardada con la pausa, nueva o no: se reanuda por su id.
@@ -258,9 +210,6 @@
 
   return {
     createProgressReporter,
-    pendingAskUserQuestion,
-    pendingToolApproval,
-    prepareConversationForContinuation,
     start
   };
 }));

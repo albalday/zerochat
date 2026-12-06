@@ -271,7 +271,7 @@
   /** Menú del perfil activo: cada perfil con editar y borrar. */
   function renderProfileMenu() {
     const activeId = runtimeConfig().activeProfile?.id;
-    const connected = getMCP().manager.isProxyConnected();
+    const connected = getMCP().manager.isConnected();
     const actionButton = (profile, action, icon, titleKey) => {
       const title = t(titleKey);
       return `<button type="button" class="btn-profile-item-action btn-profile-item-${action}" data-profile-action="${action}" data-target-id="${escapeHtml(profile.id)}" title="${escapeHtml(title)}" aria-label="${escapeHtml(`${title}: ${profile.name}`)}">${Icons.get(icon, { size: 16 })}</button>`;
@@ -383,7 +383,7 @@
 
   function syncBackgroundToggle() {
     if (!els?.toggleBackgroundRun || !els?.profileBackgroundHint) return;
-    const connected = getMCP().manager.isProxyConnected();
+    const connected = getMCP().manager.isConnected();
     const { allowed, reasonKey } = getBackgroundEligibility(runtimeConfig(), connected);
     if (!allowed && serverModeActive) serverModeActive = false;
     // Con un perfil que solo funciona en el servidor, salir del modo servidor dejaría el chat sin poder usarlo: el
@@ -400,7 +400,7 @@
   const serverOnlyActive = () => isServerOnlyProfile(getProfiles().get(runtimeConfig().activeProfile?.id));
 
   function setServerMode(active) {
-    const connected = getMCP().manager.isProxyConnected();
+    const connected = getMCP().manager.isConnected();
     const { allowed } = getBackgroundEligibility(runtimeConfig(), connected);
     // Con un perfil que solo funciona en el servidor, el modo servidor se enciende en cuanto hay conexión (al recargar
     // o al abrir una conversación que no era de servidor): sin él, el chat no podría usarlo.
@@ -415,7 +415,7 @@
     if (serverModeActive || serverOnlyActive()) {
       // Un perfil que solo funciona en el servidor lo enciende en cuanto hay conexión, también al recargar sin
       // conversación abierta (setServerMode no llega a llamarse).
-      const { allowed } = getBackgroundEligibility(cfg, getMCP().manager.isProxyConnected());
+      const { allowed } = getBackgroundEligibility(cfg, getMCP().manager.isConnected());
       serverModeActive = allowed && (serverModeActive || serverOnlyActive());
     }
     els.activeProfileTrigger.classList.toggle('server-mode', serverModeActive);
@@ -512,7 +512,7 @@
    * quedó pendiente por un fallo.
    */
   async function pushSavedProfile(saved, settings) {
-    if (!getMCP().manager.isProxyConnected()) return false;
+    if (!getMCP().manager.isConnected()) return false;
     try {
       await getMCP().manager.saveServerProfile({
         id: saved.id, name: saved.name, description: saved.description, updatedAt: saved.updatedAt, settings
@@ -558,7 +558,7 @@
     setProfileQueryState(false);
     const displayName = formatProfileDisplayName(saved);
     // Un perfil solo de servidor no se activa sin el servidor conectado: se avisa de cuándo se podrá elegir.
-    if (isServerOnlyProfile(saved) && !getMCP().manager.isProxyConnected()) {
+    if (isServerOnlyProfile(saved) && !getMCP().manager.isConnected()) {
       renderProfileMenu();
       const serverOnlyNotice = t('msg_profile_server_only_saved', { name: displayName });
       const alertText = pendingSync
@@ -579,7 +579,7 @@
     const displayName = formatProfileDisplayName(profile);
     if (!await getDialogs().confirm(t('confirm_delete_profile', { name: displayName }))) return false;
 
-    if (getMCP().manager.isProxyConnected()) {
+    if (getMCP().manager.isConnected()) {
       try {
         await getMCP().manager.deleteServerProfile(profile.id);
       } catch (error) {
@@ -808,7 +808,7 @@
       const alreadyActive = option.dataset.profileId === runtimeConfig().activeProfile?.id;
       activateConnectionProfile(option.dataset.profileId);
       if (alreadyActive) getProfileCheck().recheck();
-      const { allowed } = getBackgroundEligibility(runtimeConfig(), getMCP().manager.isProxyConnected());
+      const { allowed } = getBackgroundEligibility(runtimeConfig(), getMCP().manager.isConnected());
       if (serverModeActive && !allowed) setServerMode(false);
       else syncActiveProfileTrigger();
       if (typeof options.onProfileChanged === 'function') {

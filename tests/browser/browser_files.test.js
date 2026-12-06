@@ -29,7 +29,7 @@ async function openFilesTab(handle) {
 
   await page.evaluate(project => {
     window.ChatProjectContext.refresh = async () => window.ChatState.get('project');
-    window.ChatMCP.manager.requestExternalControl = async (method, params) => {
+    window.ChatMCP.manager.request = async (method, params) => {
       const response = await window.__filesRpc(method, params);
       if (!response.ok) {
         const message = response.error?.message || 'Error';

@@ -115,7 +115,7 @@ test('Higiene - sin guardas sobre módulos que siempre están cargados', () => {
 const DIALOG_CALL = /(?<![\w$.])(?:getDialogs\(\)|Dialogs)\.(?:alert|confirm|prompt|askDuplicate)\(/g;
 const DIALOG_CALL_HANDLED = /(?:\bawait|\breturn|=>)\s*$/;
 
-test('Higiene - cada llamada a ChatDialogs se espera', () => {
+test('Higiene - los diálogos son siempre de ChatDialogs, nunca nativos, y cada llamada se espera', () => {
   const offenders = [];
   for (const [file, source] of SOURCES) {
     for (const match of source.matchAll(DIALOG_CALL)) {
@@ -125,9 +125,6 @@ test('Higiene - cada llamada a ChatDialogs se espera', () => {
     }
   }
   assert.deepEqual(offenders, [], `Espera (await) o devuelve la promesa del diálogo:\n${offenders.join('\n')}`);
-});
-
-test('Higiene - la aplicación no usa los diálogos nativos del navegador (alert, confirm, prompt), sino ChatDialogs', () => {
   for (const [file, rawSource] of SOURCES) {
     const source = rawSource.replace(/^\s*\/\/.*$/gm, '');
     assert.doesNotMatch(source, /(?:window|globalThis|self)\s*\.\s*(?:alert|confirm|prompt)\s*\(/, relative(file));

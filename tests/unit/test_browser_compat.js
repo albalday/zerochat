@@ -21,7 +21,7 @@ function runCompatCheck(userAgent, maxTouchPoints, language) {
 
 const SAFARI_MAC = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.4 Safari/605.1.15';
 
-test('Compatibilidad - WebKit se redirige a la ayuda en el idioma del navegador', () => {
+test('Compatibilidad - WebKit se redirige a la ayuda en el idioma del navegador; Chrome y Firefox no', () => {
   const cases = [
     ['Safari macOS', SAFARI_MAC, 0, 'es-ES', 'help/install.html#browser-compatibility'],
     ['Chrome iOS', 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_4 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) CriOS/124.0.6367.88 Mobile/15E148 Safari/604.1', 5, 'en-US', 'help/en/install.html#browser-compatibility'],
@@ -33,9 +33,6 @@ test('Compatibilidad - WebKit se redirige a la ayuda en el idioma del navegador'
   for (const helpPage of ['help/install.html', 'help/en/install.html']) {
     assert.match(fs.readFileSync(path.join(ROOT, helpPage), 'utf8'), /id="browser-compatibility"/, helpPage);
   }
-});
-
-test('Compatibilidad - Chrome y Firefox de escritorio no se redirigen', () => {
   const supported = {
     'Firefox macOS': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 14.4; rv:125.0) Gecko/20100101 Firefox/125.0',
     'Chrome macOS': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',

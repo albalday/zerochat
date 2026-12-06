@@ -151,5 +151,5 @@
     render();
   }
 
-  return { loginErrorMessage, readConnectionForm, describeConnection, load, read, mount };
+  return { readConnectionForm, describeConnection, load, read, mount };
 });

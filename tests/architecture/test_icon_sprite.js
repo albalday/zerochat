@@ -29,12 +29,9 @@ const html = fs.readFileSync(path.join(ROOT, 'zerochat.html'), 'utf8');
 const symbols = new Set([...html.matchAll(/<symbol id="(icon-[a-z0-9-]+)"/g)].map(match => match[1]));
 const uses = collectSpriteUses();
 
-test('Sprite de iconos - cada referencia #icon-* existe en el sprite de zerochat.html', () => {
+test('Sprite de iconos - cada referencia #icon-* existe en el sprite y el sprite no declara símbolos sin uso', () => {
   const missing = [...uses].filter(([id]) => !symbols.has(id)).map(([id, file]) => `${id} (${file})`);
   assert.deepEqual(missing, [], `Referencias a símbolos inexistentes: ${missing.join(', ')}`);
-});
-
-test('Sprite de iconos - el sprite no declara símbolos sin uso', () => {
   const unused = [...symbols].filter(id => !uses.has(id));
   assert.deepEqual(unused, [], `Símbolos del sprite sin uso: ${unused.join(', ')}`);
 });

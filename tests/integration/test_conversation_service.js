@@ -837,7 +837,7 @@ test('GenerationController - agy-cli pide confirmacion modal cuando falta permis
 
   globalThis.ChatMCP = {
     manager: {
-      isProxyConnected: () => true,
+      isConnected: () => true,
       checkProjectWrite: async () => ({ status: checkStatus, cwd: '/tmp/vs' })
     }
   };

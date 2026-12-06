@@ -26,7 +26,6 @@ import functools
 import getpass
 import hashlib
 import hmac
-import html
 import http.client
 import importlib.metadata
 import inspect
@@ -676,8 +675,6 @@ class TokenGrant:
             if method == "zerochat/conversations/save":
                 conv = params.get("conversation")
                 return isinstance(conv, dict) and conv.get("id") == self.conversation_id
-            if method in ("zerochat/conversations/save_chunk", "zerochat/conversations/cancel_upload"):
-                return params.get("conversationId") == self.conversation_id
             if method in ("zerochat/blobs/put", "zerochat/blobs/get"):
                 return True
         return False
@@ -1321,7 +1318,7 @@ def parse_nonneg_int(value, label: str, default: int = 0) -> int:
 
 
 
-SOURCE_BACKEND_VERSION = "11.21.0"
+SOURCE_BACKEND_VERSION = "11.22.0"
 
 
 def _read_source_version(filename: str) -> str | None:
@@ -3000,13 +2997,10 @@ MAX_AGENT_ID_LENGTH = 64
 _AGENT_SEGMENT = r"[a-z0-9_-]+"
 _AGENT_ID_PATTERN = re.compile(rf"{_AGENT_SEGMENT}(?:\.{_AGENT_SEGMENT})?")
 MAX_BLOB_SIZE = 50 * 1024 * 1024
+# Cuerpo HTTP de zerochat/blobs/put: el blob en base64 y su envoltorio JSON-RPC.
 MAX_BLOB_HTTP_BYTES = 72 * 1024 * 1024
-CONVERSATION_UPLOAD_TTL_SECONDS = 300
-MAX_PENDING_CONVERSATION_UPLOADS = 16
-MAX_STAGED_CONVERSATION_BYTES = 64 * 1024 * 1024
-MAX_CONVERSATION_UPLOAD_CHUNKS = 512
-_UPLOAD_ID_PATTERN = re.compile(r"^[A-Za-z0-9_.:-]{1,128}$")
-_PENDING_CONVERSATION_UPLOADS: dict[str, dict] = {}
+# Cuerpo HTTP de zerochat/conversations/save: la conversación entera en una petición (las imágenes van aparte como blobs).
+MAX_CONVERSATION_SAVE_BYTES = 64 * 1024 * 1024
 
 
 # Esquema de la base. La 14 es el esquema completo: las bases que ya existían tienen apuntadas las versiones 1 a 14
@@ -3019,7 +3013,6 @@ STORAGE_MIGRATIONS: list[tuple[int, str, str]] = [
             description TEXT DEFAULT '',
             settings_json TEXT NOT NULL,
             api_key TEXT DEFAULT '',
-            version INTEGER DEFAULT 1,
             created_at INTEGER NOT NULL,
             updated_at INTEGER NOT NULL
         );
@@ -3066,11 +3059,9 @@ STORAGE_MIGRATIONS: list[tuple[int, str, str]] = [
 
         CREATE TABLE IF NOT EXISTS security_policies (
             id TEXT PRIMARY KEY,
-            user_id TEXT,
             data_json TEXT NOT NULL,
             updated_at INTEGER NOT NULL
         );
-        CREATE INDEX IF NOT EXISTS idx_security_policies_user ON security_policies(user_id);
 
         CREATE TABLE IF NOT EXISTS secrets (
             name TEXT PRIMARY KEY,
@@ -3278,7 +3269,6 @@ def _row_to_profile(row: sqlite3.Row) -> dict:
         "general": True,
         "hasApiKey": bool(row["api_key"]),
         "schemaVersion": 1,
-        "version": row["version"],
         "createdAt": row["created_at"],
         "updatedAt": row["updated_at"],
         "settings": settings
@@ -3352,17 +3342,16 @@ def save_general_profile(record: dict) -> dict:
                 raise ValueError(f"Ya existe un perfil con el nombre '{name}' en el servidor")
 
             if existing:
-                version = existing["version"] + 1
                 final_api_key = (existing["api_key"] or "") if api_key is None else obfuscate_secret(api_key)
                 conn.execute("""
                     UPDATE profiles
-                    SET name = ?, description = ?, settings_json = ?, api_key = ?, version = ?, updated_at = ?
+                    SET name = ?, description = ?, settings_json = ?, api_key = ?, updated_at = ?
                     WHERE id = ?;
-                """, (name, description, json.dumps(settings), final_api_key, version, updated_at, profile_id))
+                """, (name, description, json.dumps(settings), final_api_key, updated_at, profile_id))
             else:
                 conn.execute("""
-                    INSERT INTO profiles (id, name, description, settings_json, api_key, version, created_at, updated_at)
-                    VALUES (?, ?, ?, ?, ?, 1, ?, ?);
+                    INSERT INTO profiles (id, name, description, settings_json, api_key, created_at, updated_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?);
                 """, (profile_id, name, description, json.dumps(settings), obfuscate_secret(api_key or ""), created_at, updated_at))
 
         saved_row = conn.execute("SELECT * FROM profiles WHERE id = ?;", (profile_id,)).fetchone()
@@ -3629,184 +3618,6 @@ def save_conversation(session_meta: dict, messages: list[dict] | None = None) ->
         row = conn.execute("SELECT * FROM conversations WHERE id = ?;", (session_id,)).fetchone()
         saved = _row_to_conversation_header(row)
     notify_live_change()
-    return saved
-
-
-def _validate_int_in_range(value, name: str, min_value: int, max_value: int) -> int:
-    if isinstance(value, bool) or not isinstance(value, int):
-        raise ValueError(f"{name} debe ser un entero")
-    if value < min_value or value > max_value:
-        raise ValueError(f"{name} fuera de rango ({min_value}..{max_value})")
-    return value
-
-
-def _validate_upload_id(upload_id) -> str:
-    if not isinstance(upload_id, str) or not _UPLOAD_ID_PATTERN.fullmatch(upload_id):
-        raise ValueError("uploadId no válido")
-    return upload_id
-
-
-def _purge_expired_conversation_uploads(now: float):
-    expired = [
-        uid for uid, entry in _PENDING_CONVERSATION_UPLOADS.items()
-        if now - entry["updated_at"] > CONVERSATION_UPLOAD_TTL_SECONDS
-    ]
-    for uid in expired:
-        del _PENDING_CONVERSATION_UPLOADS[uid]
-
-
-def _parse_chunk_payload(messages, message_part) -> tuple[int, list[dict] | None, tuple | None]:
-    if messages is not None and message_part is not None:
-        raise ValueError("No se puede combinar messages y messagePart")
-    if messages is None and message_part is None:
-        raise ValueError("Cada tramo debe incluir messages o messagePart")
-    if messages is not None:
-        if not isinstance(messages, list) or not all(isinstance(msg, dict) for msg in messages):
-            raise ValueError("Los mensajes del tramo deben ser una lista de objetos")
-        return len(json.dumps(messages, ensure_ascii=False).encode("utf-8")), messages, None
-    if not isinstance(message_part, dict):
-        raise ValueError("messagePart debe ser un objeto")
-    total_parts = _validate_int_in_range(message_part.get("totalParts"), "totalParts", 1, MAX_CONVERSATION_UPLOAD_CHUNKS)
-    part_index = _validate_int_in_range(message_part.get("partIndex"), "partIndex", 0, total_parts - 1)
-    content = message_part.get("content")
-    if not isinstance(content, str):
-        raise ValueError("content de messagePart debe ser texto")
-    msg_shell = message_part.get("message")
-    if part_index == 0 and not isinstance(msg_shell, dict):
-        raise ValueError("El primer fragmento debe incluir message")
-    if part_index > 0 and msg_shell is not None:
-        raise ValueError("Solo el primer fragmento debe incluir message")
-    shell_bytes = len(json.dumps(msg_shell, ensure_ascii=False).encode("utf-8")) if part_index == 0 else 0
-    return len(content.encode("utf-8")) + shell_bytes, None, (part_index, total_parts, content, msg_shell)
-
-
-def _acquire_conversation_upload_entry(
-    upload_id: str,
-    conv_id: str,
-    chunk_index: int,
-    total_chunks: int,
-    chunk_bytes: int,
-    part_info: tuple | None,
-    now: float,
-) -> dict:
-    staged_bytes = sum(item["bytes"] for item in _PENDING_CONVERSATION_UPLOADS.values())
-    if staged_bytes + chunk_bytes > MAX_STAGED_CONVERSATION_BYTES:
-        raise ValueError("Se superó el límite temporal de subida de conversaciones")
-    if chunk_index == 0:
-        if upload_id in _PENDING_CONVERSATION_UPLOADS:
-            raise ValueError("uploadId ya existe")
-        if len(_PENDING_CONVERSATION_UPLOADS) >= MAX_PENDING_CONVERSATION_UPLOADS:
-            raise ValueError("Demasiadas subidas de conversación en curso")
-        if part_info is not None and part_info[0] != 0:
-            raise ValueError("El primer fragmento de un mensaje parcial debe tener partIndex 0")
-        entry = {
-            "conversation_id": conv_id,
-            "total_chunks": total_chunks,
-            "next_index": 0,
-            "messages": [],
-            "partial_message": None,
-            "bytes": 0,
-            "updated_at": now,
-        }
-        _PENDING_CONVERSATION_UPLOADS[upload_id] = entry
-        return entry
-    entry = _PENDING_CONVERSATION_UPLOADS.get(upload_id)
-    if not entry:
-        raise ValueError("Subida de conversación no encontrada o caducada")
-    if entry["conversation_id"] != conv_id or entry["total_chunks"] != total_chunks:
-        raise ValueError("La cabecera del tramo no coincide con la subida")
-    if entry["next_index"] != chunk_index:
-        raise ValueError("Tramo de conversación fuera de orden")
-    return entry
-
-
-def _apply_chunk_message_part(entry: dict, part_info: tuple):
-    part_index, total_parts, content, msg_shell = part_info
-    if part_index == 0:
-        if entry["partial_message"] is not None:
-            raise ValueError("Ya hay un mensaje parcial en curso")
-        entry["partial_message"] = {
-            "message": dict(msg_shell),
-            "parts": [content],
-            "next_part": 1,
-            "total_parts": total_parts,
-        }
-    else:
-        partial = entry["partial_message"]
-        if not partial or partial["total_parts"] != total_parts or partial["next_part"] != part_index:
-            raise ValueError("Fragmento de mensaje fuera de orden")
-        partial["parts"].append(content)
-        partial["next_part"] += 1
-    partial = entry["partial_message"]
-    if partial and partial["next_part"] == partial["total_parts"]:
-        full_msg = dict(partial["message"])
-        full_msg["content"] = "".join(partial["parts"])
-        entry["messages"].append(full_msg)
-        entry["partial_message"] = None
-
-
-def save_conversation_chunk(params: dict) -> dict:
-    """Almacena temporalmente un tramo de mensajes de una conversación para su guardado atómico final."""
-    if not isinstance(params, dict):
-        raise ValueError("Los parámetros deben ser un objeto")
-    upload_id = _validate_upload_id(params.get("uploadId"))
-    conv_id = _validate_conversation_id(params.get("conversationId"))
-    total_chunks = _validate_int_in_range(params.get("totalChunks"), "totalChunks", 1, MAX_CONVERSATION_UPLOAD_CHUNKS)
-    chunk_index = _validate_int_in_range(params.get("chunkIndex"), "chunkIndex", 0, total_chunks - 1)
-    chunk_bytes, messages, part_info = _parse_chunk_payload(params.get("messages"), params.get("messagePart"))
-
-    with _STORAGE_LOCK:
-        now = time.monotonic()
-        _purge_expired_conversation_uploads(now)
-        entry = _acquire_conversation_upload_entry(
-            upload_id, conv_id, chunk_index, total_chunks, chunk_bytes, part_info, now
-        )
-        if messages is not None:
-            if entry["partial_message"] is not None:
-                raise ValueError("Faltan fragmentos del mensaje parcial anterior")
-            entry["messages"].extend(messages)
-        elif part_info is not None:
-            _apply_chunk_message_part(entry, part_info)
-        entry["next_index"] = chunk_index + 1
-        entry["bytes"] += chunk_bytes
-        entry["updated_at"] = now
-        return {"ok": True, "uploadId": upload_id, "receivedChunks": entry["next_index"]}
-
-
-def cancel_conversation_upload(params: dict) -> dict:
-    """Libera la subida por tramos pendiente de una conversación (un tramo falló y no se va a consolidar)."""
-    if not isinstance(params, dict):
-        raise ValueError("Los parámetros deben ser un objeto")
-    upload_id = _validate_upload_id(params.get("uploadId"))
-    conv_id = _validate_conversation_id(params.get("conversationId"))
-    with _STORAGE_LOCK:
-        entry = _PENDING_CONVERSATION_UPLOADS.get(upload_id)
-        if not entry or entry["conversation_id"] != conv_id:
-            return {"cancelled": False}
-        del _PENDING_CONVERSATION_UPLOADS[upload_id]
-    return {"cancelled": True}
-
-
-def commit_conversation_upload(session_meta: dict, upload_id: str) -> dict:
-    """Consolida atómicamente en SQLite una conversación subida por tramos."""
-    if not isinstance(session_meta, dict):
-        raise ValueError("Los metadatos de la conversación deben ser un objeto")
-    session_id = _validate_conversation_id(session_meta.get("id"))
-    clean_upload_id = _validate_upload_id(upload_id)
-    with _STORAGE_LOCK:
-        _purge_expired_conversation_uploads(time.monotonic())
-        entry = _PENDING_CONVERSATION_UPLOADS.get(clean_upload_id)
-        if not entry:
-            raise ValueError("Subida de conversación no encontrada o caducada")
-        if entry["conversation_id"] != session_id:
-            raise ValueError("La conversación no coincide con la subida")
-        if entry["next_index"] != entry["total_chunks"] or entry["partial_message"] is not None:
-            raise ValueError("La subida de conversación está incompleta")
-        messages = entry["messages"]
-    saved = save_conversation(session_meta, messages)
-    # Solo tras guardar: si el guardado falla, la subida sigue completa para reintentarlo.
-    with _STORAGE_LOCK:
-        _PENDING_CONVERSATION_UPLOADS.pop(clean_upload_id, None)
     return saved
 
 
@@ -4896,30 +4707,6 @@ ENGINE_INSTALL_TIMEOUT_SECONDS = 1200
 _DRY_RUN_ENTRY = re.compile(r"^(.+?) \(playwright (\S+) v\d+\)\n\s+Install location:\s+(.+)$", re.MULTILINE)
 _INSTALL_PERCENT = re.compile(r"(\d{1,3})% of ")
 _INSTALL_DOWNLOAD = re.compile(r"^Downloading (.+?) \(playwright ")
-
-
-def playwright_engine_cache() -> Path:
-    """Caché de motores de Playwright sin lanzar Node: PLAYWRIGHT_BROWSERS_PATH o la ruta por defecto de la plataforma."""
-    configured = os.environ.get("PLAYWRIGHT_BROWSERS_PATH", "").strip()
-    if configured:
-        return Path(configured).expanduser()
-    if sys.platform == "darwin":
-        return Path.home() / "Library" / "Caches" / "ms-playwright"
-    if sys.platform.startswith("win"):
-        return Path(os.environ.get("LOCALAPPDATA") or Path.home() / "AppData" / "Local") / "ms-playwright"
-    return Path.home() / ".cache" / "ms-playwright"
-
-
-def cached_engine_entries() -> set[str]:
-    """Entradas de ENGINE_CACHE_ENTRIES con alguna revisión completa en la caché; la revisión exacta de esta
-    versión de Playwright solo la da BrowserEngines.list lanzando Node."""
-    try:
-        folders = [child.name for child in playwright_engine_cache().iterdir() if (child / "INSTALLATION_COMPLETE").is_file()]
-    except OSError:
-        return set()
-    # Las carpetas se llaman como la entrada con guiones bajos y su revisión: chromium_headless_shell-1187.
-    names = {name for entries in ENGINE_CACHE_ENTRIES.values() for name in entries}
-    return {name for name in names if any(folder.startswith(name.replace("-", "_") + "-") for folder in folders)}
 
 
 def playwright_service_module() -> Path:
@@ -6778,41 +6565,13 @@ def _permission_reply(params: dict, on_permission: PermissionHandler | None) -> 
         return {"outcome": {"outcome": "cancelled"}}
     return {"outcome": {"outcome": "selected", "optionId": chosen["optionId"]}}
 
-# --- run_mode.state ---
-"""Estado de la ejecución desatendida: la sesión de --prompt o --conversation, su persistencia en SQLite, el arranque en segundo plano, sus códigos de salida y sus métodos zerochat/run/*."""
+# --- run_mode.run_file ---
+"""Petición de --run-file: su formato Markdown (cabecera y secciones), su validación y su escritura."""
 
 
 
 
 
-RUN_PROGRESS_TEXT_MAX = 2000
-# Permisos denegados que guarda una ejecución en sus avisos (cada uno recortado como el progreso); del resto, solo cuántos.
-RUN_WARNINGS_MAX = 20
-RUN_PROGRESS_KIND_PATTERN = re.compile(r"[a-z_]{1,32}")
-RUN_EXIT_DONE = 0
-RUN_EXIT_ERROR = 1
-RUN_EXIT_NO_RESULT = 2
-RUN_EXIT_SETUP = 3
-# Argumentos no válidos, en cualquier modo: argparse usaría 2, que con --prompt es plazo agotado.
-RUN_EXIT_ARGS = 4
-# Pausada a la espera del usuario (ask_user o una herramienta por aprobar): se reanuda con la conversación.
-RUN_EXIT_NEEDS_INPUT = 5
-RUN_NEEDS_INPUT_KINDS = ("ask_user", "tool_approval")
-# Fallo de un turno que no llegó al modelo (red, clave, modelo, límite o caída del proveedor; o el agente CLI que no
-# arrancó) sin ningún paso hecho: con perfil de respaldo, la ejecución repite el turno con él.
-RUN_ERROR_MODEL_UNAVAILABLE = "model_unavailable"
-# Alcanzó maxSteps o timeout de --run-file: lo hecho queda grabado y se continúa con la conversación.
-RUN_EXIT_LIMIT = 6
-# Contadores de zerochat/run/usage (la suma de todas las llamadas al modelo de la ejecución) y su tope.
-RUN_USAGE_COUNTERS = ("model_calls", "prompt_tokens", "completion_tokens", "cached_tokens", "reasoning_tokens")
-# La conversación ya tiene otra ejecución en marcha (p. ej. dos cron solapados con el mismo conversation_id): no se lanza.
-RUN_EXIT_BUSY = 7
-# Perfil por defecto de --prompt cuando no se indica --profile.
-DEFAULT_RUN_PROFILE = "local"
-# Formato de --export según la extensión del fichero; la interfaz genera el contenido con ChatExport.
-RUN_EXPORT_FORMATS = {".md": "markdown", ".json": "json", ".html": "html"}
-# Cuerpo HTTP admitido mientras se espera la exportación: el JSON y el HTML llevan las imágenes incrustadas.
-RUN_EXPORT_MAX_BODY_BYTES = 64 * 1024 * 1024
 # Petición de --run-file: lo que quien lanza la ejecución fija en ella. Nunca lleva permisos, herramientas ni servicios
 # MCP, que salen siempre del entorno guardado del proyecto, así que no puede ampliarlos.
 # fallbackProfile: el perfil de respaldo (de modelo o CLI), con el que se repite el turno si el del principal (profile)
@@ -6836,31 +6595,6 @@ RUN_LAUNCH_KEYS = ("fallbackProfile", "systemDataPrompt", "projectMode", "contro
 DEFAULT_RUN_REASONING = "medium"
 # El prompt acaba en la conversación, que se guarda por HTTP: no cabe uno mayor que el cuerpo admitido.
 RUN_FILE_MAX_BYTES = MAX_HTTP_BODY_BYTES
-# Marca que pasa start_server_run al hijo de una conversación interactiva cuando «Subagentes» está encendido.
-ZEROCHAT_RUN_SUBAGENTS_ENV = "ZEROCHAT_RUN_SUBAGENTS"
-# Nivel de razonamiento que pasa start_server_run al hijo de un chat en servidor.
-ZEROCHAT_RUN_REASONING_ENV = "ZEROCHAT_RUN_REASONING"
-# Aprobación explícita en el modal de la interfaz para que agy escriba en el proyecto sin regla W.
-ZEROCHAT_RUN_PROJECT_WRITE_ENV = "ZEROCHAT_RUN_PROJECT_WRITE"
-# Error que escribe el runner al interrumpirse sin resultado (p. ej. SIGTERM); stop_agent lo reconoce para marcar parada.
-RUN_INTERRUPTED_ERROR = "El runner se cerró o la ejecución se interrumpió sin resultado."
-
-
-# Procesos de ejecución (PID y huella de arranque) cuyo final espera un hilo, y los que ya terminaron: uno que lanzó
-# otra instancia puede seguir figurando como vivo (zombi) hasta que lo recoge quien lo lanzó.
-_EXIT_WATCHED: set[tuple[int, str | None]] = set()
-# Por orden de final y con tope: uno de hace más de MAX_EXITED_RUNS finales ya lo recogió quien lo lanzó, y un PID
-# reutilizado no engaña a run_process_alive porque lleva otra huella de arranque.
-_EXITED: dict[tuple[int, str | None], None] = {}
-MAX_EXITED_RUNS = 1024
-_EXIT_LOCK = threading.Lock()
-
-
-def _remember_exit(key: tuple[int, str | None]) -> None:
-    """Anota el final de un proceso de ejecución, olvidando el más antiguo por encima de MAX_EXITED_RUNS (con _EXIT_LOCK)."""
-    _EXITED[key] = None
-    while len(_EXITED) > MAX_EXITED_RUNS:
-        del _EXITED[next(iter(_EXITED))]
 
 
 def _header_value(key: str, raw: str):
@@ -7029,6 +6763,226 @@ def parse_run_request_explicit(raw: bytes) -> tuple[dict, bool]:
 def parse_run_request(raw: bytes) -> dict:
     """Valida el contenido de --run-file y devuelve sus campos limpios; ValueError con el motivo si no vale."""
     return parse_run_request_explicit(raw)[0]
+
+
+def run_request_bytes(request: dict) -> bytes:
+    """El run-file de la petición tal como lo leerá `--run-file -`. ValueError, con los textos de format_run_request y
+    parse_run_request, si no se puede escribir o pasa de RUN_FILE_MAX_BYTES (al cambiar prompt o añadir conversation_id)."""
+    data = format_run_request(request).encode("utf-8")
+    if len(data) > RUN_FILE_MAX_BYTES:
+        raise ValueError(f"no puede superar {RUN_FILE_MAX_BYTES} bytes")
+    return data
+
+# --- run_mode.run_profiles ---
+"""Perfiles de una ejecución: resolución del principal y del de respaldo, agentes CLI y el ejecutable que exigen."""
+
+
+
+
+
+# Perfil por defecto de --prompt cuando no se indica --profile.
+DEFAULT_RUN_PROFILE = "local"
+
+
+def cli_profile_spec(profile_name: str | None) -> dict | None:
+    """Especificación del agente CLI si el perfil (nombre o id) usa uno, o None si usa el runner de Node."""
+    entry = (get_general_profile(profile_name) or get_general_profile_by_name(profile_name)) if profile_name else None
+    api_type = (entry.get("settings") or {}).get("apiType") if entry else None
+    return CLI_PROFILE_SPECS.get(api_type) if isinstance(api_type, str) else None
+
+
+def profile_uses_cli(profile_name: str | None) -> bool:
+    """Si el perfil (nombre o id) es de un agente CLI en lugar del runner de Node."""
+    return cli_profile_spec(profile_name) is not None
+
+
+def strip_implicit_cli_reasoning(data: dict, profile_name: str | None, explicit_reasoning: bool) -> None:
+    """Quita el reasoning por defecto de un lanzamiento/petición para un agente CLI cuando no se pidió explícitamente."""
+    if not explicit_reasoning and profile_uses_cli(profile_name):
+        data.pop("reasoning", None)
+
+
+# Lo que el bucle de un agente CLI (no el runner de Node) no puede cumplir: se ignora con un aviso, no en silencio.
+CLI_IGNORED_OPTIONS = ("maxSteps",)
+
+
+def cli_ignored_options_warning(profile_name: str | None, options: dict, *, for_model: bool = False) -> str | None:
+    """El aviso de las opciones de la ejecución que un perfil de agente CLI ignora, o None si no ignora ninguna. Con
+    for_model va en inglés, para el modelo que llamó a launch_agent; si no, en castellano, para la ejecución."""
+    if not profile_uses_cli(profile_name):
+        return None
+    ignored = ", ".join(key for key in CLI_IGNORED_OPTIONS if options.get(key))
+    if not ignored:
+        return None
+    return (f"A CLI agent profile ignores: {ignored}." if for_model
+            else f"un perfil de agente CLI ignora: {ignored}")
+
+
+def resolve_general_profile(name_or_id: str | None) -> dict | None:
+    """Busca un perfil de conexión del servidor por nombre o por id."""
+    if not isinstance(name_or_id, str) or not name_or_id.strip():
+        return None
+    clean = name_or_id.strip()
+    return get_general_profile_by_name(clean) or get_general_profile(clean)
+
+
+def validate_run_profile_options(profile_name: str | None, *, fallback_profile: str | None = None,
+                                 export_requested: bool = False, for_model: bool = False) -> str | None:
+    """Valida que el perfil principal y el de respaldo (si se indica) admitan las opciones de la ejecución."""
+    if profile_uses_cli(profile_name) and export_requested:
+        raise ValueError("A CLI agent profile does not support: --export." if for_model
+                         else "un perfil de agente CLI no admite: --export")
+    if fallback_profile is None:
+        return None
+    match = resolve_general_profile(fallback_profile)
+    if not match:
+        raise ValueError(f"The fallback profile '{fallback_profile}' does not exist on this server." if for_model
+                         else f"no existe el perfil de respaldo '{fallback_profile}' en el servidor")
+    if match["name"] == profile_name:
+        raise ValueError(f"The fallback profile '{fallback_profile}' is the same as the main profile." if for_model
+                         else f"el perfil de respaldo '{fallback_profile}' es el mismo que el principal")
+    # El respaldo tiene que poder arrancar: su ejecutable (agente CLI o Node) se exige al lanzar, como el del principal.
+    require_run_executable(match["name"], for_model=for_model)
+    return match["name"]
+
+
+def resolve_run_profiles(
+    raw_profile: str | None,
+    raw_fallback: str | None = None,
+    *,
+    export_requested: bool = False,
+    for_model: bool = False,
+) -> tuple[str, dict | None, str | None, str | None]:
+    """Resuelve el perfil principal y el de respaldo para una ejecución.
+
+    Devuelve `(effective_profile, effective_data, fallback_name, missing_warning)`. Si el perfil principal no existe
+    en el servidor pero hay un respaldo válido, devuelve el de respaldo como efectivo y el aviso en `missing_warning`.
+    """
+    clean_fallback = raw_fallback.strip() if isinstance(raw_fallback, str) and raw_fallback.strip() else None
+    clean_main = raw_profile.strip() if isinstance(raw_profile, str) and raw_profile.strip() else DEFAULT_RUN_PROFILE
+    main_match = resolve_general_profile(clean_main)
+    main_name = main_match["name"] if main_match else clean_main
+    fallback_name = validate_run_profile_options(
+        main_name, fallback_profile=clean_fallback, export_requested=export_requested, for_model=for_model)
+    if main_match is not None:
+        return main_name, get_general_profile_with_key(main_match["id"]), fallback_name, None
+    if fallback_name:
+        fallback_match = resolve_general_profile(fallback_name)
+        if fallback_match is not None:
+            if profile_uses_cli(fallback_match["name"]) and export_requested:
+                raise ValueError("A CLI agent profile does not support: --export." if for_model
+                                 else "un perfil de agente CLI no admite: --export")
+            warning = (
+                f"Main profile '{main_name}' does not exist on this server: using fallback '{fallback_match['name']}'."
+                if for_model
+                else f"No existe el perfil principal '{main_name}' en el servidor: se usa el de respaldo {fallback_match['name']}"
+            )
+            return fallback_match["name"], get_general_profile_with_key(fallback_match["id"]), fallback_name, warning
+    return main_name, None, fallback_name, None
+
+
+def require_run_executable(profile_name: str | None, *, for_model: bool) -> None:
+    """ValueError si falta lo que ejecuta la vuelta del perfil: el ejecutable del agente CLI o Node para los demás. Con
+    for_model el motivo va en inglés, para el modelo que llamó a launch_agent; si no, en castellano, para la interfaz."""
+    spec = cli_profile_spec(profile_name)
+    if spec is not None:
+        executable = spec["executable"]
+        if not shutil.which(executable):
+            raise ValueError(f"{executable} is not installed or not in the PATH." if for_model
+                             else f"{executable} no está instalado o no está en el PATH.")
+    elif not find_node_executable():
+        raise ValueError(f"{NODE_REQUIRED_TOOL_ERROR} to launch agents." if for_model
+                         else f"Se necesita {NODE_REQUIRED_MESSAGE} para ejecutar tareas en segundo plano en el servidor.")
+
+
+# Versión mínima de Node.js para el runner: el modelo de permisos es estable desde la 22.13 (M65-D1).
+NODE_MINIMUM_VERSION = (22, 13)
+NODE_REQUIRED_VERSION = f"Node.js {'.'.join(map(str, NODE_MINIMUM_VERSION))}"
+NODE_REQUIRED_MESSAGE = f"{NODE_REQUIRED_VERSION} o superior"
+# Lo que leen los modelos va en inglés (launch_agent, execute_javascript).
+NODE_REQUIRED_TOOL_ERROR = f"{NODE_REQUIRED_VERSION} or later is required on the server"
+
+
+_NODE_EXECUTABLE_CACHE: list[str] = []
+
+
+def find_node_executable() -> str | None:
+    """Localiza un ejecutable de Node.js en PATH y comprueba su versión mínima (cachea solo si es válido)."""
+    if _NODE_EXECUTABLE_CACHE:
+        return _NODE_EXECUTABLE_CACHE[0]
+    executable = shutil.which("node")
+    if not executable:
+        return None
+    try:
+        res = subprocess.run([executable, "--version"], capture_output=True, text=True, timeout=15)
+        if res.returncode != 0:
+            return None
+        match = re.search(r"v?(\d+)\.(\d+)\.", res.stdout.strip())
+        if not match or (int(match.group(1)), int(match.group(2))) < NODE_MINIMUM_VERSION:
+            return None
+        _NODE_EXECUTABLE_CACHE.append(executable)
+        return executable
+    except (OSError, subprocess.SubprocessError):
+        return None
+
+# --- run_mode.state ---
+"""Estado de la ejecución desatendida: la sesión de --prompt o --conversation, su persistencia en SQLite, el arranque en segundo plano, sus códigos de salida y sus métodos zerochat/run/*."""
+
+
+
+
+
+RUN_PROGRESS_TEXT_MAX = 2000
+# Permisos denegados que guarda una ejecución en sus avisos (cada uno recortado como el progreso); del resto, solo cuántos.
+RUN_WARNINGS_MAX = 20
+RUN_PROGRESS_KIND_PATTERN = re.compile(r"[a-z_]{1,32}")
+RUN_EXIT_DONE = 0
+RUN_EXIT_ERROR = 1
+RUN_EXIT_NO_RESULT = 2
+RUN_EXIT_SETUP = 3
+# Argumentos no válidos, en cualquier modo: argparse usaría 2, que con --prompt es plazo agotado.
+RUN_EXIT_ARGS = 4
+# Pausada a la espera del usuario (ask_user o una herramienta por aprobar): se reanuda con la conversación.
+RUN_EXIT_NEEDS_INPUT = 5
+RUN_NEEDS_INPUT_KINDS = ("ask_user", "tool_approval")
+# Fallo de un turno que no llegó al modelo (red, clave, modelo, límite o caída del proveedor; o el agente CLI que no
+# arrancó) sin ningún paso hecho: con perfil de respaldo, la ejecución repite el turno con él.
+RUN_ERROR_MODEL_UNAVAILABLE = "model_unavailable"
+# Alcanzó maxSteps o timeout de --run-file: lo hecho queda grabado y se continúa con la conversación.
+RUN_EXIT_LIMIT = 6
+# Contadores de zerochat/run/usage (la suma de todas las llamadas al modelo de la ejecución) y su tope.
+RUN_USAGE_COUNTERS = ("model_calls", "prompt_tokens", "completion_tokens", "cached_tokens", "reasoning_tokens")
+# La conversación ya tiene otra ejecución en marcha (p. ej. dos cron solapados con el mismo conversation_id): no se lanza.
+RUN_EXIT_BUSY = 7
+# Formato de --export según la extensión del fichero; la interfaz genera el contenido con ChatExport.
+RUN_EXPORT_FORMATS = {".md": "markdown", ".json": "json", ".html": "html"}
+# Cuerpo HTTP admitido mientras se espera la exportación: el JSON y el HTML llevan las imágenes incrustadas.
+RUN_EXPORT_MAX_BODY_BYTES = 64 * 1024 * 1024
+# Marca que pasa start_server_run al hijo de una conversación interactiva cuando «Subagentes» está encendido.
+ZEROCHAT_RUN_SUBAGENTS_ENV = "ZEROCHAT_RUN_SUBAGENTS"
+# Nivel de razonamiento que pasa start_server_run al hijo de un chat en servidor.
+ZEROCHAT_RUN_REASONING_ENV = "ZEROCHAT_RUN_REASONING"
+# Aprobación explícita en el modal de la interfaz para que agy escriba en el proyecto sin regla W.
+ZEROCHAT_RUN_PROJECT_WRITE_ENV = "ZEROCHAT_RUN_PROJECT_WRITE"
+# Error que escribe el runner al interrumpirse sin resultado (p. ej. SIGTERM); stop_agent lo reconoce para marcar parada.
+RUN_INTERRUPTED_ERROR = "El runner se cerró o la ejecución se interrumpió sin resultado."
+
+
+# Procesos de ejecución (PID y huella de arranque) cuyo final espera un hilo, y los que ya terminaron: uno que lanzó
+# otra instancia puede seguir figurando como vivo (zombi) hasta que lo recoge quien lo lanzó.
+_EXIT_WATCHED: set[tuple[int, str | None]] = set()
+# Por orden de final y con tope: uno de hace más de MAX_EXITED_RUNS finales ya lo recogió quien lo lanzó, y un PID
+# reutilizado no engaña a run_process_alive porque lleva otra huella de arranque.
+_EXITED: dict[tuple[int, str | None], None] = {}
+MAX_EXITED_RUNS = 1024
+_EXIT_LOCK = threading.Lock()
+
+
+def _remember_exit(key: tuple[int, str | None]) -> None:
+    """Anota el final de un proceso de ejecución, olvidando el más antiguo por encima de MAX_EXITED_RUNS (con _EXIT_LOCK)."""
+    _EXITED[key] = None
+    while len(_EXITED) > MAX_EXITED_RUNS:
+        del _EXITED[next(iter(_EXITED))]
 
 
 def run_process_alive(data: dict) -> bool:
@@ -7223,117 +7177,6 @@ def _run_target(params: dict) -> tuple[str, dict, str, str]:
     return clean_conv_id, conv, profile_entry.get("name", profile.strip()), profile_entry.get("id", profile.strip())
 
 
-def cli_profile_spec(profile_name: str | None) -> dict | None:
-    """Especificación del agente CLI si el perfil (nombre o id) usa uno, o None si usa el runner de Node."""
-    entry = (get_general_profile(profile_name) or get_general_profile_by_name(profile_name)) if profile_name else None
-    api_type = (entry.get("settings") or {}).get("apiType") if entry else None
-    return CLI_PROFILE_SPECS.get(api_type) if isinstance(api_type, str) else None
-
-
-def profile_uses_cli(profile_name: str | None) -> bool:
-    """Si el perfil (nombre o id) es de un agente CLI en lugar del runner de Node."""
-    return cli_profile_spec(profile_name) is not None
-
-
-def strip_implicit_cli_reasoning(data: dict, profile_name: str | None, explicit_reasoning: bool) -> None:
-    """Quita el reasoning por defecto de un lanzamiento/petición para un agente CLI cuando no se pidió explícitamente."""
-    if not explicit_reasoning and profile_uses_cli(profile_name):
-        data.pop("reasoning", None)
-
-
-# Lo que el bucle de un agente CLI (no el runner de Node) no puede cumplir: se ignora con un aviso, no en silencio.
-CLI_IGNORED_OPTIONS = ("maxSteps",)
-
-
-def cli_ignored_options_warning(profile_name: str | None, options: dict, *, for_model: bool = False) -> str | None:
-    """El aviso de las opciones de la ejecución que un perfil de agente CLI ignora, o None si no ignora ninguna. Con
-    for_model va en inglés, para el modelo que llamó a launch_agent; si no, en castellano, para la ejecución."""
-    if not profile_uses_cli(profile_name):
-        return None
-    ignored = ", ".join(key for key in CLI_IGNORED_OPTIONS if options.get(key))
-    if not ignored:
-        return None
-    return (f"A CLI agent profile ignores: {ignored}." if for_model
-            else f"un perfil de agente CLI ignora: {ignored}")
-
-
-def resolve_general_profile(name_or_id: str | None) -> dict | None:
-    """Busca un perfil de conexión del servidor por nombre o por id."""
-    if not isinstance(name_or_id, str) or not name_or_id.strip():
-        return None
-    clean = name_or_id.strip()
-    return get_general_profile_by_name(clean) or get_general_profile(clean)
-
-
-def validate_run_profile_options(profile_name: str | None, *, fallback_profile: str | None = None,
-                                 export_requested: bool = False, for_model: bool = False) -> str | None:
-    """Valida que el perfil principal y el de respaldo (si se indica) admitan las opciones de la ejecución."""
-    if profile_uses_cli(profile_name) and export_requested:
-        raise ValueError("A CLI agent profile does not support: --export." if for_model
-                         else "un perfil de agente CLI no admite: --export")
-    if fallback_profile is None:
-        return None
-    match = resolve_general_profile(fallback_profile)
-    if not match:
-        raise ValueError(f"The fallback profile '{fallback_profile}' does not exist on this server." if for_model
-                         else f"no existe el perfil de respaldo '{fallback_profile}' en el servidor")
-    if match["name"] == profile_name:
-        raise ValueError(f"The fallback profile '{fallback_profile}' is the same as the main profile." if for_model
-                         else f"el perfil de respaldo '{fallback_profile}' es el mismo que el principal")
-    # El respaldo tiene que poder arrancar: su ejecutable (agente CLI o Node) se exige al lanzar, como el del principal.
-    require_run_executable(match["name"], for_model=for_model)
-    return match["name"]
-
-
-def resolve_run_profiles(
-    raw_profile: str | None,
-    raw_fallback: str | None = None,
-    *,
-    export_requested: bool = False,
-    for_model: bool = False,
-) -> tuple[str, dict | None, str | None, str | None]:
-    """Resuelve el perfil principal y el de respaldo para una ejecución.
-
-    Devuelve `(effective_profile, effective_data, fallback_name, missing_warning)`. Si el perfil principal no existe
-    en el servidor pero hay un respaldo válido, devuelve el de respaldo como efectivo y el aviso en `missing_warning`.
-    """
-    clean_fallback = raw_fallback.strip() if isinstance(raw_fallback, str) and raw_fallback.strip() else None
-    clean_main = raw_profile.strip() if isinstance(raw_profile, str) and raw_profile.strip() else DEFAULT_RUN_PROFILE
-    main_match = resolve_general_profile(clean_main)
-    main_name = main_match["name"] if main_match else clean_main
-    fallback_name = validate_run_profile_options(
-        main_name, fallback_profile=clean_fallback, export_requested=export_requested, for_model=for_model)
-    if main_match is not None:
-        return main_name, get_general_profile_with_key(main_match["id"]), fallback_name, None
-    if fallback_name:
-        fallback_match = resolve_general_profile(fallback_name)
-        if fallback_match is not None:
-            if profile_uses_cli(fallback_match["name"]) and export_requested:
-                raise ValueError("A CLI agent profile does not support: --export." if for_model
-                                 else "un perfil de agente CLI no admite: --export")
-            warning = (
-                f"Main profile '{main_name}' does not exist on this server: using fallback '{fallback_match['name']}'."
-                if for_model
-                else f"No existe el perfil principal '{main_name}' en el servidor: se usa el de respaldo {fallback_match['name']}"
-            )
-            return fallback_match["name"], get_general_profile_with_key(fallback_match["id"]), fallback_name, warning
-    return main_name, None, fallback_name, None
-
-
-def require_run_executable(profile_name: str | None, *, for_model: bool) -> None:
-    """ValueError si falta lo que ejecuta la vuelta del perfil: el ejecutable del agente CLI o Node para los demás. Con
-    for_model el motivo va en inglés, para el modelo que llamó a launch_agent; si no, en castellano, para la interfaz."""
-    spec = cli_profile_spec(profile_name)
-    if spec is not None:
-        executable = spec["executable"]
-        if not shutil.which(executable):
-            raise ValueError(f"{executable} is not installed or not in the PATH." if for_model
-                             else f"{executable} no está instalado o no está en el PATH.")
-    elif not find_node_executable():
-        raise ValueError(f"{NODE_REQUIRED_TOOL_ERROR} to launch agents." if for_model
-                         else f"Se necesita {NODE_REQUIRED_MESSAGE} para ejecutar tareas en segundo plano en el servidor.")
-
-
 def check_no_active_run(conv_id: str, own_run_id: str | None = None):
     """Una conversación solo tiene una ejecución en marcha. `own_run_id` es la del proceso que pregunta: el hijo que
     lanza zerochat/run/start ya está anotado con su run_id antes de arrancar y no se cuenta como otra."""
@@ -7441,15 +7284,6 @@ def start_server_run(params: dict) -> dict:
     watch_run_exit(proc.pid, payload["pid_start"], proc)
 
     return {"ok": True, "run_id": run_id, "conversation_id": clean_conv_id, "status": "running"}
-
-
-def run_request_bytes(request: dict) -> bytes:
-    """El run-file de la petición tal como lo leerá `--run-file -`. ValueError, con los textos de format_run_request y
-    parse_run_request, si no se puede escribir o pasa de RUN_FILE_MAX_BYTES (al cambiar prompt o añadir conversation_id)."""
-    data = format_run_request(request).encode("utf-8")
-    if len(data) > RUN_FILE_MAX_BYTES:
-        raise ValueError(f"no puede superar {RUN_FILE_MAX_BYTES} bytes")
-    return data
 
 
 def launch_run_file(request: dict, cwd: Path) -> dict:
@@ -7814,15 +7648,6 @@ def run_conversation_meta(session_meta, session: RunSession | None = None):
     return patched
 
 
-def http_body_limit() -> int:
-    """Tope del cuerpo que se lee: el general, o el de la exportación mientras se espera (ff-server
-    rechaza después cualquier otro método que supere el general)."""
-    session = RUN_SESSION
-    if session is not None and session.export_path is not None and not session.exported:
-        return RUN_EXPORT_MAX_BODY_BYTES
-    return MAX_HTTP_BODY_BYTES
-
-
 def _rpc_start(params: dict, _ctx: SecurityContext, session: RunSession | None) -> RpcOutcome:
     if session is not None:
         return rpc_error(METHOD_NOT_FOUND, "No disponible dentro de un proceso de ejecución.")
@@ -8062,37 +7887,6 @@ def run_outcome(session: RunSession) -> tuple[int, str | None]:
         return RUN_EXIT_ERROR, session.result["text"]
     return RUN_EXIT_DONE, session.result["text"]
 
-
-# Versión mínima de Node.js para el runner: el modelo de permisos es estable desde la 22.13 (M65-D1).
-NODE_MINIMUM_VERSION = (22, 13)
-NODE_REQUIRED_VERSION = f"Node.js {'.'.join(map(str, NODE_MINIMUM_VERSION))}"
-NODE_REQUIRED_MESSAGE = f"{NODE_REQUIRED_VERSION} o superior"
-# Lo que leen los modelos va en inglés (launch_agent, execute_javascript).
-NODE_REQUIRED_TOOL_ERROR = f"{NODE_REQUIRED_VERSION} or later is required on the server"
-
-
-_NODE_EXECUTABLE_CACHE: list[str] = []
-
-
-def find_node_executable() -> str | None:
-    """Localiza un ejecutable de Node.js en PATH y comprueba su versión mínima (cachea solo si es válido)."""
-    if _NODE_EXECUTABLE_CACHE:
-        return _NODE_EXECUTABLE_CACHE[0]
-    executable = shutil.which("node")
-    if not executable:
-        return None
-    try:
-        res = subprocess.run([executable, "--version"], capture_output=True, text=True, timeout=15)
-        if res.returncode != 0:
-            return None
-        match = re.search(r"v?(\d+)\.(\d+)\.", res.stdout.strip())
-        if not match or (int(match.group(1)), int(match.group(2))) < NODE_MINIMUM_VERSION:
-            return None
-        _NODE_EXECUTABLE_CACHE.append(executable)
-        return executable
-    except (OSError, subprocess.SubprocessError):
-        return None
-
 # --- storage.rpc ---
 """Métodos JSON-RPC de los datos guardados en SQLite: perfiles del servidor, conversaciones y blobs."""
 
@@ -8180,7 +7974,6 @@ def _rpc_delete_conversations(params: dict) -> RpcOutcome:
 def _rpc_save_conversation(params: dict) -> RpcOutcome:
     if not isinstance(params, dict):
         raise ValueError("Los parámetros deben ser un objeto")
-    upload_id = params.get("uploadId")
     raw_conv = params.get("conversation")
     if isinstance(raw_conv, dict) and ("launch" in raw_conv or "agent" in raw_conv):
         raw_conv = {k: v for k, v in raw_conv.items() if k not in ("launch", "agent")}
@@ -8191,10 +7984,6 @@ def _rpc_save_conversation(params: dict) -> RpcOutcome:
     if isinstance(conv_id, str) and conv_id:
         session = current_run_session()
         check_no_active_run(conv_id, session.run_id if session else None)
-    if upload_id is not None:
-        if params.get("messages") is not None:
-            raise ValueError("No se puede combinar uploadId y messages")
-        return rpc_result({"conversation": commit_conversation_upload(conversation, upload_id)})
     return rpc_result({"conversation": save_conversation(conversation, params.get("messages"))})
 
 
@@ -8219,8 +8008,6 @@ CONVERSATION_METHODS = {
     "zerochat/conversations/list": _rpc_list_conversations,
     "zerochat/conversations/get": lambda params: rpc_result({"conversation": get_conversation(params.get("id"))}),
     "zerochat/conversations/save": _rpc_save_conversation,
-    "zerochat/conversations/save_chunk": lambda params: rpc_result(save_conversation_chunk(params)),
-    "zerochat/conversations/cancel_upload": lambda params: rpc_result(cancel_conversation_upload(params)),
     "zerochat/conversations/rename": _rpc_rename_conversation,
     "zerochat/conversations/delete": _rpc_delete_conversations,
 }
@@ -8414,7 +8201,7 @@ def browser_session(name: str | None = None, ctx: SecurityContext | None = None)
     return json.dumps({"success": True, "session": clean_name, "ready": True})
 
 # --- tools.diff ---
-"""Visor de diferencias (zerochat/diff/open): diff frente a Git HEAD en el visor HTML propio."""
+"""Diferencias de un archivo (zerochat/diff/open) frente a Git HEAD o su último commit; las pinta js/diff-view.js."""
 
 
 
@@ -8526,338 +8313,9 @@ def _diff_command(base: list[str], target: Path, *, prefix: list[str]) -> list[s
     return [*prefix, *base, "--", str(target)]
 
 
-def render_diff_html(
-    diff_text: str,
-    filename: str,
-    rel_path: str = "",
-    mode: str = "working_tree",
-    commit: str | None = None,
-    full_file_bytes: bytes | None = None
-) -> str:
-    """Genera una página HTML autocontenida y visualmente limpia con el diff para mostrar en una pestaña nueva."""
-    diff_lines = diff_text.splitlines()
-    rows = []
-    old_num = 0
-    new_num = 0
-    in_hunk = False
-    additions = 0
-    deletions = 0
-
-    hunk_re = re.compile(r"^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@(.*)$")
-
-    for line in diff_lines:
-        hunk_match = hunk_re.match(line)
-        if hunk_match:
-            old_num = int(hunk_match.group(1))
-            new_num = int(hunk_match.group(2))
-            in_hunk = True
-            rows.append({
-                "type": "hunk",
-                "old_num": "",
-                "new_num": "",
-                "sign": "@",
-                "text": line,
-            })
-            continue
-
-        if not in_hunk:
-            rows.append({
-                "type": "meta",
-                "old_num": "",
-                "new_num": "",
-                "sign": " ",
-                "text": line,
-            })
-            continue
-
-        if line.startswith("+"):
-            additions += 1
-            rows.append({
-                "type": "add",
-                "old_num": "",
-                "new_num": str(new_num),
-                "sign": "+",
-                "text": line[1:],
-            })
-            new_num += 1
-        elif line.startswith("-"):
-            deletions += 1
-            rows.append({
-                "type": "del",
-                "old_num": str(old_num),
-                "new_num": "",
-                "sign": "-",
-                "text": line[1:],
-            })
-            old_num += 1
-        elif line.startswith(" "):
-            rows.append({
-                "type": "ctx",
-                "old_num": str(old_num),
-                "new_num": str(new_num),
-                "sign": " ",
-                "text": line[1:],
-            })
-            old_num += 1
-            new_num += 1
-        else:
-            rows.append({
-                "type": "meta",
-                "old_num": "",
-                "new_num": "",
-                "sign": " ",
-                "text": line,
-            })
-
-    table_rows = []
-    for row in rows:
-        r_type = row["type"]
-        old_n = row["old_num"]
-        new_n = row["new_num"]
-        sign = html.escape(row["sign"])
-        txt = html.escape(row["text"])
-        table_rows.append(
-            f'<tr class="row-{r_type}">'
-            f'<td class="line-num">{old_n}</td>'
-            f'<td class="line-num">{new_n}</td>'
-            f'<td class="line-sign">{sign}</td>'
-            f'<td class="line-code">{txt}</td>'
-            f'</tr>'
-        )
-
-    mode_label = f"Commit {commit[:7]}" if (mode == "commit" and commit) else "Working Tree vs HEAD"
-    display_title = filename or "diff"
-    display_path = rel_path or filename or ""
-
-    btn_html = ""
-    script_html = ""
-    if full_file_bytes is not None:
-        b64_content = base64.b64encode(full_file_bytes).decode("ascii")
-        btn_html = (
-            '<button type="button" class="btn-full-file" onclick="openFullFile()">'
-            '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">'
-            '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>'
-            '<polyline points="14 2 14 8 20 8"></polyline>'
-            '<line x1="16" y1="13" x2="8" y2="13"></line>'
-            '<line x1="16" y1="17" x2="8" y2="17"></line>'
-            '<polyline points="10 9 9 9 8 9"></polyline>'
-            '</svg>'
-            '<span>Abrir fichero completo</span>'
-            '</button>'
-        )
-        script_html = f"""  <script>
-    function openFullFile() {{
-      const b64 = "{b64_content}";
-      const binary = atob(b64);
-      const bytes = new Uint8Array(binary.length);
-      for (let i = 0; i < binary.length; i++) {{
-        bytes[i] = binary.charCodeAt(i);
-      }}
-      const blob = new Blob([bytes], {{ type: "text/plain;charset=utf-8" }});
-      const url = URL.createObjectURL(blob);
-      setTimeout(() => URL.revokeObjectURL(url), 60000);
-      window.open(url, "_blank", "noopener,noreferrer");
-    }}
-  </script>"""
-
-    return f"""<!DOCTYPE html>
-<html lang="es">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Diff: {html.escape(display_title)}</title>
-  <style>
-    :root {{
-      --bg: #ffffff;
-      --fg: #1f2328;
-      --header-bg: #f6f8fa;
-      --border: #d0d7de;
-      --hunk-bg: #ddf4ff;
-      --hunk-fg: #0969da;
-      --add-bg: #dafbe1;
-      --add-fg: #1a7f37;
-      --add-num-bg: #aceebb;
-      --del-bg: #ffebe9;
-      --del-fg: #cf222e;
-      --del-num-bg: #ffd7d5;
-      --meta-fg: #656d76;
-      --linenum-fg: #8c959f;
-      --linenum-bg: #f6f8fa;
-      --font-mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
-    }}
-    @media (prefers-color-scheme: dark) {{
-      :root {{
-        --bg: #0d1117;
-        --fg: #e6edf3;
-        --header-bg: #161b22;
-        --border: #30363d;
-        --hunk-bg: rgba(56, 139, 253, 0.15);
-        --hunk-fg: #58a6ff;
-        --add-bg: rgba(46, 160, 67, 0.15);
-        --add-fg: #3fb950;
-        --add-num-bg: rgba(46, 160, 67, 0.25);
-        --del-bg: rgba(248, 81, 73, 0.15);
-        --del-fg: #f85149;
-        --del-num-bg: rgba(248, 81, 73, 0.25);
-        --meta-fg: #8b949e;
-        --linenum-fg: #6e7681;
-        --linenum-bg: #161b22;
-      }}
-    }}
-    * {{ box-sizing: border-box; }}
-    body {{
-      margin: 0;
-      padding: 16px;
-      background: var(--bg);
-      color: var(--fg);
-      font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-      line-height: 1.5;
-    }}
-    .diff-container {{
-      max-width: 1400px;
-      margin: 0 auto;
-      border: 1px solid var(--border);
-      border-radius: 6px;
-      overflow: hidden;
-      background: var(--bg);
-    }}
-    .diff-header {{
-      padding: 12px 16px;
-      background: var(--header-bg);
-      border-bottom: 1px solid var(--border);
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      flex-wrap: wrap;
-      gap: 12px;
-    }}
-    .diff-title-group {{
-      display: flex;
-      align-items: baseline;
-      gap: 10px;
-      flex-wrap: wrap;
-    }}
-    .diff-title {{
-      margin: 0;
-      font-size: 16px;
-      font-weight: 600;
-      font-family: var(--font-mono);
-    }}
-    .diff-path {{
-      font-size: 13px;
-      color: var(--meta-fg);
-      font-family: var(--font-mono);
-    }}
-    .diff-meta {{
-      display: flex;
-      gap: 10px;
-      align-items: center;
-    }}
-    .diff-badge {{
-      font-size: 12px;
-      padding: 2px 8px;
-      border-radius: 12px;
-      border: 1px solid var(--border);
-      background: var(--bg);
-      color: var(--meta-fg);
-      font-family: var(--font-mono);
-    }}
-    .diff-stat {{
-      font-size: 13px;
-      font-weight: 600;
-      font-family: var(--font-mono);
-    }}
-    .stat-add {{ color: var(--add-fg); }}
-    .stat-del {{ color: var(--del-fg); }}
-    .btn-full-file {{
-      display: inline-flex;
-      align-items: center;
-      gap: 6px;
-      padding: 3px 10px;
-      font-size: 12px;
-      font-weight: 500;
-      color: var(--fg);
-      background: var(--header-bg);
-      border: 1px solid var(--border);
-      border-radius: 6px;
-      cursor: pointer;
-      font-family: inherit;
-      transition: background 0.15s ease, border-color 0.15s ease;
-    }}
-    .btn-full-file:hover {{
-      background: var(--border);
-    }}
-    .diff-table {{
-      width: 100%;
-      border-collapse: collapse;
-      font-family: var(--font-mono);
-      font-size: 12px;
-      line-height: 1.45;
-    }}
-    .diff-table td {{
-      padding: 1px 8px;
-      vertical-align: top;
-    }}
-    .line-num {{
-      width: 1%;
-      min-width: 44px;
-      text-align: right;
-      color: var(--linenum-fg);
-      background: var(--linenum-bg);
-      user-select: none;
-      border-right: 1px solid var(--border);
-    }}
-    .line-sign {{
-      width: 1%;
-      min-width: 20px;
-      text-align: center;
-      user-select: none;
-      font-weight: bold;
-    }}
-    .line-code {{
-      white-space: pre-wrap;
-      word-break: break-all;
-    }}
-    .row-add {{ background: var(--add-bg); color: var(--add-fg); }}
-    .row-add .line-num {{ background: var(--add-num-bg); }}
-    .row-del {{ background: var(--del-bg); color: var(--del-fg); }}
-    .row-del .line-num {{ background: var(--del-num-bg); }}
-    .row-hunk {{
-      background: var(--hunk-bg);
-      color: var(--hunk-fg);
-      border-top: 1px solid var(--border);
-      border-bottom: 1px solid var(--border);
-    }}
-    .row-meta {{ color: var(--meta-fg); background: var(--header-bg); }}
-  </style>
-</head>
-<body>
-  <div class="diff-container">
-    <header class="diff-header">
-      <div class="diff-title-group">
-        <h1 class="diff-title">{html.escape(display_title)}</h1>
-        {f'<span class="diff-path">{html.escape(display_path)}</span>' if display_path != display_title else ''}
-      </div>
-      <div class="diff-meta">
-        <span class="diff-badge">{html.escape(mode_label)}</span>
-        <span class="diff-stat stat-add">+{additions}</span>
-        <span class="diff-stat stat-del">-{deletions}</span>
-        {btn_html}
-      </div>
-    </header>
-    <table class="diff-table">
-      <tbody>
-        {"".join(table_rows)}
-      </tbody>
-    </table>
-  </div>
-  {script_html}
-</body>
-</html>"""
-
-
 def generate_file_diff(path: str, ctx: SecurityContext, commit_fallback: bool = False, context_lines: int = DIFF_CONTEXT_LINES) -> dict:
-    """Calcula y devuelve el diff de un archivo frente a Git HEAD o su último commit, incluyendo HTML."""
+    """El diff de un archivo frente a Git HEAD o su último commit, con lo que pinta el visor de la interfaz (js/diff-view.js):
+    nombre, ruta en el repositorio y el archivo entero si cabe en DIFF_MAX_BYTES."""
     target, git_bin, repo_root = _git_tracked_file(path, ctx)
     rel_path = _repo_relative(target, repo_root)
     base, in_head, last_commit = _diff_revisions(git_bin, repo_root, target, rel_path, commit_fallback)
@@ -8873,14 +8331,7 @@ def generate_file_diff(path: str, ctx: SecurityContext, commit_fallback: bool = 
         # Sin la última línea, que puede llegar cortada; el aviso se pinta como una fila más del visor.
         diff_text = diff_text[:diff_text.rfind("\n") + 1] + f"[Diff truncated at {DIFF_MAX_BYTES} bytes]\n"
     rel_path = rel_path or target.name
-    html_content = render_diff_html(
-        diff_text=diff_text,
-        filename=target.name,
-        rel_path=rel_path,
-        mode=mode,
-        commit=last_commit or None,
-        full_file_bytes=_full_file_bytes(git_bin, repo_root, target, rel_path, last_commit)
-    )
+    full_file = _full_file_bytes(git_bin, repo_root, target, rel_path, last_commit)
     return {
         "success": True,
         "has_diff": True,
@@ -8890,7 +8341,9 @@ def generate_file_diff(path: str, ctx: SecurityContext, commit_fallback: bool = 
         "commit": last_commit or None,
         "diff": diff_text,
         "truncated": truncated,
-        "html": html_content
+        "fileName": target.name,
+        "relPath": rel_path,
+        "fullFile": full_file.decode("utf-8", errors="replace") if full_file is not None else None
     }
 
 
@@ -9784,7 +9237,6 @@ def job_details(job: CommandJob) -> dict:
 
 
 
-POLICY_STATE_VERSION = 8
 CHALLENGE_TTL_MS = 600_000
 MAX_POLICY_ENTRIES = 500
 # Proyectos con sesión en memoria: al pasar del tope se olvida la del usado hace más tiempo sin comandos en marcha.
@@ -9853,7 +9305,6 @@ class AccessController:
         raw_patterns = data.get("commandPatterns")
         patterns = list(raw_patterns) if isinstance(raw_patterns, list) else []
         return {
-            "version": POLICY_STATE_VERSION,
             "tools": tools,
             "servers": dict(data.get("servers") or {}),
             "commandPatterns": patterns,
@@ -9933,10 +9384,7 @@ class AccessController:
         return [*patterns["global"], *patterns["project"], *patterns["session"]]
 
     def export_state(self, context: SecurityContext) -> dict:
-        return {
-            "version": POLICY_STATE_VERSION,
-            **self._effective_state(context)
-        }
+        return self._effective_state(context)
 
     @staticmethod
     def _validate_directory_rules(raw_rules: list | tuple) -> list[str]:
@@ -10647,11 +10095,6 @@ def mark_browser_active():
         HEARTBEAT_LAST_SEEN = time.monotonic()
         HEARTBEAT_INITIALIZED = True
         _WATCHDOG_COND.notify_all()
-
-
-def heartbeat_initialized() -> bool:
-    """Si el navegador ha dado ya alguna señal de vida."""
-    return HEARTBEAT_INITIALIZED
 
 
 def _live_state_rev(state: dict) -> str:
@@ -15860,6 +15303,15 @@ FORWARDED_HEADERS = ("Forwarded", "X-Forwarded-For", "X-Real-IP")
 # Lo que dice el cliente de sí mismo: se añade a las líneas de rechazo y de identificación.
 CLIENT_DETAIL_HEADERS = ("Host", "Origin", "User-Agent")
 # zerochat/run/progress ya se registra con su propio texto en dispatch_run; zerochat/run/usage llega tras cada paso.
+# Métodos cuyo cuerpo puede superar MAX_HTTP_BODY_BYTES: la subida de un blob, el guardado de una conversación entera y
+# la exportación de --prompt --export (el JSON y el HTML llevan las imágenes incrustadas). Única fuente de esos topes.
+LARGE_BODY_LIMITS = {
+    "zerochat/blobs/put": MAX_BLOB_HTTP_BYTES,
+    "zerochat/conversations/save": MAX_CONVERSATION_SAVE_BYTES,
+    "zerochat/run/export": RUN_EXPORT_MAX_BODY_BYTES,
+}
+MAX_LARGE_BODY_BYTES = max(LARGE_BODY_LIMITS.values())
+
 QUIET_RPC_METHODS = frozenset({
     "zerochat/heartbeat",
     "zerochat/jobs/get",
@@ -15954,7 +15406,7 @@ class ZeroChatServerHandler(BaseHTTPRequestHandler):
             return
         self.send_header("Access-Control-Allow-Origin", origin)
         self.send_header("Access-Control-Allow-Methods", "POST, GET, OPTIONS")
-        self.send_header("Access-Control-Allow-Headers", "Content-Type, Accept, Authorization, X-ZeroChat-Token, X-ZeroChat-Client, X-ZeroChat-Proxy, X-ZeroChat-Blob, X-ZeroChat-Project")
+        self.send_header("Access-Control-Allow-Headers", "Content-Type, Accept, Authorization, X-ZeroChat-Token, X-ZeroChat-Client, X-ZeroChat-Proxy, X-ZeroChat-Project")
         self.send_header("Access-Control-Allow-Private-Network", "true")
 
     def _sent_token(self) -> str:
@@ -16059,11 +15511,10 @@ class ZeroChatServerHandler(BaseHTTPRequestHandler):
             self._log_req("POST", safe_path)
             self._reject(400, {"error": "Invalid Content-Length"}, safe_path, t0, "Content-Length negativo")
             return None
-        is_blob_upload = self.headers.get("X-ZeroChat-Blob") == "1"
-        body_limit = MAX_BLOB_HTTP_BYTES if is_blob_upload else http_body_limit()
-        if content_len > body_limit:
+        # Se lee hasta el mayor de los topes (la petición ya está autenticada) y, una vez parseada, rige el de su método.
+        if content_len > MAX_LARGE_BODY_BYTES:
             self._log_req("POST", safe_path)
-            if content_len <= body_limit * 2:
+            if content_len <= MAX_LARGE_BODY_BYTES * 2:
                 try:
                     self.rfile.read(content_len)
                 except (OSError, ValueError):
@@ -16080,10 +15531,8 @@ class ZeroChatServerHandler(BaseHTTPRequestHandler):
             self._reject(400, {"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": f"Parse error: {err}"}},
                          safe_path, t0, f"Error parseando JSON: {err}")
             return None
-        # El tope ampliado de http_body_limit es solo para la exportación de --prompt --export y la subida de blobs.
-        if content_len > MAX_HTTP_BODY_BYTES and not (
-            isinstance(req, dict) and req.get("method") in ("zerochat/run/export", "zerochat/blobs/put")
-        ):
+        method = req.get("method") if isinstance(req, dict) else None
+        if content_len > LARGE_BODY_LIMITS.get(method if isinstance(method, str) else "", MAX_HTTP_BODY_BYTES):
             self._log_req("POST", safe_path)
             self._reject(413, {"error": "Request body too large"}, safe_path, t0, "Cuerpo HTTP excede el límite")
             return None
@@ -16425,23 +15874,6 @@ def _run_profile(parser: ZeroChatArgumentParser, raw_profile: str | None, conv: 
             return DEFAULT_RUN_PROFILE, None
         parser.error(f"no existe el perfil por defecto '{DEFAULT_RUN_PROFILE}' en el servidor; créalo o indica uno con --profile")
     return match["name"], get_general_profile_with_key(match["id"])
-
-
-def _run_fallback_profile(parser: ZeroChatArgumentParser, raw_fallback: str | None, profile_name: str) -> str | None:
-    """El nombre del perfil de respaldo de --run-file (o de su lanzamiento al continuarla): tiene que existir en el
-    servidor, ser otro que el principal y tener instalado su ejecutable (el agente CLI o Node)."""
-    try:
-        return validate_run_profile_options(profile_name, fallback_profile=raw_fallback, for_model=False)
-    except ValueError as exc:
-        parser.error(str(exc))
-
-
-def _check_cli_run(parser: ZeroChatArgumentParser, args, profile_name: str | None) -> None:
-    """Un perfil de agente CLI no admite exportar; las opciones del runner que no cumple las ignora con un aviso."""
-    try:
-        validate_run_profile_options(profile_name, export_requested=args.export is not None, for_model=False)
-    except ValueError as exc:
-        parser.error(str(exc))
 
 
 def _run_export_path(parser: ZeroChatArgumentParser, args) -> Path | None:

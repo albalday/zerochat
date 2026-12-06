@@ -75,9 +75,9 @@ test('Herramientas web: un documento ofim√°tico se descarga una sola vez, tambi√
 
     // Con backend, un documento sin extensi√≥n llega en base64 por su Content-Type y se lee igual.
     const manager = require('../../js/mcp.js').manager;
-    const origIsProxyConnected = manager.isProxyConnected;
+    const origIsProxyConnected = manager.isConnected;
     const origFetchWebResource = manager.fetchWebResource;
-    manager.isProxyConnected = () => true;
+    manager.isConnected = () => true;
     manager.fetchWebResource = async () => ({
       ok: true,
       status: 200,
@@ -89,7 +89,7 @@ test('Herramientas web: un documento ofim√°tico se descarga una sola vez, tambi√
       assert.equal(backendSheet.success, true);
       assert.match(backendSheet.content, /^## Sheet: Ventas$/m);
     } finally {
-      manager.isProxyConnected = origIsProxyConnected;
+      manager.isConnected = origIsProxyConnected;
       manager.fetchWebResource = origFetchWebResource;
     }
 

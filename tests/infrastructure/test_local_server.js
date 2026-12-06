@@ -114,51 +114,42 @@ describe('Servidor local zerochat.py', () => {
     await api.text();
     const preflight = await fetch(baseUrl, {
       method: 'OPTIONS',
-      headers: { Origin: ORIGIN, 'Access-Control-Request-Method': 'POST', 'Access-Control-Request-Headers': 'x-zerochat-proxy, x-zerochat-blob, x-zerochat-project' }
+      headers: { Origin: ORIGIN, 'Access-Control-Request-Method': 'POST', 'Access-Control-Request-Headers': 'x-zerochat-proxy, x-zerochat-project' }
     });
     assert.equal(preflight.status, 204);
     assert.deepEqual(preflight.headers.get('access-control-allow-headers').split(', '), [
-      'Content-Type', 'Accept', 'Authorization', 'X-ZeroChat-Token', 'X-ZeroChat-Client', 'X-ZeroChat-Proxy', 'X-ZeroChat-Blob', 'X-ZeroChat-Project'
+      'Content-Type', 'Accept', 'Authorization', 'X-ZeroChat-Token', 'X-ZeroChat-Client', 'X-ZeroChat-Proxy', 'X-ZeroChat-Project'
     ]);
     const client = new McpClient({ url: baseUrl, token: testToken });
     assert.ok(Array.isArray((await client.request('tools/list')).tools));
   });
 
-  test('el cuerpo es un objeto JSON de hasta 1 MiB, salvo zerochat/blobs/put con X-ZeroChat-Blob', async () => {
+  test('el cuerpo es un objeto JSON de hasta 1 MiB, salvo los métodos de LARGE_BODY_LIMITS, cada uno con su tope exacto', async () => {
     const send = body => fetch(baseUrl, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Origin: ORIGIN, Authorization: `Bearer ${testToken}` },
       body
     });
+    // JSON-RPC válido de exactamente `size` bytes; un 413 puede llegar con la conexión cerrada a medio envío.
+    const statusAt = async (method, size) => {
+      const envelope = { jsonrpc: '2.0', id: 1, method, params: { pad: '' } };
+      envelope.params.pad = 'p'.repeat(size - Buffer.byteLength(JSON.stringify(envelope)));
+      try {
+        return (await send(JSON.stringify(envelope))).status;
+      } catch (err) {
+        if (err?.cause?.code !== 'EPIPE' && err?.cause?.code !== 'ECONNRESET') throw err;
+        return 413;
+      }
+    };
+    const MiB = 1024 * 1024;
     assert.equal((await send(JSON.stringify([]))).status, 400);
-    try {
-      assert.equal((await send('x'.repeat(1024 * 1024 + 1))).status, 413);
-    } catch (err) {
-      if (err?.cause?.code !== 'EPIPE' && err?.cause?.code !== 'ECONNRESET') throw err;
-    }
-
-    const rawData = 'B'.repeat(1024 * 1024 + 100);
-    const b64Data = Buffer.from(rawData).toString('base64');
-    const client = new McpClient({ url: baseUrl, token: testToken });
-    const res = await client.request('zerochat/blobs/put', {
-      mimeType: 'text/plain',
-      data: `data:text/plain;base64,${b64Data}`
-    }, { headers: { 'X-ZeroChat-Blob': '1' } });
-    assert.ok(res?.id);
-    assert.equal(res.size, rawData.length);
-
-    try {
-      const rejected = await send(JSON.stringify({
-        jsonrpc: '2.0',
-        id: 998,
-        method: 'zerochat/blobs/put',
-        params: { mimeType: 'text/plain', data: `data:text/plain;base64,${b64Data}` }
-      }));
-      assert.equal(rejected.status, 413);
-    } catch (err) {
-      if (err?.cause?.code !== 'EPIPE' && err?.cause?.code !== 'ECONNRESET') throw err;
-    }
+    // En el tope llegan al método (que rechaza los parámetros con un error JSON-RPC, HTTP 200); un byte más es 413.
+    assert.deepEqual([await statusAt('tools/list', MiB), await statusAt('tools/list', MiB + 1)], [200, 413]);
+    assert.deepEqual([await statusAt('zerochat/conversations/save', 64 * MiB), await statusAt('zerochat/conversations/save', 64 * MiB + 1)], [200, 413]);
+    // El de los blobs es el mayor: por encima ni se lee el cuerpo.
+    assert.deepEqual([await statusAt('zerochat/blobs/put', 72 * MiB), await statusAt('zerochat/blobs/put', 72 * MiB + 1)], [200, 413]);
   });
+
 
   test('tools/list publica las herramientas core con sus esquemas estrictos y tools/call valida argumentos y control de acceso', async () => {
     const tools = (await rpc('tools/list')).result?.tools || [];
@@ -362,27 +353,7 @@ describe('Servidor local zerochat.py', () => {
     assert.equal((await raw('GET', '/zerochat.html?project=../x')).status, 200);
   });
 
-  test('guarda por HTTP real conversaciones de más de 1 MiB en tramos sin recibir 413', async () => {
-    const Storage = require('../../js/storage.js');
-    const client = new McpClient({ url: baseUrl, token: testToken, headers: { Origin: ORIGIN } });
-    const messages = [
-      { id: 'big_1', role: 'user', content: 'A'.repeat(450 * 1024) },
-      { id: 'big_2', role: 'assistant', content: 'B'.repeat(450 * 1024) },
-      { id: 'big_3', role: 'tool', content: `${'C'.repeat(400 * 1024)}🚀`, tool_call_id: 'call_big' },
-    ];
-    const saved = await Storage.saveRemoteConversation(
-      (method, params) => client.request(method, params),
-      { id: 'conv_http_chunked', title: 'Conversación > 1 MiB' },
-      messages
-    );
-    assert.equal(saved.conversation.messageCount, 3);
-    const loaded = await client.request('zerochat/conversations/get', { id: 'conv_http_chunked' });
-    assert.equal(loaded.conversation.history.length, 3);
-    assert.equal(loaded.conversation.history[2].content, messages[2].content);
-    await client.request('zerochat/conversations/delete', { id: 'conv_http_chunked' });
-  });
 });
-
 
 test('zerochat.py: logging de peticiones y respuestas con HH:MM:SS, sin datos comprometidos y --keep-server desactiva el watchdog', async () => {
   const repoRoot = path.resolve(__dirname, '../..');

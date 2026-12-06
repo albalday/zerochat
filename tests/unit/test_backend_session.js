@@ -54,7 +54,7 @@ test('BackendSession.connectConfigured solo recarga sesiones cuando la conexión
   global.ChatMCP = {
     manager: {
       setSessionToken() {},
-      connectProxy: async () => connectResult
+      connect: async () => connectResult
     }
   };
   try {

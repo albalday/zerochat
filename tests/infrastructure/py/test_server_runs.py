@@ -283,8 +283,8 @@ class ServerRunsInfrastructureTest(unittest.TestCase):
         self.assertFalse(zerochat._rpc_prompt({}, prompt_only)[0]["subagents"])
 
     def test_la_plantilla_de_agente_del_modo_agentes_es_un_run_file_valido(self):
-        # agents/template.md de templates/project/mode-agent-templates.txt, con sus marcadores rellenos como haría el modelo.
-        templates = (ZEROCHAT_PY.parent / "templates" / "project" / "mode-agent-templates.txt").read_text(encoding="utf-8")
+        # agents/template.md de templates/project/agents-templates.txt, con sus marcadores rellenos como haría el modelo.
+        templates = (ZEROCHAT_PY.parent / "templates" / "project" / "agents-templates.txt").read_text(encoding="utf-8")
         block = re.search(r"agents/template\.md[^\n]*\n```markdown\n(.*?)```", templates, re.S).group(1)
         request = zerochat.parse_run_request(block.replace("<set>.<role>", "informes.diario").replace("<role>", "diario").encode())
         self.assertEqual((request["agent"], request["conversation_id"], request["prompt"]), ("informes.diario", "informes.diario", "Run the scheduled task."))
@@ -428,26 +428,19 @@ class ServerRunsInfrastructureTest(unittest.TestCase):
         self.assertEqual((session.conversation_id, session.new_conversation_id, session.prompt), ("session_orquestador_3", None, None))
         self.assertNotIn("serverRun", zerochat.get_conversation("session_orquestador_3"))
 
-        # agent: la conversación nueva de la ejecución lo lleva aunque el runner no lo envíe (también por tramos); otra no.
+        # agent: la conversación nueva de la ejecución lo lleva aunque el runner no lo envíe; otra no.
         # El identificador lo valida validate_agent_id (test_storage.py).
         self.assertEqual(parse({"prompt": "Hola", "agent": "diario"})["agent"], "diario")
         with self.assertRaisesRegex(ValueError, "agent debe ser"):
             parse({"prompt": "Hola", "agent": "a.b.c"})
-        def save_as_run(conv_id, chunked):
+        def save_as_run(conv_id):
             zerochat.RUN_SESSION = session_from(["--run-file", write_request({"conversation_id": conv_id, "prompt": "Hola", "agent": "informes.diario"})])
-            if chunked:
-                _, err, _ = zerochat.dispatch_conversations("zerochat/conversations/save_chunk", {
-                    "conversationId": conv_id, "uploadId": f"up_{conv_id}", "chunkIndex": 0, "totalChunks": 1, "messages": []})
-                self.assertIsNone(err)
-                params = {"conversation": {"id": conv_id}, "uploadId": f"up_{conv_id}"}
-            else:
-                params = {"conversation": {"id": conv_id}, "messages": []}
+            params = {"conversation": {"id": conv_id}, "messages": []}
             saved, err, _ = zerochat.dispatch_conversations("zerochat/conversations/save", params)
             self.assertIsNone(err)
             return saved["conversation"]
 
-        self.assertEqual(save_as_run("session_agente_1", chunked=False)["agent"], "informes.diario")
-        self.assertEqual(save_as_run("session_agente_2", chunked=True)["agent"], "informes.diario")
+        self.assertEqual(save_as_run("session_agente_1")["agent"], "informes.diario")
         other, _, _ = zerochat.dispatch_conversations("zerochat/conversations/save", {"conversation": {"id": "session_humana"}, "messages": []})
         self.assertNotIn("agent", other["conversation"])
         zerochat.RUN_SESSION = None

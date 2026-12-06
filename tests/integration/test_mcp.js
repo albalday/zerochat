@@ -37,8 +37,9 @@ test('MCP - Descubrimiento, invocación, errores JSON-RPC y cabeceras del client
             result: {
               tools: [
                 {
-                  name: 'get_weather_forecast',
+                  name: 'weatherz5fzserver_get_weather_forecast',
                   description: 'Obtiene el pronóstico del tiempo para una ciudad.',
+                  metadata: { mcpServerId: 'weather_server', originalName: 'get_weather_forecast' },
                   inputSchema: {
                     type: 'object',
                     properties: {
@@ -104,14 +105,14 @@ test('MCP - Descubrimiento, invocación, errores JSON-RPC y cabeceras del client
     assert.equal(client.buildHeaders().Authorization, 'Bearer test-secret-token');
     assert.equal(client.buildHeaders()['X-ZeroChat-Token'], 'session');
 
-    const provider = new MCP.McpToolProvider(client);
+    const provider = new MCP.McpToolProvider(client, { id: 'mcp_prov_test' });
     const tools = await provider.discoverTools();
     assert.equal(tools.length, 1);
     const weatherTool = tools[0];
     assert.equal(weatherTool.category, 'mcp');
     assert.ok(weatherTool.name.includes('weatherz5fzserver_get_weather_forecast'));
     assert.deepEqual(weatherTool.aliases, []);
-    assert.equal(weatherTool.metadata.mcpServerName, 'Weather MCP Server');
+    assert.equal(weatherTool.metadata.mcpServerName, 'weather_server');
     assert.equal(weatherTool.metadata.originalName, 'get_weather_forecast');
     assert.ok(weatherTool.parameters.required.includes('city'));
 
@@ -204,12 +205,12 @@ test('MCP - probeConnection, degradación por salud fallida y conexión silencio
     const manager = new MCP.McpManager();
     ChatState.set('mcp', { ...previousState, status: 'connected', endpoint: 'http://127.0.0.1:6388', tools: [{ id: 'mcp_test_tool' }] });
     manager.target = { url: 'http://127.0.0.1:6388', proxyKey: null };
-    const degraded = await manager.verifyProxyConnection({ timeoutMs: 500 });
+    const degraded = await manager.verifyConnection({ timeoutMs: 500 });
     assert.equal(degraded.success, false);
     assert.equal(ChatState.get('mcp').status, 'error');
     assert.equal(ChatState.get('mcp').tools.length, 0);
 
-    const resInactive = await MCP.manager.connectProxy({ url: 'http://127.0.0.1:6388', timeoutMs: 500, silentOnFailure: true });
+    const resInactive = await MCP.manager.connect({ url: 'http://127.0.0.1:6388', timeoutMs: 500, silentOnFailure: true });
     assert.equal(resInactive.available, false);
     assert.equal(resInactive.success, false);
 
@@ -258,14 +259,14 @@ test('MCP - probeConnection, degradación por salud fallida y conexión silencio
     assert.equal(probeOk.success, true);
     assert.equal(probeOk.serverInfo.name, 'mcp-proxy-auto');
 
-    const resActive = await MCP.manager.connectProxy({ url: 'http://127.0.0.1:6388', timeoutMs: 1000, silentOnFailure: true });
+    const resActive = await MCP.manager.connect({ url: 'http://127.0.0.1:6388', timeoutMs: 1000, silentOnFailure: true });
     assert.equal(resActive.success, true);
     assert.equal(resActive.tools.length, 1);
     assert.equal(resActive.tools[0].metadata.originalName, 'auto_tool');
   } finally {
     global.fetch = originalFetch;
     MCP.manager.setLiveStateWatch(false);
-    await MCP.manager.disconnectProxy();
+    await MCP.manager.disconnect();
     ChatState.set('mcp', previousState);
   }
 });
@@ -280,7 +281,7 @@ test('MCP - publicToolName, aislamiento de herramientas homónimas y validación
 
   for (const names of [[null], [''], ['x'.repeat(65)], ['read_file', 'read_file']]) {
     const badProvider = new MCP.McpToolProvider({ id: 'mcp_proxy', initialize: async () => ({ success: true }),
-      listTools: async () => names.map(name => ({ name })) });
+      listTools: async () => names.map(name => ({ name })) }, { id: 'mcp_prov_test' });
     await assert.rejects(badProvider.discoverTools(), /Invalid MCP|exceeds|Duplicate/);
   }
 
@@ -304,7 +305,7 @@ test('MCP - publicToolName, aislamiento de herramientas homónimas y validación
       const { metadata } = rawTools.find(tool => tool.name === name);
       return { server: metadata.mcpServerId, name: metadata.originalName, arguments: args };
     }
-  });
+  }, { id: 'mcp_prov_test' });
   const tools = await provider.discoverTools();
   assert.equal(new Set(tools.map(t => t.name)).size, tools.length);
   assert.equal(tools[0].name, 'browserz5fzservice_browser_navigate');
@@ -312,11 +313,6 @@ test('MCP - publicToolName, aislamiento de herramientas homónimas y validación
   const registry = new AgentCore.ToolRegistry();
   registry.registerProvider(provider);
   for (const tool of tools) {
-    const direct = new MCP.McpToolProvider({
-      id: tool.metadata.mcpServerId, initialize: async () => ({ success: true }),
-      listTools: async () => [{ name: tool.metadata.originalName }]
-    });
-    assert.equal((await direct.discoverTools())[0].name, tool.name);
     const result = await registry.getTool(tool.name).execute({ value: 42 }, {});
     assert.equal(result.server, tool.metadata.mcpServerId);
     assert.equal(result.name, tool.metadata.originalName);
@@ -350,7 +346,7 @@ test('MCP - autorización externa muestra el servicio de origen y conserva permi
       description: name === 'browser_navigate' ? 'Navigate to a URL' : undefined,
       metadata: { mcpServerId: server, originalName: name }
     }))
-  });
+  }, { id: 'mcp_prov_test' });
   const [search, execute, browser] = await provider.discoverTools();
   const manager = new Security.ToolSecurityManager();
   const mockClient = {
@@ -413,13 +409,13 @@ function fakeLocalServer(state) {
   };
 }
 
-test('MCP - connectProxy publica el estado vivo de initialize y registra las herramientas de los servicios externos en marcha', async t => {
+test('MCP - connect publica el estado vivo de initialize y registra las herramientas de los servicios externos en marcha', async t => {
   const Security = require('../../js/tool-security.js');
   const state = { server: 'up', live: { cwd: '/repo', jobs: [], exit_on_close: true, servers: [{ id: 'sqlite', status: 'running', toolCount: 1 }] } };
   const fetchMock = t.mock.method(global, 'fetch', fakeLocalServer(state));
   const manager = new MCP.McpManager();
   try {
-    const connResult = await manager.connectProxy({ url: 'http://127.0.0.1:6388', token: 'tok' });
+    const connResult = await manager.connect({ url: 'http://127.0.0.1:6388', token: 'tok' });
     assert.equal(connResult.success, true);
     assert.equal(fetchMock.mock.callCount(), 1, 'Una sola petición (initialize) trae herramientas locales, externas y políticas');
     assert.deepEqual(Security.manager.getDirectoryRules(), ['RWX:/repo/**']);
@@ -429,8 +425,8 @@ test('MCP - connectProxy publica el estado vivo de initialize y registra las her
     assert.deepEqual(ChatState.get('mcp').externalTools.map(tool => tool.name), ['sqlite_query']);
     assert.ok(AgentCore.registry.getTool('sqlite_query'), 'sqlite_query debe estar registrada en el registry');
 
-    // Reconectar connectProxy no debe destruir las herramientas externas
-    const reconnectResult = await manager.connectProxy({ url: 'http://127.0.0.1:6388' });
+    // Reconectar connect no debe destruir las herramientas externas
+    const reconnectResult = await manager.connect({ url: 'http://127.0.0.1:6388' });
     assert.equal(reconnectResult.success, true);
     assert.ok(AgentCore.registry.getTool('sqlite_query'), 'sqlite_query debe seguir registrada tras reconectar');
 
@@ -438,7 +434,7 @@ test('MCP - connectProxy publica el estado vivo de initialize y registra las her
     const beatsBefore = state.beats || 0;
     await manager.sendHeartbeat();
     assert.ok(state.beats > beatsBefore);
-    await manager.disconnectProxy();
+    await manager.disconnect();
   } finally {
     manager.setLiveStateWatch(false);
   }
@@ -450,7 +446,7 @@ test('MCP - con sesión, el latido conecta cuando el servidor local arranca o vu
   const manager = new MCP.McpManager();
   try {
     // La página abre con la sesión guardada y el servidor apagado: el latido queda vigilando.
-    const failed = await manager.connectProxy({ url: 'http://127.0.0.1:6388', token: 'tok' });
+    const failed = await manager.connect({ url: 'http://127.0.0.1:6388', token: 'tok' });
     assert.equal(failed.success, false);
     assert.equal(ChatState.get('mcp').status, 'error');
     assert.notEqual(manager.liveWatchAbort, null, 'el seguimiento vigila el destino aunque la conexión falle');
@@ -469,7 +465,7 @@ test('MCP - con sesión, el latido conecta cuando el servidor local arranca o vu
     state.server = 'down';
     await manager.sendHeartbeat();
     assert.equal(ChatState.get('mcp').status, 'error');
-    assert.equal(manager.isProxyConnected(), false);
+    assert.equal(manager.isConnected(), false);
     assert.notEqual(manager.liveWatchAbort, null);
 
     // Vuelve con otro token diario: se pide identificarse en lugar de mostrar el fallo de red anterior.
@@ -482,7 +478,7 @@ test('MCP - con sesión, el latido conecta cuando el servidor local arranca o vu
     state.server = 'up';
     await manager.sendHeartbeat();
     assert.equal(ChatState.get('mcp').status, 'connected');
-    assert.equal(manager.isProxyConnected(), true);
+    assert.equal(manager.isConnected(), true);
   } finally {
     manager.setLiveStateWatch(false);
   }
@@ -508,7 +504,7 @@ test('MCP - un 401 pide identificarse y zerochat/login da el token con el que se
   const url = 'https://zerochat.example';
   try {
     // Sesión de ayer: también en la conexión silenciosa del arranque se pide identificarse.
-    const expired = await manager.connectProxy({ url, proxyKey: 'clave-caddy', token: 'ayer', silentOnFailure: true });
+    const expired = await manager.connect({ url, proxyKey: 'clave-caddy', token: 'ayer', silentOnFailure: true });
     assert.equal(expired.success, false);
     assert.equal(ChatState.get('mcp').status, 'login_required');
 
@@ -518,7 +514,7 @@ test('MCP - un 401 pide identificarse y zerochat/login da el token con el que se
     assert.equal(login.url, url);
     assert.deepEqual(login.params, { user: 'ana', password: 'buena' });
 
-    assert.equal((await manager.connectProxy({ url, proxyKey: 'clave-caddy', token: 'hoy' })).success, true);
+    assert.equal((await manager.connect({ url, proxyKey: 'clave-caddy', token: 'hoy' })).success, true);
     assert.equal(ChatState.get('mcp').status, 'connected');
     // Con el proxy, Authorization lleva su clave y X-ZeroChat-Proxy lo enruta; el token va en X-ZeroChat-Token.
     for (const request of requests) {
@@ -531,15 +527,15 @@ test('MCP - un 401 pide identificarse y zerochat/login da el token con el que se
     validToken = 'mañana';
     await manager.onPageVisible();
     assert.equal(ChatState.get('mcp').status, 'login_required');
-    assert.equal(manager.isProxyConnected(), false);
+    assert.equal(manager.isConnected(), false);
 
     // Sin proxy no se envía su cabecera.
     requests.length = 0;
-    await manager.connectProxy({ url: 'http://127.0.0.1:6388', token: 'mañana' });
+    await manager.connect({ url: 'http://127.0.0.1:6388', token: 'mañana' });
     assert.equal(requests[0].headers['X-ZeroChat-Proxy'], undefined);
   } finally {
     manager.setLiveStateWatch(false);
-    await manager.disconnectProxy();
+    await manager.disconnect();
   }
 });
 
@@ -548,7 +544,7 @@ test('MCP - el latido periódico y la vuelta a la pestaña funcionan igual con y
   t.mock.method(global, 'fetch', fakeLocalServer(state));
   const manager = new MCP.McpManager();
   try {
-    assert.equal((await manager.connectProxy({ url: 'http://127.0.0.1:6388', token: 'tok' })).success, true);
+    assert.equal((await manager.connect({ url: 'http://127.0.0.1:6388', token: 'tok' })).success, true);
     assert.notEqual(manager.liveWatchAbort, null, 'sin auto-cierre también hay seguimiento activo');
 
     // Otra pestaña cambia el directorio: se ve al volver a esta sin esperar al siguiente tick.
@@ -569,14 +565,14 @@ test('MCP - el latido periódico y la vuelta a la pestaña funcionan igual con y
 
     // Con auto-cierre también relee enseguida al volver a la pestaña.
     state.live = { ...state.live, exit_on_close: true };
-    await manager.connectProxy({ url: 'http://127.0.0.1:6388' });
+    await manager.connect({ url: 'http://127.0.0.1:6388' });
     assert.notEqual(manager.liveWatchAbort, null);
     const beats = state.beats || 0;
     await manager.onPageVisible();
     assert.ok(state.beats > beats);
   } finally {
     manager.setLiveStateWatch(false);
-    await manager.disconnectProxy();
+    await manager.disconnect();
   }
 });
 
@@ -586,7 +582,7 @@ test('MCP - una lectura del latido colgada se corta al cumplirse su intervalo pa
     options.signal.addEventListener('abort', () => reject(Object.assign(new Error('aborted'), { name: 'AbortError' })));
   }));
   const manager = new MCP.McpManager();
-  manager.clients.set('mcp_proxy', new MCP.McpClient({ id: 'mcp_proxy', url: 'http://127.0.0.1:6388', token: 'tok' }));
+  manager.client = (new MCP.McpClient({ id: 'mcp_proxy', url: 'http://127.0.0.1:6388', token: 'tok' }));
 
   let settled = false;
   const read = manager.readLiveState().finally(() => { settled = true; });
@@ -613,7 +609,7 @@ test('ChatMCP - start: resuelve timeouts con wait, propaga errores inmediatos y 
 
   for (const errFactory of [() => makeAbortError(), () => Object.assign(new Error('HTTP response timed out'), { code: 'MCP_REQUEST_TIMEOUT' })]) {
     let calls = 0;
-    const req = t.mock.method(manager, 'requestExternalControl', async method => {
+    const req = t.mock.method(manager, 'request', async method => {
       calls += 1;
       if (method === 'zerochat/external/servers/start') throw errFactory();
       if (method === 'zerochat/external/servers/wait') return { servers: [{ id: 'ejemplo', status: 'running' }], rev: 'r1' };
@@ -630,7 +626,7 @@ test('ChatMCP - start: resuelve timeouts con wait, propaga errores inmediatos y 
   // Estados terminales o fallo al consultar wait rechazan sin esperar.
   let waits = 0;
   for (const status of ['error', 'available', 'stopped', undefined]) {
-    const req = t.mock.method(manager, 'requestExternalControl', async method => {
+    const req = t.mock.method(manager, 'request', async method => {
       if (method === 'zerochat/external/servers/start') throw makeAbortError();
       return { servers: status ? [{ id: 'ejemplo', status }] : [], rev: 'r1' };
     });
@@ -640,7 +636,7 @@ test('ChatMCP - start: resuelve timeouts con wait, propaga errores inmediatos y 
   }
   assert.equal(waits, 0);
 
-  const reqFail = t.mock.method(manager, 'requestExternalControl', async method => {
+  const reqFail = t.mock.method(manager, 'request', async method => {
     if (method === 'zerochat/external/servers/start') throw makeAbortError();
     throw new Error('Status unavailable');
   });
@@ -650,7 +646,7 @@ test('ChatMCP - start: resuelve timeouts con wait, propaga errores inmediatos y 
 
   // Error distinto de timeout en start se propaga sin consultar wait.
   const callsDirect = [];
-  t.mock.method(manager, 'requestExternalControl', async method => {
+  t.mock.method(manager, 'request', async method => {
     callsDirect.push(method);
     throw new Error('Sin conexión');
   });
@@ -664,7 +660,7 @@ test('ChatMCP - start: sigue fases por long-poll con oauthUrl y respeta su presu
   // 1. Límite de 6 waits de 25 s (150 s) cuando permanece en starting sin oauthUrl
   let waitCalls1 = 0;
   const seenSinceRev = [];
-  const req1 = t.mock.method(manager, 'requestExternalControl', async (method, params) => {
+  const req1 = t.mock.method(manager, 'request', async (method, params) => {
     if (method === 'zerochat/external/servers/start') {
       assert.equal(params.wait_ms, 25000);
       return { servers: [{ id: 'ejemplo', status: 'starting' }], rev: 'r0' };
@@ -686,7 +682,7 @@ test('ChatMCP - start: sigue fases por long-poll con oauthUrl y respeta su presu
   // 2. OAuth y transición installing -> starting despiertan sin reenviar arranque y propagan oauthUrl
   let checks = 0;
   const methods2 = [];
-  const req2 = t.mock.method(manager, 'requestExternalControl', async (method, params) => {
+  const req2 = t.mock.method(manager, 'request', async (method, params) => {
     methods2.push({ method, params });
     checks += 1;
     if (checks === 1) return { servers: [{ id: 'composio', status: 'installing', oauthUrl: null }], rev: 's1' };
@@ -744,7 +740,7 @@ test('MCP - cabecera de proyecto, disponibilidad por carpeta, caída de carpeta 
     assert.equal(external.buildHeaders()['X-ZeroChat-Project'], undefined);
 
     // Disponibilidad por proyecto de la conversación activa y carpeta general
-    const provider = new MCP.McpToolProvider({ id: 'mcp_proxy', name: 'ZeroChat', initialize: async () => ({ success: true }), listTools: async () => [{ name: 'read_file' }] });
+    const provider = new MCP.McpToolProvider({ id: 'mcp_proxy', name: 'ZeroChat', initialize: async () => ({ success: true }), listTools: async () => [{ name: 'read_file' }] }, { id: 'mcp_prov_test' });
     const [readFile] = await provider.discoverTools();
     ChatState.set('mcp', { ...previousMcp, status: 'connected', serverInfo: { name: 'ZeroChat', cwd: '/repo', noProjectDir: '/home/u/zerochat/general' } });
     const withProject = project => {
@@ -765,7 +761,7 @@ test('MCP - cabecera de proyecto, disponibilidad por carpeta, caída de carpeta 
     // Si la carpeta desaparece (-32003), vuelve al proyecto por defecto y repite
     ChatState.set('mcp', { ...previousMcp, status: 'connected', serverInfo: { name: 'ZeroChat', cwd: '/repo/borrado' } });
     const calls = [];
-    manager.clients.set('mcp_proxy', { request: async method => {
+    manager.client = ({ request: async method => {
       calls.push(method);
       if (ChatState.get('mcp').serverInfo.cwd === '/repo/borrado') throw Object.assign(new Error('gone'), { rpcError: { code: -32003 } });
       return { method };
@@ -773,7 +769,7 @@ test('MCP - cabecera de proyecto, disponibilidad por carpeta, caída de carpeta 
     manager.probeTarget = async () => ({ success: true, serverInfo: { name: 'ZeroChat', cwd: '/repo/inicio' }, liveState: null });
     const lost = [];
     manager.onProjectLost = info => lost.push(info);
-    const results = await Promise.all(['zerochat/conversations/list', 'zerochat/jobs/list'].map(method => manager.requestExternalControl(method)));
+    const results = await Promise.all(['zerochat/conversations/list', 'zerochat/jobs/list'].map(method => manager.request(method)));
     assert.deepEqual(results.map(result => result.method), ['zerochat/conversations/list', 'zerochat/jobs/list']);
     assert.equal(calls.length, 4);
     assert.deepEqual(lost, [{ project: '/repo/borrado', fallback: '/repo/inicio' }]);
@@ -782,7 +778,7 @@ test('MCP - cabecera de proyecto, disponibilidad por carpeta, caída de carpeta 
     // setProjectDirectory invalida un readLiveState en vuelo para que no revierta cwd
     let resolveHeartbeat;
     const heartbeatDeferred = new Promise(resolve => { resolveHeartbeat = resolve; });
-    manager.clients.set('mcp_proxy', {
+    manager.client = ({
       request: async (method, params) => {
         if (method === 'zerochat/heartbeat') return heartbeatDeferred;
         if (method === 'zerochat/project/set_directory') return { cwd: params.path };
@@ -841,7 +837,7 @@ test('MCP - applyLiveState publica el estado vivo del servidor y solo escribe lo
 
     // Un control solo trae su campo y deja el resto como estaba.
     const requests = [];
-    manager.clients.set('mcp_proxy', {
+    manager.client = ({
       request: async method => {
         requests.push(method);
         return { jobs: [] };
@@ -899,7 +895,7 @@ test('MCP - applyLiveState publica el estado vivo del servidor y solo escribe lo
 test('MCP - buildCommandNotes redacta en inglés los comandos en segundo plano terminados sin que el modelo lo viera', async () => {
   const manager = new MCP.McpManager();
   const requests = [];
-  manager.clients.set('mcp_proxy', {
+  manager.client = ({
     request: async (method, params) => {
       requests.push({ method, params });
       return { reports: [
@@ -934,7 +930,7 @@ test('MCP - buildCommandNotes redacta en inglés los comandos en segundo plano t
   requests.length = 0;
   assert.equal(await manager.buildCommandNotes(messages.slice(0, 1)), '');
   assert.equal(requests.length, 0);
-  manager.clients.set('mcp_proxy', { request: async () => { throw new Error('offline'); } });
+  manager.client = ({ request: async () => { throw new Error('offline'); } });
   assert.equal(await manager.buildCommandNotes(messages), '');
 });
 
@@ -951,7 +947,7 @@ test('MCP - startServerRun, cancelServerRun y readLiveState con focus_conversati
     runs: [{ conversation_id: 'conv_srv_1', run_id: 'run_srv_1', status: 'running' }],
     focus_run: { conversation_id: 'conv_srv_1', run_id: 'run_srv_1', status: 'running', step_text: 'step 1' }
   };
-  manager.clients.set('mcp_proxy', {
+  manager.client = ({
     request: async (method, params) => {
       calls.push({ method, params });
       if (method === 'zerochat/run/start') {
@@ -1042,7 +1038,7 @@ test('MCP - deleteProjectDirectory sin carpeta de respaldo recarga la carpeta ac
   t.after(() => ChatState.set('mcp', previousMcp));
   ChatState.set('mcp', { ...previousMcp, status: 'connected', serverInfo: { ...previousMcp.serverInfo, cwd: '/proj/a' } });
   const manager = MCP.manager;
-  t.mock.method(manager, 'requestExternalControl', async () => ({ deleted: true, fallback: null }));
+  t.mock.method(manager, 'request', async () => ({ deleted: true, fallback: null }));
   const reloaded = t.mock.method(manager, 'setProjectDirectory', async () => ({}));
   await manager.deleteProjectDirectory({ deleteDirectory: false });
   assert.deepEqual(reloaded.mock.calls.map(call => call.arguments[0]), ['/proj/a']);
@@ -1068,8 +1064,8 @@ test('MCP - setProjectDirectory aplica projectEnvironment guardado y concilia ar
     { id: 'memory', status: serverStates.memory, displayName: { es: 'Memoria' } },
     { id: 'playwright', status: serverStates.playwright, displayName: { es: 'Playwright' } }
   ];
-  const previousClient = manager.clients.get('mcp_proxy');
-  manager.clients.set('mcp_proxy', {
+  const previousClient = manager.client;
+  manager.client = ({
     async request(method, params) {
       if (method === 'zerochat/project/set_directory') {
         const cwd = params.path;
@@ -1095,8 +1091,8 @@ test('MCP - setProjectDirectory aplica projectEnvironment guardado y concilia ar
   });
   ChatState.set('mcp', { status: 'connected', serverInfo: { name: 'ZeroChat', cwd: '/proj/init' }, externalServers: listServers() });
   t.after(() => {
-    if (previousClient) manager.clients.set('mcp_proxy', previousClient);
-    else manager.clients.delete('mcp_proxy');
+    if (previousClient) manager.client = (previousClient);
+    else manager.client = null;
     ChatState.set('mcp', previousMcp);
   });
 
@@ -1116,7 +1112,7 @@ test('MCP - setProjectDirectory aplica projectEnvironment guardado y concilia ar
 test('MCP - servicios lazy registran herramientas cacheadas sin arrancarse en reconcileProjectServers', async (t) => {
   const manager = MCP.manager;
   const previousMcp = ChatState.get('mcp');
-  const previousClient = manager.clients.get('mcp_proxy');
+  const previousClient = manager.client;
   const started = [];
   const servers = [
     { id: 'brave', status: 'stopped', lazy: true, toolCount: 0 },
@@ -1130,7 +1126,7 @@ test('MCP - servicios lazy registran herramientas cacheadas sin arrancarse en re
       metadata: { mcpServerId: 'brave', originalName: 'brave_web_search', enabledByDefault: true, replaces: ['search_web'] }
     }
   ];
-  manager.clients.set('mcp_proxy', {
+  manager.client = ({
     async request(method, params) {
       if (method === 'zerochat/external/servers/start') {
         started.push(params.serverId);
@@ -1146,8 +1142,8 @@ test('MCP - servicios lazy registran herramientas cacheadas sin arrancarse en re
   manager.liveExternalTools = null;
   t.after(() => {
     AgentCore.registry.unregisterProvider('mcp_external');
-    if (previousClient) manager.clients.set('mcp_proxy', previousClient);
-    else manager.clients.delete('mcp_proxy');
+    if (previousClient) manager.client = (previousClient);
+    else manager.client = null;
     ChatState.set('mcp', previousMcp);
   });
 

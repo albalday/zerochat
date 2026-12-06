@@ -113,3 +113,33 @@ test('Backend Higiene - paridad entre CLI_PROFILE_SPECS y CLI_ADAPTERS', () => {
   const extractKeys = block => [...block.matchAll(/^\s*([A-Z0-9_]+)\s*:/gm)].map(m => m[1]).sort();
   assert.deepEqual(extractKeys(adaptersBlock[1]), extractKeys(specsBlock[1]));
 });
+
+// Una definición de nivel superior de py/ que solo aparece en su propia definición no tiene consumidor: está muerta
+// o solo la usan las pruebas, que no cuentan como uso (AGENTS.md §2). Las decoradas se registran al definirse.
+const UNUSED_PY_DEFINITIONS_SCRIPT = `
+import ast, collections, json, re, sys
+sources = {path: open(path, encoding="utf-8").read() for path in sys.argv[1:]}
+uses = collections.Counter(re.findall(r"\\w+", "\\n".join(sources.values())))
+offenders = []
+for path, source in sources.items():
+    for node in ast.parse(source).body:
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            if node.decorator_list:
+                continue
+            names = [node.name]
+        elif isinstance(node, (ast.Assign, ast.AnnAssign)):
+            targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+            names = [target.id for target in targets if isinstance(target, ast.Name)]
+        else:
+            continue
+        for name in names:
+            if uses[name] == 1:
+                offenders.append(f"{path}:{node.lineno} {name}")
+print(json.dumps(offenders))
+`;
+
+test('Backend Higiene - ninguna definición de nivel superior de py/ queda sin consumidor en py/', () => {
+  const files = listPyFiles(PY_DIR).map(file => path.relative(ROOT, file));
+  const output = execFileSync(PYTHON_BIN, ['-c', UNUSED_PY_DEFINITIONS_SCRIPT, ...files], { cwd: ROOT, encoding: 'utf8' });
+  assert.deepEqual(JSON.parse(output), [], 'Definiciones sin uso en py/ (o usadas solo por las pruebas)');
+});

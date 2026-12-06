@@ -85,10 +85,7 @@ test('MCP Tools - Contrato declarativo y descubrimiento de herramientas nativas 
       url: 'http://127.0.0.1:6388'
     });
 
-    const provider = new MCP.McpToolProvider(client, {
-      id: 'mcp_prov_mcp_proxy',
-      name: 'ZeroChat Local Tools'
-    });
+    const provider = new MCP.McpToolProvider(client, { id: 'mcp_prov_mcp_proxy' });
     const tools = await provider.discoverTools();
 
     assert.equal(tools.length, 3);
@@ -193,7 +190,7 @@ test('MCP Tools - run_command del servidor local envía la clave de la invocaci�
     };
 
     const client = new MCP.McpClient({ id: 'mcp_proxy', name: 'ZeroChat Local Server', url: 'http://127.0.0.1:6388' });
-    const tools = await new MCP.McpToolProvider(client).discoverTools();
+    const tools = await new MCP.McpToolProvider(client, { id: 'mcp_prov_test' }).discoverTools();
     const runTool = tools.find(t => t.name === 'run_command');
     const readTool = tools.find(t => t.name === 'read_file');
 
@@ -326,7 +323,7 @@ test('MCP Tools - «Subagentes» da las herramientas del controlador solo con el
     };
     const ChatConfig = require('../../js/config-store.js');
     const client = new MCP.McpClient({ id: 'mcp_proxy', name: 'ZeroChat Local Server', url: 'http://127.0.0.1:6388' });
-    const tools = await new MCP.McpToolProvider(client).discoverTools();
+    const tools = await new MCP.McpToolProvider(client, { id: 'mcp_prov_test' }).discoverTools();
     const readFile = tools.find(tool => tool.name === 'read_file');
     const checkAgents = tools.find(tool => tool.name === 'check_agents');
     const enabled = config => [readFile, checkAgents].map(tool => AgentCore.registry.isToolEnabledNow(tool, config));

@@ -7,38 +7,6 @@ from unittest.mock import patch
 from backend import zerochat
 
 class BuiltinDiffTest(unittest.TestCase):
-    def test_render_diff_html_escapes_and_formats(self):
-        sample_diff = """diff --git a/test.txt b/test.txt
-index 1234567..89abcdef 100644
---- a/test.txt
-+++ b/test.txt
-@@ -1,2 +1,3 @@
- context
--<script>alert('xss')</script>
-+<b>safe line</b>
-+added line"""
-        html_out = zerochat.render_diff_html(
-            sample_diff,
-            "test.txt",
-            "src/test.txt",
-            mode="working_tree",
-            full_file_bytes=b"sample full content\n"
-        )
-        self.assertIn("<!DOCTYPE html>", html_out)
-        self.assertIn("test.txt", html_out)
-        self.assertIn("src/test.txt", html_out)
-        self.assertIn("&lt;script&gt;alert(&#x27;xss&#x27;)&lt;/script&gt;", html_out)
-        self.assertNotIn("<script>alert", html_out)
-        self.assertIn("&lt;b&gt;safe line&lt;/b&gt;", html_out)
-        self.assertIn("row-add", html_out)
-        self.assertIn("row-del", html_out)
-        self.assertIn("row-hunk", html_out)
-        self.assertIn("+2", html_out)
-        self.assertIn("-1", html_out)
-        self.assertIn("btn-full-file", html_out)
-        self.assertIn("Abrir fichero completo", html_out)
-        self.assertIn("openFullFile()", html_out)
-
     def test_generate_file_diff_validations_working_tree_and_commit(self):
         for bad_path in ("", "   ", "a" * (zerochat.MAX_PATH_LENGTH + 1), "/path/to/nonexistent/file_xyz.txt"):
             with self.subTest(bad_path=bad_path), self.assertRaises(ValueError):
@@ -58,7 +26,8 @@ index 1234567..89abcdef 100644
             self.assertTrue(res_untracked["has_diff"])
             self.assertEqual(res_untracked["mode"], "working_tree")
             self.assertIn("+line 1", res_untracked["diff"])
-            self.assertIn("line 1", res_untracked["html"])
+            self.assertEqual((res_untracked["fileName"], res_untracked["relPath"]), ("sample.txt", "sample.txt"))
+            self.assertEqual(res_untracked["fullFile"], "line 1\nline 2\n")
 
             # 2. Commit file -> clean working tree
             subprocess.run(["git", "add", "sample.txt"], cwd=str(repo_path), check=True)
@@ -75,7 +44,7 @@ index 1234567..89abcdef 100644
             self.assertTrue(res_fallback["has_diff"])
             self.assertEqual(res_fallback["mode"], "commit")
             self.assertIn("+line 1", res_fallback["diff"])
-            self.assertIn("<!DOCTYPE html>", res_fallback["html"])
+            self.assertEqual(res_fallback["fullFile"], "line 1\nline 2\n")
 
             # 4. Modify file -> working tree diff vs HEAD
             target_file.write_text("line 1\nline 2 modified\nline 3\n", encoding="utf-8")
@@ -86,8 +55,8 @@ index 1234567..89abcdef 100644
             self.assertIn("-line 2", res_modified["diff"])
             self.assertIn("+line 2 modified", res_modified["diff"])
 
-            # 5. El visor lleva el botón del archivo entero; un diff histórico fallido no cae al fichero actual (M98-T26).
-            self.assertIn("btn-full-file", res_modified["html"])
+            # 5. El visor recibe el archivo entero; un diff histórico fallido no cae al fichero actual (M98-T26).
+            self.assertEqual(res_modified["fullFile"], "line 1\nline 2 modified\nline 3\n")
             self.assertIsNone(zerochat._full_file_bytes("git", repo_path, target_file, "inexistente.txt", res_fallback["commit"]))
 
             # 6. Tope de bytes: la salida de git diff cabe en N y se corta con aviso en N+1; el archivo entero
@@ -104,8 +73,8 @@ index 1234567..89abcdef 100644
             file_size = target_file.stat().st_size
             for limit, embedded in ((file_size, True), (file_size - 1, False)):
                 with patch.object(zerochat, "DIFF_MAX_BYTES", limit):
-                    html_out = zerochat.generate_file_diff(str(target_file), zerochat.project_context())["html"]
-                    self.assertEqual('onclick="openFullFile()"' in html_out, embedded, limit)
+                    full_file = zerochat.generate_file_diff(str(target_file), zerochat.project_context())["fullFile"]
+                    self.assertEqual(full_file is not None, embedded, limit)
 
             # 7. Default context lines is 5
             lines_file = repo_path / "context_test.txt"

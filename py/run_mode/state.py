@@ -7,7 +7,6 @@ import json
 import os
 import re
 import secrets
-import shutil
 import sqlite3
 import subprocess
 import sys
@@ -16,20 +15,18 @@ import time
 import uuid
 from pathlib import Path
 
-from browser.config import validate_browser_session_name
 from core.environment import DETECTED_OS, get_no_project_dir
-from core.limits import MAX_HTTP_BODY_BYTES, RUN_REASONING_LEVELS, RUN_USAGE_MAX
+from core.limits import RUN_REASONING_LEVELS, RUN_USAGE_MAX
 from core.logging import console_error, log_event, timestamp_message
 from core.live_events import notify_live_change
 from core.process import _kill_process_tree, _pid_alive, _process_start_token, wait_pid_exit
 from core.rpc import INTERNAL_ERROR, INVALID_PARAMS, METHOD_NOT_FOUND, RpcOutcome, dispatch_table, rpc_error, rpc_result
+from run_mode.run_file import run_request_bytes
+from run_mode.run_profiles import require_run_executable, resolve_run_profiles
 from security.context import SecurityContext
 from storage.db import (
-    CLI_PROFILE_SPECS,
     _validate_conversation_id,
     get_conversation_launch,
-    validate_agent_id,
-    validate_project_prompt,
     delete_orphan_run_states,
     delete_run_state,
     get_conversation,
@@ -67,35 +64,10 @@ RUN_EXIT_LIMIT = 6
 RUN_USAGE_COUNTERS = ("model_calls", "prompt_tokens", "completion_tokens", "cached_tokens", "reasoning_tokens")
 # La conversación ya tiene otra ejecución en marcha (p. ej. dos cron solapados con el mismo conversation_id): no se lanza.
 RUN_EXIT_BUSY = 7
-# Perfil por defecto de --prompt cuando no se indica --profile.
-DEFAULT_RUN_PROFILE = "local"
 # Formato de --export según la extensión del fichero; la interfaz genera el contenido con ChatExport.
 RUN_EXPORT_FORMATS = {".md": "markdown", ".json": "json", ".html": "html"}
 # Cuerpo HTTP admitido mientras se espera la exportación: el JSON y el HTML llevan las imágenes incrustadas.
 RUN_EXPORT_MAX_BODY_BYTES = 64 * 1024 * 1024
-# Petición de --run-file: lo que quien lanza la ejecución fija en ella. Nunca lleva permisos, herramientas ni servicios
-# MCP, que salen siempre del entorno guardado del proyecto, así que no puede ampliarlos.
-# fallbackProfile: el perfil de respaldo (de modelo o CLI), con el que se repite el turno si el del principal (profile)
-# no llegó al modelo (RUN_ERROR_MODEL_UNAVAILABLE).
-RUN_FILE_TEXT_KEYS = ("conversation_id", "prompt", "profile", "fallbackProfile", "agent")
-# Límites opcionales de la ejecución: llamadas al modelo y segundos desde el arranque del proceso, con su máximo.
-RUN_FILE_LIMIT_KEYS = {"maxSteps": 1000, "timeout": 24 * 60 * 60}
-# El run-file es Markdown: una cabecera fija entre dos líneas '---' con estas claves (`clave: valor`) y un cuerpo con las
-# secciones <!-- system --> (systemDataPrompt, el manual del agente) y <!-- prompt --> (la tarea). El texto del cuerpo
-# que no va tras ningún marcador es el system.
-RUN_FILE_HEADER_KEYS = ("agent", "conversation_id", "profile", "fallbackProfile", "controller", "projectMode", "reasoning", "browserSession") + tuple(RUN_FILE_LIMIT_KEYS)
-RUN_FILE_SECTIONS = {"system": "systemDataPrompt", "prompt": "prompt"}
-_RUN_FILE_BOOLEAN_KEYS = ("controller", "projectMode")
-_RUN_FILE_SECTION = re.compile(r"<!--[ \t]*(system|prompt)[ \t]*-->[ \t]*")
-_MARKDOWN_FENCE = re.compile(r"[ ]{0,3}(`{3,}|~{3,})(.*)")
-_MARKDOWN_FENCE_CLOSE = re.compile(r"[ ]{0,3}(`{3,}|~{3,})[ \t]*")
-# Lo que una conversación de agente guarda de su lanzamiento (además del perfil) y repite al continuarla: con
-# fallbackProfile, cada continuación vuelve a probar primero el principal.
-RUN_LAUNCH_KEYS = ("fallbackProfile", "systemDataPrompt", "projectMode", "controller", "reasoning", "browserSession") + tuple(RUN_FILE_LIMIT_KEYS)
-# Niveles de razonamiento de --run-file (los del selector de la interfaz) y el que usa si no indica ninguno.
-DEFAULT_RUN_REASONING = "medium"
-# El prompt acaba en la conversación, que se guarda por HTTP: no cabe uno mayor que el cuerpo admitido.
-RUN_FILE_MAX_BYTES = MAX_HTTP_BODY_BYTES
 # Marca que pasa start_server_run al hijo de una conversación interactiva cuando «Subagentes» está encendido.
 ZEROCHAT_RUN_SUBAGENTS_ENV = "ZEROCHAT_RUN_SUBAGENTS"
 # Nivel de razonamiento que pasa start_server_run al hijo de un chat en servidor.
@@ -121,174 +93,6 @@ def _remember_exit(key: tuple[int, str | None]) -> None:
     _EXITED[key] = None
     while len(_EXITED) > MAX_EXITED_RUNS:
         del _EXITED[next(iter(_EXITED))]
-
-
-def _header_value(key: str, raw: str):
-    """El valor de una clave de la cabecera: true/false y los enteros de los límites se convierten; lo demás queda como
-    texto, que parse_run_request rechaza con el mensaje de esa clave si no vale."""
-    if key in _RUN_FILE_BOOLEAN_KEYS and raw in ("true", "false"):
-        return raw == "true"
-    if key in RUN_FILE_LIMIT_KEYS and raw.isascii() and raw.isdigit():
-        return int(raw)
-    return raw
-
-
-def _next_fence(line: str, fence: tuple[str, int] | None) -> tuple[str, int] | None:
-    """Actualiza el estado de un bloque cercado Markdown (``` o ~~~, según CommonMark)."""
-    if fence is None:
-        match = _MARKDOWN_FENCE.fullmatch(line)
-        if not match:
-            return None
-        marker, info = match.groups()
-        # Una cerca con acentos graves no admite más acentos en la línea de apertura (evita ```código``` en línea).
-        return (marker[0], len(marker)) if marker[0] == "~" or "`" not in info else None
-    match = _MARKDOWN_FENCE_CLOSE.fullmatch(line)
-    if match and match.group(1)[0] == fence[0] and len(match.group(1)) >= fence[1]:
-        return None
-    return fence
-
-
-def _split_run_sections(lines: list[str]) -> tuple[str, list[tuple[str, str]], bool]:
-    """Parte las líneas del cuerpo por <!-- system --> / <!-- prompt --> fuera de bloques cercados, e indica si quedó
-    una cerca sin cerrar."""
-    lead, sections, current, buf, fence = "", [], None, [], None
-    for line in lines:
-        if fence is None:
-            section = _RUN_FILE_SECTION.fullmatch(line)
-            if section:
-                if current is None:
-                    lead = "\n".join(buf)
-                else:
-                    sections.append((current, "\n".join(buf)))
-                current, buf = section.group(1), []
-                continue
-        fence = _next_fence(line, fence)
-        buf.append(line)
-    if current is None:
-        lead = "\n".join(buf)
-    else:
-        sections.append((current, "\n".join(buf)))
-    return lead, sections, fence is not None
-
-
-def _run_request_object(raw: bytes) -> dict:
-    """Los campos del run-file Markdown, sin pasar del tope ni llevar claves fuera de RUN_FILE_HEADER_KEYS."""
-    if len(raw) > RUN_FILE_MAX_BYTES:
-        raise ValueError(f"no puede superar {RUN_FILE_MAX_BYTES} bytes")
-    try:
-        lines = raw.decode("utf-8-sig").replace("\r\n", "\n").split("\n")
-    except UnicodeDecodeError as exc:
-        raise ValueError(f"no es texto UTF-8: {exc}") from exc
-    end = next((i for i, line in enumerate(lines) if i > 0 and line.strip() == "---"), None)
-    if lines[0].strip() != "---" or end is None:
-        raise ValueError("debe empezar con su cabecera entre dos líneas '---'")
-    data: dict = {}
-    for line in lines[1:end]:
-        if not line.strip():
-            continue
-        key, colon, value = (part.strip() for part in line.partition(":"))
-        if not colon or key not in RUN_FILE_HEADER_KEYS:
-            raise ValueError(f"campo desconocido en la cabecera: {line.strip()[:80]}")
-        if key in data:
-            raise ValueError(f"{key} aparece dos veces en la cabecera")
-        data[key] = _header_value(key, value)
-    data.update(_run_body_sections(lines[end + 1:]))
-    return data
-
-
-def _run_body_sections(lines: list[str]) -> dict:
-    """Las secciones del cuerpo del run-file (systemDataPrompt, prompt): cada una una vez y sin texto suelto junto a
-    <!-- system -->."""
-    data: dict = {}
-    lead, sections, unclosed = _split_run_sections(lines)
-    for name, content in sections:
-        if RUN_FILE_SECTIONS[name] in data:
-            raise ValueError(f"la sección <!-- {name} --> aparece dos veces")
-        data[RUN_FILE_SECTIONS[name]] = content
-    if lead.strip():
-        if "systemDataPrompt" in data:
-            raise ValueError("hay texto antes de las secciones: ponlo dentro de <!-- system --> o de <!-- prompt -->")
-        data["systemDataPrompt"] = lead
-    # Como en format_run_request: un bloque sin cerrar en el manual se traga la línea <!-- prompt --> que lo sigue,
-    # y la tarea desaparecería en silencio dentro del manual.
-    if unclosed and "prompt" not in data and any(
-            _RUN_FILE_SECTION.fullmatch(line) for line in str(data.get("systemDataPrompt", "")).split("\n")):
-        raise ValueError("systemDataPrompt no puede dejar un bloque de código sin cerrar")
-    return data
-
-
-def format_run_request(request: dict) -> str:
-    """El run-file Markdown de una petición ya validada: parse_run_request lo devuelve igual."""
-    lines = ["---"]
-    for key in RUN_FILE_HEADER_KEYS:
-        if key in request:
-            value = request[key]
-            text = ("true" if value else "false") if isinstance(value, bool) else ", ".join(value) if isinstance(value, list) else str(value)
-            if "\n" in text or "\r" in text:
-                raise ValueError(f"{key} no puede tener saltos de línea")
-            lines.append(f"{key}: {text}")
-    lines.append("---")
-    for name, key in RUN_FILE_SECTIONS.items():
-        if key in request:
-            _, sections, unclosed = _split_run_sections(request[key].replace("\r\n", "\n").split("\n"))
-            if sections:
-                raise ValueError(f"{key} no puede tener una línea con el marcador de una sección")
-            if key == "systemDataPrompt" and "prompt" in request and unclosed:
-                raise ValueError(f"{key} no puede dejar un bloque de código sin cerrar")
-            lines += [f"<!-- {name} -->", request[key]]
-    return "\n".join(lines) + "\n"
-
-
-def _agent_options(data: dict) -> dict:
-    """projectMode (sin él, --run-file no inyecta AGENTS.md ni .zerochat/state.md: el agente sigue su propio manual),
-    reasoning (el nivel de razonamiento de la ejecución, DEFAULT_RUN_REASONING si no lo indica) y controller (la
-    ejecución consulta y lanza los agentes del proyecto con check_agents y launch_agent)."""
-    for key in _RUN_FILE_BOOLEAN_KEYS:
-        if key in data and not isinstance(data[key], bool):
-            raise ValueError(f"{key} debe ser true o false")
-    options = {"projectMode": data.get("projectMode", False)}
-    reasoning = data.get("reasoning", DEFAULT_RUN_REASONING)
-    if reasoning not in RUN_REASONING_LEVELS:
-        raise ValueError(f"reasoning debe ser uno de: {', '.join(RUN_REASONING_LEVELS)}")
-    options["reasoning"] = reasoning
-    if data.get("controller") is True:
-        options["controller"] = True
-    if "browserSession" in data:
-        options["browserSession"] = validate_browser_session_name(data["browserSession"])
-    return options
-
-
-def parse_run_request_explicit(raw: bytes) -> tuple[dict, bool]:
-    """Valida el contenido de --run-file y devuelve (campos limpios, si indicó reasoning explícitamente)."""
-    data = _run_request_object(raw)
-    request = {}
-    for key in RUN_FILE_TEXT_KEYS:
-        if key in data:
-            value = data[key]
-            if not isinstance(value, str) or not value.strip():
-                raise ValueError(f"{key} debe ser un texto no vacío")
-            request[key] = value.strip()
-    if "conversation_id" in request:
-        request["conversation_id"] = _validate_conversation_id(request["conversation_id"])
-    if "agent" in request:
-        request["agent"] = validate_agent_id(request["agent"])
-    if "systemDataPrompt" in data:
-        if not isinstance(data["systemDataPrompt"], str):
-            raise ValueError("systemDataPrompt debe ser un texto")
-        request["systemDataPrompt"] = validate_project_prompt(data["systemDataPrompt"])
-    request.update(_agent_options(data))
-    for key, maximum in RUN_FILE_LIMIT_KEYS.items():
-        if key in data:
-            value = data[key]
-            if isinstance(value, bool) or not isinstance(value, int) or not 1 <= value <= maximum:
-                raise ValueError(f"{key} debe ser un entero entre 1 y {maximum}")
-            request[key] = value
-    return request, "reasoning" in data
-
-
-def parse_run_request(raw: bytes) -> dict:
-    """Valida el contenido de --run-file y devuelve sus campos limpios; ValueError con el motivo si no vale."""
-    return parse_run_request_explicit(raw)[0]
 
 
 def run_process_alive(data: dict) -> bool:
@@ -483,117 +287,6 @@ def _run_target(params: dict) -> tuple[str, dict, str, str]:
     return clean_conv_id, conv, profile_entry.get("name", profile.strip()), profile_entry.get("id", profile.strip())
 
 
-def cli_profile_spec(profile_name: str | None) -> dict | None:
-    """Especificación del agente CLI si el perfil (nombre o id) usa uno, o None si usa el runner de Node."""
-    entry = (get_general_profile(profile_name) or get_general_profile_by_name(profile_name)) if profile_name else None
-    api_type = (entry.get("settings") or {}).get("apiType") if entry else None
-    return CLI_PROFILE_SPECS.get(api_type) if isinstance(api_type, str) else None
-
-
-def profile_uses_cli(profile_name: str | None) -> bool:
-    """Si el perfil (nombre o id) es de un agente CLI en lugar del runner de Node."""
-    return cli_profile_spec(profile_name) is not None
-
-
-def strip_implicit_cli_reasoning(data: dict, profile_name: str | None, explicit_reasoning: bool) -> None:
-    """Quita el reasoning por defecto de un lanzamiento/petición para un agente CLI cuando no se pidió explícitamente."""
-    if not explicit_reasoning and profile_uses_cli(profile_name):
-        data.pop("reasoning", None)
-
-
-# Lo que el bucle de un agente CLI (no el runner de Node) no puede cumplir: se ignora con un aviso, no en silencio.
-CLI_IGNORED_OPTIONS = ("maxSteps",)
-
-
-def cli_ignored_options_warning(profile_name: str | None, options: dict, *, for_model: bool = False) -> str | None:
-    """El aviso de las opciones de la ejecución que un perfil de agente CLI ignora, o None si no ignora ninguna. Con
-    for_model va en inglés, para el modelo que llamó a launch_agent; si no, en castellano, para la ejecución."""
-    if not profile_uses_cli(profile_name):
-        return None
-    ignored = ", ".join(key for key in CLI_IGNORED_OPTIONS if options.get(key))
-    if not ignored:
-        return None
-    return (f"A CLI agent profile ignores: {ignored}." if for_model
-            else f"un perfil de agente CLI ignora: {ignored}")
-
-
-def resolve_general_profile(name_or_id: str | None) -> dict | None:
-    """Busca un perfil de conexión del servidor por nombre o por id."""
-    if not isinstance(name_or_id, str) or not name_or_id.strip():
-        return None
-    clean = name_or_id.strip()
-    return get_general_profile_by_name(clean) or get_general_profile(clean)
-
-
-def validate_run_profile_options(profile_name: str | None, *, fallback_profile: str | None = None,
-                                 export_requested: bool = False, for_model: bool = False) -> str | None:
-    """Valida que el perfil principal y el de respaldo (si se indica) admitan las opciones de la ejecución."""
-    if profile_uses_cli(profile_name) and export_requested:
-        raise ValueError("A CLI agent profile does not support: --export." if for_model
-                         else "un perfil de agente CLI no admite: --export")
-    if fallback_profile is None:
-        return None
-    match = resolve_general_profile(fallback_profile)
-    if not match:
-        raise ValueError(f"The fallback profile '{fallback_profile}' does not exist on this server." if for_model
-                         else f"no existe el perfil de respaldo '{fallback_profile}' en el servidor")
-    if match["name"] == profile_name:
-        raise ValueError(f"The fallback profile '{fallback_profile}' is the same as the main profile." if for_model
-                         else f"el perfil de respaldo '{fallback_profile}' es el mismo que el principal")
-    # El respaldo tiene que poder arrancar: su ejecutable (agente CLI o Node) se exige al lanzar, como el del principal.
-    require_run_executable(match["name"], for_model=for_model)
-    return match["name"]
-
-
-def resolve_run_profiles(
-    raw_profile: str | None,
-    raw_fallback: str | None = None,
-    *,
-    export_requested: bool = False,
-    for_model: bool = False,
-) -> tuple[str, dict | None, str | None, str | None]:
-    """Resuelve el perfil principal y el de respaldo para una ejecución.
-
-    Devuelve `(effective_profile, effective_data, fallback_name, missing_warning)`. Si el perfil principal no existe
-    en el servidor pero hay un respaldo válido, devuelve el de respaldo como efectivo y el aviso en `missing_warning`.
-    """
-    clean_fallback = raw_fallback.strip() if isinstance(raw_fallback, str) and raw_fallback.strip() else None
-    clean_main = raw_profile.strip() if isinstance(raw_profile, str) and raw_profile.strip() else DEFAULT_RUN_PROFILE
-    main_match = resolve_general_profile(clean_main)
-    main_name = main_match["name"] if main_match else clean_main
-    fallback_name = validate_run_profile_options(
-        main_name, fallback_profile=clean_fallback, export_requested=export_requested, for_model=for_model)
-    if main_match is not None:
-        return main_name, get_general_profile_with_key(main_match["id"]), fallback_name, None
-    if fallback_name:
-        fallback_match = resolve_general_profile(fallback_name)
-        if fallback_match is not None:
-            if profile_uses_cli(fallback_match["name"]) and export_requested:
-                raise ValueError("A CLI agent profile does not support: --export." if for_model
-                                 else "un perfil de agente CLI no admite: --export")
-            warning = (
-                f"Main profile '{main_name}' does not exist on this server: using fallback '{fallback_match['name']}'."
-                if for_model
-                else f"No existe el perfil principal '{main_name}' en el servidor: se usa el de respaldo {fallback_match['name']}"
-            )
-            return fallback_match["name"], get_general_profile_with_key(fallback_match["id"]), fallback_name, warning
-    return main_name, None, fallback_name, None
-
-
-def require_run_executable(profile_name: str | None, *, for_model: bool) -> None:
-    """ValueError si falta lo que ejecuta la vuelta del perfil: el ejecutable del agente CLI o Node para los demás. Con
-    for_model el motivo va en inglés, para el modelo que llamó a launch_agent; si no, en castellano, para la interfaz."""
-    spec = cli_profile_spec(profile_name)
-    if spec is not None:
-        executable = spec["executable"]
-        if not shutil.which(executable):
-            raise ValueError(f"{executable} is not installed or not in the PATH." if for_model
-                             else f"{executable} no está instalado o no está en el PATH.")
-    elif not find_node_executable():
-        raise ValueError(f"{NODE_REQUIRED_TOOL_ERROR} to launch agents." if for_model
-                         else f"Se necesita {NODE_REQUIRED_MESSAGE} para ejecutar tareas en segundo plano en el servidor.")
-
-
 def check_no_active_run(conv_id: str, own_run_id: str | None = None):
     """Una conversación solo tiene una ejecución en marcha. `own_run_id` es la del proceso que pregunta: el hijo que
     lanza zerochat/run/start ya está anotado con su run_id antes de arrancar y no se cuenta como otra."""
@@ -701,15 +394,6 @@ def start_server_run(params: dict) -> dict:
     watch_run_exit(proc.pid, payload["pid_start"], proc)
 
     return {"ok": True, "run_id": run_id, "conversation_id": clean_conv_id, "status": "running"}
-
-
-def run_request_bytes(request: dict) -> bytes:
-    """El run-file de la petición tal como lo leerá `--run-file -`. ValueError, con los textos de format_run_request y
-    parse_run_request, si no se puede escribir o pasa de RUN_FILE_MAX_BYTES (al cambiar prompt o añadir conversation_id)."""
-    data = format_run_request(request).encode("utf-8")
-    if len(data) > RUN_FILE_MAX_BYTES:
-        raise ValueError(f"no puede superar {RUN_FILE_MAX_BYTES} bytes")
-    return data
 
 
 def launch_run_file(request: dict, cwd: Path) -> dict:
@@ -1074,15 +758,6 @@ def run_conversation_meta(session_meta, session: RunSession | None = None):
     return patched
 
 
-def http_body_limit() -> int:
-    """Tope del cuerpo que se lee: el general, o el de la exportación mientras se espera (ff-server
-    rechaza después cualquier otro método que supere el general)."""
-    session = RUN_SESSION
-    if session is not None and session.export_path is not None and not session.exported:
-        return RUN_EXPORT_MAX_BODY_BYTES
-    return MAX_HTTP_BODY_BYTES
-
-
 def _rpc_start(params: dict, _ctx: SecurityContext, session: RunSession | None) -> RpcOutcome:
     if session is not None:
         return rpc_error(METHOD_NOT_FOUND, "No disponible dentro de un proceso de ejecución.")
@@ -1321,34 +996,3 @@ def run_outcome(session: RunSession) -> tuple[int, str | None]:
     if session.export_path and not session.exported:
         return RUN_EXIT_ERROR, session.result["text"]
     return RUN_EXIT_DONE, session.result["text"]
-
-
-# Versión mínima de Node.js para el runner: el modelo de permisos es estable desde la 22.13 (M65-D1).
-NODE_MINIMUM_VERSION = (22, 13)
-NODE_REQUIRED_VERSION = f"Node.js {'.'.join(map(str, NODE_MINIMUM_VERSION))}"
-NODE_REQUIRED_MESSAGE = f"{NODE_REQUIRED_VERSION} o superior"
-# Lo que leen los modelos va en inglés (launch_agent, execute_javascript).
-NODE_REQUIRED_TOOL_ERROR = f"{NODE_REQUIRED_VERSION} or later is required on the server"
-
-
-_NODE_EXECUTABLE_CACHE: list[str] = []
-
-
-def find_node_executable() -> str | None:
-    """Localiza un ejecutable de Node.js en PATH y comprueba su versión mínima (cachea solo si es válido)."""
-    if _NODE_EXECUTABLE_CACHE:
-        return _NODE_EXECUTABLE_CACHE[0]
-    executable = shutil.which("node")
-    if not executable:
-        return None
-    try:
-        res = subprocess.run([executable, "--version"], capture_output=True, text=True, timeout=15)
-        if res.returncode != 0:
-            return None
-        match = re.search(r"v?(\d+)\.(\d+)\.", res.stdout.strip())
-        if not match or (int(match.group(1)), int(match.group(2))) < NODE_MINIMUM_VERSION:
-            return None
-        _NODE_EXECUTABLE_CACHE.append(executable)
-        return executable
-    except (OSError, subprocess.SubprocessError):
-        return None

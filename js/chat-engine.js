@@ -185,7 +185,7 @@
     const AgentCore = getAgentCore();
     const activeTools = AgentCore.registry.getActiveTools(appConfig);
     const isToolsEnabled = activeTools.length > 0;
-    const hasLocalTools = activeTools.some(tool => tool.category === 'mcp' && tool.metadata?.mcpServerId === getMCP().PROXY_ID);
+    const hasLocalTools = activeTools.some(tool => tool.category === 'mcp' && tool.metadata?.mcpServerId === getMCP().LOCAL_SERVER_ID);
 
     // 2. Instrucción de flujo para herramientas (estable)
     const toolsGuide = isToolsEnabled ? AgentCore.TOOL_WORKFLOW_INSTRUCTION : '';

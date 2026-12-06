@@ -89,7 +89,7 @@
     const time = item.querySelector('.command-jobs-time');
     let details = null;
     try {
-      details = await getMcp().requestExternalControl('zerochat/jobs/get', { id: Number(item.dataset.jobId) });
+      details = await getMcp().request('zerochat/jobs/get', { id: Number(item.dataset.jobId) });
     } catch (_) {
       // ZeroChat se ha reiniciado o el comando se ha descartado.
     }
