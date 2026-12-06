@@ -1,5 +1,5 @@
 # Current state
-- Milestone: none open (M106 and M107 closed 2026-12-06)
-- Next task: none pending (M105-T3 descartada al cerrar M105, por replanificar)
+- Milestone: M108 RAG en backend
+- Next task: M108-T12 Volcar local<<>>servidor: exportación/importación de bases RAG entre almacén local e servidor, incluidas las descripciones de imágenes
 - Last closed: M107 (2026-12-06)
 - Last updated: 2026-12-06

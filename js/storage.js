@@ -148,6 +148,25 @@
     setStorageItem('general_environment_v1', JSON.stringify(environment));
   }
 
+  // Ramas RAG activas por proyecto: el conocimiento local vive en este navegador y el servidor no las guarda.
+  function loadRagBranchSelections() {
+    const raw = getStorageItem('rag_branch_selection_v1');
+    if (!raw) return {};
+    try {
+      const parsed = JSON.parse(raw);
+      return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+    } catch (_) {
+      return {};
+    }
+  }
+
+  function saveRagBranchSelections(selections) {
+    if (!selections || typeof selections !== 'object' || Array.isArray(selections)) {
+      throw new Error('The RAG branch selection must be an object.');
+    }
+    setStorageItem('rag_branch_selection_v1', JSON.stringify(selections));
+  }
+
   // El origen (albalday.github.io) es compartido con otras aplicaciones: el borrado completo solo
   // toca las claves propias de ZeroChat.
   function removeOwnedStorageKeys(storage) {
@@ -866,6 +885,8 @@
     saveRuntimeConfigV2,
     loadGeneralEnvironment,
     saveGeneralEnvironment,
+    loadRagBranchSelections,
+    saveRagBranchSelections,
     clearAllStorage,
     getLastClearAllStorageError,
     getConversationsList,

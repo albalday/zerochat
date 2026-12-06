@@ -304,7 +304,7 @@ test('MCP Tools - respuesta a retos de autorización mediante executeToolCall y 
   }
 });
 
-test('MCP Tools - «Subagentes» da las herramientas del controlador solo con el servidor local', async () => {
+test('MCP Tools - «Subagentes» da las del controlador y las ramas del servidor las de conocimiento, solo con el servidor local', async () => {
   const originalFetch = global.fetch;
   const previousMcp = ChatState.get('mcp');
   const calls = [];
@@ -316,7 +316,8 @@ test('MCP Tools - «Subagentes» da las herramientas del controlador solo con el
       if (body.method === 'tools/list') {
         return reply({ tools: [
           { name: 'read_file', description: 'Read', inputSchema: { type: 'object', properties: {} } },
-          { name: 'check_agents', description: 'Agents', inputSchema: { type: 'object', properties: {} }, metadata: { controller: true } }
+          { name: 'check_agents', description: 'Agents', inputSchema: { type: 'object', properties: {} }, metadata: { controller: true } },
+          { name: 'knowledge_search', description: 'Search', inputSchema: { type: 'object', properties: {} }, metadata: { knowledge: true } }
         ] });
       }
       return reply({ content: [{ type: 'text', text: '{"success": true}' }], isError: false });
@@ -326,16 +327,18 @@ test('MCP Tools - «Subagentes» da las herramientas del controlador solo con el
     const tools = await new MCP.McpToolProvider(client, { id: 'mcp_prov_test' }).discoverTools();
     const readFile = tools.find(tool => tool.name === 'read_file');
     const checkAgents = tools.find(tool => tool.name === 'check_agents');
-    const enabled = config => [readFile, checkAgents].map(tool => AgentCore.registry.isToolEnabledNow(tool, config));
-    const on = ChatConfig.normalize({ subagents: true });
-    const off = ChatConfig.normalize({ subagents: false, enabledTools: { check_agents: true } });
+    const knowledge = tools.find(tool => tool.name === 'knowledge_search');
+    const enabled = config => [readFile, checkAgents, knowledge].map(tool => AgentCore.registry.isToolEnabledNow(tool, config));
+    const on = ChatConfig.normalize({ subagents: true, ragSource: 'server', serverRagBranchIds: ['branch_1'] });
+    const off = ChatConfig.normalize({ subagents: false, enabledTools: { check_agents: true, knowledge_search: true } });
 
     assert.equal(checkAgents.settings.showInSettings, false, 'Sin interruptor en Ajustes: lo enciende «Subagentes»');
+    assert.equal(knowledge.settings.showInSettings, false, 'Sin interruptor en Ajustes: la encienden las ramas activas');
     ChatState.set('mcp', { status: 'connected', serverInfo: { cwd: '/home/user/proj' } });
-    assert.deepEqual(enabled(on), [true, true], 'Con servidor local, agentes del controlador');
-    assert.deepEqual(enabled(off), [true, false], 'Apagado, ni un enabledTools guardado las enciende');
+    assert.deepEqual(enabled(on), [true, true, true], 'Con servidor local, agentes del controlador y conocimiento');
+    assert.deepEqual(enabled(off), [true, false, false], 'Apagado o sin ramas, ni un enabledTools guardado las enciende');
     ChatState.set('mcp', { status: 'disconnected' });
-    assert.deepEqual(enabled(on), [false, false], 'Sin servidor local, nada');
+    assert.deepEqual(enabled(on), [false, false, false], 'Sin servidor local, nada');
   } finally {
     global.fetch = originalFetch;
     ChatState.set('mcp', previousMcp);

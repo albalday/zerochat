@@ -26,7 +26,7 @@
 
     <div class="card">
       <h2>1. What RAG does</h2>
-      <p>RAG searches documents and supplies retrieved passages to the model. ZeroChat extracts and splits content in the browser, stores it in IndexedDB and builds text indexes with Orama. Search is lexical: it does not generate embeddings or use a vector index.</p>
+      <p>RAG searches documents and supplies retrieved passages to the model. ZeroChat extracts and splits content in the browser and stores it in one of two bases: the browser base (IndexedDB, with Orama text indexes) or the local server base (one SQLite database with a full-text index per branch). Search is lexical in both: it does not generate embeddings or use a vector index.</p>
       <p>Loading and indexing do not require an AI service. When answering, retrieved passages and images become part of the conversation and are sent to the selected provider. Local storage does not make a query to a remote provider private.</p>
     </div>
 
@@ -37,6 +37,23 @@
       <li>Save the branch, load files in its document area and wait for processing to finish.</li>
       <li>Go back to <strong>Branches</strong> and turn on the switch for the branches you want to consult.</li></ol>
       <p>You can enable several; active selection is saved per project. A warning appears if their languages differ and selections remain unchanged. Only active branches are available to retrieval tools. From the list or inside a branch you can also save or move a collection with <strong>Backup</strong> and <strong>Restore</strong> (<code>.json.gz</code> or <code>.json</code> files, up to 512 MB decompressed).</p>
+    </div>
+
+    <div class="card">
+      <h2>2.1. Browser or server base</h2>
+      <p>With the local server connected, the <strong>Base</strong> picker in the branch list chooses which base the panel manages and the chat queries:</p>
+      <ul><li><strong>Browser:</strong> the usual one, in this browser. It works without a server and its active branches are saved per project in this browser.</li>
+      <li><strong>Server:</strong> branches are stored on the server (<code>~/zerochat/rag/</code>, one file per branch) and their active branches in the server project. It is the only base that background runs, launched agents and CLI agents (Claude Code, Codex, Copilot, agy) query, and the same from any device connected to that server.</li></ul>
+      <p>The choice is remembered in the browser, and without a connection the browser base is always used and its branches are kept. Files are always read in the browser: with the server base they are uploaded already extracted, so you can only load files from the device where ZeroChat is open. To move a branch between bases, make a <strong>Backup</strong> in one and <strong>Restore</strong> it in the other: the format is the same.</p>
+    </div>
+
+    <div class="card">
+      <h2>2.2. Image descriptions (server base)</h2>
+      <p>When a document is loaded its images are stored, but their content does not enter the search: only the text around them does. In a server branch with images, the branch detail shows how many are described and offers <strong>Describe images</strong>: a vision model describes each pending image (kind of image, what it shows and its visible text) in the language of the document, and the description is added to the chunk that cites it, so search, chunk reading and backups include it.</p>
+      <ul><li><strong>Profile:</strong> a model profile with vision (not CLI agents or WebLLM). For many images a 7–12B local multimodal model (Qwen-VL or Gemma 3 families) or a cheap cloud model is enough; a large model does not pay off for this task.</li>
+      <li><strong>Min. and Max. KB:</strong> images outside that size are not described; the minimum avoids spending calls on icons and bullets. Images identical to one already described reuse its description without calling the model.</li>
+      <li><strong>Follow-up:</strong> it runs as the project's <code>rag-images</code> agent (the project needs its saved environment): its progress, warnings and summary appear in the <strong>Agents</strong> history, where it can be stopped. Each image is saved as it is described; launching it again continues with the pending ones.</li></ul>
+      <p>Each image is one model call: with a local model, expect about a second or more per image. Browser branches are not described. From the command line, a run-file with <code>describeImages: &lt;branch id&gt;</code> (and optional <code>minImageBytes</code> / <code>maxImageBytes</code>) and the instruction in <code>&lt;!-- prompt --&gt;</code> does the same.</p>
     </div>
 
     <div class="card">
@@ -56,14 +73,15 @@
       <li><code>search_knowledge_base</code>: searches words in a specific document or the active branches.</li>
       <li><code>read_knowledge_chunk</code>: retrieves chunks identified by a search.</li>
       <li><code>read_knowledge_image</code>: retrieves an extracted image; interpreting it requires a vision model.</li></ul>
+      <p>With the server base, the model gets <code>knowledge_search</code> (relevance search in the active branches, optionally within one document), <code>knowledge_documents</code> (catalog), <code>knowledge_read</code> (a chunk with its neighbors) and <code>knowledge_image</code> (a referenced image) instead. They do not ask for permission: they only read the branches you activated for the project.</p>
       <p>Name the document or topic and ask for sources. If results are missing, try terms that appear in the text; lexical search may miss synonyms or translations.</p>
-      <p>RAG only works while the conversation runs in the browser. In server mode (“Background execution” in the profile selector) the run does not query this browser's knowledge, and the RAG panel says so instead of opening.</p>
+      <p>In server mode (“Background execution” in the profile selector) the run only queries the server base: the RAG panel shows it with a note and without the picker.</p>
     </div>
 
     <div class="card">
       <h2>5. Settings and limits</h2>
       <h3>Storage</h3>
-      <p>Documents and chunks are kept in IndexedDB; Orama indexes are built in memory. Usable volume depends on browser memory and storage quota. Clearing site data deletes the document collection.</p>
+      <p>In the browser base, documents and chunks are kept in IndexedDB and Orama indexes are built in memory: usable volume depends on browser memory and storage quota, and clearing site data deletes that base. The server base does not depend on the browser: each branch is a file in <code>~/zerochat/rag/</code> that you can copy as a backup, deleted when you delete the branch.</p>
       <h3>File access</h3>
       <p>Selecting files allows that upload to be read, without granting general disk access. Keep the originals: exporting a conversation does not back up RAG branches (use <strong>Backup / Restore</strong> in the <strong>Knowledge (RAG)</strong> dialog instead).</p>
       <h3>Answer quality</h3>

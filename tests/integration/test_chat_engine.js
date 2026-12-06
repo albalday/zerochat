@@ -118,6 +118,22 @@ test('ChatEngine - buildEffectiveMessages inyecta fecha estable, RAG, directorio
   assert.equal(messages[0].role, 'system');
   assert.ok(messages[0].content.includes('[BASE DE CONOCIMIENTO ACTIVA: Manual GA-Z77P-D3]'));
   assert.ok(messages[0].content.includes('Conversation start date:'));
+
+  // En RAG de servidor, buildEffectiveMessages inyecta nombre, idioma y descripción de las ramas activas.
+  const State = require('../../js/state.js');
+  const prevMcp = State.get('mcp');
+  try {
+    State.set('mcp', { status: 'connected' });
+    const serverMessages = buildMessages(history, {
+      ragSource: 'server',
+      serverRagBranchIds: ['b1'],
+      serverRagBranches: [{ id: 'b1', name: 'Manuales', language: 'english', description: 'Service guides' }]
+    }, { enableTools: true });
+    assert.ok(serverMessages[0].content.includes('[ACTIVE KNOWLEDGE BASE: Manuales (english — Service guides)]'));
+    assert.ok(serverMessages[0].content.includes('knowledge_search'));
+  } finally {
+    State.set('mcp', prevMcp);
+  }
   assert.ok(messages[0].content.includes('[Format: Always use standard Markdown and plain text.]'));
   assert.ok(messages[0].content.includes(ChatAgentCore.TOOL_WORKFLOW_INSTRUCTION));
   // Sin herramientas del servidor local no inyecta Project directory aunque haya herramientas de navegador.

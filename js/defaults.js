@@ -57,6 +57,10 @@
     apiKeyLocked: false,
     theme: DEFAULT_THEME, language: getBrowserLanguage(), enableDebugMessages: false,
     activeRagBranchIds: Object.freeze([]),
+    serverRagBranchIds: Object.freeze([]),
+    serverRagBranches: Object.freeze([]),
+    // Base de conocimiento elegida en el panel RAG: 'browser' (IndexedDB) o 'server' (solo con el servidor conectado).
+    ragSource: 'browser',
     mcpServers: Object.freeze([]),
     // Navegador de Playwright del proyecto: lo da el servidor con el entorno del proyecto (null sin él).
     browserConfig: null,
@@ -81,9 +85,26 @@
     xhigh: 'reasoning_intensity_max'
   });
 
+  // Contratos compartidos de RAG con py/rag/store.py (comprobados por tests/architecture/test_backend_hygiene.js).
+  const RAG_FILE_TYPES = Object.freeze(['pdf', 'txt', 'md', 'docx', 'xlsx', 'pptx', 'odt', 'ods', 'odp']);
+  const RAG_LANGUAGE_LABEL_KEYS = Object.freeze({
+    spanish: 'rag_lang_spanish',
+    english: 'rag_lang_english',
+    french: 'rag_lang_french',
+    german: 'rag_lang_german',
+    italian: 'rag_lang_italian',
+    portuguese: 'rag_lang_portuguese'
+  });
+  const RAG_MAX_NAME_CHARS = 200;
+  const RAG_MAX_DESCRIPTION_CHARS = 1000;
+
   return Object.freeze({
     APP_VERSION,
     REASONING_LEVEL_LABEL_KEYS,
+    RAG_FILE_TYPES,
+    RAG_LANGUAGE_LABEL_KEYS,
+    RAG_MAX_NAME_CHARS,
+    RAG_MAX_DESCRIPTION_CHARS,
     USER_BROWSERS,
     OWN_SYSTEM_ENGINES,
     USER_AGENT_MODES,

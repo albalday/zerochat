@@ -20,6 +20,7 @@ from browser.options import BROWSER_CONFIG_DEFAULTS, validate_browser_config
 from core.environment import DETECTED_OS, get_data_dir
 from core.limits import MAX_PATH_LENGTH, RUN_REASONING_LEVELS
 from core.live_events import notify_live_change
+from rag.store import validate_rag_id
 from storage.obfuscation import obfuscate_secret, reveal_secret
 
 
@@ -162,7 +163,7 @@ STORAGE_MIGRATIONS: list[tuple[int, str, str]] = [
 ]
 # Tope de un secreto guardado (una API key cabe de sobra).
 MAX_SECRET_LENGTH = 4096
-PROJECT_ENVIRONMENT_FIELDS = ("systemDataPrompt", "enabledTools", "mcpServers", "browserConfig", "activeRagBranchIds")
+PROJECT_ENVIRONMENT_FIELDS = ("systemDataPrompt", "enabledTools", "mcpServers", "browserConfig", "serverRagBranchIds")
 PROJECT_ENVIRONMENT_KEYS = frozenset(PROJECT_ENVIRONMENT_FIELDS)
 MAX_PROJECT_PROMPT_LENGTH = 32768
 MAX_PROJECT_MCP_SERVERS = 64
@@ -1232,7 +1233,7 @@ def _empty_project_environment() -> dict:
         "enabledTools": {},
         "mcpServers": [],
         "browserConfig": dict(BROWSER_CONFIG_DEFAULTS),
-        "activeRagBranchIds": [],
+        "serverRagBranchIds": [],
         "saved": False,
         "updatedAt": 0,
     }
@@ -1282,12 +1283,22 @@ def _validate_project_id_list(raw, label: str, max_items: int) -> list[str]:
     return unique_items
 
 
+def _validate_rag_branch_ids(raw) -> list[str]:
+    """Ramas activas de la base de conocimiento del servidor: ids que no salen de ~/zerochat/rag, sin repetir."""
+    if not isinstance(raw, list):
+        raise ValueError("serverRagBranchIds debe ser una lista")
+    unique_items = list(dict.fromkeys(validate_rag_id(item, "serverRagBranchIds") for item in raw))
+    if len(unique_items) > MAX_PROJECT_RAG_BRANCHES:
+        raise ValueError(f"Un proyecto no puede tener más de {MAX_PROJECT_RAG_BRANCHES} entradas en serverRagBranchIds")
+    return unique_items
+
+
 _PROJECT_ENV_VALIDATORS = {
     "systemDataPrompt": validate_project_prompt,
     "enabledTools": _validate_enabled_tools,
     "mcpServers": lambda raw: _validate_project_id_list(raw, "mcpServers", MAX_PROJECT_MCP_SERVERS),
     "browserConfig": validate_browser_config,
-    "activeRagBranchIds": lambda raw: _validate_project_id_list(raw, "activeRagBranchIds", MAX_PROJECT_RAG_BRANCHES),
+    "serverRagBranchIds": _validate_rag_branch_ids,
 }
 
 
@@ -1345,6 +1356,20 @@ def save_project_environment(project_key: str, raw_patch: dict) -> dict:
                     updated_at = excluded.updated_at;
             """, (clean_key, json.dumps(stored, ensure_ascii=False), now))
             return {**stored, "saved": True, "updatedAt": now}
+
+
+def remove_project_rag_branch(branch_id: str) -> None:
+    """Quita una rama borrada de la base de conocimiento de las ramas activas de todos los proyectos."""
+    with open_storage() as conn:
+        with _immediate_transaction(conn):
+            rows = conn.execute("SELECT project_key, config_json FROM project_environments;").fetchall()
+            for row in rows:
+                data = json.loads(row["config_json"])
+                branches = data.get("serverRagBranchIds") if isinstance(data, dict) else None
+                if isinstance(branches, list) and branch_id in branches:
+                    data["serverRagBranchIds"] = [item for item in branches if item != branch_id]
+                    conn.execute("UPDATE project_environments SET config_json = ? WHERE project_key = ?;",
+                                 (json.dumps(data, ensure_ascii=False), row["project_key"]))
 
 
 def replace_project_browser_engine(engine: str, replacement: str) -> None:

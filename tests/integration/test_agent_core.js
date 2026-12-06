@@ -157,6 +157,18 @@ test('AgentCore - las definiciones y la guía del prompt siguen los interruptore
   for (const name of ['list_documents', 'search_knowledge_base', 'read_knowledge_chunk', 'read_knowledge_image']) {
     assert.ok(ragNames.includes(name), name);
   }
+  // Con la base del servidor elegida y conectada, sus knowledge_* sustituyen a las del navegador; sin conexión, vuelven.
+  const State = require('../../js/state.js');
+  const previousMcp = State.get('mcp');
+  const serverRag = ConfigStore.normalize({ activeRagBranchIds: ['branch_1'], ragSource: 'server' });
+  try {
+    State.set('mcp', { status: 'connected' });
+    assert.ok(!registry.getActiveDefinitions(serverRag).some(d => d.function.name === 'search_knowledge_base'));
+    State.set('mcp', { status: 'disconnected' });
+    assert.ok(registry.getActiveDefinitions(serverRag).some(d => d.function.name === 'search_knowledge_base'));
+  } finally {
+    State.set('mcp', previousMcp);
+  }
 
   // Las herramientas de Playwright y sus locales solo con Playwright entre los servicios MCP del proyecto.
   registry.registerTool(makeTool({ name: 'browser_fill_secret', category: 'mcp', settings: { showInSettings: true }, metadata: { mcpServerId: 'mcp_proxy' }, execute: async () => '' }));

@@ -709,7 +709,15 @@
     });
   }
 
-  /** Imagen rag-image://docId:imgId guardada en la base de conocimiento, como data URL; null si no existe. */
+  /** Imagen de la base del navegador o, si no está y hay servidor, de la del servidor; null si no existe. */
+  async function findRagImage({ documentId, imageId }) {
+    const local = await resolveDep('ChatRagStorage', './ragStorage.js').getDocumentImage(documentId, imageId);
+    if (local) return local;
+    const manager = resolveDep('ChatMCP', './mcp.js').manager;
+    return manager.isConnected() ? (await manager.request('zerochat/rag/images/get', { documentId, imageId })).image : null;
+  }
+
+  /** Imagen rag-image://docId:imgId guardada en una base de conocimiento, como data URL; null si no existe. */
   async function loadRagImage(ref) {
     if (resolvedRagImagesCache.has(ref)) {
       const cached = resolvedRagImagesCache.get(ref);
@@ -719,7 +727,7 @@
     }
     const reference = Utils.parseRagImageRef(ref);
     if (!reference) return null;
-    const imageRecord = await resolveDep('ChatRagStorage', './ragStorage.js').getDocumentImage(reference.documentId, reference.imageId);
+    const imageRecord = await findRagImage(reference);
     if (!imageRecord?.dataUrl) return null;
     const finalUrl = await resolveDep('ChatFileParser', './file-parser.js').convertCmykDataUrlToRgb(imageRecord.dataUrl);
     resolvedRagImagesCache.set(ref, finalUrl);

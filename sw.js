@@ -4,7 +4,7 @@
  * y actualización en segundo plano (Stale-While-Revalidate).
  */
 
-const CACHE_NAME = 'zerochat-v11.23.1';
+const CACHE_NAME = 'zerochat-v11.24.0';
 
 const PRECACHE_ASSETS = [
   './zerochat.html',
@@ -41,6 +41,9 @@ const PRECACHE_ASSETS = [
   './js/ragStorage.js',
   './js/rag-index.js',
   './js/ingestionEngine.js',
+  './js/rag-local-source.js',
+  './js/rag-server-source.js',
+  './js/rag-backup.js',
   './js/rag-service.js',
   './js/rag-ui.js',
   './js/ui-dialogs.js',

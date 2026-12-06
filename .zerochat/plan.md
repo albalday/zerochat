@@ -35,3 +35,22 @@
 ## M106 Simplificación estructural (auditoría 11.21): closed 2026-12-06
 
 ## M107 Edición y borrado en el navegador de ficheros: closed 2026-12-06
+
+## M108 RAG en backend
+Goal: RAG propio en el backend (una base SQLite con FTS5 por rama) para el chat, el runner y los agentes CLI, manteniendo el RAG local del navegador cuando no hay backend; el usuario elige en el panel qué base usa.
+Done when: con backend y «Servidor» elegido, el panel gestiona ramas en ~/zerochat/rag/ (subidas desde el navegador) y las herramientas Python buscan con FTS5 también en runner y agentes CLI; con «Navegador» o sin backend todo funciona como antes con su selección por proyecto solo en el navegador; documentación y ayuda ES/EN al día y pasan todos los niveles de AGENTS.md §4 y el lint.
+- [x] M108-T1 RAG 100% local: sacar activeRagBranchIds del entorno de proyecto del servidor (db.py, validador, tope, py/README) y guardar la selección de ramas por proyecto solo en el navegador; descartar ids sin rama en IndexedDB y quitar la rama borrada de todos los proyectos (retoma M105-T3) (2026-12-06)
+- [x] M108-T2 Extraer la interfaz de almacenamiento común del panel RAG (local IndexedDB) sin cambiar el comportamiento (2026-12-06)
+- [x] M108-T3 RAG de servidor: una base SQLite por rama en ~/zerochat/rag/<branchId>.db (meta, documentos, fragmentos FTS5, imágenes), RPC de gestión y subida por partes de lo ya extraído (2026-12-06)
+- [x] M108-T4 Herramientas RAG en Python (búsqueda FTS5, listar documentos, leer fragmento con vecinos, leer imagen) y selección de ramas por proyecto en el servidor (2026-12-06)
+- [x] M108-T5 Adaptador del panel al backend: selector Navegador/Servidor y reparto de herramientas JS o Python según la base elegida (2026-12-06)
+- [x] M108-T6 Documentación (architecture, py/README, js/README) y ayuda ES/EN del RAG de servidor (2026-12-06)
+- [x] M108-T7 Fuente única y paridad de contratos RAG: formatos, idiomas y topes de rama compartidos entre JS y Python (con test de arquitectura), predicado usesBrowserRag único, reutilización de patrones de id en knowledge.py sin código muerto y soporte de punto en sanitizeImageUrl (2026-12-06)
+- [x] M108-T8 Imágenes, almacén y respaldos RAG de extremo a extremo: bloque MCP image para agentes CLI y límites/MIME simétricos con read_file en knowledge_image, conversión CMYK/WebP y tope de 6 MiB en ingesta, conservación de document.path en respaldos, permisos 0600/errores en store.py y pruebas de bordes y AcpToolServer (2026-12-06)
+- [x] M108-T9 Recuperación, lectura y contexto en knowledge_*: tokenización sin _ alineada con unicode61, stopwords, tope por documento antes de LIMIT y cobertura de términos antes de RRF en knowledge_search, separador --- y alias de chunk en knowledge_read, exposición de nombre/idioma/descripción de ramas activas y filtro de ramas existentes en AcpToolServer (2026-12-06)
+- [x] M108-T10 Sincronización, errores, cancelación y ahorro de RPC en el panel RAG: refresco con modo servidor y chats de agente, reversión y aviso si falla saveProjectEnvironment, poda persistente de ramas borradas en disco, feedback visible y maxlength en el editor, AbortSignal en subida por partes y eliminación de llamadas branches/list duplicadas (2026-12-06)
+- [x] M108-T11 Descripciones de imágenes en la base del servidor: tabla image_descriptions (sin migración), RPC de pendientes/guardar/contar, descripción indexada en FTS junto al fragmento que la referencia, pruebas (2026-12-06)
+- [ ] M108-T12 Volcar local<<>>servidor: exportación/importación de bases RAG entre almacén local e servidor, incluidas las descripciones de imágenes
+- [x] M108-T13 Trabajo de descripción de imágenes: modo del runner que recorre las imágenes pendientes de una rama con el perfil elegido (filtros de tamaño, sin repetidas por hash, reanudable, parable), progreso en step_text y registro en el historial de Agentes (2026-12-06)
+- [x] M108-T14 Panel de descripción de imágenes: contadores imágenes/descritas consultados al abrir la rama, lanzamiento con perfil y filtros, i18n ES/EN y ayuda (2026-12-06)
+

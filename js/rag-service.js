@@ -111,7 +111,7 @@
     if (!branchIds) return '';
     try {
       const branches = await resolveBranches(branchIds);
-      const names = branches.map(b => b.name).join(', ');
+      const names = branches.map(b => (b.description ? `${b.name} (${b.description})` : b.name)).join(', ');
 
       const label = branches.length === 1
         ? `[ACTIVE KNOWLEDGE BASE: ${names}]`

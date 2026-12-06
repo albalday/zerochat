@@ -326,6 +326,61 @@ class ServerRunsInfrastructureTest(unittest.TestCase):
         with mock.patch.dict(os.environ, {"ZEROCHAT_RUN_ID": "propia"}):
             self.assertEqual(zerochat.run_session_from_args(parser, parser.parse_args(["--conversation", "conv_cron"])).run_id, "propia")
 
+    def test_describe_images_valida_su_run_file_y_el_runner_solo_toca_su_rama(self):
+        branch_id = zerochat.rag_create_branch({"name": "Fin"})["id"]
+        other_id = zerochat.rag_create_branch({"name": "Otra"})["id"]
+        for target in (branch_id, other_id):
+            zerochat.rag_begin_document(target, {"id": "doc_a", "title": "a.pdf", "fileType": "pdf"})
+            zerochat.rag_append_document(target, "doc_a", [{"order": 0, "content": "![F](rag-image://doc_a:img_1)"}],
+                                         [{"id": "img_1", "dataUrl": "data:image/png;base64,AA"}])
+            zerochat.rag_commit_document(target, "doc_a")
+        parse = lambda fields: zerochat.parse_run_request(run_md({"agent": "rag-images", "prompt": "Describe", **fields}).encode())
+        top = zerochat.RAG_PART_MAX_BYTES
+        request = parse({"describeImages": branch_id, "minImageBytes": 0, "maxImageBytes": top})
+        self.assertEqual((request["describeImages"], request["minImageBytes"], request["maxImageBytes"]), (branch_id, 0, top))
+        for fields in ({"describeImages": branch_id, "maxImageBytes": top + 1}, {"describeImages": branch_id, "minImageBytes": 2, "maxImageBytes": 1},
+                       {"maxImageBytes": 5}, {"describeImages": "../x"}, {"describeImages": branch_id, "controller": True}):
+            with self.assertRaises(ValueError, msg=fields):
+                parse(fields)
+        with self.assertRaises(ValueError):
+            zerochat.parse_run_request(run_md({"agent": "rag-images", "conversation_id": "session_x", "describeImages": branch_id}).encode())
+
+        grant = zerochat.TokenGrant(token="t", kind="runner", date="", created_at=0.0, run_id="r")
+        self.assertTrue(grant.allows("zerochat/run/rag/describe"))
+        self.assertFalse(grant.allows("zerochat/rag/images/stats"))
+
+        zerochat.RUN_SESSION = zerochat.RunSession("Hola")
+        _, err, _ = dispatch_run("zerochat/run/rag/pending", {"run_id": zerochat.RUN_SESSION.run_id})
+        self.assertEqual(err["code"], -32602, "Una ejecución sin describeImages no toca la base")
+        session = zerochat.RUN_SESSION = zerochat.RunSession("Describe", describe_images={"describeImages": branch_id, "maxImageBytes": 9})
+        self.assertEqual(dispatch_run("zerochat/run/prompt", {"run_id": session.run_id})[0]["describe_images"],
+                         {"describeImages": branch_id, "maxImageBytes": 9})
+        pending, err, _ = dispatch_run("zerochat/run/rag/pending", {"run_id": session.run_id, "after": 0, "branchId": other_id})
+        self.assertEqual((pending["items"][0]["imageId"], pending["stats"]), ("img_1", {"images": 1, "described": 0}))
+        _, err, _ = dispatch_run("zerochat/run/rag/describe", {"run_id": session.run_id, "branchId": other_id, "documentId": "doc_a",
+                                                               "imageId": "img_1", "text": "Figura", "model": "qwen"})
+        self.assertIsNone(err)
+        self.assertEqual((zerochat.rag_image_stats(branch_id)["described"], zerochat.rag_image_stats(other_id)["described"]), (1, 0))
+
+    def test_el_panel_lanza_la_descripcion_de_imagenes_como_agente_del_proyecto(self):
+        branch_id = zerochat.rag_create_branch({"name": "Fin"})["id"]
+        zerochat.save_general_profile({"name": "qwen", "settings": {}})
+        zerochat.save_general_profile({"name": "Agy", "settings": {"apiType": "agy-cli", "apiUrl": "agy-cli://local"}})
+        launch = lambda params: zerochat.dispatch_local("zerochat/rag/images/describe", {"branchId": branch_id, "profile": "qwen",
+                                                                                        "prompt": "Describe", **params}, CTX)
+        for params in ({"branchId": "branch_no"}, {"profile": "Agy"}, {"profile": "nadie"}, {}):
+            self.assertEqual(launch(params)[1]["code"], -32602, params)  # {}: el proyecto aún no tiene entorno guardado
+        zerochat.save_project_environment(CTX.key, {"systemDataPrompt": "Prompt"})
+        self.assertEqual(launch({"maxImageBytes": zerochat.RAG_PART_MAX_BYTES + 1})[1]["code"], -32602)
+        with mock.patch.object(zerochat, "launch_run_file", return_value={"run_id": "run_1", "pid": 1}) as launched:
+            result, err, _ = launch({"minImageBytes": 100})
+        self.assertIsNone(err)
+        request, cwd = launched.call_args.args
+        self.assertEqual(cwd, Path(CTX.workspace_dir))
+        self.assertEqual({key: request[key] for key in ("agent", "profile", "describeImages", "minImageBytes", "prompt")},
+                         {"agent": "rag-images", "profile": "qwen", "describeImages": branch_id, "minImageBytes": 100, "prompt": "Describe"})
+        self.assertEqual(result, {"conversationId": request["conversation_id"], "runId": "run_1"})
+
     def test_run_file_valida_la_peticion_crea_o_continua_la_conversacion_y_exige_entorno_guardado(self):
         # Las sesiones de esta prueba quedan anotadas en runs como vivas (son este proceso) y nunca terminan: con un
         # run_id fijo, como el hijo de zerochat/run/start, la siguiente de la misma conversación no las toma por otra.
@@ -1555,7 +1610,7 @@ class ServerRunsInfrastructureTest(unittest.TestCase):
     def test_run_project_environment_y_aviso_del_runner(self):
         use_data_dir(self)
         env = {"systemDataPrompt": "Del proyecto", "mcpServers": ["imap", "calendario", "playwright"],
-               "enabledTools": {"run_command": True, "search_web": False}, "activeRagBranchIds": []}
+               "enabledTools": {"run_command": True, "search_web": False}}
         zerochat.RUN_SESSION = None
         self.assertIs(zerochat.run_project_environment(env), env, "Fuera de una ejecución, el guardado tal cual")
         zerochat.RUN_SESSION = zerochat.RunSession("Hola", system_data_prompt="Manual")

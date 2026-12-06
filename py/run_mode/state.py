@@ -21,6 +21,7 @@ from core.logging import console_error, log_event, timestamp_message
 from core.live_events import notify_live_change
 from core.process import _kill_process_tree, _pid_alive, _process_start_token, wait_pid_exit
 from core.rpc import INTERNAL_ERROR, INVALID_PARAMS, METHOD_NOT_FOUND, RpcOutcome, dispatch_table, rpc_error, rpc_result
+from rag.store import rag_describe_image, rag_image_for_description, rag_image_stats, rag_pending_images
 from run_mode.run_file import run_request_bytes
 from run_mode.run_profiles import require_run_executable, resolve_run_profiles
 from security.context import SecurityContext
@@ -537,7 +538,7 @@ class RunSession(ControllerState):
                  agent: str | None = None, launch: dict | None = None, controller: bool = False,
                  track_run: bool = False, reasoning: str | None = None, subagents: bool = False, browser_session: str | None = None,
                  fallback_profile: str | None = None, reasoning_explicit: bool | None = None,
-                 persist_state: bool = True, allow_project_write: bool = False):
+                 persist_state: bool = True, allow_project_write: bool = False, describe_images: dict | None = None):
         super().__init__()
         env_run_id = os.environ.get("ZEROCHAT_RUN_ID", "").strip()
         self.run_id = run_id.strip() if (run_id and isinstance(run_id, str) and run_id.strip()) else (env_run_id or secrets.token_urlsafe(24))
@@ -586,6 +587,9 @@ class RunSession(ControllerState):
         self.fallback_profile = fallback_profile
         self.used_profile = profile
         self.allow_project_write = bool(allow_project_write)
+        # describeImages de --run-file con sus topes de tamaño: el runner describe las imágenes de esa rama, y solo de
+        # ella, con zerochat/run/rag/* en lugar de hacer un turno de chat.
+        self.describe_images = describe_images
         # Fichero donde se escribe la conversación exportada (formato por su extensión); None, sin exportar.
         self.export_path = export_path
         self.exported = False
@@ -795,7 +799,8 @@ def _rpc_prompt(params: dict, session: RunSession) -> RpcOutcome:
                        # El listado no lleva API keys; la del que active la pide con zerochat/run/profile.
                        "profiles": list_general_profiles(),
                        "export": export_format, "max_steps": session.max_steps, "project_mode": session.project_mode,
-                       "reasoning": session.reasoning, "subagents": session.controller})
+                       "reasoning": session.reasoning, "subagents": session.controller,
+                       "describe_images": session.describe_images})
 
 
 def take_fallback(session: RunSession) -> bool:
@@ -923,6 +928,29 @@ def _rpc_result(params: dict, session: RunSession) -> RpcOutcome:
     return rpc_result({"ok": True})
 
 
+def _describe_branch(session: RunSession) -> str:
+    """La rama de describeImages: el runner nunca elige otra."""
+    if not session.describe_images:
+        raise ValueError("Esta ejecución no describe imágenes.")
+    return session.describe_images["describeImages"]
+
+
+def _rpc_rag(handler):
+    """Un método zerochat/run/rag/* sobre la rama de la ejecución, con los errores de la base como parámetros no válidos."""
+    def call(params: dict, session: RunSession) -> RpcOutcome:
+        try:
+            return rpc_result(handler(_describe_branch(session), params))
+        except ValueError as exc:
+            return rpc_error(INVALID_PARAMS, str(exc))
+        except (sqlite3.Error, OSError) as exc:
+            return rpc_error(INTERNAL_ERROR, f"Error en la base de conocimiento: {exc}", str(exc))
+    return call
+
+
+def _rag_pending(branch_id: str, params: dict) -> dict:
+    return {**rag_pending_images(branch_id, params.get("after", 0)), "stats": rag_image_stats(branch_id)}
+
+
 # La interfaz del servidor principal lanza y detiene ejecuciones; la de una ejecución (con su run_id) le
 # pide el prompt e informa del progreso, la exportación y el resultado.
 RUN_CONTROL_METHODS = {"zerochat/run/start": _rpc_start, "zerochat/run/cancel": _rpc_cancel}
@@ -933,6 +961,12 @@ RUN_SESSION_METHODS = {
     "zerochat/run/usage": _rpc_usage,
     "zerochat/run/export": _rpc_export,
     "zerochat/run/result": _rpc_result,
+    # Las de una ejecución describeImages: imágenes pendientes con el recuento de la rama, una imagen con su contexto y
+    # guardar su descripción.
+    "zerochat/run/rag/pending": _rpc_rag(_rag_pending),
+    "zerochat/run/rag/image": _rpc_rag(lambda branch_id, p: rag_image_for_description(branch_id, p.get("documentId"), p.get("imageId"))),
+    "zerochat/run/rag/describe": _rpc_rag(lambda branch_id, p: rag_describe_image(
+        branch_id, p.get("documentId"), p.get("imageId"), p.get("text"), p.get("model"))),
 }
 
 

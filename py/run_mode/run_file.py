@@ -6,6 +6,7 @@ import re
 
 from browser.config import validate_browser_session_name
 from core.limits import MAX_HTTP_BODY_BYTES, RUN_REASONING_LEVELS
+from rag.store import RAG_PART_MAX_BYTES, validate_rag_id
 from storage.db import _validate_conversation_id, validate_agent_id, validate_project_prompt
 
 
@@ -16,10 +17,15 @@ from storage.db import _validate_conversation_id, validate_agent_id, validate_pr
 RUN_FILE_TEXT_KEYS = ("conversation_id", "prompt", "profile", "fallbackProfile", "agent")
 # Límites opcionales de la ejecución: llamadas al modelo y segundos desde el arranque del proceso, con su máximo.
 RUN_FILE_LIMIT_KEYS = {"maxSteps": 1000, "timeout": 24 * 60 * 60}
+# describeImages: la rama de la base del servidor cuyas imágenes sin descripción recorre la ejecución, una llamada al
+# modelo por imagen con el prompt como instrucción, en lugar de un turno de chat. Con minImageBytes y maxImageBytes
+# (bytes de la imagen, hasta lo que cabe en una parte de la base) se salta las que quedan fuera.
+RUN_FILE_IMAGE_BYTE_KEYS = ("minImageBytes", "maxImageBytes")
 # El run-file es Markdown: una cabecera fija entre dos líneas '---' con estas claves (`clave: valor`) y un cuerpo con las
 # secciones <!-- system --> (systemDataPrompt, el manual del agente) y <!-- prompt --> (la tarea). El texto del cuerpo
 # que no va tras ningún marcador es el system.
-RUN_FILE_HEADER_KEYS = ("agent", "conversation_id", "profile", "fallbackProfile", "controller", "projectMode", "reasoning", "browserSession") + tuple(RUN_FILE_LIMIT_KEYS)
+RUN_FILE_HEADER_KEYS = ("agent", "conversation_id", "profile", "fallbackProfile", "controller", "projectMode", "reasoning",
+                        "browserSession", "describeImages") + tuple(RUN_FILE_LIMIT_KEYS) + RUN_FILE_IMAGE_BYTE_KEYS
 RUN_FILE_SECTIONS = {"system": "systemDataPrompt", "prompt": "prompt"}
 _RUN_FILE_BOOLEAN_KEYS = ("controller", "projectMode")
 _RUN_FILE_SECTION = re.compile(r"<!--[ \t]*(system|prompt)[ \t]*-->[ \t]*")
@@ -39,7 +45,7 @@ def _header_value(key: str, raw: str):
     texto, que parse_run_request rechaza con el mensaje de esa clave si no vale."""
     if key in _RUN_FILE_BOOLEAN_KEYS and raw in ("true", "false"):
         return raw == "true"
-    if key in RUN_FILE_LIMIT_KEYS and raw.isascii() and raw.isdigit():
+    if (key in RUN_FILE_LIMIT_KEYS or key in RUN_FILE_IMAGE_BYTE_KEYS) and raw.isascii() and raw.isdigit():
         return int(raw)
     return raw
 
@@ -169,6 +175,30 @@ def _agent_options(data: dict) -> dict:
     return options
 
 
+def _describe_options(data: dict) -> dict:
+    """describeImages con sus topes de tamaño: necesita el prompt (la instrucción de cada imagen) y no es controladora."""
+    if "describeImages" not in data:
+        if any(key in data for key in RUN_FILE_IMAGE_BYTE_KEYS):
+            raise ValueError("minImageBytes y maxImageBytes solo se usan con describeImages")
+        return {}
+    options: dict = {"describeImages": validate_rag_id(data["describeImages"], "describeImages")}
+    sizes: dict[str, int] = {}
+    for key in RUN_FILE_IMAGE_BYTE_KEYS:
+        if key in data:
+            value = data[key]
+            if isinstance(value, bool) or not isinstance(value, int) or not 0 <= value <= RAG_PART_MAX_BYTES:
+                raise ValueError(f"{key} debe ser un entero entre 0 y {RAG_PART_MAX_BYTES}")
+            sizes[key] = value
+    options.update(sizes)
+    if sizes.get("minImageBytes", 0) > sizes.get("maxImageBytes", RAG_PART_MAX_BYTES):
+        raise ValueError("minImageBytes no puede superar maxImageBytes")
+    if not isinstance(data.get("prompt"), str) or not data["prompt"].strip():
+        raise ValueError("describeImages necesita prompt: la instrucción con la que se describe cada imagen")
+    if data.get("controller") is True:
+        raise ValueError("describeImages no se combina con controller")
+    return options
+
+
 def parse_run_request_explicit(raw: bytes) -> tuple[dict, bool]:
     """Valida el contenido de --run-file y devuelve (campos limpios, si indicó reasoning explícitamente)."""
     data = _run_request_object(raw)
@@ -188,6 +218,7 @@ def parse_run_request_explicit(raw: bytes) -> tuple[dict, bool]:
             raise ValueError("systemDataPrompt debe ser un texto")
         request["systemDataPrompt"] = validate_project_prompt(data["systemDataPrompt"])
     request.update(_agent_options(data))
+    request.update(_describe_options(data))
     for key, maximum in RUN_FILE_LIMIT_KEYS.items():
         if key in data:
             value = data[key]

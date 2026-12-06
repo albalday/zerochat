@@ -332,6 +332,7 @@
   function applySessionServerMode(conversation) {
     if (!conversation || ConversationService.isAgentConversation(conversation)) return;
     UIProfiles.setServerMode(ServerRun.isServerConversation(conversation) && ServerRun.isAvailable());
+    RagUI.syncSource();
   }
 
   async function applySessionProfileAndReasoning(conversation) {
@@ -362,12 +363,16 @@
     if (!ServerRun.isAvailable()) {
       if (UIProfiles.isServerMode()) UIProfiles.setServerMode(false);
       else UIProfiles.syncActiveProfileTrigger();
+      RagUI.syncSource();
       return;
     }
     const activeId = getCurrentSessionId();
     const session = State.get('sessions')?.list?.find(s => s.id === activeId);
     if (session) applySessionServerMode(session);
-    else UIProfiles.syncActiveProfileTrigger();
+    else {
+      UIProfiles.syncActiveProfileTrigger();
+      RagUI.syncSource();
+    }
   }
 
   const syncLiveServerRun = () => UIConversation.renderLiveServerRun(
@@ -812,6 +817,7 @@
       resetTelemetryDisplay,
       updateUIFromConfig,
       onServerModeChanged: active => {
+        RagUI.syncSource();
         persistActiveSessionSettings({
           serverRun: active,
           profileId: getActiveProfileId(),
@@ -981,7 +987,7 @@
     setupEventListeners();
     if (UISidebar.isMobile()) UISidebar.closeSidebar(elements);
 
-    RagUI.initRagUI({ serverMode: isServerRunEnabled });
+    RagUI.initRagUI({ serverMode: () => Boolean(activeAgentSession()) || isServerRunEnabled() });
     UIConnection.mount({
       openButton: elements.btnOpenConnection, local: elements.settingLocalBackend,
       remoteFields: elements.connectionRemoteFields, url: elements.settingBackendUrl,

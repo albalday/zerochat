@@ -23,6 +23,25 @@
     return [...new Set(value.filter(id => typeof id === 'string').map(id => id.trim()).filter(Boolean))];
   }
 
+  /** Resumen en solo lectura de las ramas del servidor activas en el proyecto (nombre, idioma y descripción). */
+  function normalizeServerRagBranches(value) {
+    if (!Array.isArray(value)) return [];
+    const seen = new Set();
+    const branches = [];
+    for (const item of value) {
+      const id = typeof item?.id === 'string' ? item.id.trim() : '';
+      if (!id || seen.has(id)) continue;
+      seen.add(id);
+      branches.push({
+        id,
+        name: String(item.name || id).trim(),
+        language: String(item.language || 'spanish').trim().toLowerCase() || 'spanish',
+        description: String(item.description || '').trim()
+      });
+    }
+    return branches;
+  }
+
   /** Navegador de Playwright del proyecto tal como lo valida el servidor, o null si no lo hay. */
   const normalizeBrowserConfig = value => (value && typeof value === 'object' && !Array.isArray(value) ? clone(value) : null);
 
@@ -40,7 +59,7 @@
       enabledTools,
       mcpServers: normalizeUniqueIdList(source.mcpServers),
       browserConfig: normalizeBrowserConfig(source.browserConfig),
-      activeRagBranchIds: normalizeUniqueIdList(source.activeRagBranchIds),
+      serverRagBranchIds: normalizeUniqueIdList(source.serverRagBranchIds),
       updatedAt: Number.isFinite(Number(source.updatedAt)) ? Number(source.updatedAt) : 0
     };
   }
@@ -65,24 +84,61 @@
           enabledTools: clone(source.enabledTools),
           mcpServers: clone(source.mcpServers),
           browserConfig: clone(source.browserConfig),
-          activeRagBranchIds: clone(source.activeRagBranchIds)
+          serverRagBranchIds: clone(source.serverRagBranchIds)
         }
       : {
           systemDataPrompt: DEFAULTS.systemDataPrompt,
           enabledTools: {},
           mcpServers: [],
           browserConfig: DEFAULTS.browserConfig,
-          activeRagBranchIds: []
+          serverRagBranchIds: []
         };
+  }
+
+  /** Ramas RAG activas que este navegador guarda para el proyecto `projectKey` (general si vacío). */
+  function ragBranchesOf(projectKey) {
+    return normalizeUniqueIdList(Storage.loadRagBranchSelections()[projectEnvironmentKey(projectKey)]);
   }
 
   /**
    * Aplica a la configuración en ejecución el entorno que entrega el servidor para el proyecto activo (y lo
-   * respalda si es general); sin entorno guardado, los valores predeterminados para no arrastrar el proyecto previo.
+   * respalda si es general) junto a sus ramas RAG de este navegador; sin entorno guardado, los valores
+   * predeterminados para no arrastrar el proyecto previo.
    */
   function applyProjectEnvironment(projectKey, serverEnv) {
     const source = serverEnv.saved ? backupProjectEnvironment(projectKey, serverEnv) : null;
-    return updateRuntime(projectEnvironmentPatch(source));
+    const serverRagBranches = serverEnv.saved ? normalizeServerRagBranches(serverEnv.serverRagBranches) : [];
+    return updateRuntime({ ...projectEnvironmentPatch(source), serverRagBranches, activeRagBranchIds: ragBranchesOf(projectKey) });
+  }
+
+  /** Guarda en este navegador las ramas RAG activas del proyecto `projectKey`, las aplica y las devuelve. */
+  function setActiveRagBranchIds(projectKey, ids) {
+    const clean = normalizeUniqueIdList(ids);
+    const selections = Storage.loadRagBranchSelections();
+    const key = projectEnvironmentKey(projectKey);
+    if (clean.length) selections[key] = clean;
+    else delete selections[key];
+    Storage.saveRagBranchSelections(selections);
+    return updateRuntime({ activeRagBranchIds: clean }).activeRagBranchIds;
+  }
+
+  /** Quita de todos los proyectos, y de la configuración en ejecución, las ramas que ya no están en `existingIds`. */
+  function pruneRagBranchSelections(existingIds) {
+    const existing = new Set(existingIds);
+    const keep = ids => normalizeUniqueIdList(ids).filter(id => existing.has(id));
+    const selections = Storage.loadRagBranchSelections();
+    let changed = false;
+    for (const [key, ids] of Object.entries(selections)) {
+      const kept = keep(ids);
+      if (kept.length === (Array.isArray(ids) ? ids.length : -1)) continue;
+      changed = true;
+      if (kept.length) selections[key] = kept;
+      else delete selections[key];
+    }
+    if (changed) Storage.saveRagBranchSelections(selections);
+    const active = getActive().activeRagBranchIds;
+    const kept = keep(active);
+    return kept.length === active.length ? getActive() : updateRuntime({ activeRagBranchIds: kept });
   }
 
   function normalize(config = {}) {
@@ -107,6 +163,9 @@
     next.projectMode = next.projectMode !== false;
     next.subagents = next.subagents === true;
     next.activeRagBranchIds = normalizeUniqueIdList(next.activeRagBranchIds);
+    next.serverRagBranchIds = normalizeUniqueIdList(next.serverRagBranchIds);
+    next.serverRagBranches = normalizeServerRagBranches(next.serverRagBranches);
+    next.ragSource = next.ragSource === 'server' ? 'server' : 'browser';
     next.mcpServers = normalizeUniqueIdList(next.mcpServers);
     next.browserConfig = normalizeBrowserConfig(next.browserConfig);
     next.modelReasoningConfig = next.modelReasoningConfig && typeof next.modelReasoningConfig === 'object' ? clone(next.modelReasoningConfig) : null;
@@ -140,7 +199,8 @@
     'useProxy',
     'proxyKey',
     'projectMode',
-    'subagents'
+    'subagents',
+    'ragSource'
   ]);
 
   function pickGlobalPreferences(source) {
@@ -179,7 +239,7 @@
       if (globalPrefs.activeProfile?.id) activeProfile = Profiles.get(globalPrefs.activeProfile.id);
     } catch (_) { /* perfiles no disponibles: se arranca sin perfil activo */ }
     const generalPatch = projectEnvironmentPatch(getGeneralEnvironment());
-    const base = { ...DEFAULTS, ...globalPrefs, ...generalPatch, modelContextLimit: null };
+    const base = { ...DEFAULTS, ...globalPrefs, ...generalPatch, activeRagBranchIds: ragBranchesOf(''), modelContextLimit: null };
     return commit(activeProfile ? applyProfile(base, activeProfile) : withoutProfile(base));
   }
 
@@ -246,13 +306,19 @@
     return activateProfile(activeId, { sessionOnly: current.sessionOnly });
   }
 
+  /** La base de conocimiento en uso es la del servidor: elegida en el panel RAG y con el servidor conectado. */
+  const usesServerRag = config => config.ragSource === 'server' && State.get('mcp')?.status === 'connected';
+  /** La base de conocimiento del navegador está activa para el turno (no se usa la del servidor y hay ramas activas). */
+  const usesBrowserRag = config => !usesServerRag(config) && config.activeRagBranchIds.length > 0;
+
   function subscribe(listener) {
     return State.subscribe('config', listener);
   }
 
   return {
     DEFAULT_SYSTEM_DATA_PROMPT, GLOBAL_PREFERENCE_KEYS, normalize,
-    getGeneralEnvironment, backupProjectEnvironment, applyProjectEnvironment,
-    initialize, getActive, updateRuntime, activateProfile, deactivateProfile, refreshActiveProfile, subscribe
+    getGeneralEnvironment, backupProjectEnvironment, applyProjectEnvironment, setActiveRagBranchIds, pruneRagBranchSelections,
+    initialize, getActive, updateRuntime, activateProfile, deactivateProfile, refreshActiveProfile, subscribe,
+    usesServerRag, usesBrowserRag
   };
 }));

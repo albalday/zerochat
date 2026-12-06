@@ -31,7 +31,8 @@
     },
     category: 'rag',
     settings: { showInSettings: false },
-    isAvailable: config => config.activeRagBranchIds.length > 0,
+    // Solo con la base de conocimiento del navegador en uso; la del servidor tiene sus herramientas knowledge_*.
+    isAvailable: config => Utils.resolveDep('ChatConfig', './config-store.js').usesBrowserRag(config),
     execute: (args, context) => context.services.ragService.readKnowledgeChunk(context.activeRagBranchIds, args),
     result: {
       toModel: (_args, result) => result.content || JSON.stringify(result),

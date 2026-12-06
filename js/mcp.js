@@ -354,6 +354,8 @@
         const usesBrowser = (isLocal && getAgentCore().PLAYWRIGHT_LOCAL_TOOLS.has(toolName)) || (external && sourceServer === PLAYWRIGHT_SERVER_ID);
         // check_agents, launch_agent…: el servidor las marca; se encienden con «Subagentes», no en Ajustes.
         const isController = isLocal && rt.metadata?.controller === true;
+        // knowledge_*: el servidor las marca; se ofrecen con ramas de la base del servidor activas en el proyecto.
+        const isKnowledge = isLocal && rt.metadata?.knowledge === true;
         const namespacedName = publicToolName(isLocal ? null : sourceServer, toolName);
         if (external && rt.name !== namespacedName) throw new Error('Invalid external MCP public name');
         if (toolInstances.some(tool => tool.name === namespacedName)) throw new Error('Duplicate MCP public name');
@@ -373,9 +375,10 @@
           // Una espera tiene que verse sin desplegarla.
           displayMode: isLocalWait ? 'expanded' : undefined,
           isAvailable: config => (!isLocal || localToolsAvailable())
-            && (!isController || config?.subagents === true),
+            && (!isController || config?.subagents === true)
+            && (!isKnowledge || (getConfig().usesServerRag(config) && config.serverRagBranchIds.length > 0)),
           // Un servicio externo declara en su service.json si la herramienta empieza activada.
-          settings: { showInSettings: !isController, defaultEnabled: !external || rt.metadata?.enabledByDefault !== false },
+          settings: { showInSettings: !isController && !isKnowledge, defaultEnabled: !external || rt.metadata?.enabledByDefault !== false },
           metadata: {
             iconSvg: Icons.get('plug', { size: 14 }),
             mcpServerName: serverName,
@@ -481,6 +484,9 @@
       const Config = getConfig();
       if (this.isConnected()) {
         const res = await this.request('zerochat/project/environment/set', patch);
+        if (Array.isArray(res.projectEnvironment?.serverRagBranches)) {
+          Config.updateRuntime({ serverRagBranches: res.projectEnvironment.serverRagBranches });
+        }
         return Config.backupProjectEnvironment(currentProject(), res.projectEnvironment);
       }
       return Config.backupProjectEnvironment('', { ...Config.getGeneralEnvironment(), ...patch, updatedAt: Date.now() });

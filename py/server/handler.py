@@ -18,6 +18,7 @@ from core.environment import get_static_root, is_loopback_host
 from core.limits import MAX_HTTP_BODY_BYTES, MAX_RPC_METHOD_LENGTH, MAX_TOOL_NAME_LENGTH
 from core.logging import console_error, format_log_error, log_event
 from core.version import VERSION
+from rag.store import RAG_PART_MAX_BYTES
 from run_mode.state import RUN_EXPORT_MAX_BODY_BYTES, current_run_session
 from security.context import PROJECT_GONE_CODE, ProjectGoneError, SecurityContext, request_project_context
 from server.state import _SERVER_SHUTTING_DOWN, mark_browser_active
@@ -104,6 +105,7 @@ LARGE_BODY_LIMITS = {
     "zerochat/conversations/save": MAX_CONVERSATION_SAVE_BYTES,
     "zerochat/run/export": RUN_EXPORT_MAX_BODY_BYTES,
     "zerochat/files/write": MAX_FILE_WRITE_BODY_BYTES,
+    "zerochat/rag/documents/part": RAG_PART_MAX_BYTES,
 }
 MAX_LARGE_BODY_BYTES = max(LARGE_BODY_LIMITS.values())
 

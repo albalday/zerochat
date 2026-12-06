@@ -774,7 +774,7 @@ class AcpToolServerTest(unittest.TestCase):
         names = self.names(self.server())
         self.assertEqual(names[:2], ["render_chart", "ask_user"])
         self.assertNotIn("browser_fill_secret", names, "Sin navegador en el entorno por defecto del proyecto")
-        self.assertFalse({"run_command", "read_file", "write_file", "check_agents"} & set(names))
+        self.assertFalse({"run_command", "read_file", "write_file", "check_agents", "knowledge_search"} & set(names))
         self.assertIn("launch_agent", self.names(self.server(controller=True)))
         mcp_tools = [
             {"name": "playwright_browser_navigate", "description": "", "inputSchema": {"type": "object"},
@@ -808,6 +808,27 @@ class AcpToolServerTest(unittest.TestCase):
         self.assertEqual((ok["isError"], json.loads(ok["content"][0]["text"])["success"]), (False, True))
         self.assertTrue(server.call("render_chart", {"type": "radar", "labels": [], "datasets": []})["isError"])
         self.assertIn("not offered", server.call("run_command", {"command": "ls"})["content"][0]["text"])
+
+    def test_knowledge_en_acp_entrega_imagen_como_bloque_mcp_sin_base64_en_texto(self):
+        zerochat.save_project_environment(self.ctx.key, {"serverRagBranchIds": ["branch_inexistente"]})
+        self.assertNotIn("knowledge_search", self.names(self.server()), "Sin ramas reales en disco no se ofrecen")
+
+        branch_id = zerochat.rag_create_branch({"name": "Manuales", "language": "english", "description": "Service guides"})["id"]
+        zerochat.rag_begin_document(branch_id, {"id": "doc_acp", "title": "guia.pdf"})
+        zerochat.rag_append_document(branch_id, "doc_acp", [{"order": 0, "content": "turbina eólica"}], [
+            {"id": "img_1", "dataUrl": "data:image/png;base64,iVBORw0KGgo=", "label": "Esquema"},
+        ])
+        zerochat.rag_commit_document(branch_id, "doc_acp")
+        zerochat.save_project_environment(self.ctx.key, {"serverRagBranchIds": [branch_id]})
+        server = self.server()
+        tools = {tool["name"]: tool for tool in server.tools()}
+        self.assertTrue(zerochat.KNOWLEDGE_TOOLS <= set(tools))
+        self.assertIn("Manuales (english — Service guides)", tools["knowledge_search"]["description"])
+        res = server.call("knowledge_image", {"ref": "rag-image://doc_acp:img_1"})
+        self.assertFalse(res["isError"])
+        self.assertEqual([block["type"] for block in res["content"]], ["text", "image"])
+        self.assertNotIn("image_base64", json.loads(res["content"][0]["text"]))
+        self.assertEqual(res["content"][1], {"type": "image", "data": "iVBORw0KGgo=", "mimeType": "image/png"})
 
     def test_ask_user_valida_opciones_y_limites_y_devuelve_marcador(self):
         server = self.server()

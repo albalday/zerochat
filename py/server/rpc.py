@@ -17,6 +17,7 @@ from core.rpc import INTERNAL_ERROR, INVALID_PARAMS, RpcOutcome, parse_nonneg_in
 from core.version import VERSION
 from mcp.manager import GLOBAL_MCP_MANAGER, project_mcp_servers
 from mcp.rpc import SERVER_CONTROL_METHODS, dispatch_server_control
+from rag.rpc import dispatch_rag
 from run_mode.acp import AcpError
 from run_mode.acp_run import list_cli_models
 from run_mode.state import current_run_session, dispatch_run, forget_conversations, run_project_environment
@@ -44,6 +45,7 @@ from tools.filesystem import (
 )
 from tools.jobs import JOBS
 from tools.jobs_rpc import dispatch_jobs
+from tools.knowledge import KNOWLEDGE_TOOLS, active_knowledge_branches
 from tools.project_files import dispatch_files
 from tools.registry import CONTROLLER_TOOL_DEFINITIONS, LOCAL_TOOLS_DEFINITIONS
 from tools.sandbox import execute_js_sandbox
@@ -52,10 +54,12 @@ from web.fetch import fetch_web_resource
 
 def _local_tools() -> list[dict]:
     """Las herramientas locales y las del controlador, en el servidor de la interfaz o en una ejecución controladora,
-    marcadas con metadata.controller: la interfaz solo las ofrece al modelo con «Subagentes» encendido."""
+    marcadas con metadata.controller: la interfaz solo las ofrece al modelo con «Subagentes» encendido. Las de la
+    base de conocimiento llevan metadata.knowledge: solo se ofrecen con ramas del servidor activas en el proyecto."""
     session = current_run_session()
     extra = CONTROLLER_TOOL_DEFINITIONS if session is None or session.controller else ()
-    return [*(dict(definition) for definition in LOCAL_TOOLS_DEFINITIONS),
+    return [*({**definition, "metadata": {"knowledge": True}} if definition["name"] in KNOWLEDGE_TOOLS else dict(definition)
+              for definition in LOCAL_TOOLS_DEFINITIONS),
             *({**definition, "metadata": {"controller": True}} for definition in extra)]
 
 
@@ -82,8 +86,14 @@ def rpc_login(params: dict) -> RpcOutcome:
         return rpc_error(INTERNAL_ERROR, f"No se pudo comprobar la contraseña: {exc}", str(exc))
 
 
+def _project_environment_payload(ctx: SecurityContext, env: dict | None = None) -> dict:
+    """Entorno del proyecto entregado a la interfaz/runner, con el resumen de sus ramas activas del servidor."""
+    base = run_project_environment(get_project_environment(ctx.key) if env is None else env)
+    return {**base, "serverRagBranches": active_knowledge_branches(ctx)}
+
+
 def _initialize(_params: dict, ctx: SecurityContext) -> RpcOutcome:
-    env = run_project_environment(get_project_environment(ctx.key))
+    env = _project_environment_payload(ctx)
     if current_run_session() is not None:
         GLOBAL_MCP_MANAGER.enable_lazy_servers(project_mcp_servers(env))
     return rpc_result({
@@ -128,7 +138,7 @@ def _set_project_directory(params: dict, ctx: SecurityContext) -> RpcOutcome:
             **resolved,
             "policies": ACCESS_CONTROLLER.export_state(next_ctx),
             "projectContext": read_project_context(next_ctx),
-            "projectEnvironment": run_project_environment(get_project_environment(next_ctx.key)),
+            "projectEnvironment": _project_environment_payload(next_ctx),
         })
     except (ValueError, OSError) as exc:
         return rpc_error(INVALID_PARAMS, str(exc))
@@ -136,7 +146,7 @@ def _set_project_directory(params: dict, ctx: SecurityContext) -> RpcOutcome:
 
 def _set_project_environment(params: dict, ctx: SecurityContext) -> RpcOutcome:
     try:
-        return rpc_result({"projectEnvironment": save_project_environment(ctx.key, params)})
+        return rpc_result({"projectEnvironment": _project_environment_payload(ctx, save_project_environment(ctx.key, params))})
     except ValueError as exc:
         return rpc_error(INVALID_PARAMS, str(exc))
 
@@ -277,6 +287,7 @@ LOCAL_METHOD_GROUPS = (
     ("zerochat/profiles/", lambda method, params, _ctx: dispatch_profiles(method, params)),
     ("zerochat/conversations/", lambda method, params, _ctx: dispatch_conversations(method, params)),
     ("zerochat/blobs/", lambda method, params, _ctx: dispatch_blobs(method, params)),
+    ("zerochat/rag/", dispatch_rag),
     ("zerochat/security/", dispatch_security),
 )
 

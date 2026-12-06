@@ -99,9 +99,12 @@
     if (notifyDone) getTabAlert().notifyDone();
   }
 
-  /** Contexto RAG inicial de las ramas activas; vacío si no hay ramas o si no se pudo recuperar. */
+  /**
+   * Contexto RAG inicial de las ramas activas del navegador; vacío si no hay, si no se pudo recuperar o si la base en
+   * uso es la del servidor (sus herramientas knowledge_* se describen solas).
+   */
   async function loadRagSystemContext(elements, config) {
-    if (config.activeRagBranchIds.length === 0) return '';
+    if (!getConfig().usesBrowserRag(config)) return '';
     getGenerationStatus().setStatus(elements.generationStatus, { phase: 'rag', text: t('generation_status_rag') });
     try {
       return await resolveDep('ChatRagService', './rag-service.js').buildRagSystemContext(config.activeRagBranchIds, { lang: config.language });

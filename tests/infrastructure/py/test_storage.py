@@ -626,7 +626,6 @@ class StorageEngineTest(unittest.TestCase):
         self.assertEqual(initial_a["projectEnvironment"]["saved"], False)
         self.assertEqual(initial_a["projectEnvironment"]["browserConfig"], zerochat.BROWSER_CONFIG_DEFAULTS)
         self.assertEqual(initial_a["projectEnvironment"]["mcpServers"], [])
-        self.assertEqual(initial_a["projectEnvironment"]["activeRagBranchIds"], [])
 
         # Parche parcial en proyecto A y en general quedan aislados; otro parche parcial conserva el resto.
         res_a, err, _ = zerochat.dispatch_local("zerochat/project/environment/set", {
@@ -634,7 +633,6 @@ class StorageEngineTest(unittest.TestCase):
             "enabledTools": {"search_web": False, "run_command": True},
             "mcpServers": [" memory ", "memory", "brave"],
             "browserConfig": {"mode": "user", "userBrowser": "msedge"},
-            "activeRagBranchIds": [" branch-1 ", "branch-1", "branch-2"],
         }, ctx_a)
         self.assertIsNone(err)
         env_a = res_a["projectEnvironment"]
@@ -643,14 +641,12 @@ class StorageEngineTest(unittest.TestCase):
         self.assertEqual(env_a["enabledTools"], {"search_web": False, "run_command": True})
         self.assertEqual(env_a["mcpServers"], ["memory", "brave"])
         self.assertEqual(env_a["browserConfig"], {**zerochat.BROWSER_CONFIG_DEFAULTS, "mode": "user", "userBrowser": "msedge"})
-        self.assertEqual(env_a["activeRagBranchIds"], ["branch-1", "branch-2"])
 
-        # Actualizar solo browserConfig conserva systemDataPrompt, enabledTools, mcpServers y activeRagBranchIds de A.
+        # Actualizar solo browserConfig conserva systemDataPrompt, enabledTools y mcpServers de A.
         updated_a, err, _ = zerochat.dispatch_local("zerochat/project/environment/set", {"browserConfig": {"engine": "firefox"}}, ctx_a)
         self.assertIsNone(err)
         self.assertEqual(updated_a["projectEnvironment"]["systemDataPrompt"], "Usa Python 3.")
         self.assertEqual(updated_a["projectEnvironment"]["mcpServers"], ["memory", "brave"])
-        self.assertEqual(updated_a["projectEnvironment"]["activeRagBranchIds"], ["branch-1", "branch-2"])
         self.assertEqual(updated_a["projectEnvironment"]["browserConfig"]["engine"], "firefox")
 
         # general usa su propia fila (get_no_project_dir) sin mezclarse con A ni B.
@@ -680,12 +676,6 @@ class StorageEngineTest(unittest.TestCase):
         _, err, _ = zerochat.dispatch_local("zerochat/project/environment/set", {"mcpServers": max_servers}, ctx_b)
         self.assertIsNone(err)
         _, err, _ = zerochat.dispatch_local("zerochat/project/environment/set", {"mcpServers": [*max_servers, "extra"]}, ctx_b)
-        self.assertEqual(err["code"], -32602)
-
-        max_branches = [f"branch_{i}" for i in range(zerochat.MAX_PROJECT_RAG_BRANCHES)]
-        _, err, _ = zerochat.dispatch_local("zerochat/project/environment/set", {"activeRagBranchIds": max_branches}, ctx_b)
-        self.assertIsNone(err)
-        _, err, _ = zerochat.dispatch_local("zerochat/project/environment/set", {"activeRagBranchIds": [*max_branches, "extra"]}, ctx_b)
         self.assertEqual(err["code"], -32602)
 
         max_tools = {f"tool_{i}": True for i in range(zerochat.MAX_PROJECT_ENABLED_TOOLS)}
