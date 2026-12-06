@@ -114,6 +114,20 @@
   padding: 0 0.6rem;
 }
 
+/* Sin conexión con el servidor local: carpeta tachada y botón atenuado. */
+.btn-header-project .project-icon-offline,
+.btn-header-project[data-project-offline] .project-icon-online {
+  display: none;
+}
+
+.btn-header-project[data-project-offline] .project-icon-offline {
+  display: block;
+}
+
+.btn-header-project[data-project-offline] {
+  opacity: 0.6;
+}
+
 .header-project-name {
   overflow: hidden;
   text-overflow: ellipsis;

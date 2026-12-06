@@ -184,8 +184,6 @@ select:focus-visible {
 /* Superficie común de los paneles de configuración: fondo suave y sin borde. */
 .setting-toggle-card,
 .rag-branch-details-card,
-.rag-active-tip-card,
-.rag-help-link-card,
 .rag-document-card {
   background-color: var(--bg-surface-subtle);
   border: 0;
