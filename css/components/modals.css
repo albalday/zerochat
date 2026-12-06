@@ -1855,6 +1855,10 @@ input.form-input[readonly]:focus-visible {
     grid-column: 2 / -1;
     text-align: left;
   }
+  .project-files-actions {
+    grid-column: 4;
+    grid-row: 1;
+  }
 }
 
 /* ==========================================================================
@@ -2214,6 +2218,18 @@ input.form-input[readonly]:focus-visible {
   .reasoning-modal-body {
     flex: 1;
     overflow-y: auto;
+  }
+
+  /* A pantalla completa la lista de ficheros llega hasta el fondo del diálogo y se desplaza dentro. */
+  .project-files-view {
+    flex: 1;
+    min-height: 0;
+  }
+
+  .project-files-list {
+    flex: 0 1 auto;
+    min-height: 0;
+    max-height: none;
   }
 
   .debug-interceptor-modal {

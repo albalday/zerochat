@@ -3,7 +3,8 @@
    ========================================================================== */
 
 body.text-view-page {
-  display: block;
+  display: flex;
+  flex-direction: column;
   width: auto;
   height: auto;
   min-height: 100%;
@@ -12,6 +13,14 @@ body.text-view-page {
   background: var(--bg-app);
   color: var(--text-main);
   font-family: var(--font-sans);
+}
+
+/* Editando, la página ocupa justo el alto visible (dvh descuenta la barra del navegador móvil) y el textarea
+   se queda con lo que deja la cabecera, que en pantallas estrechas ocupa varias líneas. */
+body.text-view-editing {
+  height: 100vh;
+  height: 100dvh;
+  overflow: hidden;
 }
 
 .text-view-header {
@@ -96,6 +105,11 @@ body.text-view-page {
     padding: 0.5rem 0.75rem;
   }
 
+  .text-view-actions {
+    flex-wrap: wrap;
+    flex-shrink: 1;
+  }
+
   .text-view-content {
     padding: 0.75rem;
   }
@@ -118,8 +132,9 @@ body.text-view-page {
 .text-view-editor {
   display: block;
   box-sizing: border-box;
+  flex: 1;
+  min-height: 0;
   width: 100%;
-  height: calc(100vh - 3rem);
   border: none;
   outline: none;
   resize: none;

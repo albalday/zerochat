@@ -429,9 +429,13 @@
       saveBtn.hidden = !next;
       cancelBtn.hidden = !next;
       reloadBtn.hidden = true;
+      doc.body.classList.toggle('text-view-editing', next);
       if (next) {
         textarea.value = content.textContent;
+        // Al asignar el valor el cursor queda al final: se edita desde el principio, como se estaba leyendo.
+        textarea.setSelectionRange(0, 0);
         textarea.focus();
+        textarea.scrollTop = 0;
       }
     };
     const confirmDiscard = () => !dirty() || win.confirm(t('text_view_discard_confirm'));
