@@ -40,6 +40,7 @@
       enabledTools,
       mcpServers: normalizeUniqueIdList(source.mcpServers),
       browserConfig: normalizeBrowserConfig(source.browserConfig),
+      serverRagBranchIds: normalizeUniqueIdList(source.serverRagBranchIds),
       updatedAt: Number.isFinite(Number(source.updatedAt)) ? Number(source.updatedAt) : 0
     };
   }
@@ -63,13 +64,15 @@
           systemDataPrompt: source.systemDataPrompt === null ? DEFAULTS.systemDataPrompt : source.systemDataPrompt,
           enabledTools: clone(source.enabledTools),
           mcpServers: clone(source.mcpServers),
-          browserConfig: clone(source.browserConfig)
+          browserConfig: clone(source.browserConfig),
+          serverRagBranchIds: clone(source.serverRagBranchIds)
         }
       : {
           systemDataPrompt: DEFAULTS.systemDataPrompt,
           enabledTools: {},
           mcpServers: [],
-          browserConfig: DEFAULTS.browserConfig
+          browserConfig: DEFAULTS.browserConfig,
+          serverRagBranchIds: []
         };
   }
 
@@ -140,6 +143,7 @@
     next.projectMode = next.projectMode !== false;
     next.subagents = next.subagents === true;
     next.activeRagBranchIds = normalizeUniqueIdList(next.activeRagBranchIds);
+    next.serverRagBranchIds = normalizeUniqueIdList(next.serverRagBranchIds);
     next.mcpServers = normalizeUniqueIdList(next.mcpServers);
     next.browserConfig = normalizeBrowserConfig(next.browserConfig);
     next.modelReasoningConfig = next.modelReasoningConfig && typeof next.modelReasoningConfig === 'object' ? clone(next.modelReasoningConfig) : null;

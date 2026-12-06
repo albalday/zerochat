@@ -1,5 +1,5 @@
 # Current state
 - Milestone: M108 RAG en backend
-- Next task: M108-T4 Herramientas RAG en Python (búsqueda FTS5, listar documentos, leer fragmento con vecinos, leer imagen) y selección de ramas por proyecto en el servidor
+- Next task: M108-T5 Adaptador del panel al backend: selector Navegador/Servidor y reparto de herramientas JS o Python según la base elegida
 - Last closed: M107 (2026-12-06)
 - Last updated: 2026-12-06

@@ -26,6 +26,7 @@ from server.state import BROWSER_LEASES, BROWSER_LEASE_IDLE_SECONDS
 from storage.db import get_conversation_acp
 from tools.agents import CONTROLLER_TOOLS
 from tools.browser_secret import PLAYWRIGHT_LOCAL_TOOLS
+from tools.knowledge import KNOWLEDGE_TOOLS
 from tools.common import _tool_error
 from tools.registry import LOCAL_TOOL_HANDLERS
 
@@ -232,6 +233,9 @@ def call_tool(params: dict, ctx: SecurityContext) -> tuple[dict | None, dict | N
     # Las del controlador no piden permiso: lo dio quien lo pidió («Subagentes» en la interfaz o controller: true), y
     # fuera de un controlador sus manejadores se niegan. Con project, sus reglas de directorio deciden sin preguntar.
     if origin == "local" and tool_name in CONTROLLER_TOOLS:
+        return execute_tool(origin, tool_name, args, ctx, conversation_id)
+    # Las de conocimiento solo leen las ramas que la persona activó para el proyecto: activarlas es el permiso.
+    if origin == "local" and tool_name in KNOWLEDGE_TOOLS:
         return execute_tool(origin, tool_name, args, ctx, conversation_id)
     gate = authorize_or_challenge(origin, tool_name, args, ctx, job_key, conversation_id)
     return gate if gate is not None else execute_tool(origin, tool_name, with_job_key(args, job_key), ctx, conversation_id)

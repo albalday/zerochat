@@ -155,6 +155,7 @@ test('ChatConfig - solo el entorno de general se respalda, normalizado, para usa
     enabledTools: { search_web: false },
     mcpServers: ['memory', 'brave'],
     browserConfig: null,
+    serverRagBranchIds: [],
     updatedAt: 100
   });
 });
@@ -178,6 +179,7 @@ test('ChatConfig - applyProjectEnvironment aplica valores del proyecto, preserva
     enabledTools: { search_web: false },
     mcpServers: ['memory'],
     browserConfig: { mode: 'own', engine: 'firefox', userBrowser: 'chrome', headless: false, userAgentMode: 'auto', userAgent: '' },
+    serverRagBranchIds: ['branch_server'],
     updatedAt: 500
   });
   assert.equal(appliedA.systemDataPrompt, '');
@@ -185,6 +187,7 @@ test('ChatConfig - applyProjectEnvironment aplica valores del proyecto, preserva
   assert.deepEqual(appliedA.mcpServers, ['memory']);
   assert.equal(appliedA.browserConfig.engine, 'firefox');
   assert.deepEqual(appliedA.activeRagBranchIds, ['rag-alpha']);
+  assert.deepEqual(appliedA.serverRagBranchIds, ['branch_server']);
 
   // Proyecto nuevo sin entorno guardado en SQLite no hereda ajustes del proyecto anterior.
   const appliedB = ChatConfig.applyProjectEnvironment('/repo/beta', { saved: false });
@@ -193,6 +196,7 @@ test('ChatConfig - applyProjectEnvironment aplica valores del proyecto, preserva
   assert.deepEqual(appliedB.mcpServers, []);
   assert.equal(appliedB.browserConfig, null);
   assert.deepEqual(appliedB.activeRagBranchIds, []);
+  assert.deepEqual(appliedB.serverRagBranchIds, []);
 
   // Arranque offline sin servidor: usa general (o defaults) y no hereda lo guardado en runtimeConfigV2 del último proyecto.
   ChatConfig.backupProjectEnvironment('', {

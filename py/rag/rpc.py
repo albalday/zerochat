@@ -22,13 +22,21 @@ from rag.store import (
     rag_read_document,
     rag_update_branch,
 )
+from storage.db import remove_project_rag_branch
+
+def _delete_branch(branch_id) -> bool:
+    """Borra la rama y la quita de las ramas activas de todos los proyectos."""
+    deleted = rag_delete_branch(branch_id)
+    remove_project_rag_branch(branch_id)
+    return deleted
+
 
 _RAG_HANDLERS = {
     "zerochat/rag/branches/list": lambda p: {"branches": rag_list_branches()},
     "zerochat/rag/branches/get": lambda p: {"branch": rag_get_branch(p.get("branchId"))},
     "zerochat/rag/branches/create": lambda p: {"branch": rag_create_branch(p.get("branch"))},
     "zerochat/rag/branches/update": lambda p: {"branch": rag_update_branch(p.get("branchId"), p.get("branch"))},
-    "zerochat/rag/branches/delete": lambda p: {"deleted": rag_delete_branch(p.get("branchId"))},
+    "zerochat/rag/branches/delete": lambda p: {"deleted": _delete_branch(p.get("branchId"))},
     "zerochat/rag/documents/list": lambda p: {"documents": rag_list_documents(p.get("branchId"))},
     "zerochat/rag/documents/find": lambda p: {"document": rag_find_document_by_path(p.get("branchId"), p.get("path"))},
     "zerochat/rag/documents/begin": lambda p: rag_begin_document(p.get("branchId"), p.get("document"), p.get("replaceId")),

@@ -57,6 +57,7 @@
     apiKeyLocked: false,
     theme: DEFAULT_THEME, language: getBrowserLanguage(), enableDebugMessages: false,
     activeRagBranchIds: Object.freeze([]),
+    serverRagBranchIds: Object.freeze([]),
     mcpServers: Object.freeze([]),
     // Navegador de Playwright del proyecto: lo da el servidor con el entorno del proyecto (null sin él).
     browserConfig: null,

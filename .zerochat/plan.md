@@ -42,7 +42,7 @@ Done when: con backend y «Servidor» elegido, el panel gestiona ramas en ~/zero
 - [x] M108-T1 RAG 100% local: sacar activeRagBranchIds del entorno de proyecto del servidor (db.py, validador, tope, py/README) y guardar la selección de ramas por proyecto solo en el navegador; descartar ids sin rama en IndexedDB y quitar la rama borrada de todos los proyectos (retoma M105-T3) (2026-12-06)
 - [x] M108-T2 Extraer la interfaz de almacenamiento común del panel RAG (local IndexedDB) sin cambiar el comportamiento (2026-12-06)
 - [x] M108-T3 RAG de servidor: una base SQLite por rama en ~/zerochat/rag/<branchId>.db (meta, documentos, fragmentos FTS5, imágenes), RPC de gestión y subida por partes de lo ya extraído (2026-12-06)
-- [ ] M108-T4 Herramientas RAG en Python (búsqueda FTS5, listar documentos, leer fragmento con vecinos, leer imagen) y selección de ramas por proyecto en el servidor
+- [x] M108-T4 Herramientas RAG en Python (búsqueda FTS5, listar documentos, leer fragmento con vecinos, leer imagen) y selección de ramas por proyecto en el servidor (2026-12-06)
 - [ ] M108-T5 Adaptador del panel al backend: selector Navegador/Servidor y reparto de herramientas JS o Python según la base elegida
 - [ ] M108-T6 Documentación (architecture, py/README, js/README) y ayuda ES/EN del RAG de servidor
 

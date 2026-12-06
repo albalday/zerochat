@@ -45,6 +45,7 @@ from tools.filesystem import (
 )
 from tools.jobs import JOBS
 from tools.jobs_rpc import dispatch_jobs
+from tools.knowledge import KNOWLEDGE_TOOLS
 from tools.project_files import dispatch_files
 from tools.registry import CONTROLLER_TOOL_DEFINITIONS, LOCAL_TOOLS_DEFINITIONS
 from tools.sandbox import execute_js_sandbox
@@ -53,10 +54,12 @@ from web.fetch import fetch_web_resource
 
 def _local_tools() -> list[dict]:
     """Las herramientas locales y las del controlador, en el servidor de la interfaz o en una ejecución controladora,
-    marcadas con metadata.controller: la interfaz solo las ofrece al modelo con «Subagentes» encendido."""
+    marcadas con metadata.controller: la interfaz solo las ofrece al modelo con «Subagentes» encendido. Las de la
+    base de conocimiento llevan metadata.knowledge: solo se ofrecen con ramas del servidor activas en el proyecto."""
     session = current_run_session()
     extra = CONTROLLER_TOOL_DEFINITIONS if session is None or session.controller else ()
-    return [*(dict(definition) for definition in LOCAL_TOOLS_DEFINITIONS),
+    return [*({**definition, "metadata": {"knowledge": True}} if definition["name"] in KNOWLEDGE_TOOLS else dict(definition)
+              for definition in LOCAL_TOOLS_DEFINITIONS),
             *({**definition, "metadata": {"controller": True}} for definition in extra)]
 
 

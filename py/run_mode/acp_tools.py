@@ -27,6 +27,7 @@ from security.context import project_context, set_default_project_dir
 from server.tool_calls import apply_run_security, call_tool
 from storage.db import get_project_environment
 from tools.browser_secret import PLAYWRIGHT_LOCAL_TOOLS
+from tools.knowledge import KNOWLEDGE_TOOLS
 from tools.registry import CONTROLLER_TOOL_DEFINITIONS, LOCAL_TOOLS_DEFINITIONS
 
 ACP_TOOLS_ENV = "ZEROCHAT_ACP_TOOLS"
@@ -202,6 +203,9 @@ class AcpToolServer:
         if PLAYWRIGHT_SERVER_ID in servers:
             tools += [_mcp_definition(item) for item in LOCAL_TOOLS_DEFINITIONS
                       if item["name"] in PLAYWRIGHT_LOCAL_TOOLS and _is_tool_enabled(enabled, item["name"])]
+        if self.environment.get("serverRagBranchIds"):
+            tools += [_mcp_definition(item) for item in LOCAL_TOOLS_DEFINITIONS
+                      if item["name"] in KNOWLEDGE_TOOLS and _is_tool_enabled(enabled, item["name"])]
         if self.controller:
             tools += [_mcp_definition(item) for item in CONTROLLER_TOOL_DEFINITIONS
                       if _is_tool_enabled(enabled, item["name"])]

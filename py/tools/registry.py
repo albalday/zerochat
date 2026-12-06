@@ -32,6 +32,16 @@ from tools.jobs import (
     check_command,
     run_command,
 )
+from tools.knowledge import (
+    KNOWLEDGE_DEFAULT_RESULTS,
+    KNOWLEDGE_MAX_QUERY_CHARS,
+    KNOWLEDGE_MAX_RESULTS,
+    KNOWLEDGE_READ_MAX_NEIGHBORS,
+    knowledge_documents,
+    knowledge_image,
+    knowledge_read,
+    knowledge_search,
+)
 
 LOCAL_TOOLS_DEFINITIONS = [
     {
@@ -208,6 +218,61 @@ LOCAL_TOOLS_DEFINITIONS = [
                 "name": {"type": "string", "maxLength": 64, "description": "Named session (letters, digits, '-' or '_'), or omit/empty for ephemeral isolated mode"}
             }
         }
+    },
+    {
+        "name": "knowledge_search",
+        "description": (
+            "Search the active knowledge branches (documents the user indexed) by key words, ranked by relevance (BM25). "
+            "Use short key terms in the documents' language; returns snippets with chunk_id for knowledge_read. "
+            "Pass document (a document_id or part of its title) to search a single source."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "query": {"type": "string", "maxLength": KNOWLEDGE_MAX_QUERY_CHARS, "description": "Key words to search (no quotes or operators)"},
+                "document": {"type": "string", "maxLength": 256, "description": "Optional document_id or part of a document title to restrict the search"},
+                "limit": {"type": "integer", "description": f"Number of results (default {KNOWLEDGE_DEFAULT_RESULTS}, max {KNOWLEDGE_MAX_RESULTS})", "default": KNOWLEDGE_DEFAULT_RESULTS}
+            },
+            "required": ["query"]
+        }
+    },
+    {
+        "name": "knowledge_documents",
+        "description": "List the documents in the active knowledge branches with their document_id, chunks, images, branch and language.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "filter": {"type": "string", "maxLength": 256, "description": "Optional text that the title or path must contain"}
+            }
+        }
+    },
+    {
+        "name": "knowledge_read",
+        "description": (
+            "Read the full text of a knowledge chunk by chunk_id (<document_id>:chunk:<n>, or a document_id for its first chunk), "
+            f"optionally with up to {KNOWLEDGE_READ_MAX_NEIGHBORS} neighboring chunks before and after. "
+            "Images appear as ![label](rag-image://...) references for knowledge_image."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "chunk_id": {"type": "string", "maxLength": 200, "description": "chunk_id from knowledge_search or a document_id"},
+                "before": {"type": "integer", "description": f"Chunks to include before it (0-{KNOWLEDGE_READ_MAX_NEIGHBORS})", "default": 0},
+                "after": {"type": "integer", "description": f"Chunks to include after it (0-{KNOWLEDGE_READ_MAX_NEIGHBORS})", "default": 0}
+            },
+            "required": ["chunk_id"]
+        }
+    },
+    {
+        "name": "knowledge_image",
+        "description": "View an image of a knowledge document referenced as rag-image://<document_id>:<image_id> (needs vision).",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "ref": {"type": "string", "maxLength": 200, "description": "Image reference rag-image://<document_id>:<image_id>"}
+            },
+            "required": ["ref"]
+        }
     }
 ]
 # Se publican en el servidor de la interfaz y en una ejecución controladora (server/rpc.py), que además las autoriza;
@@ -316,6 +381,10 @@ LOCAL_TOOL_HANDLERS = {
     "search_files": search_files,
     "browser_fill_secret": browser_fill_secret,
     "browser_session": browser_session,
+    "knowledge_search": knowledge_search,
+    "knowledge_documents": knowledge_documents,
+    "knowledge_read": knowledge_read,
+    "knowledge_image": knowledge_image,
     AGENTS_TOOL: check_agents,
     LAUNCH_AGENT_TOOL: launch_agent,
     STOP_AGENT_TOOL: stop_agent,
