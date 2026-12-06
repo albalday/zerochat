@@ -655,25 +655,21 @@ class AcpRunTest(unittest.TestCase):
         self.assertEqual(timed_out.status, "limit")
 
     def test_un_perfil_agy_cli_rechaza_export_e_ignora_maxsteps_con_aviso(self):
-        class Parser:
-            def error(self, message):
-                raise ValueError(message)
-
         zerochat.save_general_profile({"name": "Agy", "settings": {"apiType": "agy-cli", "apiUrl": "agy-cli://local"}})
         zerochat.save_general_profile({"name": "Normal", "settings": {"apiType": "openai"}})
-        args = unittest.mock.Mock(export=None)
-        zerochat._check_cli_run(Parser(), args, "Agy")
+        validate = zerochat.validate_run_profile_options
+        validate("Agy")
         with self.assertRaisesRegex(ValueError, "--export"):
-            zerochat._check_cli_run(Parser(), unittest.mock.Mock(export="x.md"), "Agy")
-        zerochat._check_cli_run(Parser(), unittest.mock.Mock(export="x.md"), "Normal")
+            validate("Agy", export_requested=True)
+        validate("Normal", export_requested=True)
         self.assertIn("maxSteps", zerochat.cli_ignored_options_warning("Agy", {"controller": True, "maxSteps": 5}))
         self.assertIsNone(zerochat.cli_ignored_options_warning("Agy", {"controller": True, "reasoning": "low"}))
         self.assertIsNone(zerochat.cli_ignored_options_warning("Normal", {"maxSteps": 5}))
         # Un perfil CLI vale de respaldo si su ejecutable está instalado, como el principal.
         with unittest.mock.patch("shutil.which", return_value="/usr/bin/agy"):
-            self.assertEqual(zerochat._run_fallback_profile(Parser(), "Agy", "Normal"), "Agy")
+            self.assertEqual(validate("Normal", fallback_profile="Agy"), "Agy")
         with unittest.mock.patch("shutil.which", return_value=None), self.assertRaisesRegex(ValueError, "no está instalado"):
-            zerochat._run_fallback_profile(Parser(), "Agy", "Normal")
+            validate("Normal", fallback_profile="Agy")
 
         # launch_agent comparte la misma validación antes de lanzar procesos ni crear filas en runs.
         zerochat.save_project_environment(self.ctx.key, {})

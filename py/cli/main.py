@@ -64,7 +64,6 @@ from run_mode.state import (
     strip_implicit_cli_reasoning,
     take_fallback,
     used_profile_id,
-    validate_run_profile_options,
 )
 from mcp.manager import GLOBAL_MCP_MANAGER
 from run_mode.supervisor import launch_node_runner, run_supervisor
@@ -217,23 +216,6 @@ def _run_profile(parser: ZeroChatArgumentParser, raw_profile: str | None, conv: 
             return DEFAULT_RUN_PROFILE, None
         parser.error(f"no existe el perfil por defecto '{DEFAULT_RUN_PROFILE}' en el servidor; créalo o indica uno con --profile")
     return match["name"], get_general_profile_with_key(match["id"])
-
-
-def _run_fallback_profile(parser: ZeroChatArgumentParser, raw_fallback: str | None, profile_name: str) -> str | None:
-    """El nombre del perfil de respaldo de --run-file (o de su lanzamiento al continuarla): tiene que existir en el
-    servidor, ser otro que el principal y tener instalado su ejecutable (el agente CLI o Node)."""
-    try:
-        return validate_run_profile_options(profile_name, fallback_profile=raw_fallback, for_model=False)
-    except ValueError as exc:
-        parser.error(str(exc))
-
-
-def _check_cli_run(parser: ZeroChatArgumentParser, args, profile_name: str | None) -> None:
-    """Un perfil de agente CLI no admite exportar; las opciones del runner que no cumple las ignora con un aviso."""
-    try:
-        validate_run_profile_options(profile_name, export_requested=args.export is not None, for_model=False)
-    except ValueError as exc:
-        parser.error(str(exc))
 
 
 def _run_export_path(parser: ZeroChatArgumentParser, args) -> Path | None:

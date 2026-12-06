@@ -135,11 +135,6 @@ def mark_browser_active():
         _WATCHDOG_COND.notify_all()
 
 
-def heartbeat_initialized() -> bool:
-    """Si el navegador ha dado ya alguna señal de vida."""
-    return HEARTBEAT_INITIALIZED
-
-
 def _live_state_rev(state: dict) -> str:
     stable = {
         **state,

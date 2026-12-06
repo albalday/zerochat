@@ -4898,30 +4898,6 @@ _INSTALL_PERCENT = re.compile(r"(\d{1,3})% of ")
 _INSTALL_DOWNLOAD = re.compile(r"^Downloading (.+?) \(playwright ")
 
 
-def playwright_engine_cache() -> Path:
-    """Caché de motores de Playwright sin lanzar Node: PLAYWRIGHT_BROWSERS_PATH o la ruta por defecto de la plataforma."""
-    configured = os.environ.get("PLAYWRIGHT_BROWSERS_PATH", "").strip()
-    if configured:
-        return Path(configured).expanduser()
-    if sys.platform == "darwin":
-        return Path.home() / "Library" / "Caches" / "ms-playwright"
-    if sys.platform.startswith("win"):
-        return Path(os.environ.get("LOCALAPPDATA") or Path.home() / "AppData" / "Local") / "ms-playwright"
-    return Path.home() / ".cache" / "ms-playwright"
-
-
-def cached_engine_entries() -> set[str]:
-    """Entradas de ENGINE_CACHE_ENTRIES con alguna revisión completa en la caché; la revisión exacta de esta
-    versión de Playwright solo la da BrowserEngines.list lanzando Node."""
-    try:
-        folders = [child.name for child in playwright_engine_cache().iterdir() if (child / "INSTALLATION_COMPLETE").is_file()]
-    except OSError:
-        return set()
-    # Las carpetas se llaman como la entrada con guiones bajos y su revisión: chromium_headless_shell-1187.
-    names = {name for entries in ENGINE_CACHE_ENTRIES.values() for name in entries}
-    return {name for name in names if any(folder.startswith(name.replace("-", "_") + "-") for folder in folders)}
-
-
 def playwright_service_module() -> Path:
     return get_data_dir() / "services" / "playwright" / "node_modules" / "playwright"
 
@@ -10647,11 +10623,6 @@ def mark_browser_active():
         HEARTBEAT_LAST_SEEN = time.monotonic()
         HEARTBEAT_INITIALIZED = True
         _WATCHDOG_COND.notify_all()
-
-
-def heartbeat_initialized() -> bool:
-    """Si el navegador ha dado ya alguna señal de vida."""
-    return HEARTBEAT_INITIALIZED
 
 
 def _live_state_rev(state: dict) -> str:
@@ -16425,23 +16396,6 @@ def _run_profile(parser: ZeroChatArgumentParser, raw_profile: str | None, conv: 
             return DEFAULT_RUN_PROFILE, None
         parser.error(f"no existe el perfil por defecto '{DEFAULT_RUN_PROFILE}' en el servidor; créalo o indica uno con --profile")
     return match["name"], get_general_profile_with_key(match["id"])
-
-
-def _run_fallback_profile(parser: ZeroChatArgumentParser, raw_fallback: str | None, profile_name: str) -> str | None:
-    """El nombre del perfil de respaldo de --run-file (o de su lanzamiento al continuarla): tiene que existir en el
-    servidor, ser otro que el principal y tener instalado su ejecutable (el agente CLI o Node)."""
-    try:
-        return validate_run_profile_options(profile_name, fallback_profile=raw_fallback, for_model=False)
-    except ValueError as exc:
-        parser.error(str(exc))
-
-
-def _check_cli_run(parser: ZeroChatArgumentParser, args, profile_name: str | None) -> None:
-    """Un perfil de agente CLI no admite exportar; las opciones del runner que no cumple las ignora con un aviso."""
-    try:
-        validate_run_profile_options(profile_name, export_requested=args.export is not None, for_model=False)
-    except ValueError as exc:
-        parser.error(str(exc))
 
 
 def _run_export_path(parser: ZeroChatArgumentParser, args) -> Path | None:

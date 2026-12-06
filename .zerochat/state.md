@@ -1,5 +1,5 @@
 # Current state
-- Milestone: M105 Simplificación del panel RAG
-- Next task: M105-T3 RAG 100% local: sacar activeRagBranchIds del entorno de proyecto del servidor (db.py, validador, tope, py/README) y guardar la selección de ramas por proyecto solo en el navegador; descartar ids sin rama en IndexedDB y quitar la rama borrada de todos los proyectos
+- Milestone: M106 Simplificación estructural (auditoría 11.21); M105 abierto con M105-T3 pendiente
+- Next task: M106-T2 Retirar campos sin lector: POLICY_STATE_VERSION, security_policies.user_id y version de perfiles en py y js (F-07, F-08)
 - Last closed: M104 (2026-12-05)
 - Last updated: 2026-12-06
