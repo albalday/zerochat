@@ -1074,15 +1074,6 @@ def run_conversation_meta(session_meta, session: RunSession | None = None):
     return patched
 
 
-def http_body_limit() -> int:
-    """Tope del cuerpo que se lee: el general, o el de la exportación mientras se espera (ff-server
-    rechaza después cualquier otro método que supere el general)."""
-    session = RUN_SESSION
-    if session is not None and session.export_path is not None and not session.exported:
-        return RUN_EXPORT_MAX_BODY_BYTES
-    return MAX_HTTP_BODY_BYTES
-
-
 def _rpc_start(params: dict, _ctx: SecurityContext, session: RunSession | None) -> RpcOutcome:
     if session is not None:
         return rpc_error(METHOD_NOT_FOUND, "No disponible dentro de un proceso de ejecución.")

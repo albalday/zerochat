@@ -428,26 +428,19 @@ class ServerRunsInfrastructureTest(unittest.TestCase):
         self.assertEqual((session.conversation_id, session.new_conversation_id, session.prompt), ("session_orquestador_3", None, None))
         self.assertNotIn("serverRun", zerochat.get_conversation("session_orquestador_3"))
 
-        # agent: la conversación nueva de la ejecución lo lleva aunque el runner no lo envíe (también por tramos); otra no.
+        # agent: la conversación nueva de la ejecución lo lleva aunque el runner no lo envíe; otra no.
         # El identificador lo valida validate_agent_id (test_storage.py).
         self.assertEqual(parse({"prompt": "Hola", "agent": "diario"})["agent"], "diario")
         with self.assertRaisesRegex(ValueError, "agent debe ser"):
             parse({"prompt": "Hola", "agent": "a.b.c"})
-        def save_as_run(conv_id, chunked):
+        def save_as_run(conv_id):
             zerochat.RUN_SESSION = session_from(["--run-file", write_request({"conversation_id": conv_id, "prompt": "Hola", "agent": "informes.diario"})])
-            if chunked:
-                _, err, _ = zerochat.dispatch_conversations("zerochat/conversations/save_chunk", {
-                    "conversationId": conv_id, "uploadId": f"up_{conv_id}", "chunkIndex": 0, "totalChunks": 1, "messages": []})
-                self.assertIsNone(err)
-                params = {"conversation": {"id": conv_id}, "uploadId": f"up_{conv_id}"}
-            else:
-                params = {"conversation": {"id": conv_id}, "messages": []}
+            params = {"conversation": {"id": conv_id}, "messages": []}
             saved, err, _ = zerochat.dispatch_conversations("zerochat/conversations/save", params)
             self.assertIsNone(err)
             return saved["conversation"]
 
-        self.assertEqual(save_as_run("session_agente_1", chunked=False)["agent"], "informes.diario")
-        self.assertEqual(save_as_run("session_agente_2", chunked=True)["agent"], "informes.diario")
+        self.assertEqual(save_as_run("session_agente_1")["agent"], "informes.diario")
         other, _, _ = zerochat.dispatch_conversations("zerochat/conversations/save", {"conversation": {"id": "session_humana"}, "messages": []})
         self.assertNotIn("agent", other["conversation"])
         zerochat.RUN_SESSION = None

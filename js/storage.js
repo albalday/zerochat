@@ -19,12 +19,6 @@
   const STORAGE_PREFIX = 'zerochat_';
   const BACKEND_SESSION_COOKIE = 'zerochat_backend_session_v1';
   const BACKEND_SESSION_MAX_AGE_SECONDS = 26 * 60 * 60;
-  const CONVERSATION_SAVE_CHUNK_BYTES = 512 * 1024;
-  // Tramos de una subida que admite el servidor (MAX_CONVERSATION_UPLOAD_CHUNKS de py/storage/db.py).
-  const MAX_CONVERSATION_UPLOAD_CHUNKS = 512;
-  const textEncoder = new TextEncoder();
-  const utf8ByteLength = text => textEncoder.encode(text).length;
-  const rpcRequestByteSize = (method, params) => utf8ByteLength(JSON.stringify({ jsonrpc: '2.0', id: 999999, method, params }));
   // Campos opcionales de un mensaje que se guardan cuando están presentes.
   const OPTIONAL_MESSAGE_FIELDS = ['tool_calls', 'tool_call_id', 'name', 'stats', 'contextDateAnchor', 'images', 'commandNotes', '_isSummaryBlock', '_compressedMetadata'];
   let lastClearAllStorageError = '';
@@ -390,136 +384,9 @@
     });
   }
 
-  /** Campo del mensaje (sin `content`) que más ocupa, para nombrarlo en el error de un mensaje que no cabe. */
-  function largestMessageField(msg) {
-    let name = '';
-    let bytes = 0;
-    for (const [key, value] of Object.entries(msg || {})) {
-      if (key === 'content') continue;
-      const size = utf8ByteLength(JSON.stringify(value) ?? '');
-      if (size > bytes) {
-        name = key;
-        bytes = size;
-      }
-    }
-    return name ? ` The largest field is '${name}' (${bytes} bytes).` : '';
-  }
-
-  function fitMessageContentSlice(text, startOffset, makeParams, maxBytes, hint) {
-    let low = 1;
-    let high = Math.min(text.length - startOffset, maxBytes);
-    let best = 0;
-    while (low <= high) {
-      const mid = (low + high) >> 1;
-      if (rpcRequestByteSize('zerochat/conversations/save_chunk', makeParams(text.slice(startOffset, startOffset + mid))) <= maxBytes) {
-        best = mid;
-        low = mid + 1;
-      } else {
-        high = mid - 1;
-      }
-    }
-    if (best === 0) throw new Error(`Message metadata exceeds the maximum HTTP chunk size.${hint}`);
-    // Evita partir un par sustituto UTF-16 en la frontera del tramo.
-    if (startOffset + best < text.length) {
-      const lastCode = text.charCodeAt(startOffset + best - 1);
-      if (lastCode >= 0xD800 && lastCode <= 0xDBFF) {
-        if (best === 1) throw new Error(`Message metadata exceeds the maximum HTTP chunk size.${hint}`);
-        best -= 1;
-      }
-    }
-    return startOffset + best;
-  }
-
-  /**
-   * Salvaguarda de un caso improbable: un mensaje cuyos metadatos pasan de la mitad de un tramo (casi siempre los
-   * argumentos de sus tool_calls) se guarda con ellos sustituidos por un aviso, en vez de tumbar la subida del run.
-   */
-  function omitOversizedToolArguments(msg, maxBytes) {
-    if (!Array.isArray(msg?.tool_calls) || utf8ByteLength(JSON.stringify({ ...msg, content: '' })) <= maxBytes / 2) return msg;
-    console.warn(`[ChatStorage] Message ${msg.id || ''} tool arguments not saved: its metadata is too large for the upload.`);
-    const tool_calls = msg.tool_calls.map(call => ({ ...call, function: { ...call.function, arguments: JSON.stringify({ _omitted: 'arguments not saved: too large' }) } }));
-    return { ...msg, tool_calls };
-  }
-
-  function splitOversizedMessage(uploadId, conversationId, msg, maxBytes) {
-    // Solo se trocea content: sin texto (todo en tool_calls o el razonamiento) no habría ningún tramo y el
-    // mensaje desaparecería en silencio de la copia del servidor; mejor que falle la subida (M98-D19).
-    if (typeof msg?.content !== 'string' || msg.content.length === 0) {
-      throw new Error(`Single message exceeds the maximum HTTP chunk size.${largestMessageField(msg)}`);
-    }
-    const { content, ...msgShell } = msg;
-    const hint = largestMessageField(msg);
-    const slices = [];
-    let offset = 0;
-    while (offset < content.length) {
-      const partIndex = slices.length;
-      const makeParams = chunkText => ({
-        uploadId,
-        conversationId,
-        chunkIndex: 999,
-        totalChunks: 999,
-        messagePart: {
-          partIndex,
-          totalParts: 999,
-          content: chunkText,
-          ...(partIndex === 0 ? { message: { ...msgShell, content: '' } } : {})
-        }
-      });
-      const end = fitMessageContentSlice(content, offset, makeParams, maxBytes, hint);
-      slices.push(content.slice(offset, end));
-      offset = end;
-    }
-    const totalParts = slices.length;
-    return slices.map((chunkText, partIndex) => ({
-      messagePart: {
-        partIndex,
-        totalParts,
-        content: chunkText,
-        ...(partIndex === 0 ? { message: { ...msgShell, content: '' } } : {})
-      }
-    }));
-  }
-
-  function buildConversationChunks(uploadId, conversationId, messages, maxBytes) {
-    const envelopeBytes = rpcRequestByteSize('zerochat/conversations/save_chunk', {
-      uploadId,
-      conversationId,
-      chunkIndex: 999,
-      totalChunks: 999,
-      messages: []
-    });
-    const chunks = [];
-    let batch = [];
-    let batchBytes = envelopeBytes;
-
-    for (const original of messages) {
-      const msg = omitOversizedToolArguments(original, maxBytes);
-      const msgBytes = utf8ByteLength(JSON.stringify(msg));
-      const nextBytes = batchBytes + msgBytes + (batch.length > 0 ? 1 : 0);
-      if (nextBytes <= maxBytes) {
-        batch.push(msg);
-        batchBytes = nextBytes;
-        continue;
-      }
-      if (batch.length > 0) {
-        chunks.push({ messages: batch });
-        batch = [];
-        batchBytes = envelopeBytes;
-        if (envelopeBytes + msgBytes <= maxBytes) {
-          batch.push(msg);
-          batchBytes = envelopeBytes + msgBytes;
-          continue;
-        }
-      }
-      chunks.push(...splitOversizedMessage(uploadId, conversationId, msg, maxBytes));
-    }
-    if (batch.length > 0) chunks.push({ messages: batch });
-    return chunks;
-  }
-
   /**
    * Sube al servidor las imágenes que aún llevan su dataUrl (las capturas de una ejecución sin IndexedDB) y las
-   * sustituye por su `blobId`: incrustadas harían crecer los metadatos del mensaje por encima del tramo HTTP.
+   * sustituye por su `blobId`: incrustadas, la conversación guardada cargaría con todas ellas en cada guardado.
    */
   async function externalizeInlineImages(requestBackend, messages) {
     ensureBlobSyncCache();
@@ -538,7 +405,7 @@
         const blobId = await computeBlobId(dataUrlToBytes(img.dataUrl));
         // Cada paso regraba el historial entero: una captura ya subida no vuelve a viajar.
         if (!syncedBlobIds.has(blobId)) {
-          await requestBackend('zerochat/blobs/put', { id: blobId, mimeType: img.mimeType || 'image/jpeg', data: img.dataUrl }, { headers: { 'X-ZeroChat-Blob': '1' } });
+          await requestBackend('zerochat/blobs/put', { id: blobId, mimeType: img.mimeType || 'image/jpeg', data: img.dataUrl });
           syncedBlobIds.add(blobId);
         }
         images.push(toLightweightImage(img, blobId));
@@ -562,34 +429,10 @@
     return messages;
   }
 
-  /** Sube al servidor una conversación dividiéndola en tramos bajo el tope HTTP cuando es necesario. */
+  /** Guarda en el servidor una conversación con sus imágenes ya subidas como blobs. */
   async function saveRemoteConversation(requestBackend, sessionMeta, messages = []) {
     const list = await externalizeInlineImages(requestBackend, Array.isArray(messages) ? messages : []);
-    const directParams = { conversation: sessionMeta, messages: list };
-    if (rpcRequestByteSize('zerochat/conversations/save', directParams) <= CONVERSATION_SAVE_CHUNK_BYTES) {
-      return requestBackend('zerochat/conversations/save', directParams);
-    }
-    const uploadId = createId('upload');
-    const chunks = buildConversationChunks(uploadId, sessionMeta.id, list, CONVERSATION_SAVE_CHUNK_BYTES);
-    const totalChunks = chunks.length;
-    if (totalChunks > MAX_CONVERSATION_UPLOAD_CHUNKS) {
-      throw new Error(`The conversation needs ${totalChunks} upload chunks; the server accepts up to ${MAX_CONVERSATION_UPLOAD_CHUNKS}.`);
-    }
-    const conversationId = sessionMeta.id;
-    try {
-      for (let chunkIndex = 0; chunkIndex < totalChunks; chunkIndex += 1) {
-        await requestBackend('zerochat/conversations/save_chunk', { uploadId, conversationId, chunkIndex, totalChunks, ...chunks[chunkIndex] });
-      }
-      return await requestBackend('zerochat/conversations/save', { conversation: sessionMeta, uploadId });
-    } catch (error) {
-      // Libera en el servidor lo ya subido: si no, ocupa el cupo de subidas en curso hasta que caduca.
-      try {
-        await requestBackend('zerochat/conversations/cancel_upload', { uploadId, conversationId });
-      } catch (_) {
-        // Sin servidor la subida caduca sola; el error que cuenta es el del tramo.
-      }
-      throw error;
-    }
+    return requestBackend('zerochat/conversations/save', { conversation: sessionMeta, messages: list });
   }
 
   /** Sube al servidor una conversación con sus blobs y marca sincronizada la copia local. */
@@ -786,7 +629,7 @@
           id: blob.id,
           mimeType: blob.mimeType,
           data: blob.dataUrl
-        }, { headers: { 'X-ZeroChat-Blob': '1' } });
+        });
         syncedBlobIds.add(blobId);
       }
     }
@@ -1031,8 +874,6 @@
     saveConversation,
     saveRemoteConversation,
     hydrateRemoteImages,
-    CONVERSATION_SAVE_CHUNK_BYTES,
-    MAX_CONVERSATION_UPLOAD_CHUNKS,
     deleteConversation,
     deleteConversations,
     CONVERSATION_NOT_DOWNLOADED,

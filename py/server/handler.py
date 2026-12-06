@@ -18,11 +18,11 @@ from core.environment import get_static_root, is_loopback_host
 from core.limits import MAX_HTTP_BODY_BYTES, MAX_RPC_METHOD_LENGTH, MAX_TOOL_NAME_LENGTH
 from core.logging import console_error, format_log_error, log_event
 from core.version import VERSION
-from run_mode.state import current_run_session, http_body_limit
+from run_mode.state import RUN_EXPORT_MAX_BODY_BYTES, current_run_session
 from security.context import PROJECT_GONE_CODE, ProjectGoneError, SecurityContext, request_project_context
 from server.state import _SERVER_SHUTTING_DOWN, mark_browser_active
 from server.rpc import dispatch_local, rpc_login
-from storage.db import MAX_BLOB_HTTP_BYTES
+from storage.db import MAX_BLOB_HTTP_BYTES, MAX_CONVERSATION_SAVE_BYTES
 from tools.registry import validate_local_tool_arguments
 from web.fetch import capture_frontend_user_agent
 
@@ -95,6 +95,15 @@ FORWARDED_HEADERS = ("Forwarded", "X-Forwarded-For", "X-Real-IP")
 # Lo que dice el cliente de sí mismo: se añade a las líneas de rechazo y de identificación.
 CLIENT_DETAIL_HEADERS = ("Host", "Origin", "User-Agent")
 # zerochat/run/progress ya se registra con su propio texto en dispatch_run; zerochat/run/usage llega tras cada paso.
+# Métodos cuyo cuerpo puede superar MAX_HTTP_BODY_BYTES: la subida de un blob, el guardado de una conversación entera y
+# la exportación de --prompt --export (el JSON y el HTML llevan las imágenes incrustadas). Única fuente de esos topes.
+LARGE_BODY_LIMITS = {
+    "zerochat/blobs/put": MAX_BLOB_HTTP_BYTES,
+    "zerochat/conversations/save": MAX_CONVERSATION_SAVE_BYTES,
+    "zerochat/run/export": RUN_EXPORT_MAX_BODY_BYTES,
+}
+MAX_LARGE_BODY_BYTES = max(LARGE_BODY_LIMITS.values())
+
 QUIET_RPC_METHODS = frozenset({
     "zerochat/heartbeat",
     "zerochat/jobs/get",
@@ -189,7 +198,7 @@ class ZeroChatServerHandler(BaseHTTPRequestHandler):
             return
         self.send_header("Access-Control-Allow-Origin", origin)
         self.send_header("Access-Control-Allow-Methods", "POST, GET, OPTIONS")
-        self.send_header("Access-Control-Allow-Headers", "Content-Type, Accept, Authorization, X-ZeroChat-Token, X-ZeroChat-Client, X-ZeroChat-Proxy, X-ZeroChat-Blob, X-ZeroChat-Project")
+        self.send_header("Access-Control-Allow-Headers", "Content-Type, Accept, Authorization, X-ZeroChat-Token, X-ZeroChat-Client, X-ZeroChat-Proxy, X-ZeroChat-Project")
         self.send_header("Access-Control-Allow-Private-Network", "true")
 
     def _sent_token(self) -> str:
@@ -294,11 +303,10 @@ class ZeroChatServerHandler(BaseHTTPRequestHandler):
             self._log_req("POST", safe_path)
             self._reject(400, {"error": "Invalid Content-Length"}, safe_path, t0, "Content-Length negativo")
             return None
-        is_blob_upload = self.headers.get("X-ZeroChat-Blob") == "1"
-        body_limit = MAX_BLOB_HTTP_BYTES if is_blob_upload else http_body_limit()
-        if content_len > body_limit:
+        # Se lee hasta el mayor de los topes (la petición ya está autenticada) y, una vez parseada, rige el de su método.
+        if content_len > MAX_LARGE_BODY_BYTES:
             self._log_req("POST", safe_path)
-            if content_len <= body_limit * 2:
+            if content_len <= MAX_LARGE_BODY_BYTES * 2:
                 try:
                     self.rfile.read(content_len)
                 except (OSError, ValueError):
@@ -315,10 +323,8 @@ class ZeroChatServerHandler(BaseHTTPRequestHandler):
             self._reject(400, {"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": f"Parse error: {err}"}},
                          safe_path, t0, f"Error parseando JSON: {err}")
             return None
-        # El tope ampliado de http_body_limit es solo para la exportación de --prompt --export y la subida de blobs.
-        if content_len > MAX_HTTP_BODY_BYTES and not (
-            isinstance(req, dict) and req.get("method") in ("zerochat/run/export", "zerochat/blobs/put")
-        ):
+        method = req.get("method") if isinstance(req, dict) else None
+        if content_len > LARGE_BODY_LIMITS.get(method if isinstance(method, str) else "", MAX_HTTP_BODY_BYTES):
             self._log_req("POST", safe_path)
             self._reject(413, {"error": "Request body too large"}, safe_path, t0, "Cuerpo HTTP excede el límite")
             return None

@@ -49,14 +49,6 @@ def rpc(method, run_id=fragment["run"], **params):
         "Content-Type": "application/json", "Origin": ORIGIN, "X-ZeroChat-Token": fragment["token"]})
     return json.loads(urllib.request.urlopen(request, timeout=5).read())
 
-def post_status(size):
-    request = urllib.request.Request(f"http://{fragment['host']}:{fragment['port']}/", data=b"x" * size, headers={
-        "Content-Type": "application/json", "Origin": ORIGIN, "X-ZeroChat-Token": fragment["token"]})
-    try:
-        return urllib.request.urlopen(request, timeout=30).status
-    except urllib.error.HTTPError as err:
-        return err.code
-
 def rpc_status(method, size, **params):
     """Estado HTTP de un JSON-RPC válido rellenado hasta medir exactamente size bytes."""
     envelope = {"jsonrpc": "2.0", "id": 1, "method": method, "params": {"run_id": fragment["run"], **params, "pad": ""}}
@@ -91,16 +83,13 @@ info["export"] = delivered["export"]
 info["second_prompt"] = rpc("zerochat/run/prompt").get("error", {}).get("message")
 save()
 if delivered["export"] and scenario == "ok":
-    # Mientras se espera la exportación, el tope del cuerpo es el suyo; al recibirla, vuelve el general.
-    info["export_limit"] = [post_status(64 * 1024 * 1024), post_status(64 * 1024 * 1024 + 1)]
-    # Otro método no aprovecha el tope ampliado: el general se aplica tras analizar el cuerpo.
+    # Otro método no aprovecha el tope ampliado de la exportación: el general se aplica tras analizar el cuerpo.
     info["other_method_limit"] = [rpc_status("zerochat/run/progress", 1024 * 1024, kind="stream"),
                                   rpc_status("zerochat/run/progress", 1024 * 1024 + 1, kind="stream")]
 if delivered["export"]:
     # La exportación sí admite un cuerpo por encima del tope general.
     info["export_reply"] = rpc("zerochat/run/export", content=f"{delivered['export']}: {prompt}", pad="p" * (1024 * 1024))
     info["second_export"] = rpc("zerochat/run/export", content="x").get("error", {}).get("message")
-    info["limit_after_export"] = post_status(1024 * 1024 + 1)
     save()
 if scenario == "ok":
     rpc("zerochat/run/progress", kind="tool", text="y" * ${PROGRESS_MAX})
@@ -251,9 +240,6 @@ test('zerochat.py --prompt: arranque normal, respuesta solo en stdout, códigos 
     assert.equal(ok.info.export, 'markdown');
     assert.equal(fs.readFileSync(exportPath, 'utf8'), 'markdown: hola mundo');
     assert.equal(ok.info.second_export, 'La exportación ya se recibió.');
-    // El cuerpo en el tope exacto pasa el límite y falla al no ser JSON; un byte más se rechaza.
-    assert.deepEqual(ok.info.export_limit, [400, 413]);
-    assert.equal(ok.info.limit_after_export, 413);
     // Con la exportación pendiente, otro método válido en el tope general exacto pasa y un byte más es 413;
     // la exportación por encima del tope general se acepta.
     assert.deepEqual(ok.info.other_method_limit, [200, 413]);

@@ -93,11 +93,6 @@ test('Sincronización de blobs desacoplados entre frontend y backend local', asy
     assert.ok(uploadedIds.includes(expectedSha1));
     assert.ok(uploadedIds.includes(expectedSha2));
 
-    // Cabecera X-ZeroChat-Blob presente para el tope extendido de body
-    for (const call of putCalls) {
-      assert.equal(call.options?.headers?.['X-ZeroChat-Blob'], '1');
-    }
-
     // 4. Verificar que zerochat/conversations/save recibió mensajes ligeros SIN dataUrl
     const saveCalls = rpcCalls.filter(call => call.method === 'zerochat/conversations/save');
     assert.equal(saveCalls.length, 1);

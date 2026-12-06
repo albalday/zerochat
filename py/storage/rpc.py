@@ -8,7 +8,6 @@ from core.logging import log_event
 from core.rpc import INTERNAL_ERROR, INVALID_PARAMS, RpcOutcome, dispatch_table, rpc_error, rpc_result
 from run_mode.state import cancel_server_run, check_no_active_run, current_run_session, forget_conversations, run_conversation_meta
 from storage.db import (
-    commit_conversation_upload,
     delete_conversation,
     delete_conversations,
     delete_general_profile,
@@ -23,8 +22,6 @@ from storage.db import (
     put_blob,
     rename_conversation,
     save_conversation,
-    save_conversation_chunk,
-    cancel_conversation_upload,
     save_general_profile,
 )
 
@@ -109,7 +106,6 @@ def _rpc_delete_conversations(params: dict) -> RpcOutcome:
 def _rpc_save_conversation(params: dict) -> RpcOutcome:
     if not isinstance(params, dict):
         raise ValueError("Los parámetros deben ser un objeto")
-    upload_id = params.get("uploadId")
     raw_conv = params.get("conversation")
     if isinstance(raw_conv, dict) and ("launch" in raw_conv or "agent" in raw_conv):
         raw_conv = {k: v for k, v in raw_conv.items() if k not in ("launch", "agent")}
@@ -120,10 +116,6 @@ def _rpc_save_conversation(params: dict) -> RpcOutcome:
     if isinstance(conv_id, str) and conv_id:
         session = current_run_session()
         check_no_active_run(conv_id, session.run_id if session else None)
-    if upload_id is not None:
-        if params.get("messages") is not None:
-            raise ValueError("No se puede combinar uploadId y messages")
-        return rpc_result({"conversation": commit_conversation_upload(conversation, upload_id)})
     return rpc_result({"conversation": save_conversation(conversation, params.get("messages"))})
 
 
@@ -148,8 +140,6 @@ CONVERSATION_METHODS = {
     "zerochat/conversations/list": _rpc_list_conversations,
     "zerochat/conversations/get": lambda params: rpc_result({"conversation": get_conversation(params.get("id"))}),
     "zerochat/conversations/save": _rpc_save_conversation,
-    "zerochat/conversations/save_chunk": lambda params: rpc_result(save_conversation_chunk(params)),
-    "zerochat/conversations/cancel_upload": lambda params: rpc_result(cancel_conversation_upload(params)),
     "zerochat/conversations/rename": _rpc_rename_conversation,
     "zerochat/conversations/delete": _rpc_delete_conversations,
 }
