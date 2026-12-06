@@ -261,4 +261,48 @@ describe('Browser UI - pestaña Ficheros del panel de proyecto', { concurrency: 
       await files.close();
     }
   });
+
+  test('Browser UI - borrar un fichero pide confirmación y una carpeta exige teclear su ruta', async () => {
+    const entries = [
+      { name: 'src', type: 'dir', size: null, modified: 0 },
+      { name: 'a.txt', type: 'file', size: 1, modified: 0 }
+    ];
+    const files = await openFilesTab((method, params) => {
+      if (method === 'zerochat/files/delete') {
+        entries.splice(entries.findIndex(entry => entry.name === params.path), 1);
+        return { deleted: params.path };
+      }
+      return { path: '', total: entries.length, truncated: false, entries: [...entries] };
+    });
+    const { page } = files;
+    const deletes = () => files.calls.filter(call => call.method === 'zerochat/files/delete').map(call => call.params);
+    const answer = async (button, typed = null) => {
+      await page.waitForFunction(() => document.getElementById('notice-dialog').open);
+      if (typed !== null) await page.fill('#notice-input', typed);
+      await page.click(button);
+      await page.waitForFunction(() => !document.getElementById('notice-dialog').open);
+    };
+    try {
+      await page.waitForFunction(() => document.querySelectorAll('#project-files-list [data-files-delete]').length === 2);
+
+      // Cancelar o teclear otra ruta no borra nada.
+      await page.click('[data-files-delete="a.txt"]');
+      await answer('#notice-cancel');
+      await page.click('[data-files-delete="src"]');
+      await answer('#notice-accept', 'sr');
+      await page.waitForFunction(() => /no coincide/.test(document.getElementById('project-files-status')?.textContent || ''));
+      assert.deepEqual(deletes(), []);
+
+      await page.click('[data-files-delete="src"]');
+      await answer('#notice-accept', ' src ');
+      await page.waitForFunction(() => !document.querySelector('[data-files-delete="src"]'));
+      await page.click('[data-files-delete="a.txt"]');
+      await answer('#notice-accept');
+      await page.waitForFunction(() => !document.querySelector('[data-files-delete="a.txt"]'));
+      assert.deepEqual(deletes(), [{ path: 'src', confirmPath: 'src' }, { path: 'a.txt', confirmPath: '' }]);
+      assert.deepEqual(files.errors, []);
+    } finally {
+      await files.close();
+    }
+  });
 });

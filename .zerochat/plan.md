@@ -54,6 +54,6 @@ Done when: Se guarda con detección de conflictos conservando EOL y permisos; se
 - [x] M107-T1 Backend zerochat/files/write: sobrescribe solo ficheros de texto existentes, sha256 en files/read como expected para detectar conflictos, conserva EOL (CRLF) y permisos con _atomic_write_text, tope MAX_TEXT_VIEW_BYTES en N/N+1; decisión que sustituye a M71-D1 (fuera del motor de permisos) (2026-12-06)
 - [x] M107-T2 Backend zerochat/files/delete: fichero o carpeta vacía; carpeta con contenido solo con confirmPath igual a su ruta relativa; borra el enlace simbólico y no su destino; rechaza la raíz del proyecto; pruebas de límites (2026-12-06)
 - [x] M107-T3 Modo edición en la pestaña de texto (openTextInNewTab con onSave): Editar/Guardar/Cancelar, aviso beforeunload con cambios sin guardar, conflicto con opción de recargar; i18n ES/EN (2026-12-06)
-- [ ] M107-T4 Borrado en la lista de Ficheros: papelera por fila, Dialogs.confirm para ficheros y carpetas vacías y diálogo de ruta tecleada (como al borrar un proyecto) para carpetas con contenido, recarga del listado; i18n ES/EN
+- [x] M107-T4 Borrado en la lista de Ficheros: papelera por fila, Dialogs.confirm para ficheros y ruta tecleada (como al borrar un proyecto) para toda carpeta, porque la lista no sabe si está vacía, recarga del listado; i18n ES/EN (2026-12-06)
 - [ ] M107-T5 Ayuda ES/EN de la pestaña Ficheros (editar y borrar) y docs de py/README.md y js/README.md si cambian contratos
 

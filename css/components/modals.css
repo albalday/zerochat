@@ -1809,7 +1809,13 @@ input.form-input[readonly]:focus-visible {
   text-align: right;
 }
 
-.project-files-download {
+.project-files-actions {
+  display: inline-flex;
+  justify-content: flex-end;
+  gap: 0.15rem;
+}
+
+.project-files-action {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -1821,13 +1827,17 @@ input.form-input[readonly]:focus-visible {
   cursor: pointer;
 }
 
-.project-files-download:hover {
+.project-files-action:hover {
   color: var(--primary);
   background: var(--bg-hover);
 }
 
+.project-files-delete:hover {
+  color: var(--danger-text);
+}
+
 .project-files-name:focus-visible,
-.project-files-download:focus-visible {
+.project-files-action:focus-visible {
   outline: 2px solid var(--primary);
   outline-offset: 2px;
   border-radius: var(--radius-sm);

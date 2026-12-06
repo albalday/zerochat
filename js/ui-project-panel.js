@@ -20,6 +20,7 @@
   const getMCP = () => resolveDep('ChatMCP', './mcp.js');
   const request = (method, params) => getMCP().manager.request(method, params);
   const errorReason = error => getMCP().errorReason(error);
+  const getDialogs = () => resolveDep('ChatDialogs', './ui-dialogs.js');
 
   const MAX_RECENT = 8;
 
@@ -356,8 +357,11 @@
       const dlLabel = escapeHtml(t('files_download_file', { name: entry.name }));
       const downloadHtml = isDir
         ? ''
-        : `<button type="button" class="project-files-download" data-files-download="${safePath}" title="${dlLabel}" aria-label="${dlLabel}">${Icons.get('download', { size: 15 })}</button>`;
-      return `<li class="project-files-entry ${isDir ? 'project-files-entry-dir' : 'project-files-entry-file'}">${iconHtml}${nameHtml}${sizeHtml}${dateHtml}${downloadHtml}</li>`;
+        : `<button type="button" class="project-files-action" data-files-download="${safePath}" title="${dlLabel}" aria-label="${dlLabel}">${Icons.get('download', { size: 15 })}</button>`;
+      const delLabel = escapeHtml(t('files_delete_entry', { name: entry.name }));
+      const deleteHtml = `<button type="button" class="project-files-action project-files-delete" data-files-delete="${safePath}" data-files-delete-dir="${isDir}" title="${delLabel}" aria-label="${delLabel}">${Icons.get('trash', { size: 15 })}</button>`;
+      const actionsHtml = `<span class="project-files-actions">${downloadHtml}${deleteHtml}</span>`;
+      return `<li class="project-files-entry ${isDir ? 'project-files-entry-dir' : 'project-files-entry-file'}">${iconHtml}${nameHtml}${sizeHtml}${dateHtml}${actionsHtml}</li>`;
     }).join('');
 
     return `<div class="project-files-view">
@@ -523,6 +527,33 @@
     }
   }
 
+  /**
+   * Borra un fichero tras confirmarlo; una carpeta, tecleando su ruta relativa (el servidor la vuelve a comprobar
+   * y la borra con todo su contenido), como al borrar un proyecto. Después recarga la carpeta actual.
+   */
+  async function deleteFileEntry(elements, relPath, isDir) {
+    const Dialogs = getDialogs();
+    let confirmPath = '';
+    if (isDir) {
+      const typed = await Dialogs.prompt(t('files_delete_dir_prompt', { path: relPath }), '', { type: 'warning' });
+      if (typed === null) return;
+      confirmPath = typed.trim();
+      if (confirmPath !== relPath) {
+        setFilesStatus(elements, t('files_delete_dir_mismatch'), true);
+        return;
+      }
+    } else if (!await Dialogs.confirm(t('files_delete_file_confirm', { path: relPath }), { type: 'warning' })) {
+      return;
+    }
+    try {
+      await request('zerochat/files/delete', { path: relPath, confirmPath });
+      await loadFiles(elements, panelState.files.path);
+    } catch (error) {
+      const key = filesErrorKey(error);
+      setFilesStatus(elements, key ? t(key) : errorReason(error), true);
+    }
+  }
+
   /** Guarda el texto editado si el fichero sigue como se leyó (expected); el error lleva el mensaje para la pestaña. */
   async function saveFileEntry(relPath, text, expected) {
     try {
@@ -651,6 +682,11 @@
       const filesDownload = event.target.closest('[data-files-download]');
       if (filesDownload) {
         downloadFileEntry(elements, filesDownload.dataset.filesDownload);
+        return;
+      }
+      const filesDelete = event.target.closest('[data-files-delete]');
+      if (filesDelete) {
+        deleteFileEntry(elements, filesDelete.dataset.filesDelete, filesDelete.dataset.filesDeleteDir === 'true');
         return;
       }
       const action = event.target.closest('[data-project-action]')?.dataset.projectAction;
