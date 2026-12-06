@@ -329,7 +329,7 @@ test('MCP Tools - «Subagentes» da las del controlador y las ramas del servidor
     const checkAgents = tools.find(tool => tool.name === 'check_agents');
     const knowledge = tools.find(tool => tool.name === 'knowledge_search');
     const enabled = config => [readFile, checkAgents, knowledge].map(tool => AgentCore.registry.isToolEnabledNow(tool, config));
-    const on = ChatConfig.normalize({ subagents: true, serverRagBranchIds: ['branch_1'] });
+    const on = ChatConfig.normalize({ subagents: true, ragSource: 'server', serverRagBranchIds: ['branch_1'] });
     const off = ChatConfig.normalize({ subagents: false, enabledTools: { check_agents: true, knowledge_search: true } });
 
     assert.equal(checkAgents.settings.showInSettings, false, 'Sin interruptor en Ajustes: lo enciende «Subagentes»');

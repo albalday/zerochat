@@ -1,5 +1,5 @@
 /**
- * Interfaz del conocimiento local: diálogo con dos vistas internas (lista de ramas con activación
+ * Interfaz del conocimiento (RAG), del navegador o del servidor: diálogo con dos vistas internas (lista de ramas con activación
  * y acciones rápidas, y vista de detalle para editar una rama e indexar sus documentos).
  * Se organiza en tres zonas: modelo (estado y consultas a la base de conocimiento, sin DOM),
  * vista (plantillas y escrituras en el DOM, sin consultas) y controlador (acciones y eventos
@@ -16,6 +16,7 @@
   const ingestion = () => resolveDep('ChatIngestionEngine', './ingestionEngine.js');
   const backup = () => resolveDep('ChatRagBackup', './rag-backup.js');
   const getConfig = () => resolveDep('ChatConfig', './config-store.js');
+  const getState = () => resolveDep('ChatState', './state.js');
   const getDialogs = () => resolveDep('ChatDialogs', './ui-dialogs.js');
   const getRagService = () => resolveDep('ChatRagService', './rag-service.js');
   const $ = id => document.getElementById(id);
@@ -48,8 +49,17 @@
 
   const canSaveBranch = fields => Boolean(fields.name) && (editor.creating || hasPendingChanges(fields));
 
-  /** Base de conocimiento que gestiona el panel (interfaz de js/rag-local-source.js). */
-  const source = () => resolveDep('ChatRagLocalSource', './rag-local-source.js');
+  const isConnected = () => getState().get('mcp')?.status === 'connected';
+  let isServerMode = () => false;
+
+  /**
+   * El panel gestiona la base del servidor si es la elegida, o si la conversación se ejecuta en el servidor (que solo
+   * consulta esa), y hay conexión; si no, la del navegador. Ambas con la interfaz de js/rag-local-source.js.
+   */
+  const usesServer = () => getConfig().usesServerRag(getConfig().getActive()) || (isServerMode() && isConnected());
+  const source = () => (usesServer()
+    ? resolveDep('ChatRagServerSource', './rag-server-source.js')
+    : resolveDep('ChatRagLocalSource', './rag-local-source.js'));
 
   const getActiveBranchIds = () => source().activeBranchIds();
 
@@ -165,6 +175,13 @@
     button.classList.toggle('active', activeCount > 0);
     if (activeCount === 0) button.title = t('btn_rag_title');
     else button.title = activeCount === 1 ? t('rag_toolbar_active_single') : t('rag_toolbar_active_multi', { count: activeCount });
+  }
+
+  /** Selector de base, solo con el servidor conectado; en ejecución en el servidor, una nota en su lugar. */
+  function paintSourcePicker(connected, serverMode, ragSource) {
+    $('rag-source-group').hidden = !connected || serverMode;
+    $('rag-source-note').hidden = !serverMode;
+    $('rag-source-select').value = ragSource;
   }
 
   function paintView(view) {
@@ -323,6 +340,14 @@
             </button>
             <input id="rag-import-input" type="file" accept="application/json,.json,.gz,.json.gz,application/gzip" hidden>
           </div>
+          <div id="rag-source-group" class="rag-list-toolbar-group" hidden>
+            <label for="rag-source-select" data-i18n="rag_source_label" data-i18n-title="rag_source_title" title="">Base</label>
+            <select id="rag-source-select" class="combobox-select-helper" data-i18n-title="rag_source_title" title="">
+              <option value="browser" data-i18n="rag_source_browser">Navegador</option>
+              <option value="server" data-i18n="rag_source_server">Servidor</option>
+            </select>
+          </div>
+          <span id="rag-source-note" class="toggle-card-desc" data-i18n="rag_server_mode_note" hidden></span>
           <div id="rag-bulk-actions" class="rag-list-toolbar-group" hidden>
             <button type="button" id="btn-rag-activate-all" class="btn-secondary" data-i18n="rag_activate_all">Activar todas</button>
             <button type="button" id="btn-rag-toggle-master" class="btn-secondary" data-i18n="rag_disable_all">Desactivar todas</button>
@@ -434,6 +459,7 @@
 
   async function renderListView() {
     const seq = ++renderSeq;
+    paintSourcePicker(isConnected(), isServerMode(), getConfig().getActive().ragSource);
     const branches = await source().listBranches();
     if (seq !== renderSeq) return;
     pruneSelections(branches);
@@ -600,14 +626,7 @@
     updateToolbarStatus();
   }
 
-  let isServerMode = () => false;
-
   async function openModal() {
-    // El conocimiento local vive en este navegador: una ejecución en el servidor no lo consulta.
-    if (isServerMode()) {
-      await getDialogs().alert(t('rag_server_mode_unavailable'), { type: 'error' });
-      return;
-    }
     paintView('list');
     renderListView().catch(reportError);
     $('rag-modal').showModal();
@@ -615,6 +634,9 @@
 
   function bindListView() {
     $('btn-rag-new-branch').addEventListener('click', openNewBranchView);
+    $('rag-source-select').addEventListener('change', event => {
+      getConfig().updateRuntime({ ragSource: event.target.value });
+    });
     const importInput = $('rag-import-input');
     $('btn-rag-import-branch').addEventListener('click', () => importInput.click());
     importInput.addEventListener('change', async () => {
@@ -721,8 +743,8 @@
   }
 
   /**
-   * Conecta el diálogo de conocimiento local; el marcado se inserta antes con ensureDialogMarkup.
-   * `serverMode()` dice si la conversación se ejecuta en el servidor, donde el diálogo no se abre.
+   * Conecta el diálogo de conocimiento; el marcado se inserta antes con ensureDialogMarkup.
+   * `serverMode()` dice si la conversación se ejecuta en el servidor, donde el panel muestra la base del servidor.
    */
   function initRagUI({ serverMode }) {
     isServerMode = serverMode;
@@ -731,10 +753,21 @@
     bindDetailView();
     updateToolbarStatus();
     source().listBranches().then(pruneSelections).catch(reportError);
-    getConfig().subscribe((next, prev) => {
-      if (JSON.stringify(next?.activeRagBranchIds || []) !== JSON.stringify(prev?.activeRagBranchIds || [])) {
-        refresh().catch(reportError);
+    // Al pasar a la otra base, la rama abierta no existe en ella: el panel vuelve a la lista.
+    let showingServer = usesServer();
+    const refreshForSource = () => {
+      if (usesServer() !== showingServer) {
+        showingServer = !showingServer;
+        activeView = 'list';
       }
+      refresh().catch(reportError);
+    };
+    const RAG_CONFIG_KEYS = ['activeRagBranchIds', 'serverRagBranchIds', 'ragSource'];
+    getConfig().subscribe((next, prev) => {
+      if (RAG_CONFIG_KEYS.some(key => JSON.stringify(next?.[key]) !== JSON.stringify(prev?.[key]))) refreshForSource();
+    });
+    getState().subscribe('mcp', (next, prev) => {
+      if (next?.status !== prev?.status) refreshForSource();
     });
     I18n.onChange(() => refresh().catch(error => console.warn('[RagUI] Could not refresh after a language change:', error)));
   }

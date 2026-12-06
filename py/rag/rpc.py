@@ -16,6 +16,7 @@ from rag.store import (
     rag_delete_branch,
     rag_delete_document,
     rag_find_document_by_path,
+    rag_find_image,
     rag_get_branch,
     rag_list_branches,
     rag_list_documents,
@@ -43,6 +44,7 @@ _RAG_HANDLERS = {
     "zerochat/rag/documents/part": lambda p: rag_append_document(p.get("branchId"), p.get("documentId"), p.get("chunks"), p.get("images")),
     "zerochat/rag/documents/commit": lambda p: {"document": rag_commit_document(p.get("branchId"), p.get("documentId"))},
     "zerochat/rag/documents/delete": lambda p: {"deleted": rag_delete_document(p.get("branchId"), p.get("documentId"))},
+    "zerochat/rag/images/get": lambda p: {"image": rag_find_image(p.get("documentId"), p.get("imageId"))},
     "zerochat/rag/documents/read": lambda p: rag_read_document(p.get("branchId"), p.get("documentId"), p.get("kind"), p.get("offset", 0)),
 }
 _RAG_TABLE = {name: (lambda p, h=handler: rpc_result(h(p))) for name, handler in _RAG_HANDLERS.items()}

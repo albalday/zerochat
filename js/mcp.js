@@ -376,7 +376,7 @@
           displayMode: isLocalWait ? 'expanded' : undefined,
           isAvailable: config => (!isLocal || localToolsAvailable())
             && (!isController || config?.subagents === true)
-            && (!isKnowledge || config?.serverRagBranchIds?.length > 0),
+            && (!isKnowledge || (getConfig().usesServerRag(config) && config.serverRagBranchIds.length > 0)),
           // Un servicio externo declara en su service.json si la herramienta empieza activada.
           settings: { showInSettings: !isController && !isKnowledge, defaultEnabled: !external || rt.metadata?.enabledByDefault !== false },
           metadata: {

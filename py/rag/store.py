@@ -275,7 +275,8 @@ def rag_find_document_by_path(branch_id: str, path) -> dict | None:
 
 
 def rag_begin_document(branch_id: str, raw: dict, replace_id=None) -> dict:
-    """Crea el documento en estado `uploading` (y limpia subidas interrumpidas); devuelve su id."""
+    """Crea el documento en estado `uploading` (y limpia subidas interrumpidas); devuelve su id y el tamaño máximo
+    de cada parte, para que el cliente trocee con la misma cifra que aplica el servidor."""
     if not isinstance(raw, dict):
         raise ValueError("document debe ser un objeto")
     document_id = validate_rag_id(raw.get("id"), "id")
@@ -302,7 +303,7 @@ def rag_begin_document(branch_id: str, raw: dict, replace_id=None) -> dict:
             )
         except sqlite3.IntegrityError as exc:
             raise ValueError("Ya existe un documento con ese id") from exc
-    return {"documentId": document_id}
+    return {"documentId": document_id, "partMaxBytes": RAG_PART_MAX_BYTES}
 
 
 def _rag_chunk_rows(document_id: str, doc_title: str, chunks) -> list[tuple]:
@@ -420,3 +421,22 @@ def rag_read_document(branch_id: str, document_id, kind, offset) -> dict:
             items.append(item)
             size += item_size
         return {"items": items, "nextOffset": None}
+
+
+def rag_find_image(document_id, image_id) -> dict | None:
+    """Imagen de un documento publicado en cualquier rama (las referencias rag-image:// no nombran la rama), o None."""
+    document_id = validate_rag_id(document_id, "documentId")
+    if not isinstance(image_id, str) or not RAG_IMAGE_ID_RE.match(image_id):
+        raise ValueError("imageId no es un identificador válido")
+    for path in get_rag_dir().glob("*.db"):
+        if not RAG_BRANCH_ID_RE.match(path.stem):
+            continue
+        try:
+            with _rag_connect(path) as conn:
+                row = conn.execute("SELECT i.record_json FROM images i JOIN documents d ON d.id = i.document_id"
+                                   " WHERE i.document_id = ? AND i.id = ? AND d.status = 'ready';", (document_id, image_id)).fetchone()
+        except sqlite3.Error:
+            continue
+        if row:
+            return json.loads(row["record_json"])
+    return None

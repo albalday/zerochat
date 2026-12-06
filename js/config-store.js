@@ -144,6 +144,7 @@
     next.subagents = next.subagents === true;
     next.activeRagBranchIds = normalizeUniqueIdList(next.activeRagBranchIds);
     next.serverRagBranchIds = normalizeUniqueIdList(next.serverRagBranchIds);
+    next.ragSource = next.ragSource === 'server' ? 'server' : 'browser';
     next.mcpServers = normalizeUniqueIdList(next.mcpServers);
     next.browserConfig = normalizeBrowserConfig(next.browserConfig);
     next.modelReasoningConfig = next.modelReasoningConfig && typeof next.modelReasoningConfig === 'object' ? clone(next.modelReasoningConfig) : null;
@@ -177,7 +178,8 @@
     'useProxy',
     'proxyKey',
     'projectMode',
-    'subagents'
+    'subagents',
+    'ragSource'
   ]);
 
   function pickGlobalPreferences(source) {
@@ -283,6 +285,9 @@
     return activateProfile(activeId, { sessionOnly: current.sessionOnly });
   }
 
+  /** La base de conocimiento en uso es la del servidor: elegida en el panel RAG y con el servidor conectado. */
+  const usesServerRag = config => config.ragSource === 'server' && State.get('mcp')?.status === 'connected';
+
   function subscribe(listener) {
     return State.subscribe('config', listener);
   }
@@ -290,6 +295,7 @@
   return {
     DEFAULT_SYSTEM_DATA_PROMPT, GLOBAL_PREFERENCE_KEYS, normalize,
     getGeneralEnvironment, backupProjectEnvironment, applyProjectEnvironment, setActiveRagBranchIds, pruneRagBranchSelections,
-    initialize, getActive, updateRuntime, activateProfile, deactivateProfile, refreshActiveProfile, subscribe
+    initialize, getActive, updateRuntime, activateProfile, deactivateProfile, refreshActiveProfile, subscribe,
+    usesServerRag
   };
 }));

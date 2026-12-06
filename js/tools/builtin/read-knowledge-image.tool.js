@@ -62,7 +62,8 @@
     },
     category: 'rag',
     settings: { showInSettings: false },
-    isAvailable: config => config.activeRagBranchIds.length > 0,
+    // Solo con la base de conocimiento del navegador en uso; la del servidor tiene sus herramientas knowledge_*.
+    isAvailable: config => !Utils.resolveDep('ChatConfig', './config-store.js').usesServerRag(config) && config.activeRagBranchIds.length > 0,
     execute: (args, context) => context.services.ragService.readKnowledgeImage(context.activeRagBranchIds, args),
     result: {
       toModel: (_args, result) => (result.success

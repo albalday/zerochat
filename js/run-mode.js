@@ -104,6 +104,8 @@
       // «Subagentes» solo en una ejecución controladora (controller: true o un chat lanzado con «Subagentes»): ofrece las
       // herramientas del controlador que publica su servidor.
       getConfig().updateRuntime({ subagents: subagents === true });
+      // El runner no tiene base de conocimiento del navegador: consulta la del servidor con las ramas del proyecto.
+      getConfig().updateRuntime({ ragSource: 'server' });
 
       const isConversationMode = Boolean(conversationId);
       if (!isConversationMode && (typeof prompt !== 'string' || !prompt)) {

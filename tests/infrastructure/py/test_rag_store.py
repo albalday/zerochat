@@ -54,8 +54,14 @@ class RagStoreTest(unittest.TestCase):
         zerochat.rag_append_document(branch_id, "doc_a", [chunk(1, "dos")],
                                      [{"id": "img_1", "dataUrl": "data:image/png;base64,AA", "label": "L"}])
         self.assertEqual(zerochat.rag_list_documents(branch_id), [], "A medio subir no se ve")
+        self.assertIsNone(zerochat.rag_find_image("doc_a", "img_1"), "A medio subir su imagen no se sirve")
         document = zerochat.rag_commit_document(branch_id, "doc_a")
         self.assertEqual((document["chunkCount"], document["imageCount"]), (2, 1))
+        result, err, _ = rpc("zerochat/rag/images/get", {"documentId": "doc_a", "imageId": "img_1"})
+        self.assertIsNone(err)
+        self.assertEqual(result["image"]["label"], "L", "La referencia rag-image:// no nombra la rama: se busca en todas")
+        _, err, _ = rpc("zerochat/rag/images/get", {"documentId": "doc_a", "imageId": "../x"})
+        self.assertEqual(err["code"], -32602)
         self.assertEqual(zerochat.rag_find_document_by_path(branch_id, "a.pdf")["id"], "doc_a")
 
         upload(branch_id, "doc_b", [chunk(0, "nuevo")], replace_id="doc_a", title="a.pdf")
