@@ -30,3 +30,10 @@
 
 ## M104 Simplificación de uso y código: closed 2026-12-05
 
+## M105 Simplificación del panel RAG
+Goal: Simplificar el diálogo de Conocimiento (RAG) en dos vistas internas (lista de ramas con activación/acciones y vista de detalle/documentos de una rama), retirando los textos de ayuda redundantes en favor del manual.
+Done when: El diálogo RAG funciona en dos vistas limpias sin duplicar ramas ni mostrar prosa redundante, la ayuda bilingüe refleja la nueva interfaz y pasan todas las pruebas aplicables.
+- [x] M105-T1 Rediseñar el diálogo RAG en dos vistas (lista de ramas y detalle/documentos), limpiar estilos, claves i18n e iconos huérfanos y actualizar pruebas (2026-12-06)
+- [x] M105-T2 Actualizar la ayuda bilingüe de RAG (help/rag.html y help/en/rag.html) con el nuevo panel y el matiz del modelo (2026-12-06)
+
+

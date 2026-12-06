@@ -33,10 +33,10 @@
     <div class="card">
       <h2>2. Knowledge branches</h2>
       <p>A branch groups documents for a topic or project. These document collections are separate from conversation branches.</p>
-      <ol><li>Click the <strong>Knowledge (RAG)</strong> button in the composer and, under <strong>Manage branches</strong>, create a branch, choose its language and manage its documents.</li>
-      <li>Load files and wait for processing to finish.</li>
-      <li>In the same dialog, enable the branches you want to consult under <strong>Available branches</strong>.</li></ol>
-      <p>You can enable several; active selection is saved per project. A warning appears if their languages differ and selections remain unchanged. Only active branches are available to retrieval tools. From <strong>Manage branches</strong> you can also save or move a branch with <strong>Backup</strong> and <strong>Restore</strong> (<code>.json.gz</code> or <code>.json</code> files, up to 512 MB decompressed).</p>
+      <ol><li>Click the <strong>Knowledge (RAG)</strong> button in the composer and choose <strong>New branch</strong> (or open an existing branch from the list) to set its name, language and description.</li>
+      <li>Save the branch, load files in its document area and wait for processing to finish.</li>
+      <li>Go back to <strong>Branches</strong> and turn on the switch for the branches you want to consult.</li></ol>
+      <p>You can enable several; active selection is saved per project. A warning appears if their languages differ and selections remain unchanged. Only active branches are available to retrieval tools. From the list or inside a branch you can also save or move a collection with <strong>Backup</strong> and <strong>Restore</strong> (<code>.json.gz</code> or <code>.json</code> files, up to 512 MB decompressed).</p>
     </div>
 
     <div class="card">
@@ -67,7 +67,7 @@
       <h3>File access</h3>
       <p>Selecting files allows that upload to be read, without granting general disk access. Keep the originals: exporting a conversation does not back up RAG branches (use <strong>Backup / Restore</strong> in the <strong>Knowledge (RAG)</strong> dialog instead).</p>
       <h3>Answer quality</h3>
-      <p>A low temperature can reduce variation but does not guarantee accuracy. Check figures and quotations against the original, especially for PDFs with tables or scans.</p>
+      <p>RAG effectiveness depends heavily on the selected model's agentic reasoning and multimodal vision (to formulate precise queries, inspect adjacent chunks and interpret tables, charts and images). A low temperature can reduce variation but does not guarantee accuracy. Check figures and quotations against the original, especially for PDFs with tables or scans.</p>
       <p>RAG was tuned against FinanceBench until a local model such as Qwen solved the first two and the last two tests. This does not guarantee that a small model will solve every question in the bench.</p>
       <h3>Checkpoints</h3>
       <p>RAG needs a model with at least 32K tokens of context. Below that, the retrieval protocol, tools, and a few chunks fill the window and the conversation is compacted almost immediately. When the model limit is known and falls short, ZeroChat warns you on branch activation; the notice does not prevent use.</p>

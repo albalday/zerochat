@@ -33,10 +33,10 @@
     <div class="card">
       <h2>2. Ramas de conocimiento</h2>
       <p>Una rama agrupa documentos de un tema o proyecto. Son colecciones documentales, distintas de las ramas de conversación.</p>
-      <ol><li>Pulsa el botón <strong>Conocimiento (RAG)</strong> del cuadro de entrada y, en <strong>Gestionar ramas</strong>, crea una rama, elige su idioma y gestiona sus documentos.</li>
-      <li>Carga los archivos y espera a que termine su procesamiento.</li>
-      <li>En el mismo diálogo, activa en <strong>Ramas disponibles</strong> las ramas que quieres consultar.</li></ol>
-      <p>Puedes activar varias; la selección activa se guarda por proyecto. Si sus idiomas difieren, aparece un aviso y las selecciones se mantienen. Solo las ramas activas están disponibles para las herramientas de consulta. Desde <strong>Gestionar ramas</strong> también puedes guardar o mover una rama con <strong>Respaldo</strong> y <strong>Restaurar</strong> (archivos <code>.json.gz</code> o <code>.json</code>, hasta 512 MB descomprimidos).</p>
+      <ol><li>Pulsa el botón <strong>Conocimiento (RAG)</strong> del cuadro de entrada y elige <strong>Nueva rama</strong> (o abre una rama existente de la lista) para definir su nombre, idioma y descripción.</li>
+      <li>Guarda la rama, carga los archivos en su zona de documentos y espera a que termine el procesamiento.</li>
+      <li>Vuelve a <strong>Ramas</strong> y activa el interruptor de las ramas que quieres consultar.</li></ol>
+      <p>Puedes activar varias; la selección activa se guarda por proyecto. Si sus idiomas difieren, aparece un aviso y las selecciones se mantienen. Solo las ramas activas están disponibles para las herramientas de consulta. Desde la lista o desde la propia rama puedes guardar o mover una colección con <strong>Respaldo</strong> y <strong>Restaurar</strong> (archivos <code>.json.gz</code> o <code>.json</code>, hasta 512 MB descomprimidos).</p>
     </div>
 
     <div class="card">
@@ -67,7 +67,7 @@
       <h3>Acceso a archivos</h3>
       <p>Seleccionar archivos permite leer esa carga, no da acceso general al disco. Conserva los originales: exportar una conversación no respalda las ramas RAG (para eso usa <strong>Respaldo / Restaurar</strong> en el diálogo <strong>Conocimiento (RAG)</strong>).</p>
       <h3>Calidad de las respuestas</h3>
-      <p>Una temperatura baja puede reducir variaciones, pero no garantiza fidelidad. Contrasta cifras y citas con el documento original, especialmente si el PDF tiene tablas o escaneos.</p>
+      <p>La eficacia del RAG depende en gran medida del razonamiento agéntico y la visión multimodal del modelo elegido (para formular búsquedas precisas, revisar fragmentos contiguos e interpretar tablas, gráficos e imágenes). Una temperatura baja puede reducir variaciones, pero no garantiza fidelidad. Contrasta cifras y citas con el documento original, especialmente si el PDF tiene tablas o escaneos.</p>
       <p>El RAG se ha ajustado con FinanceBench hasta que un modelo local como Qwen resolvió las dos primeras y las dos últimas pruebas. Eso no garantiza que un modelo pequeño resuelva todas las preguntas del banco.</p>
       <h3>Puntos de control</h3>
       <p>El RAG necesita un modelo con al menos 32K tokens de contexto. Con menos, el protocolo de consulta, las herramientas y unos pocos fragmentos llenan la ventana y la conversación se compacta enseguida. Si el límite del modelo es conocido y no llega, ZeroChat avisa al activar una rama; el aviso no impide usarla.</p>

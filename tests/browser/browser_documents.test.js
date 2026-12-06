@@ -228,17 +228,18 @@ describe('Browser - documents', () => {
     });
   });
 
-  test('Browser - crear una rama la deja seleccionada, indexa y borra sus documentos y cerrar con cambios pide confirmación', async () => {
+  test('Browser - crear una rama abre su vista de documentos, indexa, borra, activa y pide confirmación con cambios sin guardar', async () => {
     await withTestApp(async page => {
       await page.click('#btn-open-rag');
-      await page.waitForFunction(() => document.getElementById('rag-manage-branch-select').options.length === 1);
+      await page.waitForSelector('#rag-list-view:not([hidden])');
+      await page.click('#btn-rag-new-branch');
+      await page.waitForSelector('#rag-detail-view:not([hidden])');
       await page.fill('#rag-branch-name-input', 'Contratos');
       await page.click('#btn-rag-save-branch');
-      await page.waitForFunction(() => /Contratos/.test(document.getElementById('rag-manage-workspace').textContent));
+      await page.waitForSelector('#rag-manage-workspace:not([hidden])');
       const branchId = await page.evaluate(async () => (await ChatRagStorage.getBranches())[0].id);
-      assert.equal(await page.inputValue('#rag-manage-branch-select'), branchId, 'La rama nueva queda seleccionada');
+      assert.equal(await page.textContent('#rag-detail-title'), 'Contratos', 'La vista de detalle muestra la rama creada');
       assert.equal(await page.locator('#btn-rag-save-branch').isDisabled(), true);
-      await page.locator('#rag-active-branch-list [data-branch-id]', { hasText: 'Contratos' }).waitFor();
 
       // El área de trabajo se repinta tras indexar: sus eventos siguen atendiéndose.
       await page.locator('#rag-file-input').setInputFiles({ name: 'clausulas.txt', mimeType: 'text/plain', buffer: Buffer.from('Cláusula de rescisión con preaviso de treinta días.') });
@@ -249,15 +250,29 @@ describe('Browser - documents', () => {
       await page.locator('.rag-document-card').waitFor({ state: 'detached' });
       assert.deepEqual(await page.evaluate(async id => (await ChatRagStorage.getDocumentsByBranch(id)).length, branchId), 0);
 
+      // Volver a la lista con cambios sin guardar pide confirmación y al aceptar muestra la rama con su interruptor.
       await page.fill('#rag-branch-desc-input', 'Pendiente');
+      await page.click('#btn-rag-back');
+      await page.waitForFunction(() => document.getElementById('notice-dialog').open);
+      await page.click('#notice-cancel');
+      await page.waitForFunction(() => !document.getElementById('notice-dialog').open);
+      assert.equal(await page.$eval('#rag-detail-view', el => el.hidden), false, 'Rechazar la confirmación mantiene la vista de detalle');
+
       await page.click('#btn-close-rag');
       await page.waitForFunction(() => document.getElementById('notice-dialog').open);
       await page.click('#notice-cancel');
       await page.waitForFunction(() => !document.getElementById('notice-dialog').open);
       assert.equal(await page.$eval('#rag-modal', dialog => dialog.open), true, 'Rechazar la confirmación mantiene el diálogo');
-      await page.click('#btn-close-rag');
+
+      await page.click('#btn-rag-back');
       await page.waitForFunction(() => document.getElementById('notice-dialog').open);
       await page.click('#notice-accept');
+      await page.waitForSelector('#rag-list-view:not([hidden])');
+      await page.locator('#rag-active-branch-list [data-branch-id]', { hasText: 'Contratos' }).waitFor();
+
+      await page.click(`#rag-active-branch-list [data-branch-id="${branchId}"] .rag-branch-switch`);
+      await page.waitForFunction(id => ChatConfig.getActive().activeRagBranchIds.includes(id), branchId);
+      await page.click('#btn-close-rag');
       await page.waitForFunction(() => !document.getElementById('rag-modal').open);
     });
   });

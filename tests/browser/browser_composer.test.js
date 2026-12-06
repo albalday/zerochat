@@ -28,6 +28,9 @@ test('Browser UI - el modo proyecto se activa desde el diálogo de proyecto de l
     assert.equal(await page.locator('#chk-project-mode').isDisabled(), true);
     assert.equal(await page.locator('[data-project-action]').count(), 0);
     assert.equal(await page.locator('#btn-project').getAttribute('data-project-indicator'), null, 'Sin servidor no hay indicador');
+    // El botón de la cabecera ya dice que no hay conexión sin abrir el diálogo.
+    assert.equal(await page.locator('#btn-project').getAttribute('data-project-offline'), '');
+    assert.equal(await page.textContent('#project-button-name'), await page.evaluate(() => window.ChatI18n.t('project_offline_label')));
 
     await page.click('#btn-close-project');
     assert.equal(await page.locator('#project-modal').evaluate(el => el.open), false, 'Cerrar modal oculta el diálogo');
@@ -40,6 +43,7 @@ test('Browser UI - el modo proyecto se activa desde el diálogo de proyecto de l
       return { value: button.getAttribute('data-project-indicator'), title: button.title, label: document.getElementById('project-button-name').textContent };
     });
     assert.equal(indicator.value, 'ready');
+    assert.equal(await page.locator('#btn-project').getAttribute('data-project-offline'), null, 'Con carpeta deja de marcarse sin conexión');
     assert.match(indicator.title, /zerochat/);
     assert.equal(indicator.label, 'zerochat', 'El botón de la cabecera lleva el nombre del proyecto');
     assert.equal(await page.locator('.project-name').textContent(), 'zerochat', 'El panel destaca el nombre del proyecto');
