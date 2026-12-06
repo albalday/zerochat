@@ -17,33 +17,32 @@ test('Browser UI - el modo proyecto se activa desde el diálogo de proyecto de l
     await page.goto(getIndexUrl(), { waitUntil: 'load' });
     await waitForAppReady(page);
 
+    await page.waitForFunction(() => window.ChatState.get('project').status === 'unavailable');
+    // Sin servidor local el botón de la cabecera dice que no hay conexión y no abre el diálogo.
+    assert.equal(await page.locator('#btn-project').isDisabled(), true);
+    assert.equal(await page.locator('#btn-project').getAttribute('data-project-indicator'), null, 'Sin servidor no hay indicador');
+    assert.equal(await page.textContent('#project-button-name'), await page.evaluate(() => window.ChatI18n.t('project_offline_label')));
+
+    // Al abrir, el diálogo relee el proyecto (sin servidor vuelve a quedar sin carpeta): se fija antes de cada clic.
+    const setReady = () => page.evaluate(() => window.ChatState.setProjectContext({ status: 'ready', cwd: '/home/u/zerochat', rules: { content: 'r' } }));
+    await setReady();
     await page.click('#btn-project');
     assert.equal(await page.locator('#project-modal').evaluate(el => el.open), true, 'El diálogo modal se abre con showModal');
     assert.equal(await page.locator('#chk-project-mode').isChecked(), true, 'Activo por defecto');
-    await page.waitForFunction(() => window.ChatState.get('project').status === 'unavailable');
-    // Sin servidor local el panel lo dice expresamente y el interruptor no se puede tocar.
-    const offlineText = await page.evaluate(() => window.ChatI18n.t('project_status_offline'));
-    assert.equal(await page.locator('.project-mode-status').getAttribute('data-project-status'), 'offline');
-    assert.equal(await page.locator('.project-mode-status').textContent(), offlineText);
-    assert.equal(await page.locator('#chk-project-mode').isDisabled(), true);
-    assert.equal(await page.locator('[data-project-action]').count(), 0);
-    assert.equal(await page.locator('#btn-project').getAttribute('data-project-indicator'), null, 'Sin servidor no hay indicador');
-    // El botón de la cabecera ya dice que no hay conexión sin abrir el diálogo.
-    assert.equal(await page.locator('#btn-project').getAttribute('data-project-offline'), '');
-    assert.equal(await page.textContent('#project-button-name'), await page.evaluate(() => window.ChatI18n.t('project_offline_label')));
-
     await page.click('#btn-close-project');
     assert.equal(await page.locator('#project-modal').evaluate(el => el.open), false, 'Cerrar modal oculta el diálogo');
+    await page.waitForFunction(() => window.ChatState.get('project').status === 'unavailable');
+    await setReady();
     await page.click('#btn-project');
     assert.equal(await page.locator('#project-modal').evaluate(el => el.open), true);
-
-    await page.evaluate(() => window.ChatState.setProjectContext({ status: 'ready', cwd: '/home/u/zerochat', rules: { content: 'r' } }));
+    await page.waitForFunction(() => window.ChatState.get('project').status === 'unavailable');
+    await setReady();
     const indicator = await page.evaluate(() => {
       const button = document.getElementById('btn-project');
       return { value: button.getAttribute('data-project-indicator'), title: button.title, label: document.getElementById('project-button-name').textContent };
     });
     assert.equal(indicator.value, 'ready');
-    assert.equal(await page.locator('#btn-project').getAttribute('data-project-offline'), null, 'Con carpeta deja de marcarse sin conexión');
+    assert.equal(await page.locator('#btn-project').isDisabled(), false, 'Con carpeta el botón vuelve a abrir el diálogo');
     assert.match(indicator.title, /zerochat/);
     assert.equal(indicator.label, 'zerochat', 'El botón de la cabecera lleva el nombre del proyecto');
     assert.equal(await page.locator('.project-name').textContent(), 'zerochat', 'El panel destaca el nombre del proyecto');
@@ -58,7 +57,10 @@ test('Browser UI - el modo proyecto se activa desde el diálogo de proyecto de l
     assert.equal(await page.locator('#btn-project').getAttribute('data-project-indicator'), null, 'Desactivado no hay indicador');
     // Sin servidor, al recalcular ya no hay carpeta: el aviso de conexión sale aunque el modo proyecto esté apagado.
     assert.equal((await welcome()).text, await expectedWelcome('welcome_no_project', 'welcome_project_mode_off'));
-    assert.equal(await page.locator('.project-mode-status').textContent(), offlineText);
+    // Si la conexión cae con el diálogo abierto, el panel lo dice y el interruptor no se puede tocar.
+    assert.equal(await page.locator('.project-mode-status').getAttribute('data-project-status'), 'offline');
+    assert.equal(await page.locator('.project-mode-status').textContent(), await page.evaluate(() => window.ChatI18n.t('project_status_offline')));
+    assert.equal(await page.locator('[data-project-action]').count(), 0);
     assert.equal(await page.locator('#chk-project-mode').isDisabled(), true);
     assert.equal(await page.locator('#chk-project-mode').isChecked(), false);
     await page.evaluate(() => window.ChatConfig.updateRuntime({ projectMode: true }));
@@ -74,8 +76,7 @@ test('Browser UI - el modo proyecto se activa desde el diálogo de proyecto de l
 
     await page.reload({ waitUntil: 'load' });
     await waitForAppReady(page);
-    await page.click('#btn-project');
-    assert.equal(await page.locator('#chk-project-mode').isChecked(), true, 'El modo proyecto persiste tras recargar');
+    assert.equal(await page.evaluate(() => window.ChatConfig.getActive().projectMode), true, 'El modo proyecto persiste tras recargar');
     assert.deepEqual(errors, []);
   } finally {
     await browser.close();

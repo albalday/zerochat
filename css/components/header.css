@@ -114,18 +114,23 @@
   padding: 0 0.6rem;
 }
 
-/* Sin conexión con el servidor local: carpeta tachada y botón atenuado. */
+/* Sin conexión con el servidor local: botón deshabilitado, carpeta tachada y atenuado. */
 .btn-header-project .project-icon-offline,
-.btn-header-project[data-project-offline] .project-icon-online {
+.btn-header-project:disabled .project-icon-online {
   display: none;
 }
 
-.btn-header-project[data-project-offline] .project-icon-offline {
+.btn-header-project:disabled .project-icon-offline {
   display: block;
 }
 
-.btn-header-project[data-project-offline] {
+.btn-header-project:disabled,
+.btn-header-project:disabled:hover {
   opacity: 0.6;
+  cursor: default;
+  background-color: transparent;
+  color: var(--text-secondary);
+  border-color: transparent;
 }
 
 .header-project-name {
