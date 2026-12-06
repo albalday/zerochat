@@ -35,3 +35,9 @@
 ## M106 Simplificación estructural (auditoría 11.21): closed 2026-12-06
 
 ## M107 Edición y borrado en el navegador de ficheros: closed 2026-12-06
+
+## M108 RAG en backend
+Goal: Sacar del backend la información de ramas RAG, que es solo de frontend: la selección de ramas activas por proyecto vive únicamente en el navegador.
+Done when: py/ no guarda ni valida activeRagBranchIds, la selección por proyecto persiste en el navegador sin ids huérfanos, py/README actualizado y pasan todos los niveles de AGENTS.md §4 y el lint.
+- [ ] M108-T1 RAG 100% local: sacar activeRagBranchIds del entorno de proyecto del servidor (db.py, validador, tope, py/README) y guardar la selección de ramas por proyecto solo en el navegador; descartar ids sin rama en IndexedDB y quitar la rama borrada de todos los proyectos (retoma M105-T3)
+
