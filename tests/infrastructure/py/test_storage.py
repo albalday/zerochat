@@ -80,7 +80,6 @@ class StorageEngineTest(unittest.TestCase):
 
         # Actualizar sin enviar apiKey conserva la existente; enviar "" la vacía
         updated = zerochat.save_general_profile({**saved, "updatedAt": 1700000999000, "description": "Descripción actualizada", "settings": {"model": "gpt-4.1"}})
-        self.assertEqual(updated["version"], 2)
         self.assertEqual(updated["updatedAt"], 1700000999000)
         self.assertEqual(updated["description"], "Descripción actualizada")
         self.assertEqual(zerochat.get_general_profile_with_key(saved["id"])["settings"]["apiKey"], "sk-secret-12345678")

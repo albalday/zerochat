@@ -132,7 +132,6 @@
     return {
       id: profile.id,
       name: profile.name,
-      version: profile.version,
       updatedAt: profile.updatedAt,
       appliedAt: Date.now()
     };
@@ -248,7 +247,7 @@
     if (!activeId) return current;
     const profile = Profiles.get(activeId);
     if (!profile) return deactivateProfile();
-    if (profile.version === current.activeProfile.version && profile.updatedAt === current.activeProfile.updatedAt) {
+    if (profile.updatedAt === current.activeProfile.updatedAt) {
       return current;
     }
     return activateProfile(activeId, { sessionOnly: current.sessionOnly });

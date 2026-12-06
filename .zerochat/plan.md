@@ -44,7 +44,7 @@ Done when: El diálogo RAG funciona en dos vistas limpias sin duplicar ramas ni 
 Goal: Aplicar los hallazgos de docs/audit-simplificacion-11.21.md: retirar código muerto y mecanismos cuyo motivo ya no existe (varios clientes MCP, subida por tramos, respaldo multiproyecto, run-mode en la web) y sacar la presentación del backend.
 Done when: Los hallazgos F-01 a F-09 están resueltos, py/ tiene prueba de arquitectura de código muerto y pasan todos los niveles de pruebas y el lint.
 - [x] M106-T1 Retirar código muerto o solo de pruebas en py/ (_run_fallback_profile, _check_cli_run, heartbeat_initialized, cached_engine_entries) y añadir prueba de arquitectura de definiciones sin uso en py/ (F-03) (2026-12-06)
-- [ ] M106-T2 Retirar campos sin lector: POLICY_STATE_VERSION, security_policies.user_id y version de perfiles en py y js (F-07, F-08)
+- [x] M106-T2 Retirar campos sin lector: POLICY_STATE_VERSION, security_policies.user_id y version de perfiles en py y js (F-07, F-08) (2026-12-06)
 - [ ] M106-T3 Respaldo local del entorno solo para general y fuera la rama muerta de applyProjectEnvironment (F-04)
 - [ ] M106-T4 McpManager con un único cliente: fuera Map de clientes, dropClient(id) e isProxy; perfiles por la petición común; renombrar proxy (F-02)
 - [ ] M106-T5 Sacar run-mode.js de la interfaz: predicados de conversación a message-turns.js y la ejecución a run-node.js (F-05)

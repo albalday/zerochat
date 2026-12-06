@@ -5,7 +5,6 @@ const ChatToolSecurity = require('../../js/tool-security.js');
 function createMockClient(initialState = {}) {
   const calls = [];
   const state = {
-    version: 8,
     allowAll: false,
     directoryRules: [],
     tools: {},

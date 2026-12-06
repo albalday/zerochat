@@ -45,7 +45,6 @@ from security.rules import (
 from storage.db import get_security_policy_data, update_security_policy_data
 from tools.jobs import JOBS
 
-POLICY_STATE_VERSION = 8
 CHALLENGE_TTL_MS = 600_000
 MAX_POLICY_ENTRIES = 500
 # Proyectos con sesión en memoria: al pasar del tope se olvida la del usado hace más tiempo sin comandos en marcha.
@@ -114,7 +113,6 @@ class AccessController:
         raw_patterns = data.get("commandPatterns")
         patterns = list(raw_patterns) if isinstance(raw_patterns, list) else []
         return {
-            "version": POLICY_STATE_VERSION,
             "tools": tools,
             "servers": dict(data.get("servers") or {}),
             "commandPatterns": patterns,
@@ -194,10 +192,7 @@ class AccessController:
         return [*patterns["global"], *patterns["project"], *patterns["session"]]
 
     def export_state(self, context: SecurityContext) -> dict:
-        return {
-            "version": POLICY_STATE_VERSION,
-            **self._effective_state(context)
-        }
+        return self._effective_state(context)
 
     @staticmethod
     def _validate_directory_rules(raw_rules: list | tuple) -> list[str]:

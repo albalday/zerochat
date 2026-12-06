@@ -75,7 +75,6 @@ STORAGE_MIGRATIONS: list[tuple[int, str, str]] = [
             description TEXT DEFAULT '',
             settings_json TEXT NOT NULL,
             api_key TEXT DEFAULT '',
-            version INTEGER DEFAULT 1,
             created_at INTEGER NOT NULL,
             updated_at INTEGER NOT NULL
         );
@@ -122,11 +121,9 @@ STORAGE_MIGRATIONS: list[tuple[int, str, str]] = [
 
         CREATE TABLE IF NOT EXISTS security_policies (
             id TEXT PRIMARY KEY,
-            user_id TEXT,
             data_json TEXT NOT NULL,
             updated_at INTEGER NOT NULL
         );
-        CREATE INDEX IF NOT EXISTS idx_security_policies_user ON security_policies(user_id);
 
         CREATE TABLE IF NOT EXISTS secrets (
             name TEXT PRIMARY KEY,
@@ -334,7 +331,6 @@ def _row_to_profile(row: sqlite3.Row) -> dict:
         "general": True,
         "hasApiKey": bool(row["api_key"]),
         "schemaVersion": 1,
-        "version": row["version"],
         "createdAt": row["created_at"],
         "updatedAt": row["updated_at"],
         "settings": settings
@@ -408,17 +404,16 @@ def save_general_profile(record: dict) -> dict:
                 raise ValueError(f"Ya existe un perfil con el nombre '{name}' en el servidor")
 
             if existing:
-                version = existing["version"] + 1
                 final_api_key = (existing["api_key"] or "") if api_key is None else obfuscate_secret(api_key)
                 conn.execute("""
                     UPDATE profiles
-                    SET name = ?, description = ?, settings_json = ?, api_key = ?, version = ?, updated_at = ?
+                    SET name = ?, description = ?, settings_json = ?, api_key = ?, updated_at = ?
                     WHERE id = ?;
-                """, (name, description, json.dumps(settings), final_api_key, version, updated_at, profile_id))
+                """, (name, description, json.dumps(settings), final_api_key, updated_at, profile_id))
             else:
                 conn.execute("""
-                    INSERT INTO profiles (id, name, description, settings_json, api_key, version, created_at, updated_at)
-                    VALUES (?, ?, ?, ?, ?, 1, ?, ?);
+                    INSERT INTO profiles (id, name, description, settings_json, api_key, created_at, updated_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?);
                 """, (profile_id, name, description, json.dumps(settings), obfuscate_secret(api_key or ""), created_at, updated_at))
 
         saved_row = conn.execute("SELECT * FROM profiles WHERE id = ?;", (profile_id,)).fetchone()

@@ -33,7 +33,7 @@
 
   /** Lo que decide la comprobación: cambia al activar otro perfil, al guardarlo de nuevo o al cambiar su conexión. */
   const checkKey = config => JSON.stringify([
-    config.activeProfile?.id || '', config.activeProfile?.version || 0, config.activeProfile?.updatedAt || 0,
+    config.activeProfile?.id || '', config.activeProfile?.updatedAt || 0,
     config.apiType, config.apiUrl, config.model, config.contextWindow || '', config.webllmConfig?.context_window_size || ''
   ]);
 

@@ -88,7 +88,6 @@
       synced: general ? false : Boolean(record.synced),
       hasApiKey: record.hasApiKey !== undefined ? Boolean(record.hasApiKey) : hasLocalSecret,
       schemaVersion: SCHEMA_VERSION,
-      version: Number.isInteger(record.version) && record.version > 0 ? record.version : 1,
       updatedAt: validTimestamp(record.updatedAt),
       settings
     };
@@ -226,13 +225,8 @@
     const current = initialize();
     const normalized = normalizeRecord(record, false);
     const index = current.profiles.findIndex(profile => profile.id === normalized.id);
-    if (index >= 0) {
-      if (!preserveUpdatedAt && current.profiles[index].settings.apiKeyLocked === true) {
-        throw new Error('Changes to this profile are locked.');
-      }
-      normalized.version = preserveUpdatedAt
-        ? Math.max(current.profiles[index].version, Number(record.version) || 1)
-        : current.profiles[index].version + 1;
+    if (index >= 0 && !preserveUpdatedAt && current.profiles[index].settings.apiKeyLocked === true) {
+      throw new Error('Changes to this profile are locked.');
     }
     normalized.updatedAt = preserveUpdatedAt ? validTimestamp(record.updatedAt) : Date.now();
     normalized.synced = Boolean(synced);
@@ -283,7 +277,6 @@
       description: remote.description || '',
       synced: true,
       hasApiKey: Boolean(apiKey || (!revealRemote && remote.hasApiKey)),
-      version: existing ? Math.max(existing.version, Number(remote.version) || 1) : (Number(remote.version) || 1),
       updatedAt: validTimestamp(remote.updatedAt),
       settings: {
         ...(remote.settings || {}),
@@ -355,7 +348,6 @@
         : local;
       nextProfiles.push(normalizeRecord({
         ...kept,
-        version: Math.max(local.version, Number(saved?.version) || 1),
         updatedAt: validTimestamp(saved?.updatedAt, local.updatedAt),
         synced: true
       }, false));

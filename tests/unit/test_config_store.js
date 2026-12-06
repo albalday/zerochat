@@ -54,7 +54,7 @@ test('ChatConfig - arranca sin perfil (conexión Espejo), conserva preferencias 
   assert.equal(config.theme, 'dark');
   assert.deepEqual(config.activeRagBranchIds, ['rag-a', 'rag-b']);
   assert.deepEqual(config.enabledTools, { search_web: false });
-  assert.equal(config.activeProfile.version, Profiles.get('office').version);
+  assert.equal(config.activeProfile.updatedAt, Profiles.get('office').updatedAt);
   assert.equal(config.systemDataPrompt, ChatConfig.DEFAULT_SYSTEM_DATA_PROMPT);
 });
 

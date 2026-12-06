@@ -378,10 +378,10 @@ test('ChatEngine - switch_model cambia de perfil y de razonamiento desde el sigu
   const State = require('../../js/state.js');
   const Storage = require('../../js/storage.js');
   const profile = (id, name, model, reasoningEffort) => ({
-    id, name, version: 1, settings: { apiUrl: `http://${id}/v1`, apiType: 'openai', model, reasoningEffort, apiKey: `key-${id}` }
+    id, name, settings: { apiUrl: `http://${id}/v1`, apiType: 'openai', model, reasoningEffort, apiKey: `key-${id}` }
   });
   const profiles = [profile('argon', 'Argon', 'argon-1', 'medium'), profile('gemini', 'Gemini', 'gemini-x', 'low'), profile('otro', 'Otro', 'otro-1', 'low'),
-    { id: 'agy', name: 'Agy', version: 1, settings: { apiUrl: 'agy-cli://local', apiType: 'agy-cli', model: 'claude-sonnet-5-5-low' } }];
+    { id: 'agy', name: 'Agy', settings: { apiUrl: 'agy-cli://local', apiType: 'agy-cli', model: 'claude-sonnet-5-5-low' } }];
   t.mock.method(Profiles, 'list', () => profiles);
   t.mock.method(Profiles, 'get', id => profiles.find(item => item.id === id) || null);
   t.mock.method(Profiles, 'load', async id => profiles.find(item => item.id === id) || null);
