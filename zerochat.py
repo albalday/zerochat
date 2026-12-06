@@ -11749,7 +11749,7 @@ def dispatch_jobs(method: str, params: dict, ctx: SecurityContext) -> RpcOutcome
     return dispatch_table(SINGLE_JOB_METHODS, method, params, job)
 
 # --- tools.project_files ---
-"""Navegador de ficheros del proyecto para la interfaz: lista, lee, descarga y edita sin salir de su carpeta.
+"""Navegador de ficheros del proyecto para la interfaz: lista, lee, descarga, edita y borra sin salir de su carpeta.
 
 Lo usa la persona, no el modelo: lo limita la carpeta del proyecto de la petición, no el motor de permisos.
 """
@@ -11906,15 +11906,42 @@ def download_project_file(params: dict, ctx: SecurityContext) -> dict:
     }
 
 
+def delete_project_entry(params: dict, ctx: SecurityContext) -> dict:
+    """Borra un fichero, un enlace simbólico (no su destino) o una carpeta vacía; una carpeta con contenido solo si
+    confirmPath repite su ruta relativa (la interfaz la hace teclear, como al borrar un proyecto)."""
+    path = params.get("path")
+    if not isinstance(path, str) or not path.strip():
+        raise ValueError("path debe ser una ruta dentro del proyecto.")
+    # Se resuelve la carpeta que lo contiene, no la entrada: un enlace se borra a sí mismo y no lo que apunta.
+    name = Path(normalize_directory_path(path)).name
+    if name in ("", ".", ".."):
+        raise ValueError("No se puede borrar la carpeta del proyecto.")
+    parent, root = _inside(ctx, f"{path}/..")
+    entry = parent / name
+    if not os.path.lexists(entry):
+        raise ValueError("El fichero no existe.")
+    relative = _relative(entry, root)
+    if entry.is_symlink() or not entry.is_dir():
+        entry.unlink()
+    elif any(entry.iterdir()):
+        if str(params.get("confirmPath") or "").strip() != relative:
+            raise ValueError("La ruta de confirmación no coincide con la carpeta.")
+        shutil.rmtree(entry)
+    else:
+        entry.rmdir()
+    return {"deleted": relative}
+
+
 def dispatch_files(method: str, params: dict, ctx: SecurityContext) -> tuple[dict | None, dict | None, str]:
-    """zerochat/files/list, zerochat/files/read, zerochat/files/download y zerochat/files/write sobre la carpeta del
-    proyecto."""
+    """zerochat/files/list, zerochat/files/read, zerochat/files/download, zerochat/files/write y zerochat/files/delete
+    sobre la carpeta del proyecto."""
     params = params if isinstance(params, dict) else {}
     handlers = {
         "zerochat/files/list": list_project_dir,
         "zerochat/files/read": read_project_file,
         "zerochat/files/download": download_project_file,
         "zerochat/files/write": write_project_file,
+        "zerochat/files/delete": delete_project_entry,
     }
     handler = handlers.get(method)
     if handler is None:

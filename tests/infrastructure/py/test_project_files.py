@@ -140,9 +140,41 @@ class ProjectFilesTest(unittest.TestCase):
                     self.assertEqual(error is None, allowed)
         self.assertEqual((self.root / "tope.txt").stat().st_size, 10)
 
+    def test_borrar_no_sale_del_proyecto_ni_sigue_enlaces_y_una_carpeta_con_contenido_exige_su_ruta(self):
+        delete = lambda path, **extra: self.call("zerochat/files/delete", path=path, **extra)
+        os.symlink(self.outside, self.root / "enlace-dir")
+        os.symlink(self.root / "README.md", self.root / "enlace-interno")
+        for path in ("", ".", "src/..", str(self.root), "..", "../fuera/secreto.txt", "enlace-dir/secreto.txt", "no-existe"):
+            with self.subTest(path=path):
+                result, error = delete(path, confirmPath=path)
+                self.assertIsNone(result)
+                self.assertEqual(error["code"], -32602)
+        self.assertTrue((self.outside / "secreto.txt").exists())
+
+        # Un enlace se borra a sí mismo: su destino, dentro o fuera del proyecto, sigue en su sitio.
+        self.assertEqual(delete("enlace-interno")[0], {"deleted": "enlace-interno"})
+        self.assertEqual(delete("enlace-dir")[0], {"deleted": "enlace-dir"})
+        self.assertTrue((self.root / "README.md").exists())
+        self.assertTrue((self.outside / "secreto.txt").exists())
+        self.assertEqual(delete("README.md")[0], {"deleted": "README.md"})
+        self.assertEqual(delete("Docs")[0], {"deleted": "Docs"})
+        self.assertFalse((self.root / "README.md").exists() or (self.root / "Docs").exists())
+
+        # Carpeta con contenido: solo con su ruta relativa exacta; rmtree no sigue el enlace que lleva dentro.
+        (self.root / "src" / "sub").mkdir()
+        os.symlink(self.outside, self.root / "src" / "sub" / "fuera")
+        for confirm in (None, "", "src/", "SRC", str(self.root / "src")):
+            with self.subTest(confirm=confirm):
+                self.assertEqual(delete("src", confirmPath=confirm)[1]["code"], -32602)
+                self.assertTrue((self.root / "src" / "main.py").exists())
+        self.assertEqual(delete("src", confirmPath="src")[0], {"deleted": "src"})
+        self.assertFalse((self.root / "src").exists())
+        self.assertTrue((self.outside / "secreto.txt").exists())
+
     def test_el_runner_no_puede_usar_el_navegador_de_ficheros(self):
         grant = zerochat.TokenGrant(token="t", kind="runner", date="2026-11-14", created_at=0.0, run_id="r", conversation_id="c")
-        for method in ("zerochat/files/list", "zerochat/files/read", "zerochat/files/download", "zerochat/files/write"):
+        for method in ("zerochat/files/list", "zerochat/files/read", "zerochat/files/download", "zerochat/files/write",
+                       "zerochat/files/delete"):
             with self.subTest(method=method):
                 self.assertFalse(grant.allows(method, {}))
 
