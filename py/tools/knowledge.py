@@ -250,6 +250,15 @@ def knowledge_image(ref: str, ctx: SecurityContext | None = None) -> str:
                 return _tool_error("The stored image is empty.")
             if len(raw) > READ_FILE_IMAGE_MAX_BYTES:
                 return _tool_error(f"Image exceeds the maximum size of {READ_FILE_IMAGE_MAX_BYTES} bytes.")
-            return json.dumps({"success": True, "ref": ref.strip(), "label": record.get("label") or "",
-                               "page": record.get("page"), "mime_type": mime_type, "image_base64": data}, ensure_ascii=False)
+            label = str(record.get("label") or "")
+            clean_ref = ref.strip()
+            return json.dumps({
+                "success": True,
+                "ref": clean_ref,
+                "label": label,
+                "markdown": f"![{label or 'image'}]({clean_ref})",
+                "page": record.get("page"),
+                "mime_type": mime_type,
+                "image_base64": data,
+            }, ensure_ascii=False)
     return _tool_error(f"Image {ref} is not in the active knowledge branches.")

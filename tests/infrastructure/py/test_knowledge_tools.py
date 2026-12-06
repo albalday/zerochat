@@ -134,7 +134,8 @@ class KnowledgeToolsTest(unittest.TestCase):
         self.assertIn("doc_extra", self.call("knowledge_documents", filter="EXTRA"))
 
         image = json.loads(self.call("knowledge_image", ref="rag-image://doc_extra:img_1"))
-        self.assertEqual((image["mime_type"], image["image_base64"], image["label"]), ("image/png", "iVBORw0KGgo=", "Logo"))
+        self.assertEqual((image["mime_type"], image["image_base64"], image["label"], image["markdown"]),
+                         ("image/png", "iVBORw0KGgo=", "Logo", "![Logo](rag-image://doc_extra:img_1)"))
 
         # Formatos y tope simétricos con read_file: image/jpg se normaliza, svg/jp2 y >6 MiB se rechazan sin filtrar base64.
         exact_b64 = base64.b64encode(b"x" * zerochat.READ_FILE_IMAGE_MAX_BYTES).decode("ascii")
