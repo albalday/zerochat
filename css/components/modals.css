@@ -1620,7 +1620,9 @@ input.form-input[readonly]:focus-visible {
   color: var(--text-muted);
 }
 
+/* En la columna de la pestaña Ficheros la ruta no crece: el alto sobrante es de la lista. */
 .project-files-breadcrumbs {
+  flex: 0 0 auto;
   padding: 0.4rem 0.6rem;
   border: 1px solid var(--border-color);
   border-radius: var(--radius-sm);
@@ -2227,7 +2229,7 @@ input.form-input[readonly]:focus-visible {
   }
 
   .project-files-list {
-    flex: 0 1 auto;
+    flex: 1 1 auto;
     min-height: 0;
     max-height: none;
   }
