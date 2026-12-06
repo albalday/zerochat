@@ -7,12 +7,17 @@ body.text-view-page {
   flex-direction: column;
   width: auto;
   height: auto;
-  min-height: 100%;
+  min-height: 100vh;
+  min-height: 100dvh;
   margin: 0;
   overflow: auto;
   background: var(--bg-app);
   color: var(--text-main);
   font-family: var(--font-sans);
+}
+
+body.text-view-page[hidden] {
+  display: none;
 }
 
 /* Editando, la página ocupa justo el alto visible (dvh descuenta la barra del navegador móvil) y el textarea
@@ -54,15 +59,24 @@ body.text-view-editing {
 }
 
 .text-view-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  min-height: 1.85rem;
   font: inherit;
   font-size: 0.85rem;
-  line-height: 1.2;
+  line-height: 1;
   padding: 0.3rem 0.6rem;
   color: var(--text-main);
   background: var(--bg-surface);
   border: 1px solid var(--border-color);
   border-radius: var(--radius-sm);
   cursor: pointer;
+}
+
+.text-view-btn[hidden] {
+  display: none;
 }
 
 .text-view-btn:hover:not(:disabled) {
@@ -80,10 +94,11 @@ body.text-view-editing {
 }
 
 .text-view-btn-icon {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
   padding: 0.3rem 0.45rem;
+}
+
+.text-view-btn-icon .ui-icon {
+  display: block;
 }
 
 .text-view-content {

@@ -283,6 +283,33 @@
     setTrustedHtml(button, resolveDep('ChatIcons', './icons.js').get(icon, { size: 16 }));
   }
 
+  const TEXT_VIEW_STYLE_TIMEOUT_MS = 500;
+
+  /** Oculta el cuerpo hasta que carguen las hojas externas (o venza el margen) para evitar el parpadeo sin estilo. */
+  function revealWhenStylesLoaded(doc, win, links) {
+    doc.body.hidden = true;
+    let pending = links.length;
+    let done = false;
+    const reveal = () => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      if (!win.closed) doc.body.hidden = false;
+    };
+    const timer = setTimeout(reveal, TEXT_VIEW_STYLE_TIMEOUT_MS);
+    const step = () => {
+      if (--pending <= 0) reveal();
+    };
+    for (const link of links) {
+      if (link.sheet) {
+        step();
+        continue;
+      }
+      link.addEventListener('load', step, { once: true });
+      link.addEventListener('error', step, { once: true });
+    }
+  }
+
   /**
    * Abre una pestaña al pulsar, para que el navegador no la bloquee como ventana emergente, con una
    * vista de texto (cabecera con tamaño de letra ajustable, copiar y descarga opcional) y lo que
@@ -316,6 +343,7 @@
     doc.head.append(metaCharset, metaViewport, titleEl, tokensLink, viewLink);
 
     doc.body.className = 'text-view-page';
+    revealWhenStylesLoaded(doc, win, [tokensLink, viewLink]);
     const header = doc.createElement('header');
     header.className = 'text-view-header';
     const heading = doc.createElement('h1');
