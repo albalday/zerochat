@@ -271,6 +271,18 @@
     return button;
   }
 
+  /** Botón de solo icono de la cabecera: el nombre accesible y el tooltip van en `title`. */
+  function createTextViewIconButton(doc, id, icon, title) {
+    const button = createTextViewButton(doc, id, '', title);
+    button.classList.add('text-view-btn-icon');
+    setTextViewIcon(button, icon);
+    return button;
+  }
+
+  function setTextViewIcon(button, icon) {
+    setTrustedHtml(button, resolveDep('ChatIcons', './icons.js').get(icon, { size: 16 }));
+  }
+
   /**
    * Abre una pestaña al pulsar, para que el navegador no la bloquee como ventana emergente, con una
    * vista de texto (cabecera con tamaño de letra ajustable, copiar y descarga opcional) y lo que
@@ -314,16 +326,13 @@
     const actions = doc.createElement('div');
     actions.className = 'text-view-actions';
     const decreaseBtn = createTextViewButton(doc, 'tv-font-decrease', 'A−', t('text_view_font_decrease'));
-    const sizeBadge = doc.createElement('span');
-    sizeBadge.id = 'tv-font-size';
-    sizeBadge.className = 'text-view-font-size';
     const increaseBtn = createTextViewButton(doc, 'tv-font-increase', 'A+', t('text_view_font_increase'));
     const copyLabel = t('text_view_copy');
-    const copyBtn = createTextViewButton(doc, 'tv-copy', copyLabel);
+    const copyBtn = createTextViewIconButton(doc, 'tv-copy', 'copy', copyLabel);
     copyBtn.disabled = true;
-    actions.append(decreaseBtn, sizeBadge, increaseBtn, copyBtn);
+    actions.append(decreaseBtn, increaseBtn, copyBtn);
 
-    const downloadBtn = onDownload ? createTextViewButton(doc, 'tv-download', t('text_view_download')) : null;
+    const downloadBtn = onDownload ? createTextViewIconButton(doc, 'tv-download', 'download', t('text_view_download')) : null;
     if (downloadBtn) {
       downloadBtn.disabled = true;
       actions.append(downloadBtn);
@@ -342,7 +351,6 @@
       fontSize = Math.min(TEXT_VIEW_FONT.max, Math.max(TEXT_VIEW_FONT.min, next));
       content.style.fontSize = `${fontSize}px`;
       if (editor) editor.textarea.style.fontSize = `${fontSize}px`;
-      sizeBadge.textContent = String(fontSize);
       decreaseBtn.disabled = fontSize <= TEXT_VIEW_FONT.min;
       increaseBtn.disabled = fontSize >= TEXT_VIEW_FONT.max;
     };
@@ -356,10 +364,13 @@
       const clipboard = win.navigator?.clipboard || navigator.clipboard;
       if (!clipboard?.writeText) return;
       clipboard.writeText(editor?.editing() ? editor.textarea.value : content.textContent).then(() => {
-        copyBtn.textContent = t('text_view_copied');
+        setTextViewIcon(copyBtn, 'check');
+        copyBtn.title = t('text_view_copied');
         clearTimeout(copyTimer);
         copyTimer = setTimeout(() => {
-          if (!win.closed) copyBtn.textContent = copyLabel;
+          if (win.closed) return;
+          setTextViewIcon(copyBtn, 'copy');
+          copyBtn.title = copyLabel;
         }, 1500);
       }, () => { /* Clipboard access denied */ });
     });
@@ -402,7 +413,7 @@
     textarea.spellcheck = false;
     textarea.hidden = true;
     textarea.setAttribute('aria-label', t('text_view_edit'));
-    const editBtn = createTextViewButton(doc, 'tv-edit', t('text_view_edit'));
+    const editBtn = createTextViewIconButton(doc, 'tv-edit', 'edit', t('text_view_edit'));
     const saveBtn = createTextViewButton(doc, 'tv-save', t('btn_save_short'));
     const cancelBtn = createTextViewButton(doc, 'tv-cancel', t('btn_cancel'));
     const reloadBtn = createTextViewButton(doc, 'tv-reload', t('text_view_reload'));
