@@ -45,16 +45,16 @@
     };
   }
 
-  function getProjectEnvironment(projectKey) {
-    const key = projectEnvironmentKey(projectKey);
-    const all = Storage.loadProjectEnvironments();
-    return Object.hasOwn(all, key) ? normalizeProjectEnvironment(all[key]) : null;
+  /** Entorno de general respaldado en el navegador, el que rige sin conexión; null si no hay. */
+  function getGeneralEnvironment() {
+    const env = Storage.loadGeneralEnvironment();
+    return env ? normalizeProjectEnvironment(env) : null;
   }
 
-  function saveProjectEnvironmentBackup(projectKey, env) {
-    const key = projectEnvironmentKey(projectKey);
+  /** Normaliza el entorno de `projectKey` y, si es el de general, lo respalda para usarlo sin conexión. */
+  function backupProjectEnvironment(projectKey, env) {
     const normalized = normalizeProjectEnvironment(env);
-    Storage.saveProjectEnvironment(key, normalized);
+    if (projectEnvironmentKey(projectKey) === NO_PROJECT_NAME) Storage.saveGeneralEnvironment(normalized);
     return normalized;
   }
 
@@ -77,18 +77,11 @@
   }
 
   /**
-   * Aplica el entorno del proyecto activo a la configuración en ejecución. Si el servidor entrega
-   * un entorno guardado, lo respalda; si no hay entorno guardado en el servidor o sin conexión, aplica
-   * el respaldo local (solo sin servidor) o los valores predeterminados para no arrastrar el proyecto previo.
+   * Aplica a la configuración en ejecución el entorno que entrega el servidor para el proyecto activo (y lo
+   * respalda si es general); sin entorno guardado, los valores predeterminados para no arrastrar el proyecto previo.
    */
-  function applyProjectEnvironment(projectKey, serverEnv = null) {
-    const key = projectEnvironmentKey(projectKey);
-    let source = null;
-    if (serverEnv && typeof serverEnv === 'object') {
-      if (serverEnv.saved) source = saveProjectEnvironmentBackup(key, serverEnv);
-    } else {
-      source = getProjectEnvironment(key);
-    }
+  function applyProjectEnvironment(projectKey, serverEnv) {
+    const source = serverEnv.saved ? backupProjectEnvironment(projectKey, serverEnv) : null;
     return updateRuntime(projectEnvironmentPatch(source));
   }
 
@@ -185,7 +178,7 @@
     try {
       if (globalPrefs.activeProfile?.id) activeProfile = Profiles.get(globalPrefs.activeProfile.id);
     } catch (_) { /* perfiles no disponibles: se arranca sin perfil activo */ }
-    const generalPatch = projectEnvironmentPatch(getProjectEnvironment(NO_PROJECT_NAME));
+    const generalPatch = projectEnvironmentPatch(getGeneralEnvironment());
     const base = { ...DEFAULTS, ...globalPrefs, ...generalPatch, modelContextLimit: null };
     return commit(activeProfile ? applyProfile(base, activeProfile) : withoutProfile(base));
   }
@@ -259,7 +252,7 @@
 
   return {
     DEFAULT_SYSTEM_DATA_PROMPT, GLOBAL_PREFERENCE_KEYS, normalize,
-    getProjectEnvironment, saveProjectEnvironmentBackup, applyProjectEnvironment,
+    getGeneralEnvironment, backupProjectEnvironment, applyProjectEnvironment,
     initialize, getActive, updateRuntime, activateProfile, deactivateProfile, refreshActiveProfile, subscribe
   };
 }));

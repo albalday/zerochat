@@ -13,7 +13,7 @@
 })(typeof self !== 'undefined' ? self : this, function (Utils, Database) {
   'use strict';
 
-  const { createId, normalizeBackendUrl, resolveDep, projectEnvironmentKey } = Utils;
+  const { createId, normalizeBackendUrl, resolveDep } = Utils;
   const { STORES, openDatabase, requestResult, transactionDone, deleteByIndex, getAllByIndex } = Database;
 
   const STORAGE_PREFIX = 'zerochat_';
@@ -135,35 +135,23 @@
     return true;
   }
 
-  const MAX_PROJECT_ENVIRONMENTS = 50;
-
-  function loadProjectEnvironments() {
-    const raw = getStorageItem('project_environments_v1');
-    if (!raw) return {};
+  // Respaldo del entorno de general: sin servidor no hay otro proyecto, así que es el único que se lee.
+  function loadGeneralEnvironment() {
+    const raw = getStorageItem('general_environment_v1');
+    if (!raw) return null;
     try {
       const parsed = JSON.parse(raw);
-      return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+      return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : null;
     } catch (_) {
-      return {};
+      return null;
     }
   }
 
-  function saveProjectEnvironment(projectKey, environment) {
-    const key = projectEnvironmentKey(projectKey);
+  function saveGeneralEnvironment(environment) {
     if (!environment || typeof environment !== 'object' || Array.isArray(environment)) {
       throw new Error('The project environment must be an object.');
     }
-    const all = { ...loadProjectEnvironments(), [key]: environment };
-    const keys = Object.keys(all);
-    if (keys.length > MAX_PROJECT_ENVIRONMENTS) {
-      keys
-        .filter(k => k !== key)
-        .sort((a, b) => Number(all[a]?.updatedAt || 0) - Number(all[b]?.updatedAt || 0))
-        .slice(0, keys.length - MAX_PROJECT_ENVIRONMENTS)
-        .forEach(oldest => { delete all[oldest]; });
-    }
-    setStorageItem('project_environments_v1', JSON.stringify(all));
-    return true;
+    setStorageItem('general_environment_v1', JSON.stringify(environment));
   }
 
   // El origen (albalday.github.io) es compartido con otras aplicaciones: el borrado completo solo
@@ -1033,8 +1021,8 @@
     getBackendSession,
     loadRuntimeConfigV2,
     saveRuntimeConfigV2,
-    loadProjectEnvironments,
-    saveProjectEnvironment,
+    loadGeneralEnvironment,
+    saveGeneralEnvironment,
     clearAllStorage,
     getLastClearAllStorageError,
     getConversationsList,

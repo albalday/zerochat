@@ -94,8 +94,8 @@ describe('Browser UI - Navegación de Configuración Móvil y Sidebar', { concur
       await page.waitForFunction(() => !document.getElementById('settings-dialog').open);
       assert.deepEqual(await page.evaluate(() => ({
         active: window.ChatConfig.getActive().systemDataPrompt === window.ChatDefaults.CONFIG_DEFAULTS.systemDataPrompt,
-        saved: Object.values(window.ChatStorage.loadProjectEnvironments()).map(env => env.systemDataPrompt)
-      })), { active: true, saved: [null] });
+        saved: window.ChatStorage.loadGeneralEnvironment().systemDataPrompt
+      })), { active: true, saved: null });
 
       await openSettings(page, 'permissions');
       assert.equal(await page.locator('#mcp-directory-rules-project').isVisible(), true);

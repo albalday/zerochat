@@ -476,16 +476,14 @@
       if (env && typeof env === 'object') getConfig().applyProjectEnvironment(projectOfDirectory(cwd), env);
     }
 
-    /** Guarda el entorno de ejecución del proyecto activo en SQLite (si conectado) y en el respaldo local offline. */
+    /** Guarda el entorno del proyecto activo en SQLite; sin conexión, en el respaldo local de general. */
     async saveProjectEnvironment(patch) {
       const Config = getConfig();
-      const projectKey = currentProject();
       if (this.isProxyConnected()) {
         const res = await this.requestExternalControl('zerochat/project/environment/set', patch);
-        if (res?.projectEnvironment) return Config.saveProjectEnvironmentBackup(projectKey, res.projectEnvironment);
+        return Config.backupProjectEnvironment(currentProject(), res.projectEnvironment);
       }
-      const base = Config.getProjectEnvironment(projectKey) || {};
-      return Config.saveProjectEnvironmentBackup(projectKey, { ...base, ...patch, updatedAt: Date.now() });
+      return Config.backupProjectEnvironment('', { ...Config.getGeneralEnvironment(), ...patch, updatedAt: Date.now() });
     }
 
     takeProjectContext(cwd) {
