@@ -4,6 +4,7 @@ const RagStorage = require('../../js/ragStorage.js');
 const IngestionEngine = require('../../js/ingestionEngine.js');
 const { toFile } = require('../helpers/files.js');
 const { clearRagData } = require('../helpers/rag-data.js');
+const LocalSource = require('../../js/rag-local-source.js');
 
 beforeEach(async () => {
   await clearRagData();
@@ -12,10 +13,11 @@ beforeEach(async () => {
 test('Ingestion - gestiona duplicados por ruta con ignore, replace, applyToAll y en la misma cola', async () => {
   // 1. Duplicado previo: ignore y replace
   const branch = await RagStorage.createBranch('Rama1');
-  const first = await IngestionEngine.processDocumentQueue([toFile({ name: 'guia.txt', content: 'Contenido v1.' })], branch.id);
+  const first = await IngestionEngine.processDocumentQueue(LocalSource, [toFile({ name: 'guia.txt', content: 'Contenido v1.' })], branch.id);
   assert.equal(first.processed, 1);
 
   const ignored = await IngestionEngine.processDocumentQueue(
+    LocalSource,
     [toFile({ name: 'guia.txt', content: 'Contenido distinto.' })],
     branch.id,
     null,
@@ -31,6 +33,7 @@ test('Ingestion - gestiona duplicados por ruta con ignore, replace, applyToAll y
   assert.match((await RagStorage.getChunksByDocument(docs[0].id))[0].content, /Contenido v1/);
 
   const replaced = await IngestionEngine.processDocumentQueue(
+    LocalSource,
     [toFile({ name: 'guia.txt', content: 'Contenido v2.' })],
     branch.id,
     null,
@@ -43,13 +46,13 @@ test('Ingestion - gestiona duplicados por ruta con ignore, replace, applyToAll y
 
   // 2. applyToAll solo pregunta una vez en lote de múltiples duplicados
   const batchBranch = await RagStorage.createBranch('RamaBatch');
-  await IngestionEngine.processDocumentQueue([
+  await IngestionEngine.processDocumentQueue(LocalSource, [
     toFile({ name: 'f1.txt', content: 'O1' }),
     toFile({ name: 'f2.txt', content: 'O2' }),
     toFile({ name: 'f3.txt', content: 'O3' })
   ], batchBranch.id);
   let promptCount = 0;
-  const batchRes = await IngestionEngine.processDocumentQueue([
+  const batchRes = await IngestionEngine.processDocumentQueue(LocalSource, [
     toFile({ name: 'f1.txt', content: 'N1' }),
     toFile({ name: 'f2.txt', content: 'N2' }),
     toFile({ name: 'f3.txt', content: 'N3' })
@@ -62,7 +65,7 @@ test('Ingestion - gestiona duplicados por ruta con ignore, replace, applyToAll y
   // 3. Dos archivos con el mismo nombre dentro de la misma cola
   const queueBranch = await RagStorage.createBranch('RamaCola');
   let queuePrompted = false;
-  const queueRes = await IngestionEngine.processDocumentQueue([
+  const queueRes = await IngestionEngine.processDocumentQueue(LocalSource, [
     toFile({ name: 'reporte.txt', content: 'Primero' }),
     toFile({ name: 'reporte.txt', content: 'Segundo' })
   ], queueBranch.id, null, {
@@ -84,7 +87,7 @@ test('Ingestion - AbortController detiene la cola y marca cancelados limpiamente
   ];
 
   const events = [];
-  const res = await IngestionEngine.processDocumentQueue(files, branch.id, event => {
+  const res = await IngestionEngine.processDocumentQueue(LocalSource, files, branch.id, event => {
     events.push(event);
     if (event.status === 'completed' && event.fileName === 'doc1.txt') {
       controller.abort();

@@ -7,12 +7,6 @@
 
   const { resolveDep, createId, toVisionImageRecord } = Utils;
 
-  function getRagStorage() {
-    return resolveDep('ChatRagStorage', './ragStorage.js');
-  }
-  function getRagIndex() {
-    return resolveDep('ChatRagIndex', './rag-index.js');
-  }
   function getFileParser() {
     return resolveDep('ChatFileParser', './file-parser.js');
   }
@@ -212,13 +206,13 @@
   const MAX_DOCUMENT_SIZE = 50 * 1024 * 1024; // 50 MB límite por documento
 
   /**
-   * Indexa los archivos en la rama, uno tras otro. `onProgress` recibe por archivo su estado
+   * Indexa los archivos en la rama de la base de conocimiento `source` (interfaz de js/rag-local-source.js),
+   * uno tras otro. `onProgress` recibe por archivo su estado
    * (extracting, chunking, saving, completed, skipped, cancelled o error), los contadores globales y
    * en `detail` los fragmentos e imágenes indexados o el error; la interfaz redacta el mensaje.
    */
-  async function processDocumentQueue(files, branchId, onProgress, options = {}) {
+  async function processDocumentQueue(source, files, branchId, onProgress, options = {}) {
     const queue = Array.from(files);
-    const storage = getRagStorage();
     if (!branchId) throw new Error('A target branch is required.');
     const result = { total: queue.length, processed: 0, replaced: 0, skipped: 0, cancelled: 0, failed: 0, documents: [], errors: [] };
     const isAborted = () => options.signal?.aborted === true;
@@ -264,7 +258,7 @@
         if (!fileType) throw new Error('The file does not seem to contain readable text.');
 
         // Un archivo con la misma ruta ya indexado se reemplaza u omite según decida el usuario.
-        const existingDoc = processedInSession.get(fullPath) || await storage.findDocumentByPath(branchId, fullPath);
+        const existingDoc = processedInSession.get(fullPath) || await source.findDocumentByPath(branchId, fullPath);
         let action = null;
         if (existingDoc) {
           if (rememberedDuplicatePolicy) {
@@ -308,7 +302,6 @@
         emit(fileIndex, fileName, 'saving', 75);
         const docPayload = {
           id: documentId,
-          branchId,
           title: fileName,
           path: fullPath,
           fileType,
@@ -317,14 +310,11 @@
           chunks
         };
         const replacing = action === 'replace';
-        const document = replacing
-          ? await storage.replaceDocument(existingDoc.id, docPayload, images)
-          : await storage.saveDocument(docPayload, images);
+        const document = await source.saveDocument(branchId, docPayload, images, replacing ? existingDoc.id : null);
         if (replacing) result.replaced++;
         else result.processed++;
 
         processedInSession.set(fullPath, document);
-        getRagIndex().invalidateBranch(branchId);
         result.documents.push(document);
         emit(fileIndex, fileName, 'completed', 100, { replaced: replacing, chunks: chunks.length, images: images?.length || 0 });
       } catch (error) {

@@ -5,6 +5,7 @@ const RagIndex = require('../../js/rag-index.js');
 const Ingestion = require('../../js/ingestionEngine.js');
 const { toFile } = require('../helpers/files.js');
 const { clearRagData } = require('../helpers/rag-data.js');
+const LocalSource = require('../../js/rag-local-source.js');
 
 beforeEach(async () => {
   await clearRagData();
@@ -33,7 +34,7 @@ test('IngestionEngine - ingiere cola de texto/logs/gzip y rechaza binarios o ZIP
   const progress = [];
   const gzipBytes = zlib.gzipSync('2026-09-05T10:00:00Z sshd[123]: Failed password for root from 10.0.0.1');
 
-  const result = await Ingestion.processDocumentQueue([
+  const result = await Ingestion.processDocumentQueue(LocalSource, [
     toFile({ name: 'uno.md', type: 'text/markdown', content: '# Redes\nProtocolo BGP para enrutamiento.' }),
     toFile({ name: 'api.log', type: '', content: '2026-09-05 ERROR conexión rechazada' }),
     toFile({ name: 'main.py', type: 'text/x-python', content: 'def saludar():\n    return "__DOC_ID__"' }),

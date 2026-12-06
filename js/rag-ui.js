@@ -1,7 +1,7 @@
 /**
  * Interfaz del conocimiento local: diálogo con dos vistas internas (lista de ramas con activación
  * y acciones rápidas, y vista de detalle para editar una rama e indexar sus documentos).
- * Se organiza en tres zonas: modelo (estado y consultas a ChatRagStorage y ChatConfig, sin DOM),
+ * Se organiza en tres zonas: modelo (estado y consultas a la base de conocimiento, sin DOM),
  * vista (plantillas y escrituras en el DOM, sin consultas) y controlador (acciones y eventos
  * delegados enlazados una sola vez en initRagUI).
  */
@@ -13,11 +13,9 @@
 
   const { escapeHtml, formatBytes, resolveDep, showTimedStatus } = Utils;
   const { t } = I18n;
-  const storage = () => resolveDep('ChatRagStorage', './ragStorage.js');
   const ingestion = () => resolveDep('ChatIngestionEngine', './ingestionEngine.js');
-  const indexer = () => resolveDep('ChatRagIndex', './rag-index.js');
+  const backup = () => resolveDep('ChatRagBackup', './rag-backup.js');
   const getConfig = () => resolveDep('ChatConfig', './config-store.js');
-  const getMCP = () => resolveDep('ChatMCP', './mcp.js');
   const getDialogs = () => resolveDep('ChatDialogs', './ui-dialogs.js');
   const getRagService = () => resolveDep('ChatRagService', './rag-service.js');
   const $ = id => document.getElementById(id);
@@ -50,14 +48,16 @@
 
   const canSaveBranch = fields => Boolean(fields.name) && (editor.creating || hasPendingChanges(fields));
 
-  // Las ramas activas viven en la configuración en ejecución.
-  const getActiveBranchIds = () => getConfig().getActive().activeRagBranchIds;
+  /** Base de conocimiento que gestiona el panel (interfaz de js/rag-local-source.js). */
+  const source = () => resolveDep('ChatRagLocalSource', './rag-local-source.js');
 
-  /** Guarda en este navegador las ramas activas del proyecto (la configuración quita vacíos y repetidos) y las devuelve. */
-  const setActiveBranchIds = ids => getConfig().setActiveRagBranchIds(getMCP().currentProject(), ids);
+  const getActiveBranchIds = () => source().activeBranchIds();
+
+  /** Guarda las ramas activas del proyecto (sin vacíos ni repetidos) y las devuelve. */
+  const setActiveBranchIds = ids => source().setActiveBranchIds(ids);
 
   /** Descarta de la selección de todos los proyectos las ramas que ya no existen en `branches`. */
-  const pruneSelections = branches => getConfig().pruneRagBranchSelections(branches.map(branch => branch.id));
+  const pruneSelections = branches => source().pruneSelections(branches.map(branch => branch.id));
 
   /** Ramas activas tras activar o desactivar una. */
   function toggledBranchIds(branchId) {
@@ -66,24 +66,9 @@
     return active.includes(id) ? active.filter(item => item !== id) : [...active, id];
   }
 
-  /** Ramas con su número de documentos y los bytes que suman. */
-  async function listBranchesWithMetrics() {
-    const branches = await storage().getBranches();
-    return Promise.all(branches.map(async branch => {
-      const documents = await storage().getDocumentsByBranch(branch.id);
-      return {
-        ...branch,
-        metrics: {
-          documentCount: documents.length,
-          totalBytes: documents.reduce((sum, document) => sum + (Number(document.fileSize) || 0), 0)
-        }
-      };
-    }));
-  }
-
   /** Idiomas distintos de las ramas indicadas. */
   async function getBranchLanguages(branchIds) {
-    return [...new Set((await storage().getBranches())
+    return [...new Set((await source().listBranches())
       .filter(branch => branchIds.includes(branch.id))
       .map(branch => String(branch.language || DEFAULT_LANGUAGE).trim().toLowerCase()))];
   }
@@ -449,7 +434,7 @@
 
   async function renderListView() {
     const seq = ++renderSeq;
-    const branches = await listBranchesWithMetrics();
+    const branches = await source().listBranches();
     if (seq !== renderSeq) return;
     pruneSelections(branches);
     paintView('list');
@@ -467,8 +452,8 @@
   async function openBranchDetail(branchId, ingestionResult) {
     const seq = ++renderSeq;
     const [branch, documents] = await Promise.all([
-      storage().getBranchById(branchId),
-      storage().getDocumentsByBranch(branchId)
+      source().getBranch(branchId),
+      source().listDocuments(branchId)
     ]);
     if (seq !== renderSeq) return;
     if (!branch) {
@@ -492,11 +477,7 @@
 
   async function deleteDocument(branchId, documentId) {
     if (!await getDialogs().confirm(t('rag_delete_doc_confirm'))) return;
-    const document = await storage().getDocumentById(documentId);
-    if (!document || document.branchId !== branchId || !(await storage().getBranchById(branchId))) return;
-    await storage().deleteDocument(documentId);
-    resolveDep('ChatMarkdown', './markdown.js').clearRagImagesCache(documentId);
-    indexer().invalidateBranch(branchId);
+    if (!await source().deleteDocument(branchId, documentId)) return;
     await openBranchDetail(branchId);
   }
 
@@ -527,7 +508,7 @@
     const abortController = new AbortController();
     currentIngestionController = abortController;
     try {
-      const result = await ingestion().processDocumentQueue(validFiles, branchId, event => {
+      const result = await ingestion().processDocumentQueue(source(), validFiles, branchId, event => {
         events.set(event.fileIndex, event);
         paintProgress(event, [...events.values()].slice(-12).reverse(), abortController.signal.aborted);
       }, { signal: abortController.signal, onDuplicateConflict: askDuplicate });
@@ -555,10 +536,9 @@
       const creating = editor.creating;
       let branchId = editor.id;
       if (creating) {
-        branchId = (await storage().createBranch(fields)).id;
+        branchId = (await source().createBranch(fields)).id;
       } else {
-        await storage().updateBranch(branchId, fields);
-        indexer().invalidateBranch(branchId);
+        await source().updateBranch(branchId, fields);
       }
       editor = { creating: false, id: branchId, ...fields };
       await openBranchDetail(branchId);
@@ -571,11 +551,9 @@
 
   async function deleteBranch(branchId) {
     if (!branchId || !await getDialogs().confirm(t('rag_delete_branch_confirm'))) return;
-    if (!(await storage().getBranchById(branchId))) return;
-    await storage().deleteBranch(branchId);
-    resolveDep('ChatMarkdown', './markdown.js').clearRagImagesCache();
-    indexer().invalidateBranch(branchId);
-    pruneSelections(await storage().getBranches());
+    if (!(await source().getBranch(branchId))) return;
+    await source().deleteBranch(branchId);
+    pruneSelections(await source().listBranches());
     updateToolbarStatus();
     await renderListView();
   }
@@ -584,7 +562,7 @@
     if (!branchId) return;
     await withButtonProgress(button, async setText => {
       setText(t('rag_export_starting'));
-      const { blob, filename } = await storage().exportBranchBlob(branchId, {
+      const { blob, filename } = await backup().exportBranchBlob(source(), branchId, {
         compress: true,
         onProgress: ({ current, total, percent }) => setText(t('rag_export_progress', { percent, current, total }))
       });
@@ -599,16 +577,15 @@
       setText(t('rag_import_decompressing'));
       let text;
       try {
-        text = await storage().readBackupText(file);
+        text = await backup().readBackupText(file);
       } catch (error) {
         if (error.name === 'RangeError' || error.code === 'ERR_STRING_TOO_LONG' || error.code === 'DECOMPRESSED_TOO_LARGE') throw new Error(t('rag_import_too_large'));
         throw error;
       }
       if (!text) throw new Error(t('rag_import_empty'));
       setText(t('rag_import_starting'));
-      return storage().importBranch(text, ({ current, total, percent }) => setText(t('rag_import_progress', { percent, current, total })));
+      return backup().importBranch(source(), text, ({ current, total, percent }) => setText(t('rag_import_progress', { percent, current, total })));
     });
-    indexer().invalidateBranch(branch.id);
     await renderListView();
     updateToolbarStatus();
     await getDialogs().alert(t('notice_branch_restored', { name: branch.name }), { type: 'success' });
@@ -654,7 +631,7 @@
       await renderListView();
     });
     $('btn-rag-activate-all').addEventListener('click', async () => {
-      const activeIds = changeActiveBranches((await storage().getBranches()).map(branch => branch.id));
+      const activeIds = changeActiveBranches((await source().listBranches()).map(branch => branch.id));
       await activateWithNotices(activeIds, activeIds.length > 0);
       await renderListView();
     });
@@ -753,7 +730,7 @@
     bindListView();
     bindDetailView();
     updateToolbarStatus();
-    storage().getBranches().then(pruneSelections).catch(reportError);
+    source().listBranches().then(pruneSelections).catch(reportError);
     getConfig().subscribe((next, prev) => {
       if (JSON.stringify(next?.activeRagBranchIds || []) !== JSON.stringify(prev?.activeRagBranchIds || [])) {
         refresh().catch(reportError);

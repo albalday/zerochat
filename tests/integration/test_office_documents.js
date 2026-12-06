@@ -9,6 +9,7 @@ const RagIndex = require('../../js/rag-index.js');
 const Ingestion = require('../../js/ingestionEngine.js');
 const WebBrowser = require('../../js/web-browser.js');
 const { clearRagData } = require('../helpers/rag-data.js');
+const LocalSource = require('../../js/rag-local-source.js');
 
 const FIXTURES = path.resolve(__dirname, '../fixtures/office');
 const fixtureBytes = name => fs.readFileSync(path.join(FIXTURES, name));
@@ -20,7 +21,7 @@ beforeEach(async () => {
 
 test('Ingesta RAG: los documentos ofimáticos se indexan con sus imágenes antes del rechazo de ZIP', async () => {
   const branch = await RagStorage.createBranch('Ofimática');
-  const result = await Ingestion.processDocumentQueue([
+  const result = await Ingestion.processDocumentQueue(LocalSource, [
     fixtureFile('pandoc.odt', 'informe.odt'),
     fixtureFile('libreoffice.pptx', 'charla.pptx'),
     fixtureFile('libreoffice.ods', 'ventas.ods'),
