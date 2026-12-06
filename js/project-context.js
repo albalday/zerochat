@@ -116,9 +116,13 @@ Goal: <one line>
     ));
   }
 
+  // Línea de la sección «Agents» de AGENTS.md que remite al contrato de agents/README.md (arranque y actualización).
+  const AGENTS_RULES_LINE = 'The ZeroChat run contract, the credential and browser rules and the conventions of this project\'s agents are in `agents/README.md`: read it before creating, changing or launching an agent.';
+
   function baseTemplateVars(cwd, language) {
     return {
       CWD: cwd,
+      AGENTS_RULES_LINE,
       LANGUAGE_INSTRUCTION: formatLanguageInstruction(language),
       RULES_FILE,
       MEMORY_DIR,
@@ -136,21 +140,36 @@ Goal: <one line>
     };
   }
 
+  /**
+   * Extensión de agentes de las normas: qué pedir (crear agents/README.md, sus plantillas y la sección «Agents» de
+   * AGENTS.md) y el material que se copia (el contrato de agents/README.md y las plantillas agents/template.*).
+   */
+  async function agentExtension(vars) {
+    const [setupRaw, readmeRaw, templatesRaw] = await Promise.all([
+      loadTemplate('agents-setup.txt'),
+      loadTemplate('agents-readme.md'),
+      loadTemplate('agents-templates.txt')
+    ]);
+    return {
+      instructions: renderTemplate(setupRaw, vars).trimEnd(),
+      material: `Agents reference (agents/README.md):\n\`\`\`markdown\n${renderTemplate(readmeRaw, vars)}\`\`\`\n\n${renderTemplate(templatesRaw, vars).trim()}`
+    };
+  }
+
+  /** Prompt de arranque: la base de normas de todo proyecto y, en uno de agentes, su extensión. */
   async function composeBootstrapPrompt(cwd, mode, language) {
-    const isAgent = mode === 'agent';
-    const [commonRaw, modeRaw, modeTemplatesRaw, taskScript] = await Promise.all([
+    const vars = baseTemplateVars(cwd, language);
+    const [commonRaw, baseRaw, agents, taskScript] = await Promise.all([
       loadTemplate('bootstrap-common.txt'),
-      loadTemplate(isAgent ? 'mode-agent.txt' : 'mode-software.txt'),
-      isAgent ? loadTemplate('mode-agent-templates.txt') : Promise.resolve(''),
+      loadTemplate('rules-base.txt'),
+      mode === 'agent' ? agentExtension(vars) : null,
       loadTemplate('task.py')
     ]);
-    const vars = baseTemplateVars(cwd, language);
-    const modeInstructions = renderTemplate(modeRaw, vars).trimEnd();
-    const modeTemplates = renderTemplate(modeTemplatesRaw, vars).trim();
+    const base = renderTemplate(baseRaw, vars).trimEnd();
     return renderTemplate(commonRaw, {
       ...vars,
-      MODE_INSTRUCTIONS: modeInstructions,
-      MODE_TEMPLATES: modeTemplates,
+      MODE_INSTRUCTIONS: agents ? `${base}\n${agents.instructions}` : base,
+      MODE_TEMPLATES: agents ? agents.material : '',
       TASK_SCRIPT_TEMPLATE: taskScript
     }).trim();
   }
@@ -163,19 +182,21 @@ Goal: <one line>
     return composeBootstrapPrompt(cwd, 'agent', language);
   }
 
-  /** Prompt de «Actualizar normas»: task.py, la sección estándar de AGENTS.md y, en proyectos de agentes, sus plantillas y contrato. */
+  /**
+   * Prompt de «Actualizar normas»: task.py, la sección estándar de AGENTS.md y, en proyectos de agentes, agents/README.md
+   * y sus plantillas; en uno sin agents/, ofrece añadir la extensión de agentes.
+   */
   async function buildUpdateRulesPrompt(cwd, language) {
-    const [raw, agentModeRaw, agentTemplatesRaw, taskScript] = await Promise.all([
+    const vars = baseTemplateVars(cwd, language);
+    const [raw, agents, taskScript] = await Promise.all([
       loadTemplate('update-rules.txt'),
-      loadTemplate('mode-agent.txt'),
-      loadTemplate('mode-agent-templates.txt'),
+      agentExtension(vars),
       loadTemplate('task.py')
     ]);
-    const vars = baseTemplateVars(cwd, language);
     return renderTemplate(raw, {
       ...vars,
-      AGENT_MODE_REFERENCE: renderTemplate(agentModeRaw, vars).trim(),
-      MODE_TEMPLATES: renderTemplate(agentTemplatesRaw, vars).trim(),
+      AGENT_SETUP: agents.instructions,
+      MODE_TEMPLATES: agents.material,
       TASK_SCRIPT_TEMPLATE: taskScript
     }).trim();
   }

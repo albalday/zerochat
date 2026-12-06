@@ -5,12 +5,12 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 
-// Plantilla agents/template.sh que el modo agentes pide crear (templates/project/mode-agent-templates.txt): se
+// Plantilla agents/template.sh que el modo agentes pide crear (templates/project/agents-templates.txt): se
 // ejecuta tal cual con un zerochat falso en el PATH que sale con el código de FAKE_RC, y un comando de aviso que
 // deja sus argumentos en un fichero.
 
 const repoRoot = path.resolve(__dirname, '../..');
-const templateText = fs.readFileSync(path.join(repoRoot, 'templates/project/mode-agent-templates.txt'), 'utf8');
+const templateText = fs.readFileSync(path.join(repoRoot, 'templates/project/agents-templates.txt'), 'utf8');
 const launcher = templateText.match(/agents\/template\.sh[^\n]*\n```bash\n([\s\S]*?)```/)[1]
   .replaceAll('<set>.<role>', 'informes.diario')
   .replaceAll('<role>', 'diario');

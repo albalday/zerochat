@@ -1,0 +1,5 @@
+   - Agent system: this project also runs ZeroChat agents.
+     - {{RULES_FILE}}: add a short "## Agents" section after the memory section, with placeholders for the user to define what the agent system does and its output and notification conventions, ending with this line: "{{AGENTS_RULES_LINE}}" The run contract never goes in {{RULES_FILE}}, which agents load in every session.
+     - `agents/README.md`: create it with exactly the agents reference below, without translating or adapting it (ZeroChat replaces it as a whole when it updates the rules).
+     - `agents/template.md` (valid `--run-file` template) and `agents/template.sh` (executable bash wrapper with `set -euo pipefail`, run from the project root, `zerochat --run-file`, exit-code handling for 0/5/6/7 and the optional `ZEROCHAT_NOTIFY` alert command for needs_input, limit and error): create them from the templates below.
+     - Milestone: propose one (the first, if the plan has none) for defining and testing the agent system, and invite the user to define the objective and first agent(s) interactively right after setup.

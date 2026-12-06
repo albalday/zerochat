@@ -283,8 +283,8 @@ class ServerRunsInfrastructureTest(unittest.TestCase):
         self.assertFalse(zerochat._rpc_prompt({}, prompt_only)[0]["subagents"])
 
     def test_la_plantilla_de_agente_del_modo_agentes_es_un_run_file_valido(self):
-        # agents/template.md de templates/project/mode-agent-templates.txt, con sus marcadores rellenos como haría el modelo.
-        templates = (ZEROCHAT_PY.parent / "templates" / "project" / "mode-agent-templates.txt").read_text(encoding="utf-8")
+        # agents/template.md de templates/project/agents-templates.txt, con sus marcadores rellenos como haría el modelo.
+        templates = (ZEROCHAT_PY.parent / "templates" / "project" / "agents-templates.txt").read_text(encoding="utf-8")
         block = re.search(r"agents/template\.md[^\n]*\n```markdown\n(.*?)```", templates, re.S).group(1)
         request = zerochat.parse_run_request(block.replace("<set>.<role>", "informes.diario").replace("<role>", "diario").encode())
         self.assertEqual((request["agent"], request["conversation_id"], request["prompt"]), ("informes.diario", "informes.diario", "Run the scheduled task."))

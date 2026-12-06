@@ -257,6 +257,9 @@ test('ProjectContext.initialize - tras confirmar concede solo .zerochat y envía
   assert.match(agentInit.log.prompts[0], /Initialize project mode for the directory at \/repo/);
   assert.match(agentInit.log.prompts[0], /zerochat --run-file/);
   assert.match(agentInit.log.prompts[0], /agents\/template\.sh/);
+  // La base de normas es la misma en los dos modos: remitir los ficheros de otros agentes a AGENTS.md.
+  assert.match(agentInit.log.prompts[0], /in CLAUDE\.md use the line `@AGENTS\.md`/);
+  assert.match(agentInit.log.prompts[0], /agents\/README\.md/);
 });
 
 test('ProjectContext.initialize - cancelar, cambiar de estado o sin herramientas/missing no concede permisos', async () => {
@@ -359,6 +362,9 @@ test('ProjectContext.updateRules - tras confirmar pide sincronizar task.py, AGEN
   assert.ok(prompt.includes(ProjectContext.MEMORY_SECTION_TEMPLATE.trim().split('\n')[0]), 'Incluye la sección de memoria actual');
   assert.match(prompt, /agents\/template\.sh/);
   assert.match(prompt, /launch_agent/);
+  // Un proyecto sin agents/ puede añadir la extensión de agentes, con la misma base que el arranque.
+  assert.match(prompt, /ask the user whether this project should also run ZeroChat agents/);
+  assert.match(prompt, /agents\/README\.md`: create it with exactly the agents reference below/);
   assert.doesNotMatch(prompt, /\{\{[A-Z_]+\}\}/, 'Sin marcadores sin rellenar');
   assert.match(prompt, /Nothing is written until the user approves/);
 
