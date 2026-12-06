@@ -110,7 +110,6 @@ const PRECACHE_ASSETS = [
   './js/ui-conversation.js',
   './js/generation-controller.js',
   './js/server-run.js',
-  './js/run-mode.js',
   './js/app.js'
 ];
 

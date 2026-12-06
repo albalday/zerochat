@@ -24,48 +24,6 @@ test('RunMode.createProgressReporter limita el streaming al intervalo y envía s
   assert.deepEqual(sent.map(event => event.text), ['s1', 'tool', 's3', 'status']);
 });
 
-test('RunMode.pendingAskUserQuestion toma la pregunta de ask_user de los mensajes tool del final del turno', () => {
-  const askCall = (id, question) => ({ id, type: 'function', function: { name: 'ask_user', arguments: JSON.stringify({ question, options: ['A', 'B'] }) } });
-  const readCall = { id: 'r1', type: 'function', function: { name: 'read_file', arguments: '{}' } };
-  const tool = (id, name, content = name === 'ask_user' ? JSON.stringify({ status: 'shown_to_user' }) : '{}') => ({ role: 'tool', tool_call_id: id, name, content });
-  const user = { role: 'user', content: 'hola' };
-  const rows = [
-    [[user, { role: 'assistant', tool_calls: [askCall('a1', ' ¿Sigo? ')] }, tool('a1', 'ask_user')], '¿Sigo?'],
-    // Varias herramientas en el mismo paso: ask_user no tiene que ser la última.
-    [[user, { role: 'assistant', tool_calls: [askCall('a1', '¿Cuál?'), readCall] }, tool('a1', 'ask_user'), tool('r1', 'read_file')], '¿Cuál?'],
-    // Un ask_user de un turno anterior, ya contestado, no cuenta.
-    [[user, { role: 'assistant', tool_calls: [askCall('a1', '¿Cuál?')] }, tool('a1', 'ask_user'), user, { role: 'assistant', content: 'Hecho' }], null],
-    [[user, { role: 'assistant', tool_calls: [readCall] }, tool('r1', 'read_file')], null],
-    [[user, { role: 'assistant', tool_calls: [{ id: 'a1', function: { name: 'ask_user', arguments: 'no json' } }] }, tool('a1', 'ask_user')], 'ask_user'],
-    // Un ask_user fallido no es una pregunta pendiente (no tapa una autorización del mismo paso).
-    [[user, { role: 'assistant', tool_calls: [askCall('a1', '¿Cuál?'), readCall] }, tool('a1', 'ask_user', JSON.stringify({ success: false, error: 'options' })), tool('r1', 'read_file')], null],
-    [[], null]
-  ];
-  for (const [messages, expected] of rows) assert.equal(RunMode.pendingAskUserQuestion(messages), expected, JSON.stringify(messages));
-});
-
-test('RunMode - pendingToolApproval y prepareConversationForContinuation detectan y retiran pasos con awaitingApproval', () => {
-  const tool = (name, content) => ({ role: 'tool', name, content });
-  const user = { role: 'user', content: 'hola' };
-  const rows = [
-    [[user, tool('write_file', JSON.stringify({ success: false, awaitingApproval: true }))], 'write_file'],
-    [[user, tool('read_file', '{}'), tool('run_command', JSON.stringify({ awaitingApproval: true }))], 'run_command'],
-    [[user, tool('write_file', JSON.stringify({ awaitingApproval: true })), user, { role: 'assistant', content: 'ok' }], null],
-    [[user, tool('write_file', JSON.stringify({ success: true }))], null],
-    [[user, tool('write_file', 'not json')], null],
-    [[], null]
-  ];
-  for (const [messages, expected] of rows) {
-    assert.equal(RunMode.pendingToolApproval(messages), expected, JSON.stringify(messages));
-  }
-
-  const assistantCall = { role: 'assistant', tool_calls: [{ id: 'c1', function: { name: 'write_file' } }] };
-  const toolPending = { role: 'tool', tool_call_id: 'c1', name: 'write_file', content: JSON.stringify({ awaitingApproval: true }) };
-  assert.deepEqual(RunMode.prepareConversationForContinuation([user, assistantCall, toolPending]), [user]);
-  const normalHistory = [user, { role: 'assistant', content: 'respuesta' }];
-  assert.deepEqual(RunMode.prepareConversationForContinuation(normalHistory), normalHistory);
-});
-
 test('RunMode.start - ciclo completo: nueva conversación, límites, needs_input, exportación y reanudación', async t => {
   const prevWindow = globalThis.window;
   let closedCount = 0;

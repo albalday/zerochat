@@ -47,7 +47,7 @@ Done when: Los hallazgos F-01 a F-09 están resueltos, py/ tiene prueba de arqui
 - [x] M106-T2 Retirar campos sin lector: POLICY_STATE_VERSION, security_policies.user_id y version de perfiles en py y js (F-07, F-08) (2026-12-06)
 - [x] M106-T3 Respaldo local del entorno solo para general y fuera la rama muerta de applyProjectEnvironment (F-04) (2026-12-06)
 - [x] M106-T4 McpManager con un único cliente: fuera Map de clientes, dropClient(id) e isProxy; perfiles por la petición común; renombrar proxy (F-02) (2026-12-06)
-- [ ] M106-T5 Sacar run-mode.js de la interfaz: predicados de conversación a message-turns.js y la ejecución a run-node.js (F-05)
+- [x] M106-T5 Sacar run-mode.js de la interfaz: predicados de conversación a message-turns.js y la ejecución a run-node.js (F-05) (2026-12-06)
 - [ ] M106-T6 Tabla única de topes de cuerpo por método y guardado de conversaciones en una sola llamada; retirar save_chunk y cancel_upload (F-01)
 - [ ] M106-T7 Visor de diferencias en el cliente: zerochat/diff/open devuelve datos y una vista JS con CSS de tokens lo pinta; fuera render_diff_html (F-06)
 - [ ] M106-T8 Partir py/run_mode/state.py en run_file.py y run_profiles.py (F-09)
