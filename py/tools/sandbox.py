@@ -11,7 +11,7 @@ import time
 
 from core.environment import DETECTED_OS, minimal_child_env
 from core.process import _kill_process_tree
-from run_mode.state import NODE_REQUIRED_TOOL_ERROR, find_node_executable
+from run_mode.run_profiles import NODE_REQUIRED_TOOL_ERROR, find_node_executable
 from tools.sandbox_script import NODE_SANDBOX_ARGS, NODE_SANDBOX_MAX_OUTPUT_BYTES, NODE_SANDBOX_SCRIPT
 
 DEFAULT_SANDBOX_TIMEOUT_MS = 2500

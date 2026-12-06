@@ -26,7 +26,7 @@
     return `profile:${encodeURIComponent(String(name || '').trim())}`;
   }
 
-  // Id del perfil por defecto del servidor (DEFAULT_RUN_PROFILE en py/run_mode/state.py): el de una ejecución en el
+  // Id del perfil por defecto del servidor (DEFAULT_RUN_PROFILE en py/run_mode/run_profiles.py): el de una ejecución en el
   // servidor sin perfil activo utilizable. Las conversaciones guardan siempre el id del perfil, nunca su nombre.
   const DEFAULT_SERVER_PROFILE_ID = createId('local');
 

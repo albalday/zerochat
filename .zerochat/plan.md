@@ -50,5 +50,5 @@ Done when: Los hallazgos F-01 a F-09 están resueltos, py/ tiene prueba de arqui
 - [x] M106-T5 Sacar run-mode.js de la interfaz: predicados de conversación a message-turns.js y la ejecución a run-node.js (F-05) (2026-12-06)
 - [x] M106-T6 Tabla única de topes de cuerpo por método y guardado de conversaciones en una sola llamada; retirar save_chunk y cancel_upload (F-01) (2026-12-06)
 - [x] M106-T7 Visor de diferencias en el cliente: zerochat/diff/open devuelve datos y una vista JS con CSS de tokens lo pinta; fuera render_diff_html (F-06) (2026-12-06)
-- [ ] M106-T8 Partir py/run_mode/state.py en run_file.py y run_profiles.py (F-09)
+- [x] M106-T8 Partir py/run_mode/state.py en run_file.py y run_profiles.py (F-09) (2026-12-06)
 
