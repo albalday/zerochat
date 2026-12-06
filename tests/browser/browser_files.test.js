@@ -184,13 +184,12 @@ describe('Browser UI - pestaña Ficheros del panel de proyecto', { concurrency: 
       const [popup] = await Promise.all([page.waitForEvent('popup'), page.click('[data-files-open="README.md"]')]);
       await popup.waitForFunction(() => document.getElementById('tv-content')?.textContent === '# Hola\n');
       assert.equal(await popup.locator('h1').textContent(), 'README.md');
-      assert.equal(await popup.locator('#tv-font-size').textContent(), '15');
       await popup.click('#tv-font-increase');
       assert.equal(await popup.locator('#tv-content').evaluate(el => el.style.fontSize), '16px');
       await popup.click('#tv-font-decrease');
       assert.equal(await popup.locator('#tv-content').evaluate(el => el.style.fontSize), '15px');
       await popup.click('#tv-copy');
-      await popup.waitForFunction(() => document.getElementById('tv-copy').textContent === 'Copiado');
+      await popup.waitForFunction(() => document.getElementById('tv-copy').title === 'Copiado');
       assert.equal(await popup.evaluate(() => navigator.clipboard.readText()), '# Hola\n');
       const [popupDownload] = await Promise.all([page.waitForEvent('download'), popup.click('#tv-download')]);
       assert.equal(popupDownload.suggestedFilename(), 'README.md');

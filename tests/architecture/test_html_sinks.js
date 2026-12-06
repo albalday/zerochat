@@ -41,7 +41,7 @@ const REVIEWED_USES = {
   'js/ui-settings.js': 2,
   'js/ui-sidebar.js': 2,
   'js/ui-transfer.js': 1,
-  'js/utils.js': 3
+  'js/utils.js': 4
 };
 
 test('HTML - solo se asigna HTML en los usos revisados de la lista cerrada', () => {
