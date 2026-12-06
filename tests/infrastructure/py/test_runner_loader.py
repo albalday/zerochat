@@ -178,22 +178,17 @@ class RunnerLoaderTest(unittest.TestCase):
         self.assertEqual(no_cache.returncode, 1)
         self.assertIn("Fatal error", no_cache.stderr)
 
-    def test_lo_descargado_tiene_tope_de_tamano(self):
+    def test_lo_descargado_tiene_tope_en_bytes_utf8_en_el_borde_y_tambien_cada_libreria_bajo_demanda(self):
+        limit = zerochat.RUNNER_MAX_BYTES
         others = sum(len(text) for name, text in SITE.items() if name not in ("js/c.js", "js/vendor/lib.js"))
         head = "module.exports = { value: 'c' };//"
         for extra, code in ((0, 0), (1, 1)):
             with self.subTest(extra=extra):
-                padding = zerochat.RUNNER_MAX_BYTES - others - len(head) + extra
-                (self.site / "js" / "c.js").write_text(head + "x" * padding, encoding="utf-8", newline="")
+                (self.site / "js" / "c.js").write_text(head + "x" * (limit - others - len(head) + extra), encoding="utf-8", newline="")
                 result = self.run_loader()
                 self.assertEqual(result.returncode, code, result.stderr)
                 if code:
-                    self.assertIn(f"exceed {zerochat.RUNNER_MAX_BYTES} bytes", result.stderr)
-
-    def test_el_tope_cuenta_bytes_utf8_y_tambien_cada_libreria_bajo_demanda(self):
-        limit = zerochat.RUNNER_MAX_BYTES
-        others = sum(len(text) for name, text in SITE.items() if name not in ("js/c.js", "js/vendor/lib.js"))
-        head = "module.exports = { value: 'c' };//"
+                    self.assertIn(f"exceed {limit} bytes", result.stderr)
         # Caben en el tope contando caracteres, pero «é» son dos bytes: uno de más.
         padding = limit - others - len(head)
         (self.site / "js" / "c.js").write_text(head + "x" * (padding - 1) + "é", encoding="utf-8", newline="")

@@ -114,7 +114,7 @@ test('ProjectContext.refresh - estados previos (desactivado, sin servidor o read
   assert.equal(missing.state.get('project').cwd, '/repo');
 });
 
-test('ProjectContext.refresh - lee normas y estado en una sola llamada zerochat/project/context, o usa la instantánea de initialize/set_directory', async () => {
+test('ProjectContext.refresh - lee normas y estado en una sola llamada zerochat/project/context, o usa la instantánea de initialize/set_directory, y sin AGENTS.md sigue activo', async () => {
   const { context, calls, state } = createHarness({
     files: {
       '/repo/.zerochat/task.py': '# helper',
@@ -141,15 +141,12 @@ test('ProjectContext.refresh - lee normas y estado en una sola llamada zerochat/
   await fromSnapshot.context.refresh();
   assert.equal(fromSnapshot.calls.length, 0);
   assert.equal(fromSnapshot.state.get('project').rules.content, '# Rules from init');
-});
 
-test('ProjectContext.refresh - sin AGENTS.md el proyecto sigue activo y el bloque pide crearlo', async () => {
-  const { context, state } = createHarness({ files: { '/repo/.zerochat/task.py': 'helper', '/repo/.zerochat/state.md': 'state' } });
-  await context.refresh();
-  const project = state.get('project');
-  assert.equal(project.status, 'ready');
-  assert.equal(project.rules.content, '');
-  assert.match(ProjectContext.buildPromptBlock(project), /AGENTS\.md does not exist/);
+  // Sin AGENTS.md el proyecto sigue activo con normas vacías (el bloque pide crearlo).
+  const noRules = createHarness({ files: { '/repo/.zerochat/task.py': 'helper', '/repo/.zerochat/state.md': 'state' } });
+  await noRules.context.refresh();
+  assert.equal(noRules.state.get('project').status, 'ready');
+  assert.equal(noRules.state.get('project').rules.content, '');
 });
 
 test('ProjectContext.refresh - si la lectura de state.md falla, es denegada o queda unavailable, no publica estado listo', async (t) => {

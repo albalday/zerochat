@@ -47,7 +47,7 @@ function launch(rc, notify) {
   return { ...result, notified: fs.existsSync(notified) ? fs.readFileSync(notified, 'utf8') : null };
 }
 
-test('template.sh avisa con el comando configurado solo si la ejecución se pausa, llega al límite o falla, y conserva su código', { skip }, () => {
+test('template.sh avisa con ZEROCHAT_NOTIFY solo si la ejecución se pausa, llega al límite o falla, sin él no avisa, y nunca cambia su código', { skip }, () => {
   for (const [rc, expected] of [[0, null], [5, 'needs_input'], [6, 'limit'], [7, null], [1, 'error'], [3, 'error']]) {
     const result = launch(rc, 'avisar --zerochat');
     assert.equal(result.status, rc, `código ${rc}: ${result.stderr}`);
@@ -56,9 +56,6 @@ test('template.sh avisa con el comando configurado solo si la ejecución se paus
     assert.match(result.stderr, /^\[run\] conversation_id=conv_9 new=true$/m);
     assert.equal(result.notified, expected && `--zerochat informes.diario ${expected} ${rc} conv_9\n`, `código ${rc}`);
   }
-});
-
-test('template.sh sin ZEROCHAT_NOTIFY no avisa, y un aviso que falla no cambia el código de la ejecución', { skip }, () => {
   const silent = launch(5);
   assert.equal(silent.status, 5);
   assert.equal(silent.notified, null);

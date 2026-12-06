@@ -16,11 +16,8 @@ const listPages = dir => fs.readdirSync(dir).filter(name => name.endsWith('.html
 const read = file => fs.readFileSync(file, 'utf8');
 const loadSitemap = () => import(pathToFileURL(path.join(ROOT, 'scripts/build-sitemap.mjs')).href);
 
-test('Ayuda - cada página tiene su traducción al inglés y ninguna sobra', () => {
+test('Ayuda - cada página tiene su traducción al inglés, declara su idioma y enlaza con ella', () => {
   assert.deepEqual(listPages(EN_DIR), listPages(HELP_DIR));
-});
-
-test('Ayuda - cada página declara su idioma y enlaza con su traducción', () => {
   const offenders = [];
   for (const name of listPages(HELP_DIR)) {
     const es = read(path.join(HELP_DIR, name));

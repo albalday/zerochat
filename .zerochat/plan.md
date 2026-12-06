@@ -54,4 +54,5 @@ Done when: Los hallazgos F-01 a F-09 están resueltos, py/ tiene prueba de arqui
 - [x] M106-T9 Normas de proyecto: base común (mode-software) para ambos modos y modo agentes como extensión (2026-12-06)
 - [x] M106-T10 Contrato de --run-file fuera de AGENTS.md, en agents/README.md enlazado desde AGENTS.md (2026-12-06)
 - [x] M106-T11 Actualizar normas ofrece añadir la extensión de agentes a un proyecto sin agents/ (2026-12-06)
+- [x] M106-T12 Revisión exhaustiva de pruebas: eliminar o agrupar las triviales o ya cubiertas por otras (2026-12-06)
 

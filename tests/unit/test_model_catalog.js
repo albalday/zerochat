@@ -5,7 +5,7 @@ const Storage = require('../../js/storage.js');
 
 test.beforeEach(() => localStorage.clear());
 
-test('ModelCatalog - guarda los modelos por conexión y da su contexto con la conexión cargada', () => {
+test('ModelCatalog - guarda los modelos por conexión con su contexto y borra una caché ilegible o de otra versión', () => {
   const local = { apiType: 'openai', apiUrl: 'http://localhost:1234/v1/' };
   ModelCatalog.save([{ id: 'qwen', details: { loaded_context_length: 32768 } }], local);
   ModelCatalog.save([{ id: 'qwen', details: { context_length: 131072 } }], { apiType: 'openai', apiUrl: 'https://api.example.test/v1' });
@@ -15,9 +15,6 @@ test('ModelCatalog - guarda los modelos por conexión y da su contexto con la co
   assert.equal(ModelCatalog.getContextLimit('qwen'), 32768);
   assert.deepEqual(ModelCatalog.load({ apiType: 'anthropic', apiUrl: local.apiUrl }), []);
   assert.equal(ModelCatalog.getContextLimit('qwen'), null);
-});
-
-test('ModelCatalog - una caché ilegible o de otra versión se borra', () => {
   for (const raw of ['{no es json', JSON.stringify({ version: 0, connections: { 'openai:http://x': [{ id: 'viejo' }] } })]) {
     Storage.setStorageItem('cached_models', raw);
     assert.deepEqual(ModelCatalog.load({ apiType: 'openai', apiUrl: 'http://x' }), []);
