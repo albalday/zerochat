@@ -80,7 +80,7 @@
     const label = branches.length === 1
       ? `[ACTIVE KNOWLEDGE BASE: ${summary}]`
       : `[ACTIVE KNOWLEDGE BASES: ${summary}]`;
-    return `${label}\n- Formulate knowledge_search queries in each branch's language using short key terms; use knowledge_documents for the catalog and knowledge_read for full chunks and neighbors.\n- Inspect relevant ![description](rag-image://docId:imgId) references with knowledge_image if you have vision. If the documents do not contain enough evidence, state so directly instead of guessing.`;
+    return `${label}\n- Formulate knowledge_search queries in each branch's language using short key terms; use knowledge_documents for the catalog and knowledge_read for full chunks (or pass a document_id directly to read from the start) and neighbors.\n- Inspect relevant ![description](rag-image://docId:imgId) references with knowledge_image if you have vision. To show a RAG image to the user in chat, embed ![description](rag-image://docId:imgId) directly in Markdown (never local file paths). If the documents do not contain enough evidence, state so directly instead of guessing.`;
   }
 
   /** Instrucciones del proyecto activo (las predeterminadas si el proyecto no las ha cambiado). */

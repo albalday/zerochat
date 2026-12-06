@@ -12713,8 +12713,17 @@ def knowledge_image(ref: str, ctx: SecurityContext | None = None) -> str:
                 return _tool_error("The stored image is empty.")
             if len(raw) > READ_FILE_IMAGE_MAX_BYTES:
                 return _tool_error(f"Image exceeds the maximum size of {READ_FILE_IMAGE_MAX_BYTES} bytes.")
-            return json.dumps({"success": True, "ref": ref.strip(), "label": record.get("label") or "",
-                               "page": record.get("page"), "mime_type": mime_type, "image_base64": data}, ensure_ascii=False)
+            label = str(record.get("label") or "")
+            clean_ref = ref.strip()
+            return json.dumps({
+                "success": True,
+                "ref": clean_ref,
+                "label": label,
+                "markdown": f"![{label or 'image'}]({clean_ref})",
+                "page": record.get("page"),
+                "mime_type": mime_type,
+                "image_base64": data,
+            }, ensure_ascii=False)
     return _tool_error(f"Image {ref} is not in the active knowledge branches.")
 
 # --- tools.project_files ---
@@ -13133,7 +13142,7 @@ LOCAL_TOOLS_DEFINITIONS = [
     {
         "name": "knowledge_read",
         "description": (
-            "Read the full text of a knowledge chunk by chunk_id (<document_id>:chunk:<n>, or a document_id for its first chunk), "
+            "Read the full text of a knowledge chunk by chunk_id (<document_id>:chunk:<n>), or pass a document_id directly to read from chunk 0 without searching first, "
             f"optionally with up to {KNOWLEDGE_READ_MAX_NEIGHBORS} neighboring chunks before and after. "
             "Images appear as ![label](rag-image://...) references for knowledge_image."
         ),
@@ -13149,7 +13158,10 @@ LOCAL_TOOLS_DEFINITIONS = [
     },
     {
         "name": "knowledge_image",
-        "description": "View an image of a knowledge document referenced as rag-image://<document_id>:<image_id> (needs vision).",
+        "description": (
+            "View an image of a knowledge document referenced as rag-image://<document_id>:<image_id> (needs vision). "
+            "To show the image to the user in chat, embed ![description](rag-image://<document_id>:<image_id>) directly in Markdown; never use local file paths."
+        ),
         "inputSchema": {
             "type": "object",
             "properties": {
