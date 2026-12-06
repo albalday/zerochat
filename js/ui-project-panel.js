@@ -20,6 +20,7 @@
   const getMCP = () => resolveDep('ChatMCP', './mcp.js');
   const request = (method, params) => getMCP().manager.request(method, params);
   const errorReason = error => getMCP().errorReason(error);
+  const getDialogs = () => resolveDep('ChatDialogs', './ui-dialogs.js');
 
   const MAX_RECENT = 8;
 
@@ -94,10 +95,14 @@
     return items;
   }
 
+  // El fichero cambió en disco desde que se abrió (FILE_CONFLICT_CODE de py/tools/project_files.py).
+  const FILE_CONFLICT_CODE = -32004;
+
   /** Clave i18n para errores conocidos de zerochat/files/*; null si el error RPC ya trae mensaje útil. */
   function filesErrorKey(error) {
     if (error?.status === 401) return 'files_error_login';
     if (error?.rpcError?.code === getMCP().PROJECT_GONE_CODE) return 'files_error_project_gone';
+    if (error?.rpcError?.code === FILE_CONFLICT_CODE) return 'files_error_conflict';
     if (error?.rpcError) return null;
     return 'files_error_unreachable';
   }
@@ -352,8 +357,11 @@
       const dlLabel = escapeHtml(t('files_download_file', { name: entry.name }));
       const downloadHtml = isDir
         ? ''
-        : `<button type="button" class="project-files-download" data-files-download="${safePath}" title="${dlLabel}" aria-label="${dlLabel}">${Icons.get('download', { size: 15 })}</button>`;
-      return `<li class="project-files-entry ${isDir ? 'project-files-entry-dir' : 'project-files-entry-file'}">${iconHtml}${nameHtml}${sizeHtml}${dateHtml}${downloadHtml}</li>`;
+        : `<button type="button" class="project-files-action" data-files-download="${safePath}" title="${dlLabel}" aria-label="${dlLabel}">${Icons.get('download', { size: 15 })}</button>`;
+      const delLabel = escapeHtml(t('files_delete_entry', { name: entry.name }));
+      const deleteHtml = `<button type="button" class="project-files-action project-files-delete" data-files-delete="${safePath}" data-files-delete-dir="${isDir}" title="${delLabel}" aria-label="${delLabel}">${Icons.get('trash', { size: 15 })}</button>`;
+      const actionsHtml = `<span class="project-files-actions">${downloadHtml}${deleteHtml}</span>`;
+      return `<li class="project-files-entry ${isDir ? 'project-files-entry-dir' : 'project-files-entry-file'}">${iconHtml}${nameHtml}${sizeHtml}${dateHtml}${actionsHtml}</li>`;
     }).join('');
 
     return `<div class="project-files-view">
@@ -519,21 +527,65 @@
     }
   }
 
+  /**
+   * Borra un fichero tras confirmarlo; una carpeta, tecleando su ruta relativa (el servidor la vuelve a comprobar
+   * y la borra con todo su contenido), como al borrar un proyecto. Después recarga la carpeta actual.
+   */
+  async function deleteFileEntry(elements, relPath, isDir) {
+    const Dialogs = getDialogs();
+    let confirmPath = '';
+    if (isDir) {
+      const typed = await Dialogs.prompt(t('files_delete_dir_prompt', { path: relPath }), '', { type: 'warning' });
+      if (typed === null) return;
+      confirmPath = typed.trim();
+      if (confirmPath !== relPath) {
+        setFilesStatus(elements, t('files_delete_dir_mismatch'), true);
+        return;
+      }
+    } else if (!await Dialogs.confirm(t('files_delete_file_confirm', { path: relPath }), { type: 'warning' })) {
+      return;
+    }
+    try {
+      await request('zerochat/files/delete', { path: relPath, confirmPath });
+      await loadFiles(elements, panelState.files.path);
+    } catch (error) {
+      const key = filesErrorKey(error);
+      setFilesStatus(elements, key ? t(key) : errorReason(error), true);
+    }
+  }
+
+  /** Guarda el texto editado si el fichero sigue como se leyó (expected); el error lleva el mensaje para la pestaña. */
+  async function saveFileEntry(relPath, text, expected) {
+    try {
+      return await request('zerochat/files/write', { path: relPath, text, expected });
+    } catch (error) {
+      const key = filesErrorKey(error);
+      const failure = new Error(key ? t(key) : errorReason(error));
+      failure.conflict = error?.rpcError?.code === FILE_CONFLICT_CODE;
+      throw failure;
+    }
+  }
+
   async function openFileEntry(elements, relPath) {
     const name = relPath.split('/').pop();
     try {
       let download = false;
+      let expected = '';
       await openTextInNewTab(async () => {
         const result = await request('zerochat/files/read', { path: relPath });
         if (result.binary || result.too_large) {
           download = true;
           return null;
         }
+        expected = result.sha256;
         return result.text;
       }, {
         title: name,
         loading: t('files_loading'),
-        onDownload: () => downloadFileEntry(elements, relPath)
+        onDownload: () => downloadFileEntry(elements, relPath),
+        onSave: async text => {
+          expected = (await saveFileEntry(relPath, text, expected)).sha256;
+        }
       });
       if (download) await downloadFileEntry(elements, relPath);
     } catch (error) {
@@ -630,6 +682,11 @@
       const filesDownload = event.target.closest('[data-files-download]');
       if (filesDownload) {
         downloadFileEntry(elements, filesDownload.dataset.filesDownload);
+        return;
+      }
+      const filesDelete = event.target.closest('[data-files-delete]');
+      if (filesDelete) {
+        deleteFileEntry(elements, filesDelete.dataset.filesDelete, filesDelete.dataset.filesDeleteDir === 'true');
         return;
       }
       const action = event.target.closest('[data-project-action]')?.dataset.projectAction;

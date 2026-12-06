@@ -102,9 +102,79 @@ class ProjectFilesTest(unittest.TestCase):
                 result, error = self.call("zerochat/files/download", path="dato.bin")
                 self.assertEqual(error is None, allowed)
 
+    def test_guardar_exige_el_hash_leido_conserva_crlf_y_permisos_y_respeta_su_tope(self):
+        script = self.root / "run.sh"
+        script.write_bytes(b"echo uno\r\necho dos\r\n")
+        os.chmod(script, 0o750)
+        read, _ = self.call("zerochat/files/read", path="run.sh")
+        # El textarea entrega LF: se vuelve a CRLF porque el fichero lo usaba.
+        saved, error = self.call("zerochat/files/write", path="run.sh", text="echo uno\necho tres\n", expected=read["sha256"])
+        self.assertIsNone(error)
+        self.assertEqual(script.read_bytes(), b"echo uno\r\necho tres\r\n")
+        self.assertEqual(os.stat(script).st_mode & 0o777, 0o750)
+        self.assertEqual(saved["sha256"], self.call("zerochat/files/read", path="run.sh")[0]["sha256"])
+        # Un fichero LF sigue en LF.
+        readme, _ = self.call("zerochat/files/read", path="README.md")
+        self.call("zerochat/files/write", path="README.md", text="# Adiós\n", expected=readme["sha256"])
+        self.assertEqual((self.root / "README.md").read_bytes(), "# Adiós\n".encode("utf-8"))
+
+        # Con el hash de antes (otro lo cambió entretanto) no se pisa y avisa con su código.
+        result, error = self.call("zerochat/files/write", path="run.sh", text="x", expected=read["sha256"])
+        self.assertIsNone(result)
+        self.assertEqual(error["code"], zerochat.FILE_CONFLICT_CODE)
+        self.assertEqual(script.read_bytes(), b"echo uno\r\necho tres\r\n")
+        for params in ({"path": "nuevo.txt", "text": "x", "expected": "0"}, {"path": "src", "text": "x", "expected": "0"},
+                       {"path": "README.md", "text": 1, "expected": saved["sha256"]}, {"path": "README.md", "text": "x"},
+                       {"path": "../fuera/secreto.txt", "text": "x", "expected": "0"}):
+            with self.subTest(params=params):
+                self.assertEqual(self.call("zerochat/files/write", **params)[1]["code"], -32602)
+        self.assertFalse((self.root / "nuevo.txt").exists())
+        self.assertEqual((self.outside / "secreto.txt").read_text(encoding="utf-8"), "no\n")
+
+        (self.root / "tope.txt").write_text("a", encoding="utf-8", newline="\n")
+        with patch.object(zerochat, "MAX_TEXT_VIEW_BYTES", 10):
+            for size, allowed in ((10, True), (11, False)):
+                with self.subTest(size=size):
+                    current, _ = self.call("zerochat/files/read", path="tope.txt")
+                    result, error = self.call("zerochat/files/write", path="tope.txt", text="ñ" * (size // 2) + "b" * (size % 2), expected=current["sha256"])
+                    self.assertEqual(error is None, allowed)
+        self.assertEqual((self.root / "tope.txt").stat().st_size, 10)
+
+    def test_borrar_no_sale_del_proyecto_ni_sigue_enlaces_y_una_carpeta_con_contenido_exige_su_ruta(self):
+        delete = lambda path, **extra: self.call("zerochat/files/delete", path=path, **extra)
+        os.symlink(self.outside, self.root / "enlace-dir")
+        os.symlink(self.root / "README.md", self.root / "enlace-interno")
+        for path in ("", ".", "src/..", str(self.root), "..", "../fuera/secreto.txt", "enlace-dir/secreto.txt", "no-existe"):
+            with self.subTest(path=path):
+                result, error = delete(path, confirmPath=path)
+                self.assertIsNone(result)
+                self.assertEqual(error["code"], -32602)
+        self.assertTrue((self.outside / "secreto.txt").exists())
+
+        # Un enlace se borra a sí mismo: su destino, dentro o fuera del proyecto, sigue en su sitio.
+        self.assertEqual(delete("enlace-interno")[0], {"deleted": "enlace-interno"})
+        self.assertEqual(delete("enlace-dir")[0], {"deleted": "enlace-dir"})
+        self.assertTrue((self.root / "README.md").exists())
+        self.assertTrue((self.outside / "secreto.txt").exists())
+        self.assertEqual(delete("README.md")[0], {"deleted": "README.md"})
+        self.assertEqual(delete("Docs")[0], {"deleted": "Docs"})
+        self.assertFalse((self.root / "README.md").exists() or (self.root / "Docs").exists())
+
+        # Carpeta con contenido: solo con su ruta relativa exacta; rmtree no sigue el enlace que lleva dentro.
+        (self.root / "src" / "sub").mkdir()
+        os.symlink(self.outside, self.root / "src" / "sub" / "fuera")
+        for confirm in (None, "", "src/", "SRC", str(self.root / "src")):
+            with self.subTest(confirm=confirm):
+                self.assertEqual(delete("src", confirmPath=confirm)[1]["code"], -32602)
+                self.assertTrue((self.root / "src" / "main.py").exists())
+        self.assertEqual(delete("src", confirmPath="src")[0], {"deleted": "src"})
+        self.assertFalse((self.root / "src").exists())
+        self.assertTrue((self.outside / "secreto.txt").exists())
+
     def test_el_runner_no_puede_usar_el_navegador_de_ficheros(self):
         grant = zerochat.TokenGrant(token="t", kind="runner", date="2026-11-14", created_at=0.0, run_id="r", conversation_id="c")
-        for method in ("zerochat/files/list", "zerochat/files/read", "zerochat/files/download"):
+        for method in ("zerochat/files/list", "zerochat/files/read", "zerochat/files/download", "zerochat/files/write",
+                       "zerochat/files/delete"):
             with self.subTest(method=method):
                 self.assertFalse(grant.allows(method, {}))
 

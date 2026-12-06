@@ -28,11 +28,12 @@ def line_matches(line: str, terms: tuple[str, ...]) -> bool:
 
 
 def _atomic_write_text(target: Path, text: str):
-    """Sustituye el archivo de una vez para no dejarlo a medias si la escritura falla. Conserva los permisos del
-    que sustituye (un script sigue siendo ejecutable, un 0600 sigue privado) y no deja el temporal si algo falla."""
+    """Sustituye el archivo de una vez para no dejarlo a medias si la escritura falla. Escribe los saltos de línea
+    tal cual (sin traducir \n a os.linesep), conserva los permisos del que sustituye (un script sigue siendo
+    ejecutable, un 0600 sigue privado) y no deja el temporal si algo falla."""
     temp_path = target.with_suffix(target.suffix + f".tmp_{os.getpid()}_{time.time_ns()}")
     try:
-        with open(temp_path, "w", encoding="utf-8") as f:
+        with open(temp_path, "w", encoding="utf-8", newline="") as f:
             f.write(text)
         try:
             os.chmod(temp_path, stat.S_IMODE(target.stat().st_mode))
