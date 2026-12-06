@@ -136,8 +136,8 @@
     const indicator = getProjectIndicator(config, project);
     if (indicator) button.setAttribute('data-project-indicator', indicator);
     else button.removeAttribute('data-project-indicator');
-    // Sin servidor local no hay carpeta: carpeta tachada y «Sin conexión» a la vista, sin abrir el diálogo.
-    button.toggleAttribute('data-project-offline', !project.cwd);
+    // Sin servidor local no hay carpeta: carpeta tachada, «Sin conexión» a la vista y el diálogo no se abre.
+    button.disabled = !project.cwd;
     const name = project.cwd ? projectName(project.cwd) : '';
     elements.projectButtonName.textContent = name || t('project_offline_label');
     const indicatorText = indicator === 'ready' ? t('welcome_project_mode_on') : indicator ? getProjectStatusText(config, project) : '';
