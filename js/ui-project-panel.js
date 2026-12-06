@@ -94,10 +94,14 @@
     return items;
   }
 
+  // El fichero cambió en disco desde que se abrió (FILE_CONFLICT_CODE de py/tools/project_files.py).
+  const FILE_CONFLICT_CODE = -32004;
+
   /** Clave i18n para errores conocidos de zerochat/files/*; null si el error RPC ya trae mensaje útil. */
   function filesErrorKey(error) {
     if (error?.status === 401) return 'files_error_login';
     if (error?.rpcError?.code === getMCP().PROJECT_GONE_CODE) return 'files_error_project_gone';
+    if (error?.rpcError?.code === FILE_CONFLICT_CODE) return 'files_error_conflict';
     if (error?.rpcError) return null;
     return 'files_error_unreachable';
   }
@@ -519,21 +523,38 @@
     }
   }
 
+  /** Guarda el texto editado si el fichero sigue como se leyó (expected); el error lleva el mensaje para la pestaña. */
+  async function saveFileEntry(relPath, text, expected) {
+    try {
+      return await request('zerochat/files/write', { path: relPath, text, expected });
+    } catch (error) {
+      const key = filesErrorKey(error);
+      const failure = new Error(key ? t(key) : errorReason(error));
+      failure.conflict = error?.rpcError?.code === FILE_CONFLICT_CODE;
+      throw failure;
+    }
+  }
+
   async function openFileEntry(elements, relPath) {
     const name = relPath.split('/').pop();
     try {
       let download = false;
+      let expected = '';
       await openTextInNewTab(async () => {
         const result = await request('zerochat/files/read', { path: relPath });
         if (result.binary || result.too_large) {
           download = true;
           return null;
         }
+        expected = result.sha256;
         return result.text;
       }, {
         title: name,
         loading: t('files_loading'),
-        onDownload: () => downloadFileEntry(elements, relPath)
+        onDownload: () => downloadFileEntry(elements, relPath),
+        onSave: async text => {
+          expected = (await saveFileEntry(relPath, text, expected)).sha256;
+        }
       });
       if (download) await downloadFileEntry(elements, relPath);
     } catch (error) {

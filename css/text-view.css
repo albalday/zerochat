@@ -100,3 +100,35 @@ body.text-view-page {
     padding: 0.75rem;
   }
 }
+
+.text-view-status {
+  min-width: 0;
+  font-size: 0.8rem;
+  color: var(--text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.text-view-status-error {
+  color: var(--danger-text);
+  white-space: normal;
+}
+
+.text-view-editor {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  height: calc(100vh - 3rem);
+  border: none;
+  outline: none;
+  resize: none;
+  background: var(--bg-app);
+  white-space: pre;
+  overflow-wrap: normal;
+  overflow: auto;
+}
+
+.text-view-editor[hidden] {
+  display: none;
+}

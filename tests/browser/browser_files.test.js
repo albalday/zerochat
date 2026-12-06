@@ -218,4 +218,47 @@ describe('Browser UI - pestaña Ficheros del panel de proyecto', { concurrency: 
       await files.close();
     }
   });
+
+  test('Browser UI - editar guarda con el hash leído, avisa del conflicto y recargar trae la versión del disco', async () => {
+    let disk = { text: 'uno\r\n', sha256: 'h1' };
+    const files = await openFilesTab((method, params) => {
+      if (method === 'zerochat/files/list') {
+        return { path: '', total: 1, truncated: false, entries: [{ name: 'a.txt', type: 'file', size: 5, modified: 0 }] };
+      }
+      if (method === 'zerochat/files/read') return { path: 'a.txt', size: disk.text.length, binary: false, ...disk };
+      if (params.expected !== disk.sha256) throw { code: -32004, message: 'changed' };
+      disk = { text: params.text, sha256: `${disk.sha256}+` };
+      return { path: 'a.txt', size: params.text.length, sha256: disk.sha256 };
+    });
+    const { page } = files;
+    try {
+      await page.waitForFunction(() => document.querySelector('[data-files-open="a.txt"]'));
+      const [popup] = await Promise.all([page.waitForEvent('popup'), page.click('[data-files-open="a.txt"]')]);
+      popup.on('dialog', dialog => dialog.accept());
+      await popup.waitForFunction(() => !document.getElementById('tv-edit').disabled);
+
+      // Dos guardados seguidos: el segundo usa el hash que devolvió el primero.
+      for (const text of ['dos\n', 'tres\n']) {
+        await popup.click('#tv-edit');
+        await popup.fill('textarea', text);
+        await popup.click('#tv-save');
+        await popup.waitForFunction(expected => document.getElementById('tv-content').textContent === expected && !document.getElementById('tv-content').hidden, text);
+      }
+      assert.deepEqual(files.calls.filter(call => call.method === 'zerochat/files/write').map(call => call.params.expected), ['h1', 'h1+']);
+
+      // Otro cambia el fichero: el guardado no pisa, avisa y recargar trae lo del disco.
+      disk = { text: 'de otro\n', sha256: 'h9' };
+      await popup.click('#tv-edit');
+      await popup.fill('textarea', 'mío\n');
+      await popup.click('#tv-save');
+      await popup.waitForFunction(() => /ha cambiado en disco/.test(document.querySelector('.text-view-status').textContent));
+      assert.equal(await popup.locator('textarea').inputValue(), 'mío\n');
+      await popup.click('#tv-reload');
+      await popup.waitForFunction(() => document.getElementById('tv-content').textContent === 'de otro\n' && document.querySelector('textarea').hidden);
+      assert.equal(disk.text, 'de otro\n');
+      assert.deepEqual(files.errors, []);
+    } finally {
+      await files.close();
+    }
+  });
 });
