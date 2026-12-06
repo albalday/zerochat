@@ -9,6 +9,7 @@ const CACHE_NAME = 'zerochat-v11.21.2';
 const PRECACHE_ASSETS = [
   './zerochat.html',
   './css/text-view.css',
+  './css/diff-view.css',
   './manifest.webmanifest',
   './css/tokens.css',
   './css/base.css',
@@ -55,6 +56,7 @@ const PRECACHE_ASSETS = [
   './js/api.js',
   './js/office-parser.js',
   './js/file-parser.js',
+  './js/diff-view.js',
   './js/tool-cards.js',
   './js/tools/builtin/execute-javascript.tool.js',
   './js/tools/builtin/search-web.tool.js',
