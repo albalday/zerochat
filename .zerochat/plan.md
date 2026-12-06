@@ -48,3 +48,12 @@ Done when: Los hallazgos F-01 a F-09 están resueltos, py/ tiene prueba de arqui
 - [x] M106-T11 Actualizar normas ofrece añadir la extensión de agentes a un proyecto sin agents/ (2026-12-06)
 - [x] M106-T12 Revisión exhaustiva de pruebas: eliminar o agrupar las triviales o ya cubiertas por otras (2026-12-06)
 
+## M107 Edición y borrado en el navegador de ficheros
+Goal: Editar ficheros de texto y borrar ficheros y carpetas (también con contenido) desde la pestaña Ficheros del panel de proyecto, sin salir de la carpeta del proyecto y sin pasar por el motor de permisos (lo usa la persona, no el modelo).
+Done when: Se guarda con detección de conflictos conservando EOL y permisos; se borran ficheros y carpetas vacías con confirmación y carpetas con contenido tecleando su ruta (comprobada también en el backend); pruebas de límites (fuera del proyecto, enlaces, raíz, tope N/N+1) en verde, ayuda ES/EN actualizada y todos los niveles de AGENTS.md §4 y el lint en verde.
+- [x] M107-T1 Backend zerochat/files/write: sobrescribe solo ficheros de texto existentes, sha256 en files/read como expected para detectar conflictos, conserva EOL (CRLF) y permisos con _atomic_write_text, tope MAX_TEXT_VIEW_BYTES en N/N+1; decisión que sustituye a M71-D1 (fuera del motor de permisos) (2026-12-06)
+- [ ] M107-T2 Backend zerochat/files/delete: fichero o carpeta vacía; carpeta con contenido solo con confirmPath igual a su ruta relativa; borra el enlace simbólico y no su destino; rechaza la raíz del proyecto; pruebas de límites
+- [ ] M107-T3 Modo edición en la pestaña de texto (openTextInNewTab con onSave): Editar/Guardar/Cancelar, aviso beforeunload con cambios sin guardar, conflicto con opción de recargar; i18n ES/EN
+- [ ] M107-T4 Borrado en la lista de Ficheros: papelera por fila, Dialogs.confirm para ficheros y carpetas vacías y diálogo de ruta tecleada (como al borrar un proyecto) para carpetas con contenido, recarga del listado; i18n ES/EN
+- [ ] M107-T5 Ayuda ES/EN de la pestaña Ficheros (editar y borrar) y docs de py/README.md y js/README.md si cambian contratos
+

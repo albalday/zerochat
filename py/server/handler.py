@@ -23,6 +23,7 @@ from security.context import PROJECT_GONE_CODE, ProjectGoneError, SecurityContex
 from server.state import _SERVER_SHUTTING_DOWN, mark_browser_active
 from server.rpc import dispatch_local, rpc_login
 from storage.db import MAX_BLOB_HTTP_BYTES, MAX_CONVERSATION_SAVE_BYTES
+from tools.project_files import MAX_FILE_WRITE_BODY_BYTES
 from tools.registry import validate_local_tool_arguments
 from web.fetch import capture_frontend_user_agent
 
@@ -95,12 +96,14 @@ FORWARDED_HEADERS = ("Forwarded", "X-Forwarded-For", "X-Real-IP")
 # Lo que dice el cliente de sí mismo: se añade a las líneas de rechazo y de identificación.
 CLIENT_DETAIL_HEADERS = ("Host", "Origin", "User-Agent")
 # zerochat/run/progress ya se registra con su propio texto en dispatch_run; zerochat/run/usage llega tras cada paso.
-# Métodos cuyo cuerpo puede superar MAX_HTTP_BODY_BYTES: la subida de un blob, el guardado de una conversación entera y
-# la exportación de --prompt --export (el JSON y el HTML llevan las imágenes incrustadas). Única fuente de esos topes.
+# Métodos cuyo cuerpo puede superar MAX_HTTP_BODY_BYTES: la subida de un blob, el guardado de una conversación entera,
+# la exportación de --prompt --export (el JSON y el HTML llevan las imágenes incrustadas) y el guardado de un fichero
+# desde la pestaña Ficheros. Única fuente de esos topes.
 LARGE_BODY_LIMITS = {
     "zerochat/blobs/put": MAX_BLOB_HTTP_BYTES,
     "zerochat/conversations/save": MAX_CONVERSATION_SAVE_BYTES,
     "zerochat/run/export": RUN_EXPORT_MAX_BODY_BYTES,
+    "zerochat/files/write": MAX_FILE_WRITE_BODY_BYTES,
 }
 MAX_LARGE_BODY_BYTES = max(LARGE_BODY_LIMITS.values())
 

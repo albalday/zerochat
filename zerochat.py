@@ -8091,11 +8091,12 @@ def line_matches(line: str, terms: tuple[str, ...]) -> bool:
 
 
 def _atomic_write_text(target: Path, text: str):
-    """Sustituye el archivo de una vez para no dejarlo a medias si la escritura falla. Conserva los permisos del
-    que sustituye (un script sigue siendo ejecutable, un 0600 sigue privado) y no deja el temporal si algo falla."""
+    """Sustituye el archivo de una vez para no dejarlo a medias si la escritura falla. Escribe los saltos de línea
+    tal cual (sin traducir \n a os.linesep), conserva los permisos del que sustituye (un script sigue siendo
+    ejecutable, un 0600 sigue privado) y no deja el temporal si algo falla."""
     temp_path = target.with_suffix(target.suffix + f".tmp_{os.getpid()}_{time.time_ns()}")
     try:
-        with open(temp_path, "w", encoding="utf-8") as f:
+        with open(temp_path, "w", encoding="utf-8", newline="") as f:
             f.write(text)
         try:
             os.chmod(temp_path, stat.S_IMODE(target.stat().st_mode))
@@ -11748,7 +11749,7 @@ def dispatch_jobs(method: str, params: dict, ctx: SecurityContext) -> RpcOutcome
     return dispatch_table(SINGLE_JOB_METHODS, method, params, job)
 
 # --- tools.project_files ---
-"""Navegador de ficheros del proyecto para la interfaz: lista, lee y descarga sin salir de su carpeta.
+"""Navegador de ficheros del proyecto para la interfaz: lista, lee, descarga y edita sin salir de su carpeta.
 
 Lo usa la persona, no el modelo: lo limita la carpeta del proyecto de la petición, no el motor de permisos.
 """
@@ -11764,6 +11765,15 @@ TEXT_SNIFF_BYTES = 8192
 MAX_TEXT_VIEW_BYTES = 2 * 1024 * 1024
 DOWNLOAD_PAGE_BYTES = 512 * 1024
 MAX_DOWNLOAD_BYTES = 100 * 1024 * 1024
+# Cuerpo HTTP de zerochat/files/write: el texto que se guarda, como el que se abre, no pasa de MAX_TEXT_VIEW_BYTES,
+# pero en JSON un carácter de control ocupa hasta 6 bytes (\u0001); el margen cubre path y expected.
+MAX_FILE_WRITE_BODY_BYTES = 6 * MAX_TEXT_VIEW_BYTES + 64 * 1024
+# El fichero cambió en disco desde que la interfaz lo leyó: se guarda solo si la persona lo recarga.
+FILE_CONFLICT_CODE = -32004
+
+
+class FileConflictError(Exception):
+    pass
 
 
 def _project_root(ctx: SecurityContext) -> Path:
@@ -11838,11 +11848,39 @@ def read_project_file(params: dict, ctx: SecurityContext) -> dict:
         return {**result, "binary": True}
     if size > MAX_TEXT_VIEW_BYTES:
         return {**result, "binary": False, "too_large": True}
+    data = target.read_bytes()
     try:
-        text = target.read_bytes().decode("utf-8")
+        text = data.decode("utf-8")
     except UnicodeDecodeError:
         return {**result, "binary": True}
-    return {**result, "binary": False, "text": text}
+    return {**result, "binary": False, "text": text, "sha256": hashlib.sha256(data).hexdigest()}
+
+
+def write_project_file(params: dict, ctx: SecurityContext) -> dict:
+    """Sustituye el texto de un fichero que ya existe si sigue como cuando se leyó (expected es el sha256 de read).
+
+    Un textarea entrega los saltos de línea como LF: si el fichero tenía CRLF, se guardan todos como CRLF.
+    """
+    target, root = _regular_file(params, ctx)
+    text, expected = params.get("text"), params.get("expected")
+    if not isinstance(text, str):
+        raise ValueError("text debe ser una cadena.")
+    if not isinstance(expected, str) or not expected:
+        raise ValueError("expected debe ser el sha256 devuelto por zerochat/files/read.")
+    # Solo se edita lo que read entrega como texto: un fichero mayor no se lee entero para compararlo.
+    if target.stat().st_size > MAX_TEXT_VIEW_BYTES:
+        raise FileConflictError("El fichero ha cambiado en disco desde que se abrió.")
+    current = target.read_bytes()
+    if hashlib.sha256(current).hexdigest() != expected:
+        raise FileConflictError("El fichero ha cambiado en disco desde que se abrió.")
+    text = text.replace("\r\n", "\n")
+    if b"\r\n" in current:
+        text = text.replace("\n", "\r\n")
+    data = text.encode("utf-8")
+    if len(data) > MAX_TEXT_VIEW_BYTES:
+        raise ValueError(f"El texto ocupa más de {MAX_TEXT_VIEW_BYTES // (1024 * 1024)} MB y no se guarda desde aquí.")
+    _atomic_write_text(target, text)
+    return {"path": _relative(target, root), "size": len(data), "sha256": hashlib.sha256(data).hexdigest()}
 
 
 def download_project_file(params: dict, ctx: SecurityContext) -> dict:
@@ -11869,18 +11907,22 @@ def download_project_file(params: dict, ctx: SecurityContext) -> dict:
 
 
 def dispatch_files(method: str, params: dict, ctx: SecurityContext) -> tuple[dict | None, dict | None, str]:
-    """zerochat/files/list, zerochat/files/read y zerochat/files/download sobre la carpeta del proyecto."""
+    """zerochat/files/list, zerochat/files/read, zerochat/files/download y zerochat/files/write sobre la carpeta del
+    proyecto."""
     params = params if isinstance(params, dict) else {}
     handlers = {
         "zerochat/files/list": list_project_dir,
         "zerochat/files/read": read_project_file,
         "zerochat/files/download": download_project_file,
+        "zerochat/files/write": write_project_file,
     }
     handler = handlers.get(method)
     if handler is None:
         return None, {"code": -32601, "message": f"Método '{method}' no soportado."}, ""
     try:
         return handler(params, ctx), None, ""
+    except FileConflictError as exc:
+        return None, {"code": FILE_CONFLICT_CODE, "message": str(exc)}, str(exc)
     except (ValueError, OSError) as exc:
         return None, {"code": -32602, "message": str(exc)}, str(exc)
 
@@ -15303,12 +15345,14 @@ FORWARDED_HEADERS = ("Forwarded", "X-Forwarded-For", "X-Real-IP")
 # Lo que dice el cliente de sí mismo: se añade a las líneas de rechazo y de identificación.
 CLIENT_DETAIL_HEADERS = ("Host", "Origin", "User-Agent")
 # zerochat/run/progress ya se registra con su propio texto en dispatch_run; zerochat/run/usage llega tras cada paso.
-# Métodos cuyo cuerpo puede superar MAX_HTTP_BODY_BYTES: la subida de un blob, el guardado de una conversación entera y
-# la exportación de --prompt --export (el JSON y el HTML llevan las imágenes incrustadas). Única fuente de esos topes.
+# Métodos cuyo cuerpo puede superar MAX_HTTP_BODY_BYTES: la subida de un blob, el guardado de una conversación entera,
+# la exportación de --prompt --export (el JSON y el HTML llevan las imágenes incrustadas) y el guardado de un fichero
+# desde la pestaña Ficheros. Única fuente de esos topes.
 LARGE_BODY_LIMITS = {
     "zerochat/blobs/put": MAX_BLOB_HTTP_BYTES,
     "zerochat/conversations/save": MAX_CONVERSATION_SAVE_BYTES,
     "zerochat/run/export": RUN_EXPORT_MAX_BODY_BYTES,
+    "zerochat/files/write": MAX_FILE_WRITE_BODY_BYTES,
 }
 MAX_LARGE_BODY_BYTES = max(LARGE_BODY_LIMITS.values())
 
