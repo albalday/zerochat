@@ -181,6 +181,9 @@
     const HeadlessAdapters = require('./headless-adapters.js');
     globalThis.ChatHeadlessAdapters = HeadlessAdapters;
 
+    const RagImageDescriber = require('./rag-image-describer.js');
+    globalThis.ChatRagImageDescriber = RagImageDescriber;
+
     const RunMode = require('./run-mode.js');
     globalThis.ChatRunMode = RunMode;
 
@@ -403,6 +406,47 @@
       return { text: loopResult.finalAssistantText || loopResult.accumulatedMarkdown || '' };
     };
 
+    /** Ejecución describeImages: la instrucción queda como mensaje del usuario y el resumen, como respuesta. */
+    const describeImages = async (instruction, limits, options) => {
+      const appendAndSave = async message => {
+        State.appendMessage(message);
+        await sessionManager.saveActiveConversation(State.get('messages'));
+      };
+      await appendAndSave({ id: `msg_${Date.now()}`, role: 'user', content: instruction });
+      const activeConfig = Config.getActive();
+      const activeProfile = await ProfileRepository.load(activeConfig.activeProfile?.id);
+      if (activeProfile?.settings?.apiType === 'webllm' || activeConfig.apiType === 'webllm') {
+        return { error: 'WebLLM / WebGPU is not supported in the headless Node.js runner.' };
+      }
+      currentAbortController = new AbortController();
+      let outcome;
+      try {
+        const text = await resolveDep('ChatRagImageDescriber', './rag-image-describer.js').describeBranchImages({
+          ...options,
+          instruction,
+          limits,
+          signal: currentAbortController.signal,
+          connection: {
+            apiUrl: activeConfig.apiUrl,
+            apiType: activeConfig.apiType,
+            apiKey: activeProfile?.settings?.apiKey || '',
+            model: activeConfig.model,
+            temperature: activeConfig.temperature,
+            reasoningEffort: activeConfig.reasoningEffort
+          }
+        });
+        outcome = { text };
+      } catch (error) {
+        const modelUnavailable = error?.modelUnavailable === true;
+        outcome = {
+          error: error?.message || String(error),
+          ...(modelUnavailable ? { errorKind: resolveDep('ChatAPI', './api.js').MODEL_UNAVAILABLE } : {})
+        };
+      }
+      await appendAndSave({ id: `asst_${Date.now()}`, role: 'assistant', content: outcome.text ?? `Error: ${outcome.error}` });
+      return outcome;
+    };
+
     const exportConversation = async format => {
       const activeSessionId = State.get('sessions')?.activeId;
       const sessionsList = State.get('sessions')?.list || [];
@@ -420,6 +464,7 @@
       connectBackend,
       activateSessionProfile,
       submitComposerText,
+      describeImages,
       exportConversation,
       switchToSession: sessionManager.switchToSession,
       startNewSession: sessionManager.startNewSession

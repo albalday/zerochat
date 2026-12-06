@@ -48,6 +48,15 @@
     </div>
 
     <div class="card">
+      <h2>2.2. Image descriptions (server base)</h2>
+      <p>When a document is loaded its images are stored, but their content does not enter the search: only the text around them does. In a server branch with images, the branch detail shows how many are described and offers <strong>Describe images</strong>: a vision model describes each pending image (kind of image, what it shows and its visible text) in the language of the document, and the description is added to the chunk that cites it, so search, chunk reading and backups include it.</p>
+      <ul><li><strong>Profile:</strong> a model profile with vision (not CLI agents or WebLLM). For many images a 7–12B local multimodal model (Qwen-VL or Gemma 3 families) or a cheap cloud model is enough; a large model does not pay off for this task.</li>
+      <li><strong>Min. and Max. KB:</strong> images outside that size are not described; the minimum avoids spending calls on icons and bullets. Images identical to one already described reuse its description without calling the model.</li>
+      <li><strong>Follow-up:</strong> it runs as the project's <code>rag-images</code> agent (the project needs its saved environment): its progress, warnings and summary appear in the <strong>Agents</strong> history, where it can be stopped. Each image is saved as it is described; launching it again continues with the pending ones.</li></ul>
+      <p>Each image is one model call: with a local model, expect about a second or more per image. Browser branches are not described. From the command line, a run-file with <code>describeImages: &lt;branch id&gt;</code> (and optional <code>minImageBytes</code> / <code>maxImageBytes</code>) and the instruction in <code>&lt;!-- prompt --&gt;</code> does the same.</p>
+    </div>
+
+    <div class="card">
       <h2>3. Loading and processing documents</h2>
       <p>Drag files into the RAG panel or select them from its upload area. Text is split into chunks so parts of a document can be searched and read.</p>
       <ul><li><strong>PDF:</strong> extracts text and images (up to 40 per document) where the format allows it. There is no general OCR for scanned documents; tables, columns and figures may lose information.</li>

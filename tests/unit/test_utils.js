@@ -22,6 +22,9 @@ test('ChatUtils - escapa HTML y sanea URLs y orígenes de imagen no confiables',
   assert.equal(ChatUtils.sanitizeImageUrl('data:image/png;base64,AAAA<script>'), '');
   assert.equal(ChatUtils.sanitizeImageUrl('https://example.test/a.png" onerror="alert(1)'), '');
   assert.equal(ChatUtils.sanitizeImageUrl('blob:https://example.test/1234 onerror=alert(1)'), '');
+  assert.equal(ChatUtils.sanitizeImageUrl('rag-image://doc_1:img.1-a'), 'rag-image://doc_1:img.1-a');
+  assert.equal(ChatUtils.sanitizeImageUrl('rag-image://../bad:img_1'), '');
+  assert.equal(ChatUtils.sanitizeImageUrl('rag-image://doc_only'), '');
 });
 
 test('ChatUtils - fetchWithTimeout combina la señal de quien llama con el plazo', async t => {

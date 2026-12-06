@@ -104,7 +104,7 @@
    * uso es la del servidor (sus herramientas knowledge_* se describen solas).
    */
   async function loadRagSystemContext(elements, config) {
-    if (getConfig().usesServerRag(config) || config.activeRagBranchIds.length === 0) return '';
+    if (!getConfig().usesBrowserRag(config)) return '';
     getGenerationStatus().setStatus(elements.generationStatus, { phase: 'rag', text: t('generation_status_rag') });
     try {
       return await resolveDep('ChatRagService', './rag-service.js').buildRagSystemContext(config.activeRagBranchIds, { lang: config.language });

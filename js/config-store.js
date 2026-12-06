@@ -23,6 +23,25 @@
     return [...new Set(value.filter(id => typeof id === 'string').map(id => id.trim()).filter(Boolean))];
   }
 
+  /** Resumen en solo lectura de las ramas del servidor activas en el proyecto (nombre, idioma y descripción). */
+  function normalizeServerRagBranches(value) {
+    if (!Array.isArray(value)) return [];
+    const seen = new Set();
+    const branches = [];
+    for (const item of value) {
+      const id = typeof item?.id === 'string' ? item.id.trim() : '';
+      if (!id || seen.has(id)) continue;
+      seen.add(id);
+      branches.push({
+        id,
+        name: String(item.name || id).trim(),
+        language: String(item.language || 'spanish').trim().toLowerCase() || 'spanish',
+        description: String(item.description || '').trim()
+      });
+    }
+    return branches;
+  }
+
   /** Navegador de Playwright del proyecto tal como lo valida el servidor, o null si no lo hay. */
   const normalizeBrowserConfig = value => (value && typeof value === 'object' && !Array.isArray(value) ? clone(value) : null);
 
@@ -88,7 +107,8 @@
    */
   function applyProjectEnvironment(projectKey, serverEnv) {
     const source = serverEnv.saved ? backupProjectEnvironment(projectKey, serverEnv) : null;
-    return updateRuntime({ ...projectEnvironmentPatch(source), activeRagBranchIds: ragBranchesOf(projectKey) });
+    const serverRagBranches = serverEnv.saved ? normalizeServerRagBranches(serverEnv.serverRagBranches) : [];
+    return updateRuntime({ ...projectEnvironmentPatch(source), serverRagBranches, activeRagBranchIds: ragBranchesOf(projectKey) });
   }
 
   /** Guarda en este navegador las ramas RAG activas del proyecto `projectKey`, las aplica y las devuelve. */
@@ -144,6 +164,7 @@
     next.subagents = next.subagents === true;
     next.activeRagBranchIds = normalizeUniqueIdList(next.activeRagBranchIds);
     next.serverRagBranchIds = normalizeUniqueIdList(next.serverRagBranchIds);
+    next.serverRagBranches = normalizeServerRagBranches(next.serverRagBranches);
     next.ragSource = next.ragSource === 'server' ? 'server' : 'browser';
     next.mcpServers = normalizeUniqueIdList(next.mcpServers);
     next.browserConfig = normalizeBrowserConfig(next.browserConfig);
@@ -287,6 +308,8 @@
 
   /** La base de conocimiento en uso es la del servidor: elegida en el panel RAG y con el servidor conectado. */
   const usesServerRag = config => config.ragSource === 'server' && State.get('mcp')?.status === 'connected';
+  /** La base de conocimiento del navegador está activa para el turno (no se usa la del servidor y hay ramas activas). */
+  const usesBrowserRag = config => !usesServerRag(config) && config.activeRagBranchIds.length > 0;
 
   function subscribe(listener) {
     return State.subscribe('config', listener);
@@ -296,6 +319,6 @@
     DEFAULT_SYSTEM_DATA_PROMPT, GLOBAL_PREFERENCE_KEYS, normalize,
     getGeneralEnvironment, backupProjectEnvironment, applyProjectEnvironment, setActiveRagBranchIds, pruneRagBranchSelections,
     initialize, getActive, updateRuntime, activateProfile, deactivateProfile, refreshActiveProfile, subscribe,
-    usesServerRag
+    usesServerRag, usesBrowserRag
   };
 }));

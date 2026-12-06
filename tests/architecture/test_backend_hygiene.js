@@ -90,7 +90,7 @@ test('Backend Higiene - el proceso no cambia de directorio ni lee el suyo fuera 
   assert.deepEqual(offenders, [], `Usa el SecurityContext del proyecto en lugar del directorio del proceso:\n${offenders.join('\n')}`);
 });
 
-test('Backend Higiene - paridad JS-Python de los niveles de razonamiento y del tope de ficheros del contexto de proyecto', () => {
+test('Backend Higiene - paridad JS-Python de niveles de razonamiento, contexto de proyecto y contratos RAG', () => {
   const Defaults = require('../../js/defaults.js');
   const ProjectContext = require('../../js/project-context.js');
   const limits = fs.readFileSync(path.join(PY_DIR, 'core', 'limits.py'), 'utf8');
@@ -101,6 +101,22 @@ test('Backend Higiene - paridad JS-Python de los niveles de razonamiento y del t
   const cap = filesystem.match(/^PROJECT_CONTEXT_MAX_BYTES\s*=\s*(\d+)\s*$/m);
   assert.ok(cap, 'PROJECT_CONTEXT_MAX_BYTES debe existir en tools/filesystem.py');
   assert.equal(Number(cap[1]), ProjectContext.MAX_FILE_BYTES);
+
+  const ragStore = fs.readFileSync(path.join(PY_DIR, 'rag', 'store.py'), 'utf8');
+  const parsePySet = name => {
+    const match = ragStore.match(new RegExp(`^${name}\\s*=\\s*frozenset\\(\\{([^}]*)\\}\\)`, 'm'));
+    assert.ok(match, `${name} debe existir en rag/store.py`);
+    return match[1].split(',').map(item => item.trim().replace(/^"|"$/g, '')).filter(Boolean).sort();
+  };
+  const parsePyInt = name => {
+    const match = ragStore.match(new RegExp(`^${name}\\s*=\\s*(\\d+)\\s*$`, 'm'));
+    assert.ok(match, `${name} debe existir en rag/store.py`);
+    return Number(match[1]);
+  };
+  assert.deepEqual(parsePySet('RAG_FILE_TYPES'), [...Defaults.RAG_FILE_TYPES].sort());
+  assert.deepEqual(parsePySet('RAG_LANGUAGES'), Object.keys(Defaults.RAG_LANGUAGE_LABEL_KEYS).sort());
+  assert.equal(parsePyInt('RAG_MAX_NAME_CHARS'), Defaults.RAG_MAX_NAME_CHARS);
+  assert.equal(parsePyInt('RAG_MAX_DESCRIPTION_CHARS'), Defaults.RAG_MAX_DESCRIPTION_CHARS);
 });
 
 test('Backend Higiene - paridad entre CLI_PROFILE_SPECS y CLI_ADAPTERS', () => {

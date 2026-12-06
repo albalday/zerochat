@@ -27,7 +27,7 @@ from security.context import project_context, set_default_project_dir
 from server.tool_calls import apply_run_security, call_tool
 from storage.db import get_project_environment
 from tools.browser_secret import PLAYWRIGHT_LOCAL_TOOLS
-from tools.knowledge import KNOWLEDGE_TOOLS
+from tools.knowledge import KNOWLEDGE_TOOLS, active_knowledge_branches, format_knowledge_branch
 from tools.registry import CONTROLLER_TOOL_DEFINITIONS, LOCAL_TOOLS_DEFINITIONS
 
 ACP_TOOLS_ENV = "ZEROCHAT_ACP_TOOLS"
@@ -203,9 +203,15 @@ class AcpToolServer:
         if PLAYWRIGHT_SERVER_ID in servers:
             tools += [_mcp_definition(item) for item in LOCAL_TOOLS_DEFINITIONS
                       if item["name"] in PLAYWRIGHT_LOCAL_TOOLS and _is_tool_enabled(enabled, item["name"])]
-        if self.environment.get("serverRagBranchIds"):
-            tools += [_mcp_definition(item) for item in LOCAL_TOOLS_DEFINITIONS
-                      if item["name"] in KNOWLEDGE_TOOLS and _is_tool_enabled(enabled, item["name"])]
+        knowledge_branches = active_knowledge_branches(self.ctx)
+        if knowledge_branches:
+            summary = " Active branches: " + ", ".join(format_knowledge_branch(branch) for branch in knowledge_branches) + "."
+            for item in LOCAL_TOOLS_DEFINITIONS:
+                if item["name"] in KNOWLEDGE_TOOLS and _is_tool_enabled(enabled, item["name"]):
+                    definition = _mcp_definition(item)
+                    if item["name"] == "knowledge_search":
+                        definition["description"] += summary
+                    tools.append(definition)
         if self.controller:
             tools += [_mcp_definition(item) for item in CONTROLLER_TOOL_DEFINITIONS
                       if _is_tool_enabled(enabled, item["name"])]
@@ -231,7 +237,9 @@ class AcpToolServer:
             pending = {**result, "note": "This tool needs the user's approval: the run pauses until they answer. Do not retry it."}
             return _text_result(json.dumps(pending, ensure_ascii=False))
         if isinstance(result, dict):
-            return {"content": result.get("content", []), "isError": bool(result.get("isError"))}
+            is_error = bool(result.get("isError"))
+            content = result.get("content", [])
+            return {"content": content if is_error else _mcp_content_with_images(content), "isError": is_error}
         return _text_result("")
 
     def handle(self, message: dict) -> dict | None:
@@ -302,6 +310,26 @@ def _mcp_definition(definition: dict) -> dict:
 
 def _text_result(text: str, *, error: bool = False) -> dict:
     return {"content": [{"type": "text", "text": text}], "isError": error}
+
+
+def _mcp_content_with_images(content: list) -> list:
+    """Convierte un JSON de herramienta local con `image_base64` en bloques MCP estándar (`text` + `image`),
+    para que los agentes CLI reciban la imagen como evidencia visual y no megabytes de base64 en texto."""
+    blocks = []
+    for item in content:
+        if isinstance(item, dict) and item.get("type") == "text" and isinstance(item.get("text"), str):
+            try:
+                parsed = json.loads(item["text"])
+            except ValueError:
+                parsed = None
+            if isinstance(parsed, dict) and isinstance(parsed.get("image_base64"), str):
+                data = parsed.pop("image_base64")
+                mime_type = str(parsed.get("mime_type") or parsed.get("mimeType") or "image/png")
+                blocks.append({"type": "text", "text": json.dumps(parsed, ensure_ascii=False)})
+                blocks.append({"type": "image", "data": data, "mimeType": mime_type})
+                continue
+        blocks.append(item)
+    return blocks
 
 
 def _chart_result(args: dict) -> dict:

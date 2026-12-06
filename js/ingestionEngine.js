@@ -5,7 +5,7 @@
 })(typeof self !== 'undefined' ? self : this, function (Utils) {
   'use strict';
 
-  const { resolveDep, createId, toVisionImageRecord } = Utils;
+  const { resolveDep, createId, toVisionImageRecord, dataUrlByteSize } = Utils;
 
   function getFileParser() {
     return resolveDep('ChatFileParser', './file-parser.js');
@@ -79,11 +79,37 @@
     return 'The file is compressed in an unsupported format. Extract its content before indexing it.';
   }
 
+  // 6 MiB binarios = 8 MiB en base64 (mismo tope que read_file en Python y MAX_IMAGE_BASE64_LENGTH en mcp-results.js).
+  const MAX_RAG_IMAGE_BYTES = 6 * 1024 * 1024;
+
+  /** Prepara las imágenes extraídas para guardarlas en RAG: convierte CMYK y WebP a JPEG sRGB y omite las > 6 MiB. */
+  async function prepareRagImages(text, images) {
+    if (!Array.isArray(images) || images.length === 0) return { text, images: [] };
+    const kept = [];
+    let updatedText = text;
+    for (const raw of images) {
+      let image = raw;
+      if (image.isCmyk && image.dataUrl) {
+        const rgbUrl = await getFileParser().convertCmykDataUrlToRgb(image.dataUrl);
+        if (rgbUrl !== image.dataUrl) image = { ...image, dataUrl: rgbUrl, mimeType: 'image/jpeg', isCmyk: false };
+      }
+      image = await toVisionImageRecord(image);
+      if (dataUrlByteSize(image.dataUrl) > MAX_RAG_IMAGE_BYTES) {
+        const escapedId = String(image.id).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        const label = image.label || image.id;
+        updatedText = updatedText.replace(new RegExp(`!\\[[^\\]]*\\]\\(rag-image://__DOC_ID__:${escapedId}\\)`, 'g'), `[Image omitted: ${label} (exceeds 6 MB limit)]`);
+        continue;
+      }
+      kept.push(image);
+    }
+    return { text: updatedText, images: kept };
+  }
+
   async function extractDocumentContent(file, fileType) {
     // Los documentos ofimáticos son paquetes ZIP: se leen antes de rechazar archivos comprimidos.
     if (getOfficeParser().isOfficeFormat(fileType)) {
       const parsed = await getOfficeParser().parseOfficeFile(file);
-      return { text: normalizeExtractedText(parsed.text), images: parsed.images };
+      return prepareRagImages(normalizeExtractedText(parsed.text), parsed.images);
     }
     const archiveFormat = await getArchiveFormat(file);
     if (archiveFormat && archiveFormat !== 'gzip') throw new Error(unsupportedArchiveMessage(archiveFormat));
@@ -99,7 +125,7 @@
     }
     if (fileType === 'pdf') {
       const parsed = await getFileParser().parsePdfDocument(await file.arrayBuffer());
-      return { text: normalizeExtractedText(parsed.text), images: parsed.images || [] };
+      return prepareRagImages(normalizeExtractedText(parsed.text), parsed.images || []);
     }
 
     if (fileType === 'md') {
@@ -109,8 +135,10 @@
       rawText = rawText.replace(/!\[([^\]]*)\]\((data:image\/(?:png|jpeg|jpg|webp|gif|svg\+xml);base64,[A-Za-z0-9+/=\s]+)\)/gi, (match, alt, dataUrl) => {
         const imgId = `img_${imgCounter++}`;
         const cleanDataUrl = dataUrl.replace(/\s+/g, '');
-        const mimeMatch = cleanDataUrl.match(/^data:(image\/[a-zA-Z+]+);base64,/);
-        const mimeType = mimeMatch ? mimeMatch[1] : 'image/png';
+        const mimeMatch = cleanDataUrl.match(/^data:(image\/[a-zA-Z+]+);base64,/i);
+        const rawMime = mimeMatch ? mimeMatch[1].toLowerCase() : 'image/png';
+        const mimeType = rawMime === 'image/jpg' ? 'image/jpeg' : rawMime;
+        const normalizedUrl = rawMime === 'image/jpg' ? cleanDataUrl.replace(/^data:image\/jpg;/i, 'data:image/jpeg;') : cleanDataUrl;
         const label = (alt && alt.trim()) || `Image ${imgCounter - 1}`;
         images.push({
           id: imgId,
@@ -118,12 +146,12 @@
           width: 0,
           height: 0,
           mimeType,
-          dataUrl: cleanDataUrl,
+          dataUrl: normalizedUrl,
           label
         });
         return `![${label}](rag-image://__DOC_ID__:${imgId})`;
       });
-      return { text: normalizeExtractedText(rawText), images: await Promise.all(images.map(toVisionImageRecord)) };
+      return prepareRagImages(normalizeExtractedText(rawText), images);
     }
 
     const rawText = await file.text();
@@ -310,7 +338,7 @@
           chunks
         };
         const replacing = action === 'replace';
-        const document = await source.saveDocument(branchId, docPayload, images, replacing ? existingDoc.id : null);
+        const document = await source.saveDocument(branchId, docPayload, images, replacing ? existingDoc.id : null, { signal: options.signal });
         if (replacing) result.replaced++;
         else result.processed++;
 
@@ -318,6 +346,10 @@
         result.documents.push(document);
         emit(fileIndex, fileName, 'completed', 100, { replaced: replacing, chunks: chunks.length, images: images?.length || 0 });
       } catch (error) {
+        if (isAborted()) {
+          cancelRemaining(fileIndex);
+          break;
+        }
         const message = error?.message || String(error);
         result.failed++;
         result.errors.push({ fileName, error: message });
@@ -327,5 +359,5 @@
     return result;
   }
 
-  return { normalizeExtractedText, extractTextFromPlainText, detectSectionHeading, partitionTextIntoChunks, detectFileType, isLikelyText, getArchiveFormat, readGzipText, processDocumentQueue, MAX_DOCUMENT_SIZE, MAX_DECOMPRESSED_TEXT_BYTES };
+  return { normalizeExtractedText, extractTextFromPlainText, detectSectionHeading, partitionTextIntoChunks, detectFileType, isLikelyText, getArchiveFormat, readGzipText, processDocumentQueue, MAX_DOCUMENT_SIZE, MAX_DECOMPRESSED_TEXT_BYTES, MAX_RAG_IMAGE_BYTES };
 });

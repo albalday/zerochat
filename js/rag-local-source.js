@@ -46,6 +46,7 @@
   }
 
   async function deleteBranch(id) {
+    if (!(await RagStorage.getBranchById(id))) return;
     await RagStorage.deleteBranch(id);
     RagIndex.invalidateBranch(id);
     clearImages();

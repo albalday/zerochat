@@ -36,10 +36,11 @@ from core.version import DEFAULT_UI_URL, UI_VERSION, VERSION, check_version, is_
 from run_mode.acp import kill_active_agents
 from run_mode.acp_run import is_cli_run, run_acp
 from run_mode.acp_tools import ACP_TOOLS_ENV, serve_acp_tools
-from run_mode.run_file import RUN_FILE_MAX_BYTES, RUN_LAUNCH_KEYS, parse_run_request_explicit
+from run_mode.run_file import RUN_FILE_IMAGE_BYTE_KEYS, RUN_FILE_MAX_BYTES, RUN_LAUNCH_KEYS, parse_run_request_explicit
 from run_mode.run_profiles import (
     DEFAULT_RUN_PROFILE,
     cli_ignored_options_warning,
+    profile_uses_cli,
     resolve_general_profile,
     resolve_run_profiles,
     strip_implicit_cli_reasoning,
@@ -248,6 +249,15 @@ def _resolve_cli_run_profiles(parser: ZeroChatArgumentParser, args, requested_pr
         parser.error(str(exc))
 
 
+def _describe_images_options(parser: ZeroChatArgumentParser, options: dict, profile_name: str,
+                             fallback_profile: str | None) -> dict | None:
+    """describeImages y sus topes de --run-file, o None; llama al modelo desde el runner de Node, no desde un agente CLI."""
+    describe_images = {key: options[key] for key in ("describeImages", *RUN_FILE_IMAGE_BYTE_KEYS) if key in options} or None
+    if describe_images and (profile_uses_cli(profile_name) or profile_uses_cli(fallback_profile)):
+        parser.error("describeImages llama al modelo desde el runner de Node: no admite perfiles de agente CLI")
+    return describe_images
+
+
 def run_session_from_args(parser: ZeroChatArgumentParser, args) -> RunSession | None:
     """Valida las combinaciones de opciones y devuelve la sesión de --prompt, --conversation o --run-file, si la hay."""
     request: dict = {}
@@ -287,6 +297,7 @@ def run_session_from_args(parser: ZeroChatArgumentParser, args) -> RunSession | 
     requested_profile, _ = _run_profile(parser, raw_profile, conv, allow_missing=bool(options.get("fallbackProfile")))
     profile_name, profile_data, fallback_profile, missing_profile_warning = _resolve_cli_run_profiles(
         parser, args, requested_profile, options.get("fallbackProfile"))
+    describe_images = _describe_images_options(parser, options, profile_name, fallback_profile)
     export_path = _run_export_path(parser, args)
     launch = _build_run_launch(request, requested_profile, fallback_profile, explicit_reasoning) if args.run_file is not None else None
     if conversation_id and args.run_file is None:
@@ -308,7 +319,7 @@ def run_session_from_args(parser: ZeroChatArgumentParser, args) -> RunSession | 
                                 controller=bool(options.get("controller")), track_run=args.run_file is not None,
                                 reasoning=options.get("reasoning"), subagents=subagents, browser_session=options.get("browserSession"),
                                 fallback_profile=fallback_profile, reasoning_explicit=explicit_reasoning,
-                                allow_project_write=allow_project_write)
+                                allow_project_write=allow_project_write, describe_images=describe_images)
     for warning in filter(None, (missing_profile_warning, cli_ignored_options_warning(profile_name, options))):
         session.add_warning(warning, label="Aviso")
     return session

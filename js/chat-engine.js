@@ -69,6 +69,20 @@
   }
 
 
+  /** Contexto de sistema con las ramas activas de la base del servidor (nombre, idioma y descripción). */
+  function buildServerRagSystemContext(appConfig = {}) {
+    if (!getConfig().usesServerRag(appConfig) || !appConfig.serverRagBranches?.length) return '';
+    const branches = appConfig.serverRagBranches;
+    const summary = branches.map(branch => {
+      const details = branch.description ? `${branch.language} — ${branch.description}` : branch.language;
+      return `${branch.name} (${details})`;
+    }).join(', ');
+    const label = branches.length === 1
+      ? `[ACTIVE KNOWLEDGE BASE: ${summary}]`
+      : `[ACTIVE KNOWLEDGE BASES: ${summary}]`;
+    return `${label}\n- Formulate knowledge_search queries in each branch's language using short key terms; use knowledge_documents for the catalog and knowledge_read for full chunks and neighbors.\n- Inspect relevant ![description](rag-image://docId:imgId) references with knowledge_image if you have vision. If the documents do not contain enough evidence, state so directly instead of guessing.`;
+  }
+
   /** Instrucciones del proyecto activo (las predeterminadas si el proyecto no las ha cambiado). */
   function getConfiguredSystemPrompt(appConfig = {}) {
     return String(appConfig.systemDataPrompt || '').trim();
@@ -197,7 +211,7 @@
       : '';
 
     // 4. Base de conocimiento (estable mientras no cambien las ramas) y fecha inicial persistida.
-    const ragContext = options.currentRagSystemContext || '';
+    const ragContext = options.currentRagSystemContext || buildServerRagSystemContext(appConfig);
     const dateAnchor = ensureConversationDate(chatHistory);
 
     const fullSystemPrompt = [baseSystemPrompt, toolsGuide, directoryLine, projectBlock, ragContext, dateAnchor]

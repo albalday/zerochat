@@ -31,6 +31,7 @@
     return {
       id: document.id,
       title: document.title,
+      path: document.path,
       fileType: document.fileType,
       mimeType: document.mimeType,
       fileSize: document.fileSize,
@@ -128,6 +129,7 @@
         await source.saveDocument(branch.id, {
           id: targetDocId,
           title: document.title,
+          path: document.path,
           fileType: document.fileType,
           mimeType: document.mimeType,
           fileSize: document.fileSize,

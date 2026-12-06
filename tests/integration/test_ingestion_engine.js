@@ -209,6 +209,24 @@ test('IngestionEngine & FileParser - topes de descompresión: gzip en N/N+1, flu
   assert.equal(await Ingestion.readGzipText(gzipOf('x'.repeat(64)), 64), 'x'.repeat(64));
   await assert.rejects(Ingestion.readGzipText(gzipOf('x'.repeat(65)), 64), error => error.code === 'DECOMPRESSED_TOO_LARGE');
 
+  // Imágenes en Markdown: normaliza image/jpg -> image/jpeg y omite imágenes por encima de MAX_RAG_IMAGE_BYTES (6 MiB).
+  const branch = await RagStorage.createBranch('ImgLimits');
+  const LocalSource = require('../../js/rag-local-source.js');
+  const exactB64 = Buffer.alloc(Ingestion.MAX_RAG_IMAGE_BYTES, 0x41).toString('base64');
+  const overB64 = Buffer.alloc(Ingestion.MAX_RAG_IMAGE_BYTES + 1, 0x42).toString('base64');
+  const mdFile = toFile({
+    name: 'imgs.md',
+    type: 'text/markdown',
+    content: `Inicio\n![Valida](data:image/jpg;base64,${exactB64})\n![Grande](data:image/png;base64,${overB64})\nFin`
+  });
+  const res = await Ingestion.processDocumentQueue(LocalSource, [mdFile], branch.id);
+  assert.equal(res.processed, 1);
+  const storedImages = await RagStorage.getDocumentImages(res.documents[0].id);
+  assert.equal(storedImages.length, 1);
+  assert.equal(storedImages[0].mimeType, 'image/jpeg');
+  const storedChunks = await RagStorage.getChunksByDocument(res.documents[0].id);
+  assert.match(storedChunks.map(c => c.content).join('\n'), /\[Image omitted: Grande \(exceeds 6 MB limit\)\]/);
+
   // Un flujo de página que descomprimido pasa de MAX_DECOMPRESSED_TEXT_BYTES se omite con aviso; el resto del PDF se lee.
   const limit = Ingestion.MAX_DECOMPRESSED_TEXT_BYTES;
   const content = size => {

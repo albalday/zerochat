@@ -18,6 +18,7 @@ test('RagBackup - exporta e importa respaldos JSON y gzip de la base del navegad
   await RagStorage.saveDocument({
     branchId: jsonBranch.id,
     title: 'notas.txt',
+    path: 'carpeta/notas.txt',
     fileType: 'txt',
     mimeType: 'text/plain',
     fileSize: 5,
@@ -35,6 +36,7 @@ test('RagBackup - exporta e importa respaldos JSON y gzip de la base del navegad
   const restoredJson = await RagBackup.importBranch(LocalSource, JSON.stringify(backup));
   const restoredDocs = await RagStorage.getDocumentsByBranch(restoredJson.id);
   assert.equal(restoredJson.name, 'Respaldo');
+  assert.equal(restoredDocs[0].path, 'carpeta/notas.txt');
   assert.equal((await RagStorage.getChunksByDocument(restoredDocs[0].id))[0].content, 'cinco');
 
   // Respaldo gzip con imágenes: lectura por extensión o por firma y reasignación de docId.

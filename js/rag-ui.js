@@ -6,19 +6,23 @@
  * delegados enlazados una sola vez en initRagUI).
  */
 (function (root, factory) {
-  if (typeof exports === 'object' && typeof module !== 'undefined') module.exports = factory(require('./utils.js'), require('./i18n.js'), require('./icons.js'));
-  else root.ChatRagUI = factory(root.ChatUtils, root.ChatI18n, root.ChatIcons);
-})(typeof self !== 'undefined' ? self : this, function (Utils, I18n, Icons) {
+  if (typeof exports === 'object' && typeof module !== 'undefined') module.exports = factory(require('./utils.js'), require('./i18n.js'), require('./icons.js'), require('./defaults.js'));
+  else root.ChatRagUI = factory(root.ChatUtils, root.ChatI18n, root.ChatIcons, root.ChatDefaults);
+})(typeof self !== 'undefined' ? self : this, function (Utils, I18n, Icons, Defaults) {
   'use strict';
 
   const { escapeHtml, formatBytes, resolveDep, showTimedStatus } = Utils;
   const { t } = I18n;
+  const { RAG_LANGUAGE_LABEL_KEYS, RAG_MAX_NAME_CHARS, RAG_MAX_DESCRIPTION_CHARS } = Defaults;
   const ingestion = () => resolveDep('ChatIngestionEngine', './ingestionEngine.js');
   const backup = () => resolveDep('ChatRagBackup', './rag-backup.js');
   const getConfig = () => resolveDep('ChatConfig', './config-store.js');
   const getState = () => resolveDep('ChatState', './state.js');
   const getDialogs = () => resolveDep('ChatDialogs', './ui-dialogs.js');
   const getRagService = () => resolveDep('ChatRagService', './rag-service.js');
+  const getMCP = () => resolveDep('ChatMCP', './mcp.js');
+  const getProfiles = () => resolveDep('ChatProfileRepository', './profile-repository.js');
+  const getProviders = () => resolveDep('ChatProviders', './providers.js');
   const $ = id => document.getElementById(id);
 
   // ==========================================================================
@@ -27,8 +31,10 @@
 
   const DEFAULT_LANGUAGE = 'spanish';
 
-  // Vista activa ('list' | 'detail') y rama cargada en el editor para detectar cambios sin guardar.
+  // Vista activa ('list' | 'detail'), última lista de ramas cargada y rama en el editor.
   let activeView = 'list';
+  let cachedBranches = [];
+  let showingServer = false;
   let editor = { creating: false, id: '', name: '', description: '', language: DEFAULT_LANGUAGE };
   let currentIngestionController = null;
   let renderSeq = 0;
@@ -76,25 +82,39 @@
     return active.includes(id) ? active.filter(item => item !== id) : [...active, id];
   }
 
-  /** Idiomas distintos de las ramas indicadas. */
-  async function getBranchLanguages(branchIds) {
-    return [...new Set((await source().listBranches())
+  /** Idiomas distintos de las ramas indicadas, reutilizando la lista ya cargada si está disponible. */
+  async function getBranchLanguages(branchIds, branches = cachedBranches) {
+    const list = branches.length ? branches : await source().listBranches();
+    return [...new Set(list
       .filter(branch => branchIds.includes(branch.id))
       .map(branch => String(branch.language || DEFAULT_LANGUAGE).trim().toLowerCase()))];
+  }
+
+  const KB = 1024;
+  // Por debajo de esto suelen ser iconos y viñetas, que no merecen una llamada al modelo.
+  const DEFAULT_DESCRIBE_MIN_KB = 4;
+
+  /**
+   * Perfiles con los que el runner puede describir imágenes: de modelo con visión, no agentes CLI ni WebLLM, que no
+   * llaman al modelo desde el runner de Node.
+   */
+  function describeProfiles() {
+    const { registry } = getProviders();
+    return getProfiles().list().filter(({ settings = {} }) => settings.apiType !== 'webllm' && !registry.isServerOnly(settings)
+      && registry.resolve(settings.apiUrl, settings.apiType).getCapabilities(settings.model).vision !== false);
+  }
+
+  /** Topes en bytes de los campos en KB, o null si no son números válidos o el mínimo supera al máximo. */
+  function describeLimits(minKb, maxKb) {
+    const maxAllowed = ingestion().MAX_RAG_IMAGE_BYTES / KB;
+    if (!Number.isFinite(minKb) || !Number.isFinite(maxKb) || minKb < 0 || maxKb <= 0 || minKb > maxKb || maxKb > maxAllowed) return null;
+    return { minImageBytes: Math.round(minKb * KB), maxImageBytes: Math.round(maxKb * KB) };
   }
 
   // ==========================================================================
   // 2. Vista: plantillas y DOM
   // ==========================================================================
 
-  const LANGUAGE_KEYS = {
-    spanish: 'rag_lang_spanish',
-    english: 'rag_lang_english',
-    french: 'rag_lang_french',
-    german: 'rag_lang_german',
-    italian: 'rag_lang_italian',
-    portuguese: 'rag_lang_portuguese'
-  };
   const PROGRESS_KEYS = {
     extracting: 'rag_progress_extracting',
     chunking: 'rag_progress_chunking',
@@ -111,7 +131,7 @@
 
   function formatBranchLanguage(lang) {
     const clean = String(lang || DEFAULT_LANGUAGE).toLowerCase().trim();
-    return LANGUAGE_KEYS[clean] ? t(LANGUAGE_KEYS[clean]) : clean.charAt(0).toUpperCase() + clean.slice(1);
+    return RAG_LANGUAGE_LABEL_KEYS[clean] ? t(RAG_LANGUAGE_LABEL_KEYS[clean]) : clean.charAt(0).toUpperCase() + clean.slice(1);
   }
 
   function formatDocumentMetrics(document) {
@@ -232,8 +252,28 @@
     }).join('');
   }
 
-  /** Zona de documentos de la rama: dropzone, progreso de ingesta y lista de archivos indexados. */
-  function paintWorkspace(branchId, documents, ingestionResult) {
+  /** Imágenes descritas de una rama del servidor y lanzamiento de su descripción con un perfil y topes de tamaño. */
+  function imagesCardMarkup(stats, profiles, activeProfileId) {
+    const pending = stats.images - stats.described;
+    const maxKb = ingestion().MAX_RAG_IMAGE_BYTES / KB;
+    const options = profiles.map(profile => `<option value="${escapeHtml(profile.name)}"${profile.id === activeProfileId ? ' selected' : ''}>${escapeHtml(profile.name)}</option>`).join('');
+    const hint = profiles.length ? t('rag_images_hint') : t('rag_images_no_profiles');
+    return `
+      <div class="settings-section-card rag-images-card">
+        <div><strong>${escapeHtml(t('rag_images_title'))}</strong> <span class="toggle-card-desc">${escapeHtml(t('rag_images_status', { described: stats.described, images: stats.images }))}</span></div>
+        <div class="toggle-card-desc">${escapeHtml(hint)}</div>
+        <div class="rag-images-launch">
+          <select id="rag-describe-profile" class="combobox-select-helper" aria-label="${escapeHtml(t('rag_images_profile'))}" title="${escapeHtml(t('rag_images_profile'))}">${options}</select>
+          <label>${escapeHtml(t('rag_images_min_kb'))} <input type="number" id="rag-describe-min" min="0" max="${maxKb}" step="1" value="${DEFAULT_DESCRIBE_MIN_KB}"></label>
+          <label>${escapeHtml(t('rag_images_max_kb'))} <input type="number" id="rag-describe-max" min="1" max="${maxKb}" step="1" value="${maxKb}"></label>
+          <button type="button" class="btn-primary" data-rag-describe${pending === 0 || !profiles.length ? ' disabled' : ''}>${Icons.get('image', { size: 12 })} <span>${escapeHtml(t('rag_images_describe'))}</span></button>
+        </div>
+        <div id="rag-describe-feedback" class="server-query-status" hidden></div>
+      </div>`;
+  }
+
+  /** Zona de documentos de la rama: dropzone, progreso de ingesta, imágenes (en el servidor) y archivos indexados. */
+  function paintWorkspace(branchId, documents, ingestionResult, imagesHtml = '') {
     const workspace = $('rag-manage-workspace');
     workspace.hidden = false;
     const deleteDocTitle = escapeHtml(t('rag_delete_doc_title'));
@@ -250,6 +290,7 @@
         <input id="rag-file-input" type="file" multiple hidden>
       </label>
       <div id="rag-ingestion-progress">${ingestionResult ? ingestionResultMarkup(ingestionResult) : ''}</div>
+      ${imagesHtml}
       <div class="rag-documents-list">${documentCards}</div>`;
   }
 
@@ -377,24 +418,19 @@
           <div class="rag-branch-fields-grid">
             <div class="form-field">
               <label for="rag-branch-name-input"><strong data-i18n="rag_branch_name_label">Nombre</strong></label>
-              <input type="text" id="rag-branch-name-input" data-i18n-placeholder="rag_branch_name_placeholder" placeholder="Nombre de la rama (ej: Manuales)" autocomplete="off">
+              <input type="text" id="rag-branch-name-input" maxlength="${RAG_MAX_NAME_CHARS}" data-i18n-placeholder="rag_branch_name_placeholder" placeholder="Nombre de la rama (ej: Manuales)" autocomplete="off">
             </div>
             <div class="form-field">
               <label for="rag-branch-lang-select"><strong data-i18n="rag_branch_lang">Idioma</strong></label>
               <select id="rag-branch-lang-select" class="combobox-select-helper">
-                <option value="spanish" selected data-i18n="rag_lang_spanish">Español</option>
-                <option value="english" data-i18n="rag_lang_english">Inglés</option>
-                <option value="french" data-i18n="rag_lang_french">Francés</option>
-                <option value="german" data-i18n="rag_lang_german">Alemán</option>
-                <option value="italian" data-i18n="rag_lang_italian">Italiano</option>
-                <option value="portuguese" data-i18n="rag_lang_portuguese">Portugués</option>
+                ${Object.entries(RAG_LANGUAGE_LABEL_KEYS).map(([lang, key]) => `<option value="${lang}"${lang === DEFAULT_LANGUAGE ? ' selected' : ''} data-i18n="${key}">${escapeHtml(t(key))}</option>`).join('')}
               </select>
             </div>
           </div>
           <div class="rag-branch-desc-row">
             <div class="form-field rag-branch-desc-field">
               <label for="rag-branch-desc-input"><strong data-i18n="rag_branch_desc">Descripción (opcional)</strong></label>
-              <input type="text" id="rag-branch-desc-input" data-i18n-placeholder="rag_branch_desc_placeholder" placeholder="Descripción sobre el contenido de esta rama" autocomplete="off">
+              <input type="text" id="rag-branch-desc-input" maxlength="${RAG_MAX_DESCRIPTION_CHARS}" data-i18n-placeholder="rag_branch_desc_placeholder" placeholder="Descripción sobre el contenido de esta rama" autocomplete="off">
             </div>
             <button type="button" id="btn-rag-save-branch" class="btn-primary" data-i18n-title="rag_btn_save" title="Guardar" disabled>
               ${Icons.get('save', { size: 13 })}
@@ -419,19 +455,20 @@
   // ==========================================================================
 
   const reportError = error => console.error('[RagUI]', error);
+  const showActionError = error => getDialogs().alert(getMCP().errorReason(error), { type: 'error' }).catch(reportError);
 
   const updateToolbarStatus = () => paintToolbarStatus(getActiveBranchIds().length);
 
-  function changeActiveBranches(ids) {
-    const active = setActiveBranchIds(ids);
+  async function changeActiveBranches(ids) {
+    const active = await setActiveBranchIds(ids);
     updateToolbarStatus();
     return active;
   }
 
   /** Avisa si las ramas activas están en idiomas distintos: la búsqueda léxica depende del idioma. */
-  async function warnAboutMixedBranchLanguages(branchIds) {
+  async function warnAboutMixedBranchLanguages(branchIds, branches) {
     if (branchIds.length < 2) return;
-    const languages = await getBranchLanguages(branchIds);
+    const languages = await getBranchLanguages(branchIds, branches);
     if (languages.length < 2) return;
     await getDialogs().alert(t('rag_mixed_languages_warning', { languages: languages.map(formatBranchLanguage).join(', ') }), { type: 'info' });
   }
@@ -443,8 +480,8 @@
   }
 
   /** Activa ramas y avisa de idiomas mezclados o de un contexto insuficiente para el RAG. */
-  async function activateWithNotices(activeIds, activated) {
-    await warnAboutMixedBranchLanguages(activeIds);
+  async function activateWithNotices(activeIds, activated, branches) {
+    await warnAboutMixedBranchLanguages(activeIds, branches);
     if (activated) await warnAboutSmallContext();
   }
 
@@ -459,9 +496,11 @@
 
   async function renderListView() {
     const seq = ++renderSeq;
+    showingServer = usesServer();
     paintSourcePicker(isConnected(), isServerMode(), getConfig().getActive().ragSource);
     const branches = await source().listBranches();
     if (seq !== renderSeq) return;
+    cachedBranches = branches;
     pruneSelections(branches);
     paintView('list');
     paintBranchList(branches, getActiveBranchIds());
@@ -477,9 +516,11 @@
   /** Abre la vista de detalle de una rama con sus datos y documentos. */
   async function openBranchDetail(branchId, ingestionResult) {
     const seq = ++renderSeq;
-    const [branch, documents] = await Promise.all([
+    const server = usesServer();
+    const [branch, documents, imageStats] = await Promise.all([
       source().getBranch(branchId),
-      source().listDocuments(branchId)
+      source().listDocuments(branchId),
+      server ? source().imageStats(branchId) : null
     ]);
     if (seq !== renderSeq) return;
     if (!branch) {
@@ -488,7 +529,8 @@
     }
     paintView('detail');
     loadEditor(branch);
-    paintWorkspace(branch.id, documents, ingestionResult);
+    const imagesHtml = imageStats?.images > 0 ? imagesCardMarkup(imageStats, describeProfiles(), getConfig().getActive().activeProfile?.id) : '';
+    paintWorkspace(branch.id, documents, ingestionResult, imagesHtml);
   }
 
   async function backToList() {
@@ -545,6 +587,24 @@
     }
   }
 
+  /** Lanza la descripción de las imágenes de la rama como agente del proyecto, que se sigue en el historial de Agentes. */
+  async function launchImageDescription(button) {
+    const feedback = $('rag-describe-feedback');
+    const limits = describeLimits(Number($('rag-describe-min').value), Number($('rag-describe-max').value));
+    if (!limits) {
+      showTimedStatus(feedback, t('rag_images_invalid_sizes', { max: ingestion().MAX_RAG_IMAGE_BYTES / KB }), 'error');
+      return;
+    }
+    button.disabled = true;
+    try {
+      await source().describeImages(editor.id, { profile: $('rag-describe-profile').value, ...limits });
+      showTimedStatus(feedback, t('rag_images_launched'), 'success');
+    } catch (error) {
+      button.disabled = false;
+      showTimedStatus(feedback, getMCP().errorReason(error), 'error');
+    }
+  }
+
   function stopIngestion(button) {
     paintStopping(button);
     currentIngestionController?.abort();
@@ -560,16 +620,16 @@
     setSaveEnabled(false);
     try {
       const creating = editor.creating;
-      let branchId = editor.id;
-      if (creating) {
-        branchId = (await source().createBranch(fields)).id;
-      } else {
-        await source().updateBranch(branchId, fields);
-      }
-      editor = { creating: false, id: branchId, ...fields };
-      await openBranchDetail(branchId);
+      const branch = creating
+        ? await source().createBranch(fields)
+        : await source().updateBranch(editor.id, fields);
+      paintView('detail');
+      loadEditor(branch);
+      if (creating) paintWorkspace(branch.id, [], null);
       updateToolbarStatus();
-      showBranchFeedback(t(creating ? 'rag_branch_created' : 'rag_branch_updated', { name: fields.name }), 'success');
+      showBranchFeedback(t(creating ? 'rag_branch_created' : 'rag_branch_updated', { name: branch.name }), 'success');
+    } catch (error) {
+      showBranchFeedback(getMCP().errorReason(error), 'error');
     } finally {
       syncSaveButton();
     }
@@ -577,11 +637,9 @@
 
   async function deleteBranch(branchId) {
     if (!branchId || !await getDialogs().confirm(t('rag_delete_branch_confirm'))) return;
-    if (!(await source().getBranch(branchId))) return;
     await source().deleteBranch(branchId);
-    pruneSelections(await source().listBranches());
-    updateToolbarStatus();
     await renderListView();
+    updateToolbarStatus();
   }
 
   async function exportBranch(branchId, button) {
@@ -649,13 +707,21 @@
       }
     });
     $('btn-rag-toggle-master').addEventListener('click', async () => {
-      changeActiveBranches([]);
-      await renderListView();
+      try {
+        await changeActiveBranches([]);
+      } catch (error) {
+        await showActionError(error);
+      }
     });
     $('btn-rag-activate-all').addEventListener('click', async () => {
-      const activeIds = changeActiveBranches((await source().listBranches()).map(branch => branch.id));
-      await activateWithNotices(activeIds, activeIds.length > 0);
-      await renderListView();
+      try {
+        const branches = cachedBranches.length ? cachedBranches : await source().listBranches();
+        const activeIds = await changeActiveBranches(branches.map(branch => branch.id));
+        await activateWithNotices(activeIds, activeIds.length > 0, branches);
+      } catch (error) {
+        paintBranchList(cachedBranches, getActiveBranchIds());
+        await showActionError(error);
+      }
     });
 
     const list = $('rag-active-branch-list');
@@ -663,14 +729,18 @@
       const toggle = event.target.closest('[data-rag-toggle]');
       if (!toggle) return;
       const branchId = toggle.dataset.ragToggle;
-      const activeIds = changeActiveBranches(toggledBranchIds(branchId));
-      await activateWithNotices(activeIds, activeIds.includes(branchId));
-      await renderListView();
+      try {
+        const activeIds = await changeActiveBranches(toggledBranchIds(branchId));
+        await activateWithNotices(activeIds, activeIds.includes(branchId), cachedBranches);
+      } catch (error) {
+        paintBranchList(cachedBranches, getActiveBranchIds());
+        await showActionError(error);
+      }
     });
     list.addEventListener('click', event => {
       const openButton = event.target.closest('[data-rag-open]');
       if (openButton) {
-        openBranchDetail(openButton.dataset.ragOpen).catch(reportError);
+        openBranchDetail(openButton.dataset.ragOpen).catch(showActionError);
         return;
       }
       const exportButton = event.target.closest('[data-rag-export]');
@@ -680,7 +750,7 @@
         return;
       }
       const deleteButton = event.target.closest('[data-rag-delete]');
-      if (deleteButton) deleteBranch(deleteButton.dataset.ragDelete).catch(reportError);
+      if (deleteButton) deleteBranch(deleteButton.dataset.ragDelete).catch(showActionError);
     });
   }
 
@@ -690,9 +760,11 @@
     const dropzoneOf = event => event.target.closest('#rag-dropzone');
     workspace.addEventListener('click', event => {
       const deleteButton = event.target.closest('[data-delete-document]');
-      if (deleteButton) deleteDocument(editor.id, deleteButton.dataset.deleteDocument).catch(reportError);
+      if (deleteButton) deleteDocument(editor.id, deleteButton.dataset.deleteDocument).catch(showActionError);
       const stopButton = event.target.closest('[data-rag-stop-ingestion]');
       if (stopButton) stopIngestion(stopButton);
+      const describeButton = event.target.closest('[data-rag-describe]');
+      if (describeButton) launchImageDescription(describeButton).catch(reportError);
     });
     workspace.addEventListener('change', event => {
       if (event.target.id !== 'rag-file-input') return;
@@ -736,10 +808,24 @@
       });
     }
     $('rag-branch-lang-select').addEventListener('change', syncSaveButton);
-    $('btn-rag-delete-branch').addEventListener('click', () => deleteBranch(editor.id).catch(reportError));
+    $('btn-rag-delete-branch').addEventListener('click', () => deleteBranch(editor.id).catch(showActionError));
     $('btn-rag-export-branch').addEventListener('click', () => exportBranch(editor.id, $('btn-rag-export-branch'))
       .catch(error => getDialogs().alert(t('notice_export_error', { err: error.message || error }), { type: 'error' })));
     bindWorkspace();
+  }
+
+  /** Sincroniza el panel y el botón de la barra al cambiar de base (modo servidor, conexión o selector). */
+  function syncSource() {
+    const nextServer = usesServer();
+    if (nextServer !== showingServer) {
+      showingServer = nextServer;
+      cachedBranches = [];
+      activeView = 'list';
+      if (!$('rag-modal').open && nextServer && getActiveBranchIds().length > 0) {
+        source().listBranches().then(pruneSelections).catch(reportError);
+      }
+    }
+    refresh().catch(reportError);
   }
 
   /**
@@ -748,32 +834,35 @@
    */
   function initRagUI({ serverMode }) {
     isServerMode = serverMode;
+    showingServer = usesServer();
     $('btn-open-rag').addEventListener('click', () => openModal().catch(reportError));
     bindListView();
     bindDetailView();
     updateToolbarStatus();
     source().listBranches().then(pruneSelections).catch(reportError);
-    // Al pasar a la otra base, la rama abierta no existe en ella: el panel vuelve a la lista.
-    let showingServer = usesServer();
-    const refreshForSource = () => {
-      if (usesServer() !== showingServer) {
-        showingServer = !showingServer;
-        activeView = 'list';
-      }
-      refresh().catch(reportError);
-    };
-    const RAG_CONFIG_KEYS = ['activeRagBranchIds', 'serverRagBranchIds', 'ragSource'];
     getConfig().subscribe((next, prev) => {
-      if (RAG_CONFIG_KEYS.some(key => JSON.stringify(next?.[key]) !== JSON.stringify(prev?.[key]))) refreshForSource();
+      if (next?.ragSource !== prev?.ragSource) {
+        syncSource();
+        return;
+      }
+      const selectionChanged = JSON.stringify(next?.activeRagBranchIds) !== JSON.stringify(prev?.activeRagBranchIds)
+        || JSON.stringify(next?.serverRagBranchIds) !== JSON.stringify(prev?.serverRagBranchIds);
+      if (!selectionChanged) return;
+      updateToolbarStatus();
+      if ($('rag-modal').open && activeView === 'list') paintBranchList(cachedBranches, getActiveBranchIds());
     });
     getState().subscribe('mcp', (next, prev) => {
-      if (next?.status !== prev?.status) refreshForSource();
+      if (next?.status !== prev?.status) syncSource();
+    });
+    getState().subscribe('sessions', (next, prev) => {
+      if (next?.activeId !== prev?.activeId) syncSource();
     });
     I18n.onChange(() => refresh().catch(error => console.warn('[RagUI] Could not refresh after a language change:', error)));
   }
 
   return {
     initRagUI,
+    syncSource,
     ensureDialogMarkup
   };
 });

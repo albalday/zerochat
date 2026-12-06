@@ -56,13 +56,15 @@
    * tope `maxSteps`, y devuelve { text }, { error } o { limit }, `exportConversation` da la
    * conversación activa en un formato de ChatExport, `switchToSession` cambia a una conversación
    * existente y `startNewSession` abre sin --conversation la conversación nueva cuyo id eligió el
-   * servidor (el de --run-file o uno propio).
+   * servidor (el de --run-file o uno propio). En una ejecución describeImages, `describeImages` describe las imágenes
+   * de la rama en lugar del turno, con el prompt como instrucción, y devuelve { text } o { error }.
    */
   async function start(runId, {
     startupConnection,
     connectBackend,
     activateSessionProfile,
     submitComposerText,
+    describeImages,
     exportConversation,
     switchToSession,
     startNewSession
@@ -97,7 +99,8 @@
         max_steps: maxSteps = null,
         project_mode: projectMode = null,
         reasoning = null,
-        subagents = false
+        subagents = false,
+        describe_images: describeOptions = null
       } = await send('zerochat/run/prompt');
       // --run-file decide si se inyectan las normas y el estado del proyecto; --prompt y --conversation, no (null).
       if (typeof projectMode === 'boolean') getConfig().updateRuntime({ projectMode });
@@ -151,7 +154,14 @@
       await getMcpManager().reconcileProjectServers();
 
       let generated = null;
-      if (isConversationMode && (!prompt || typeof prompt !== 'string')) {
+      if (describeOptions) {
+        generated = await describeImages(prompt, describeOptions, {
+          request: send,
+          onProgress: text => report({ kind: 'status', text }),
+          onWarning: text => report({ kind: 'warning', text }),
+          onUsage: reportUsage
+        });
+      } else if (isConversationMode && (!prompt || typeof prompt !== 'string')) {
         const State = getState();
         const messages = State.get('messages');
         const cleaned = getMessageTurns().prepareConversationForContinuation(messages);

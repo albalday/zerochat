@@ -9,6 +9,7 @@ publica (sustituyendo en la misma transacción al documento que reemplaza). Solo
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -19,8 +20,10 @@ import uuid
 
 from core.environment import get_data_dir
 
-RAG_BRANCH_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,80}$")
-RAG_IMAGE_ID_RE = re.compile(r"^[A-Za-z0-9_.-]{1,80}$")
+RAG_ID_PATTERN = r"[A-Za-z0-9_-]{1,80}"
+RAG_IMAGE_ID_PATTERN = r"[A-Za-z0-9_.-]{1,80}"
+RAG_BRANCH_ID_RE = re.compile(rf"^{RAG_ID_PATTERN}$")
+RAG_IMAGE_ID_RE = re.compile(rf"^{RAG_IMAGE_ID_PATTERN}$")
 RAG_FILE_TYPES = frozenset({"pdf", "txt", "md", "docx", "xlsx", "pptx", "odt", "ods", "odp"})
 RAG_LANGUAGES = frozenset({"spanish", "english", "french", "german", "italian", "portuguese"})
 RAG_MAX_NAME_CHARS = 200
@@ -29,8 +32,8 @@ RAG_MAX_TITLE_CHARS = 1024
 RAG_MAX_CHUNK_CHARS = 32000
 RAG_MAX_DOCUMENT_CHUNKS = 20000
 RAG_MAX_DOCUMENT_IMAGES = 200
-# Cuerpo HTTP de una parte de subida y tope de una página de lectura (el cliente trocea por debajo).
-RAG_PART_MAX_BYTES = 8 * 1024 * 1024
+# Cuerpo HTTP de una parte de subida y tope de una página de lectura (cabe una imagen de 6 MiB = 8 MiB en base64 + sobre JSON).
+RAG_PART_MAX_BYTES = 9 * 1024 * 1024
 # Un documento que lleva más de esto a medio subir es un resto de una subida interrumpida.
 RAG_UPLOAD_STALE_MS = 60 * 60 * 1000
 
@@ -78,6 +81,36 @@ CREATE TABLE IF NOT EXISTS images (
     PRIMARY KEY (document_id, id)
 );
 """
+# Descripciones de imágenes hechas por un modelo con visión. Con IF NOT EXISTS, también las ramas creadas antes las
+# reciben al describir o contar (_rag_descriptions), sin migrar nada. La descripción se copia además en el texto de los
+# fragmentos que referencian la imagen (RAG_IMAGE_DESCRIPTION_LINE), que chunks_au reindexa en FTS.
+_RAG_DESCRIPTIONS_SCHEMA = """
+CREATE TABLE IF NOT EXISTS image_descriptions (
+    document_id TEXT NOT NULL,
+    image_id TEXT NOT NULL,
+    image_hash TEXT NOT NULL,
+    text TEXT NOT NULL,
+    model TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    PRIMARY KEY (document_id, image_id),
+    FOREIGN KEY (document_id, image_id) REFERENCES images(document_id, id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS image_descriptions_by_hash ON image_descriptions(image_hash);
+CREATE TRIGGER IF NOT EXISTS chunks_au AFTER UPDATE OF content ON chunks BEGIN
+    INSERT INTO chunks_fts(chunks_fts, rowid, title, doc_title, content)
+    VALUES ('delete', old.rowid, old.title, old.doc_title, old.content);
+    INSERT INTO chunks_fts(rowid, title, doc_title, content) VALUES (new.rowid, new.title, new.doc_title, new.content);
+END;
+"""
+RAG_MAX_IMAGE_DESCRIPTION_CHARS = 2000
+RAG_MAX_DESCRIPTION_MODEL_CHARS = 200
+# Texto del fragmento alrededor de la referencia que acompaña a la imagen al describirla, a cada lado.
+RAG_IMAGE_CONTEXT_CHARS = 1500
+# Imágenes pendientes por página de rag_pending_images.
+RAG_PENDING_PAGE_SIZE = 200
+# Línea que sigue a la referencia de la imagen en sus fragmentos; una descripción nueva sustituye a la anterior.
+RAG_IMAGE_DESCRIPTION_LINE = "[Image description: {text}]"
+_RAG_DESCRIPTION_LINE_RE = r"\n\[Image description: [^\n]*\]"
 
 
 class RagNotFoundError(ValueError):
@@ -108,8 +141,11 @@ def _rag_branch_path(branch_id: str) -> Path:
 def _rag_connect(path: Path, create: bool = False):
     if not create and not path.exists():
         raise RagNotFoundError("La rama no existe")
-    if os.name != "nt" and not path.exists():
-        os.close(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600))
+    if os.name != "nt":
+        if not path.exists():
+            os.close(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600))
+        else:
+            path.chmod(0o600)
     conn = sqlite3.connect(str(path), timeout=5.0, isolation_level=None)
     try:
         conn.row_factory = sqlite3.Row
@@ -207,11 +243,11 @@ def rag_list_branches() -> list[dict]:
 
 
 def rag_get_branch(branch_id: str) -> dict | None:
-    """La rama con sus métricas, o None si no existe."""
+    """La rama con sus métricas, o None si no existe o su fichero no es una base RAG válida."""
     try:
         with open_rag_branch(branch_id) as conn:
             return _rag_branch_of(branch_id, conn)
-    except RagNotFoundError:
+    except (RagNotFoundError, sqlite3.Error):
         return None
 
 
@@ -220,7 +256,7 @@ def rag_create_branch(raw: dict) -> dict:
     branch_id = f"branch_{uuid.uuid4()}"
     now = _rag_now()
     with open_rag_branch(branch_id, create=True) as conn:
-        conn.executescript(_RAG_SCHEMA)
+        conn.executescript(_RAG_SCHEMA + _RAG_DESCRIPTIONS_SCHEMA)
         with _rag_write(conn):
             _rag_write_meta(conn, {**fields, "createdAt": now, "updatedAt": now})
         return _rag_branch_of(branch_id, conn)
@@ -440,3 +476,97 @@ def rag_find_image(document_id, image_id) -> dict | None:
         if row:
             return json.loads(row["record_json"])
     return None
+
+
+def _rag_descriptions(conn: sqlite3.Connection) -> None:
+    """Asegura la tabla de descripciones y el disparador que reindexa un fragmento editado (ramas anteriores a ellos)."""
+    conn.executescript(_RAG_DESCRIPTIONS_SCHEMA)
+
+
+def _rag_image_ref(document_id: str, image_id: str) -> str:
+    return f"(rag-image://{document_id}:{image_id})"
+
+
+def rag_image_stats(branch_id: str) -> dict:
+    """Imágenes de los documentos publicados de la rama y cuántas tienen descripción, contadas al momento."""
+    with open_rag_branch(branch_id) as conn:
+        _rag_descriptions(conn)
+        row = conn.execute(
+            "SELECT COUNT(*) AS images, COUNT(x.image_id) AS described FROM images i"
+            " JOIN documents d ON d.id = i.document_id AND d.status = 'ready'"
+            " LEFT JOIN image_descriptions x ON x.document_id = i.document_id AND x.image_id = i.id;").fetchone()
+        return {"images": row["images"], "described": row["described"]}
+
+
+def rag_pending_images(branch_id: str, after) -> dict:
+    """Imágenes sin descripción de los documentos publicados, por orden de llegada, desde el cursor `after` (0 al
+    empezar); `nextCursor` es None en la última página. El cursor no se mueve al describir las ya entregadas."""
+    if isinstance(after, bool) or not isinstance(after, int) or after < 0:
+        raise ValueError("after debe ser un entero no negativo")
+    with open_rag_branch(branch_id) as conn:
+        _rag_descriptions(conn)
+        rows = conn.execute(
+            "SELECT i.rowid AS cursor, i.document_id, i.id FROM images i"
+            " JOIN documents d ON d.id = i.document_id AND d.status = 'ready'"
+            " WHERE i.rowid > ? AND NOT EXISTS (SELECT 1 FROM image_descriptions x"
+            " WHERE x.document_id = i.document_id AND x.image_id = i.id) ORDER BY i.rowid LIMIT ?;",
+            (after, RAG_PENDING_PAGE_SIZE + 1)).fetchall()
+    items = [{"cursor": row["cursor"], "documentId": row["document_id"], "imageId": row["id"]} for row in rows]
+    has_more = len(items) > RAG_PENDING_PAGE_SIZE
+    items = items[:RAG_PENDING_PAGE_SIZE]
+    return {"items": items, "nextCursor": items[-1]["cursor"] if has_more else None}
+
+
+def _rag_image_row(conn: sqlite3.Connection, document_id, image_id):
+    document_id = validate_rag_id(document_id, "documentId")
+    if not isinstance(image_id, str) or not RAG_IMAGE_ID_RE.match(image_id):
+        raise ValueError("imageId no es un identificador válido")
+    row = conn.execute("SELECT i.record_json, d.title FROM images i JOIN documents d ON d.id = i.document_id"
+                       " WHERE i.document_id = ? AND i.id = ? AND d.status = 'ready';", (document_id, image_id)).fetchone()
+    if not row:
+        raise RagNotFoundError("La imagen no existe")
+    record = json.loads(row["record_json"])
+    return document_id, image_id, record, row["title"], hashlib.sha256(str(record.get("dataUrl", "")).encode()).hexdigest()
+
+
+def rag_image_for_description(branch_id: str, document_id, image_id) -> dict:
+    """Lo que necesita quien describe una imagen: su registro, el título del documento, el texto que la rodea en el
+    primer fragmento que la referencia (hasta RAG_IMAGE_CONTEXT_CHARS a cada lado) y, si otra imagen idéntica de la
+    rama ya está descrita, esa descripción (`known`), para no volver a pedirla al modelo."""
+    with open_rag_branch(branch_id) as conn:
+        _rag_descriptions(conn)
+        document_id, image_id, record, title, image_hash = _rag_image_row(conn, document_id, image_id)
+        ref = _rag_image_ref(document_id, image_id)
+        row = conn.execute("SELECT content FROM chunks WHERE document_id = ? AND instr(content, ?) > 0 ORDER BY ord LIMIT 1;",
+                           (document_id, ref)).fetchone()
+        context = ""
+        if row:
+            at = row["content"].index(ref)
+            context = row["content"][max(0, at - RAG_IMAGE_CONTEXT_CHARS):at + len(ref) + RAG_IMAGE_CONTEXT_CHARS]
+        known = conn.execute("SELECT text, model FROM image_descriptions WHERE image_hash = ? LIMIT 1;", (image_hash,)).fetchone()
+    return {"image": record, "documentTitle": title, "context": context,
+            "known": {"text": known["text"], "model": known["model"]} if known else None}
+
+
+def rag_describe_image(branch_id: str, document_id, image_id, text, model) -> dict:
+    """Guarda la descripción de una imagen (sustituye a la anterior) y la escribe tras su referencia en los fragmentos
+    que la citan, que se reindexan en FTS; devuelve cuántos fragmentos cambió. El texto queda en una sola línea."""
+    clean = " ".join(_rag_text(text, "text", RAG_MAX_IMAGE_DESCRIPTION_CHARS, required=True).split())
+    clean_model = _rag_text(model, "model", RAG_MAX_DESCRIPTION_MODEL_CHARS, required=True)
+    with open_rag_branch(branch_id) as conn:
+        _rag_descriptions(conn)
+        with _rag_write(conn):
+            document_id, image_id, _, _, image_hash = _rag_image_row(conn, document_id, image_id)
+            ref = _rag_image_ref(document_id, image_id)
+            pattern = re.compile(re.escape(ref) + f"(?:{_RAG_DESCRIPTION_LINE_RE})?")
+            line = "\n" + RAG_IMAGE_DESCRIPTION_LINE.format(text=clean)
+            rows = conn.execute("SELECT rowid, ord, content FROM chunks WHERE document_id = ? AND instr(content, ?) > 0;",
+                                (document_id, ref)).fetchall()
+            for row in rows:
+                content = pattern.sub(lambda _match: ref + line, row["content"])
+                if len(content) > RAG_MAX_CHUNK_CHARS:
+                    raise ValueError(f"Con la descripción, el fragmento {row['ord'] + 1} superaría {RAG_MAX_CHUNK_CHARS} caracteres")
+                conn.execute("UPDATE chunks SET content = ? WHERE rowid = ?;", (content, row["rowid"]))
+            conn.execute("INSERT OR REPLACE INTO image_descriptions (document_id, image_id, image_hash, text, model, created_at)"
+                         " VALUES (?, ?, ?, ?, ?, ?);", (document_id, image_id, image_hash, clean, clean_model, _rag_now()))
+    return {"chunks": len(rows)}

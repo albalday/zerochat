@@ -484,6 +484,9 @@
       const Config = getConfig();
       if (this.isConnected()) {
         const res = await this.request('zerochat/project/environment/set', patch);
+        if (Array.isArray(res.projectEnvironment?.serverRagBranches)) {
+          Config.updateRuntime({ serverRagBranches: res.projectEnvironment.serverRagBranches });
+        }
         return Config.backupProjectEnvironment(currentProject(), res.projectEnvironment);
       }
       return Config.backupProjectEnvironment('', { ...Config.getGeneralEnvironment(), ...patch, updatedAt: Date.now() });

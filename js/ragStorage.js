@@ -4,14 +4,15 @@
  */
 (function (root, factory) {
   if (typeof exports === 'object' && typeof module !== 'undefined') {
-    module.exports = factory(require('./utils.js'), require('./storage-db.js'));
+    module.exports = factory(require('./utils.js'), require('./storage-db.js'), require('./defaults.js'));
   } else {
-    root.ChatRagStorage = factory(root.ChatUtils, root.ZeroChatDB);
+    root.ChatRagStorage = factory(root.ChatUtils, root.ZeroChatDB, root.ChatDefaults);
   }
-})(typeof self !== 'undefined' ? self : this, function (Utils, Database) {
+})(typeof self !== 'undefined' ? self : this, function (Utils, Database, Defaults) {
   'use strict';
 
   const { createId } = Utils;
+  const { RAG_FILE_TYPES, RAG_LANGUAGE_LABEL_KEYS, RAG_MAX_NAME_CHARS, RAG_MAX_DESCRIPTION_CHARS } = Defaults;
   const { STORES, openDatabase, requestResult, transactionDone, deleteByIndex, getAllByIndex } = Database;
   const DOCUMENT_STORES = [STORES.ragDocuments, STORES.ragImages, STORES.ragChunks];
 
@@ -44,15 +45,24 @@
   }
 
   function validateBranch(input) {
-    if (!input || typeof input !== 'object' || !String(input.name || '').trim()) {
+    if (!input || typeof input !== 'object') {
       throw new ValidationError('The branch name is required.');
+    }
+    const name = String(input.name || '').trim();
+    if (!name) throw new ValidationError('The branch name is required.');
+    if (name.length > RAG_MAX_NAME_CHARS) throw new ValidationError(`The branch name cannot exceed ${RAG_MAX_NAME_CHARS} characters.`);
+    const description = String(input.description || '').trim();
+    if (description.length > RAG_MAX_DESCRIPTION_CHARS) throw new ValidationError(`The branch description cannot exceed ${RAG_MAX_DESCRIPTION_CHARS} characters.`);
+    const language = String(input.language || 'spanish').trim().toLowerCase() || 'spanish';
+    if (!Object.prototype.hasOwnProperty.call(RAG_LANGUAGE_LABEL_KEYS, language)) {
+      throw new ValidationError(`Unsupported branch language: ${language}.`);
     }
     const now = Date.now();
     return {
       id: String(input.id || createId('branch')),
-      name: String(input.name).trim(),
-      description: String(input.description || '').trim(),
-      language: String(input.language || 'spanish').trim().toLowerCase(),
+      name,
+      description,
+      language,
       createdAt: Number(input.createdAt) || now,
       updatedAt: Number(input.updatedAt) || now
     };
@@ -82,7 +92,7 @@
     if (!String(data.branchId || '').trim()) throw new ValidationError('The document requires a branch.');
     if (!String(data.title || '').trim()) throw new ValidationError('The document title is required.');
     const fileType = String(data.fileType || 'txt').toLowerCase();
-    if (!['pdf', 'txt', 'md', 'docx', 'xlsx', 'pptx', 'odt', 'ods', 'odp'].includes(fileType)) throw new ValidationError(`Unsupported file type: ${fileType}.`);
+    if (!RAG_FILE_TYPES.includes(fileType)) throw new ValidationError(`Unsupported file type: ${fileType}.`);
     const now = Date.now();
     const document = {
       id: String(data.id || createId('doc')),

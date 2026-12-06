@@ -2073,6 +2073,10 @@ input.form-input[readonly]:focus-visible {
 .rag-ingestion-global-progress progress { width: 100%; max-width: 100%; }
 .rag-ingestion-progress-recent { display: grid; gap: 0.5rem; }
 .rag-empty-state { padding: 1.75rem 1rem; text-align: center; color: var(--text-muted); font-size: 0.84rem; }
+.rag-images-card { display: grid; gap: 0.45rem; margin-bottom: 0.55rem; font-size: 0.82rem; }
+.rag-images-launch { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
+.rag-images-launch label { display: inline-flex; align-items: center; gap: 0.3rem; color: var(--text-muted); font-size: 0.78rem; }
+.rag-images-launch input[type="number"] { width: 5.5rem; }
 
 .rag-manage-workspace .rag-dropzone strong,
 .rag-manage-workspace .rag-document-card strong { font-size: 0.82rem; }

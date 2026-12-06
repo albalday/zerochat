@@ -172,7 +172,7 @@
     const trimmed = rawUrl.trim();
     if (/^https?:\/\/[^\s"'<>]+$/i.test(trimmed)) return trimmed;
     if (/^data:image\/(?:png|jpeg|jpg|gif|webp|svg\+xml);base64,[A-Za-z0-9+/=\s.]+$/i.test(trimmed)) return trimmed.replace(/\s+/g, '');
-    if (/^blob:[^\s"'<>]+$/i.test(trimmed) || /^rag-image:\/\/[a-zA-Z0-9_\-:]+$/i.test(trimmed)) return trimmed;
+    if (/^blob:[^\s"'<>]+$/i.test(trimmed) || /^rag-image:\/\/[a-zA-Z0-9_-]+:[a-zA-Z0-9_.-]+$/i.test(trimmed)) return trimmed;
     return '';
   }
 
@@ -635,6 +635,15 @@
    * Igual que toVisionImage para las imágenes extraídas de un documento (`{ mimeType, dataUrl, label… }`):
    * devuelve el mismo objeto si no hay que convertirla.
    */
+  /** Bytes de la imagen de un data URL en base64, sin decodificarla. */
+  function dataUrlByteSize(dataUrl) {
+    const comma = String(dataUrl || '').indexOf(',');
+    if (comma < 0) return 0;
+    const b64 = dataUrl.slice(comma + 1).replace(/\s+/g, '');
+    const padding = b64.endsWith('==') ? 2 : (b64.endsWith('=') ? 1 : 0);
+    return Math.max(0, Math.floor((b64.length * 3) / 4) - padding);
+  }
+
   async function toVisionImageRecord(image) {
     if (!needsJpegForVision(image.mimeType)) return image;
     const binary = atob(image.dataUrl.slice(image.dataUrl.indexOf(',') + 1));
@@ -969,6 +978,7 @@
     encodeImageAsJpeg,
     toVisionImage,
     toVisionImageRecord,
+    dataUrlByteSize,
     resolveDep
   };
 
