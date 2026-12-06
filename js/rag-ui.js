@@ -52,15 +52,12 @@
 
   // Las ramas activas viven en la configuración en ejecución.
   const getActiveBranchIds = () => getConfig().getActive().activeRagBranchIds;
-  const isBranchActive = branchId => getActiveBranchIds().includes(String(branchId).trim());
 
-  /** Guarda las ramas activas en el entorno del proyecto (la configuración quita vacíos y repetidos) y las devuelve. */
-  function setActiveBranchIds(ids) {
-    const { activeRagBranchIds } = getConfig().updateRuntime({ activeRagBranchIds: ids });
-    getMCP().manager.saveProjectEnvironment({ activeRagBranchIds })
-      .catch(error => console.warn('[RagUI] Could not persist project RAG branches:', error));
-    return activeRagBranchIds;
-  }
+  /** Guarda en este navegador las ramas activas del proyecto (la configuración quita vacíos y repetidos) y las devuelve. */
+  const setActiveBranchIds = ids => getConfig().setActiveRagBranchIds(getMCP().currentProject(), ids);
+
+  /** Descarta de la selección de todos los proyectos las ramas que ya no existen en `branches`. */
+  const pruneSelections = branches => getConfig().pruneRagBranchSelections(branches.map(branch => branch.id));
 
   /** Ramas activas tras activar o desactivar una. */
   function toggledBranchIds(branchId) {
@@ -454,6 +451,7 @@
     const seq = ++renderSeq;
     const branches = await listBranchesWithMetrics();
     if (seq !== renderSeq) return;
+    pruneSelections(branches);
     paintView('list');
     paintBranchList(branches, getActiveBranchIds());
   }
@@ -577,7 +575,8 @@
     await storage().deleteBranch(branchId);
     resolveDep('ChatMarkdown', './markdown.js').clearRagImagesCache();
     indexer().invalidateBranch(branchId);
-    if (isBranchActive(branchId)) changeActiveBranches(getActiveBranchIds().filter(item => item !== branchId));
+    pruneSelections(await storage().getBranches());
+    updateToolbarStatus();
     await renderListView();
   }
 
@@ -754,6 +753,7 @@
     bindListView();
     bindDetailView();
     updateToolbarStatus();
+    storage().getBranches().then(pruneSelections).catch(reportError);
     getConfig().subscribe((next, prev) => {
       if (JSON.stringify(next?.activeRagBranchIds || []) !== JSON.stringify(prev?.activeRagBranchIds || [])) {
         refresh().catch(reportError);

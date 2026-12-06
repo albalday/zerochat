@@ -148,7 +148,6 @@ test('ChatConfig - solo el entorno de general se respalda, normalizado, para usa
     enabledTools: { search_web: false, bad: 'nope' },
     mcpServers: [' memory ', 'memory', 'brave'],
     browserConfig: ['no es un objeto'],
-    activeRagBranchIds: [' b1 ', 'b1', 'b2'],
     updatedAt: 100
   });
   assert.deepEqual(ChatConfig.getGeneralEnvironment(), {
@@ -156,20 +155,29 @@ test('ChatConfig - solo el entorno de general se respalda, normalizado, para usa
     enabledTools: { search_web: false },
     mcpServers: ['memory', 'brave'],
     browserConfig: null,
-    activeRagBranchIds: ['b1', 'b2'],
     updatedAt: 100
   });
 });
 
+test('ChatConfig - pruneRagBranchSelections quita una rama inexistente de todos los proyectos y de la activa', () => {
+  ChatConfig.initialize();
+  ChatConfig.setActiveRagBranchIds('/repo/alpha', ['kept', 'gone']);
+  ChatConfig.setActiveRagBranchIds('/repo/beta', ['gone']);
+  ChatConfig.setActiveRagBranchIds('', ['kept', 'gone']);
+  assert.deepEqual(ChatConfig.pruneRagBranchSelections(['kept']).activeRagBranchIds, ['kept']);
+  assert.deepEqual(ChatConfig.applyProjectEnvironment('/repo/alpha', { saved: false }).activeRagBranchIds, ['kept']);
+  assert.deepEqual(ChatConfig.applyProjectEnvironment('/repo/beta', { saved: false }).activeRagBranchIds, []);
+});
+
 test('ChatConfig - applyProjectEnvironment aplica valores del proyecto, preserva cadena vacía y restablece proyectos sin guardar', () => {
   ChatConfig.initialize();
+  ChatConfig.setActiveRagBranchIds('/repo/alpha', [' rag-alpha ', 'rag-alpha']);
   const appliedA = ChatConfig.applyProjectEnvironment('/repo/alpha', {
     saved: true,
     systemDataPrompt: '',
     enabledTools: { search_web: false },
     mcpServers: ['memory'],
     browserConfig: { mode: 'own', engine: 'firefox', userBrowser: 'chrome', headless: false, userAgentMode: 'auto', userAgent: '' },
-    activeRagBranchIds: ['rag-alpha'],
     updatedAt: 500
   });
   assert.equal(appliedA.systemDataPrompt, '');
@@ -191,9 +199,9 @@ test('ChatConfig - applyProjectEnvironment aplica valores del proyecto, preserva
     systemDataPrompt: 'Solo general',
     enabledTools: { search_web: true },
     mcpServers: ['brave'],
-    activeRagBranchIds: ['rag-general'],
     updatedAt: 900
   });
+  ChatConfig.setActiveRagBranchIds('', ['rag-general']);
   const offlineInit = ChatConfig.initialize();
   assert.equal(offlineInit.systemDataPrompt, 'Solo general');
   assert.deepEqual(offlineInit.mcpServers, ['brave']);
