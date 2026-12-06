@@ -17,6 +17,7 @@ from core.rpc import INTERNAL_ERROR, INVALID_PARAMS, RpcOutcome, parse_nonneg_in
 from core.version import VERSION
 from mcp.manager import GLOBAL_MCP_MANAGER, project_mcp_servers
 from mcp.rpc import SERVER_CONTROL_METHODS, dispatch_server_control
+from rag.rpc import dispatch_rag
 from run_mode.acp import AcpError
 from run_mode.acp_run import list_cli_models
 from run_mode.state import current_run_session, dispatch_run, forget_conversations, run_project_environment
@@ -277,6 +278,7 @@ LOCAL_METHOD_GROUPS = (
     ("zerochat/profiles/", lambda method, params, _ctx: dispatch_profiles(method, params)),
     ("zerochat/conversations/", lambda method, params, _ctx: dispatch_conversations(method, params)),
     ("zerochat/blobs/", lambda method, params, _ctx: dispatch_blobs(method, params)),
+    ("zerochat/rag/", lambda method, params, _ctx: dispatch_rag(method, params)),
     ("zerochat/security/", dispatch_security),
 )
 

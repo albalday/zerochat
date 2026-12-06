@@ -13,6 +13,7 @@ Este documento contiene las decisiones tácticas y contratos de implementación 
   | `core/` | Versión (`version.py`), topes compartidos (`limits.py`), registro en consola (`logging.py`), entorno y directorios (`environment.py`), utilidades RPC (`rpc.py`), procesos (`process.py`: si viven, huella de arranque, `wait_pid_exit` y `_kill_process_tree`, la única forma de terminar un proceso con sus descendientes) y control de frecuencia y paralelismo de llamadas salientes (`rate_limit.py`: `RatePolicy` con `concurrency` y `min_interval_s` desde la respuesta anterior, por recurso y en memoria del proceso; espera el turno hasta `RATE_LIMIT_MAX_WAIT_S` y, si no llega, `RateLimitBusy`. No es control de gasto: solo evita saturar un sitio o una API). |
   | `auth/` | Token diario y credenciales con alcance (`tokens.py`, con `TokenGrant` y `on_token_rotation` para lo que caduca con cada token) e identificación con la cuenta del sistema (`login.py`). |
   | `storage/` | SQLite (`db.py`: perfiles, secretos, conversaciones, blobs, entornos de proyecto, políticas y `runs`), ofuscación (`obfuscation.py`) y manejadores RPC de almacenamiento (`rpc.py`). |
+  | `rag/` | Base de conocimiento del servidor: una base SQLite con FTS5 por rama en `~/zerochat/rag/` (`store.py`) y los métodos `zerochat/rag/*` del panel RAG (`rpc.py`). |
   | `security/` | Proyecto de cada petición (`context.py`), reglas de permisos y análisis de comandos sin estado (`rules.py`) y punto único de decisión (`controller.py`, que lee `JOBS` para no olvidar la sesión de un proyecto con comandos en marcha). |
   | `browser/` | Valores y validación del navegador de Playwright MCP de un proyecto, sin SQLite (`options.py`), el proyecto en uso y los argumentos de arranque (`config.py`), motores y navegadores del sistema (`engines.py`), apertura de la interfaz (`launch.py`) y métodos RPC (`rpc.py`). Si Playwright MCP está en marcha lo dice la función que el gestor de MCP registra con `on_playwright_status`. |
   | `mcp/` | Catálogo de servicios incluidos (`catalog.py`), cliente stdio (`stdio_client.py`), gestor (`manager.py`, que se crea al importar sin tocar el disco) y métodos RPC (`rpc.py`). |
@@ -36,6 +37,7 @@ El backend opera de forma idéntica provenga del paquete PyPI o de la descarga c
 * **Directorio de datos (`~/zerochat/`):**
   * `config/`: token diario de sesión (`token.json`).
   * `storage/`: base de datos única SQLite (`zerochat.db`, permisos `0600`).
+  * `rag/`: una base SQLite por rama de conocimiento (`<branchId>.db`, `0600`, carpeta `0700`).
   * `cache/runner/`: caché de módulos JavaScript descargados por el runner de Node (`modules.json`).
   * `general/`: carpeta de trabajo por defecto para conversaciones sin proyecto (`noProjectDir`).
   * `services/`: servicios locales y definiciones MCP descargadas del catálogo.
@@ -147,6 +149,8 @@ Todo el estado persistente reside en `~/zerochat/storage/zerochat.db` (`0600`):
 * **Entorno de ejecución por proyecto (`project_environments`, `zerochat/project/environment/set`):** guarda por clave de proyecto (`context.key`, usando `general` para chats sin proyecto) `systemDataPrompt`, `enabledTools`, `mcpServers` (Playwright incluido: sus herramientas y las locales `browser_fill_secret`/`browser_session` solo se ofrecen si está en la lista) y `browserConfig` (el navegador de Playwright del proyecto, `validate_browser_config`; sin guardar, `BROWSER_CONFIG_DEFAULTS`). Las ramas RAG activas del navegador no pasan por el servidor: se guardan por proyecto solo en el navegador. Se entrega en `initialize`, `set_directory` y `environment/set`.
 
 ---
+
+* **Base de conocimiento del servidor (`py/rag/`):** cada rama es un fichero `~/zerochat/rag/<branchId>.db` autocontenido (nombre, descripción, idioma y fechas en `meta`; `documents`, `chunks` con su índice FTS5 `chunks_fts` —`unicode61 remove_diacritics 2`, contenido externo mantenido por disparadores— e `images`), así que listar es recorrer la carpeta, borrar una rama es borrar su fichero y su copia es el propio fichero. `validate_rag_id` admite solo `[A-Za-z0-9_-]` (hasta 80) para que ningún id salga de la carpeta. Los documentos llegan ya extraídos desde el navegador por partes: `zerochat/rag/documents/begin` los crea en estado `uploading` (y borra los que llevan más de `RAG_UPLOAD_STALE_MS` a medio subir), `documents/part` añade fragmentos e imágenes (cuerpo HTTP hasta `RAG_PART_MAX_BYTES`, con `RAG_MAX_CHUNK_CHARS`, `RAG_MAX_DOCUMENT_CHUNKS` y `RAG_MAX_DOCUMENT_IMAGES`) y `documents/commit` lo publica, borrando en la misma transacción el documento que reemplaza; solo los `ready` se listan y se buscan. `documents/read` devuelve fragmentos o imágenes por páginas de hasta `RAG_PART_MAX_BYTES` para el respaldo. Los usa la persona desde el panel RAG (no pasan por el motor de permisos) y la credencial del runner no los alcanza.
 
 ## 6. Servicios MCP, navegador y utilidades del host
 

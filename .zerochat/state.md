@@ -1,5 +1,5 @@
 # Current state
 - Milestone: M108 RAG en backend
-- Next task: M108-T3 RAG de servidor: una base SQLite por rama en ~/zerochat/rag/<branchId>.db (meta, documentos, fragmentos FTS5, imágenes), RPC de gestión y subida por partes de lo ya extraído
+- Next task: M108-T4 Herramientas RAG en Python (búsqueda FTS5, listar documentos, leer fragmento con vecinos, leer imagen) y selección de ramas por proyecto en el servidor
 - Last closed: M107 (2026-12-06)
 - Last updated: 2026-12-06
