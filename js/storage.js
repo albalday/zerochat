@@ -36,7 +36,7 @@
 
   function ensureBlobSyncCache() {
     const mcp = getMCP();
-    const client = mcp?.manager?.clients?.get?.(mcp.PROXY_ID) || null;
+    const client = mcp?.manager?.client || null;
     if (client !== syncedBlobClient) {
       syncedBlobIds.clear();
       syncedBlobClient = client;
@@ -231,8 +231,8 @@
   }
 
   const getMCP = () => resolveDep('ChatMCP', './mcp.js');
-  const isBackendConnected = () => getMCP().manager.isProxyConnected();
-  const requestBackend = (method, params = {}, options = {}) => getMCP().manager.requestExternalControl(method, params, options);
+  const isBackendConnected = () => getMCP().manager.isConnected();
+  const requestBackend = (method, params = {}, options = {}) => getMCP().manager.request(method, params, options);
 
   const conversationRange = id => IDBKeyRange.bound([id, -Infinity], [id, Infinity]);
 

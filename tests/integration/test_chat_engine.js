@@ -129,7 +129,7 @@ test('ChatEngine - buildEffectiveMessages inyecta fecha estable, RAG, directorio
   ChatAgentCore.registry.registerTool(new ChatAgentCore.Tool({
     definition: { name: 'probe_local_fs', description: 'Probe local tool', parameters: { type: 'object', properties: {} } },
     category: 'mcp',
-    metadata: { mcpServerId: ChatMCP.PROXY_ID },
+    metadata: { mcpServerId: ChatMCP.LOCAL_SERVER_ID },
     execute: async () => ''
   }));
   try {

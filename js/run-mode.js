@@ -115,7 +115,7 @@
     switchToSession,
     startNewSession
   }) {
-    const send = (method, params = {}) => getMcpManager().requestExternalControl(method, { run_id: runId, ...params });
+    const send = (method, params = {}) => getMcpManager().request(method, { run_id: runId, ...params });
     const report = createProgressReporter(event => {
       send('zerochat/run/progress', event).catch(error => console.warn('[RunMode] Could not report progress:', error));
     });

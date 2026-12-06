@@ -87,7 +87,7 @@ test('RunMode.start - ciclo completo: nueva conversación, límites, needs_input
     t.mock.method(MCP.manager, 'reconcileProjectServers', async () => {});
     // La comprobación del perfil del runner consulta el servidor del modelo: aquí no responde.
     t.mock.method(API, 'fetchServerModels', async () => ({ success: false, error: 'fetch failed' }));
-    t.mock.method(MCP.manager, 'requestExternalControl', async (method, params) => {
+    t.mock.method(MCP.manager, 'request', async (method, params) => {
       calls.push({ method, params });
       if (method === 'zerochat/run/prompt') return promptPayload;
       if (method === 'zerochat/run/profile') return { profile: { id: params.id, name: 'local', settings: { apiKey: 'sk' } } };
@@ -228,7 +228,7 @@ test('RunMode.start - aplica el razonamiento de la ejecución tras el perfil y h
 
   async function run() {
     let submittedWith = null;
-    t.mock.method(MCP.manager, 'requestExternalControl', async (method, params) => {
+    t.mock.method(MCP.manager, 'request', async (method, params) => {
       if (method === 'zerochat/run/prompt') {
         return { prompt: 'Hola', profile: 'principal', profiles, new_conversation_id: 'session_r', reasoning: 'high' };
       }

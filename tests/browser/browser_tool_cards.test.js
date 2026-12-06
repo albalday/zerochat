@@ -226,21 +226,20 @@ describe('Browser UI - tarjetas y contenido interactivo', { concurrency: 2 }, ()
     await withTestApp(async page => {
       const result = await page.evaluate(async () => {
         const registry = window.ChatAgentCore.registry;
-        const makeClient = id => ({
-          id,
-          name: id,
+        // `serverId` da las herramientas de un servicio MCP externo; sin él, las del servidor local.
+        const makeClient = serverId => ({
+          id: 'mcp_proxy',
+          name: 'ZeroChat',
           initialize: async () => ({ success: true }),
-          listTools: async () => [
-            { name: 'write_file', description: 'Write file' },
-            { name: 'edit_file', description: 'Edit file' },
-            { name: 'read_file', description: 'Read file' }
-          ],
+          listTools: async () => ['write_file', 'edit_file', 'read_file'].map(name => (serverId
+            ? { name: window.ChatMCP.publicToolName(serverId, name), metadata: { mcpServerId: serverId, originalName: name } }
+            : { name })),
           callTool: async () => ({ success: true, text: 'ok' })
         });
-        const provider = new window.ChatMCP.McpToolProvider(makeClient('mcp_proxy'), { id: 'mcp_prov_diff_test' });
+        const provider = new window.ChatMCP.McpToolProvider(makeClient(null), { id: 'mcp_prov_diff_test' });
         await provider.discoverTools();
         registry.registerProvider(provider);
-        // Otro servidor MCP con una herramienta del mismo nombre: su fichero no está en el backend local.
+        // Un servicio MCP externo con una herramienta del mismo nombre: su fichero no está en el backend local.
         const otherProvider = new window.ChatMCP.McpToolProvider(makeClient('other'), { id: 'mcp_prov_diff_other' });
         await otherProvider.discoverTools();
         registry.registerProvider(otherProvider);
@@ -249,10 +248,10 @@ describe('Browser UI - tarjetas y contenido interactivo', { concurrency: 2 }, ()
         const diffCalls = [];
         const confirmCalls = [];
         const origOpenDiff = mcpManager.openFileDiff;
-        const origIsProxy = mcpManager.isProxyConnected;
+        const origIsProxy = mcpManager.isConnected;
         const origConfirm = window.ChatDialogs.confirm;
 
-        mcpManager.isProxyConnected = () => true;
+        mcpManager.isConnected = () => true;
         window.ChatDialogs.confirm = async (msg) => {
           confirmCalls.push(msg);
           return true;
@@ -287,7 +286,7 @@ describe('Browser UI - tarjetas y contenido interactivo', { concurrency: 2 }, ()
         await flowDone;
 
         mcpManager.openFileDiff = origOpenDiff;
-        mcpManager.isProxyConnected = origIsProxy;
+        mcpManager.isConnected = origIsProxy;
         window.ChatDialogs.confirm = origConfirm;
         registry.unregisterProvider('mcp_prov_diff_test');
         registry.unregisterProvider('mcp_prov_diff_other');

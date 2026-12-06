@@ -293,7 +293,7 @@
     btn.addEventListener('click', async (e) => {
       e.stopPropagation();
       const manager = getMcp().manager;
-      if (!manager.isProxyConnected()) {
+      if (!manager.isConnected()) {
         await getDialogs().alert(t('tool_diff_file_no_backend'));
         return;
       }

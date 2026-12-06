@@ -287,7 +287,7 @@ ${stateBody}
 
       let response;
       try {
-        response = cached || await getMcp().requestExternalControl(
+        response = cached || await getMcp().request(
           'zerochat/project/context',
           {},
           options.signal ? { signal: options.signal } : {}

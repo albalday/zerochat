@@ -11,8 +11,8 @@ test('Sincronización de blobs desacoplados entre frontend y backend local', asy
   const backendConversations = new Map();
   const rpcCalls = [];
 
-  t.mock.method(MCP.manager, 'isProxyConnected', () => true);
-  t.mock.method(MCP.manager, 'requestExternalControl', async (method, params, options) => {
+  t.mock.method(MCP.manager, 'isConnected', () => true);
+  t.mock.method(MCP.manager, 'request', async (method, params, options) => {
     rpcCalls.push({ method, params, options });
     if (method === 'zerochat/blobs/has') {
       const ids = params?.ids || [];
@@ -136,7 +136,7 @@ test('Sincronización de blobs desacoplados entre frontend y backend local', asy
     assert.deepEqual(rpcCalls.filter(call => call.method === 'zerochat/blobs/has').map(call => call.params.ids.length), [1000, 1]);
 
     // Al cambiar el cliente de mcp_proxy (reconexión a otro servidor), la caché en memoria se invalida.
-    MCP.manager.clients.set(MCP.PROXY_ID, {});
+    MCP.manager.client = ({});
     rpcCalls.length = 0;
     await Storage.saveConversation(sessionMeta, messages);
     assert.equal(rpcCalls.filter(call => call.method === 'zerochat/blobs/has').length, 1);
@@ -150,7 +150,7 @@ test('Sincronización de blobs desacoplados entre frontend y backend local', asy
     assert.equal(loaded.history[1].images[0].dataUrl, dataUrl2);
     assert.equal(loaded.history[1].images[1].dataUrl, dataUrl1);
   } finally {
-    MCP.manager.clients.delete(MCP.PROXY_ID);
+    MCP.manager.client = null;
     await Database.closeDatabase();
   }
 });

@@ -191,8 +191,8 @@ test('Storage Backend - sincroniza en los dos sentidos con la copia más recient
   let refuseDelete = false;
   let refuseSave = false;
 
-  t.mock.method(MCP.manager, 'isProxyConnected', () => connected);
-  t.mock.method(MCP.manager, 'requestExternalControl', async (method, params) => {
+  t.mock.method(MCP.manager, 'isConnected', () => connected);
+  t.mock.method(MCP.manager, 'request', async (method, params) => {
     backendCalls.push({ method, params });
     if (method === 'zerochat/conversations/list') {
       return {
@@ -362,7 +362,7 @@ test('Storage Backend - sincroniza en los dos sentidos con la copia más recient
   assert.ok(await Storage.getConversation('proj_y'));
 
   // 3. Sin fallbacks silenciosos: un fallo del servidor conectado se propaga al llamador
-  t.mock.method(MCP.manager, 'requestExternalControl', async () => {
+  t.mock.method(MCP.manager, 'request', async () => {
     throw new Error('Backend network error');
   });
   await assert.rejects(Storage.getConversationsList(), /Backend network error/);
@@ -452,8 +452,8 @@ test('Storage.searchConversations busca en títulos y mensajes y descarga pendie
     updatedAt: 400,
     history: [{ id: 'mr1', role: 'assistant', content: 'Resultado remoto con palabra clave Caddyfile' }]
   };
-  t.mock.method(MCP.manager, 'isProxyConnected', () => connected);
-  t.mock.method(MCP.manager, 'requestExternalControl', async (method, params) => {
+  t.mock.method(MCP.manager, 'isConnected', () => connected);
+  t.mock.method(MCP.manager, 'request', async (method, params) => {
     if (method === 'zerochat/conversations/list') return { conversations: [{ id: 's_remote', title: 'Desde CLI', createdAt: 400, updatedAt: 400, messageCount: 1 }] };
     if (method === 'zerochat/conversations/get' && params.id === 's_remote') return { conversation: remoteConv };
     if (method === 'zerochat/conversations/save') return { ok: true };

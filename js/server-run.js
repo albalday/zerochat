@@ -119,7 +119,7 @@
    */
   function refreshLiveState() {
     const mcp = getMcpManager();
-    if (!mcp.isProxyConnected()) return Promise.resolve();
+    if (!mcp.isConnected()) return Promise.resolve();
     const active = getState().get('sessions').list.find(session => session.id === getActiveId());
     if (getRuns().length === 0 && !isServerConversation(active)) return Promise.resolve();
     return mcp.readLiveState();

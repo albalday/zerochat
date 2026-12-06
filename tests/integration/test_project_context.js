@@ -67,7 +67,7 @@ function createHarness({ config = {}, connected = true, cwd = '/repo', files = {
     return null;
   });
   const decide = authorize || (() => (approval ? 'ask' : 'allow'));
-  mock.method(MCP.manager, 'requestExternalControl', async (method, params) => {
+  mock.method(MCP.manager, 'request', async (method, params) => {
     calls.push({ method, params });
     if (method === 'zerochat/project/context') {
       return contextResponse(files, cwd, decide);

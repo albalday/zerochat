@@ -18,7 +18,7 @@
   const { t } = I18n;
 
   const getMCP = () => resolveDep('ChatMCP', './mcp.js');
-  const request = (method, params) => getMCP().manager.requestExternalControl(method, params);
+  const request = (method, params) => getMCP().manager.request(method, params);
   const errorReason = error => getMCP().errorReason(error);
 
   const MAX_RECENT = 8;

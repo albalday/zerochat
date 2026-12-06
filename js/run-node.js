@@ -319,11 +319,11 @@
     }
 
     const requestBackend = (method, rpcParams = {}, options = {}) =>
-      MCP.manager.requestExternalControl(method, rpcParams, options);
+      MCP.manager.request(method, rpcParams, options);
 
     const conversationStore = createHeadlessConversationStore(requestBackend);
 
-    const connectBackend = async () => MCP.manager.connectProxy({
+    const connectBackend = async () => MCP.manager.connect({
       url: backendUrl,
       proxyKey: null,
       token,

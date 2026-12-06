@@ -1136,7 +1136,7 @@
     /** Catálogo de modelos del CLI, consultado a través del servidor local. */
     async listModels() {
       try {
-        const result = await Utils.resolveDep('ChatMCP', './mcp.js').manager.requestExternalControl('zerochat/cli/models', { type: this.id });
+        const result = await Utils.resolveDep('ChatMCP', './mcp.js').manager.request('zerochat/cli/models', { type: this.id });
         const models = Array.isArray(result?.models) ? result.models : [];
         if (!models.length) return { success: false, error: `${this.label} did not return any model.` };
         return { success: true, models, count: models.length, endpoint: this.connection.endpoint };

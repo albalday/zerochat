@@ -124,11 +124,11 @@ test('ChatProviders - agy-cli, codex-cli y claude-cli listan sus modelos pidién
     const adapter = Providers.registry.get(type);
     assert.deepEqual([adapter.getCapabilities().modelListing, adapter.getConnectionConfig().endpoint], [true, endpoint]);
     const calls = [];
-    globalThis.ChatMCP = { manager: { requestExternalControl: async (method, params) => { calls.push([method, params]); return { models: [sample] }; } } };
+    globalThis.ChatMCP = { manager: { request: async (method, params) => { calls.push([method, params]); return { models: [sample] }; } } };
     assert.deepEqual(await adapter.listModels(), { success: true, models: [sample], count: 1, endpoint });
     assert.deepEqual(calls, [['zerochat/cli/models', { type }]]);
   }
-  globalThis.ChatMCP = { manager: { requestExternalControl: async () => { throw new Error('cli models failed'); } } };
+  globalThis.ChatMCP = { manager: { request: async () => { throw new Error('cli models failed'); } } };
   assert.deepEqual(await Providers.registry.get('codex-cli').listModels(), { success: false, error: 'cli models failed' });
 });
 

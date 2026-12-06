@@ -151,7 +151,7 @@
       const parts = [];
       let offset = 0;
       for (let page = 0; page < MAX_FULL_LOG_PAGES; page++) {
-        const chunk = await getMcp().requestExternalControl('zerochat/jobs/log', { ...ref, offset, limit: LOG_PAGE_BYTES });
+        const chunk = await getMcp().request('zerochat/jobs/log', { ...ref, offset, limit: LOG_PAGE_BYTES });
         parts.push(String(chunk?.text || ''));
         const next = Number(chunk?.next) || offset;
         if (next <= offset || next >= Number(chunk?.total)) break;
@@ -447,7 +447,7 @@
       const ref = this.ref();
       if (!ref) return;
       try {
-        this.applyDetails(await getMcp().requestExternalControl('zerochat/jobs/get', ref));
+        this.applyDetails(await getMcp().request('zerochat/jobs/get', ref));
       } catch (_) {
         if (!this.state.toolReturned) return;
         this.state.status = 'unavailable';
@@ -485,7 +485,7 @@
       if (!ref) return;
       button.disabled = true;
       try {
-        const res = await mcp.requestExternalControl('zerochat/jobs/stop', ref);
+        const res = await mcp.request('zerochat/jobs/stop', ref);
         this.applyDetails(res);
         await mcp.applyLiveState({ jobs: res.jobs });
         if (this.isExpanded()) await this.loadLog();
@@ -539,7 +539,7 @@
           ? { ...ref, tail: FIRST_LOG_BYTES, limit: LOG_PAGE_BYTES, ...(waitMs > 0 && ref.key ? { wait_ms: waitMs } : {}) }
           : { ...ref, offset: this.log.next, limit: LOG_PAGE_BYTES, ...(waitMs > 0 ? { wait_ms: waitMs } : {}) };
         const options = { ...(signal ? { signal } : {}), ...(waitMs > 0 ? { timeoutMs: waitMs + LONG_POLL_MARGIN_MS } : {}) };
-        const page = await mcp.requestExternalControl('zerochat/jobs/log', query, options);
+        const page = await mcp.request('zerochat/jobs/log', query, options);
         if (page?.details) this.applyDetails(page.details);
         if (initial) {
           this.log.text = '';
@@ -741,7 +741,7 @@
         : { ...ref, offset: this.logNext, limit: LOG_PAGE_BYTES, wait_ms: LONG_POLL_WAIT_MS };
       const options = { signal, ...(this.logNext !== null ? { timeoutMs: LONG_POLL_WAIT_MS + LONG_POLL_MARGIN_MS } : {}) };
       // Si el comando ya no existe, la petición falla y queda lo que devuelva la herramienta.
-      const page = await getMcp().requestExternalControl('zerochat/jobs/log', query, options);
+      const page = await getMcp().request('zerochat/jobs/log', query, options);
       if (Number.isInteger(page?.next)) this.logNext = page.next;
       if (page?.text) {
         const kept = appendLog(this.logText, String(page.text));
@@ -759,7 +759,7 @@
       if (!key || this.state.returned) return;
       button.disabled = true;
       try {
-        await getMcp().requestExternalControl('zerochat/jobs/end_wait', { key });
+        await getMcp().request('zerochat/jobs/end_wait', { key });
       } catch (error) {
         button.disabled = false;
         await getDialogs().alert(t('wait_end_error', { error: error?.message || String(error) }), { type: 'error' });

@@ -723,7 +723,7 @@
   }
 
   function verifyActiveConnection() {
-    return getMCP().manager.verifyProxyConnection();
+    return getMCP().manager.verifyConnection();
   }
 
   return {

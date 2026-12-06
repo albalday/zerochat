@@ -21,7 +21,7 @@ test('Browser UI - autorización de Composio muestra y devuelve únicamente su s
           name: 'composio_COMPOSIO_SEARCH_TOOLS',
           metadata: { mcpServerId: 'composio', originalName: 'COMPOSIO_SEARCH_TOOLS' }
         }]
-      });
+      }, { id: 'mcp_prov_auth_external' });
       const [tool] = await provider.discoverTools();
       const call = { function: { name: tool.name, arguments: '{}' } };
       const card = window.ChatToolCards.createLiveToolCard(tool.name, {});
@@ -38,7 +38,7 @@ test('Browser UI - autorización de Composio muestra y devuelve únicamente su s
         id: 'mcp_proxy', name: 'ZeroChat Local Server',
         initialize: async () => ({ success: true }),
         listTools: async () => [{ name: 'run_command', inputSchema: { type: 'object', properties: {} } }]
-      });
+      }, { id: 'mcp_prov_auth_local' });
       const [localTool] = await localProvider.discoverTools();
       const localCard = window.ChatToolCards.createLiveToolCard(localTool.name, {});
       document.body.appendChild(localCard);
@@ -530,7 +530,7 @@ test('Browser UI - la tarjeta de run_command sigue al comando, muestra su log al
           reject(Object.assign(new Error('Aborted'), { name: 'AbortError' }));
         }, { once: true });
       });
-      window.ChatMCP.manager.requestExternalControl = async (method, params, options) => {
+      window.ChatMCP.manager.request = async (method, params, options) => {
         window.__jobCalls.push({ method, params });
         const matches = params.id === job.id || params.key === job.key;
         if (!matches) throw new Error('Comando no encontrado');
@@ -699,7 +699,7 @@ test('Browser UI - la tarjeta de check_command muestra la salida nueva mientras 
           reject(Object.assign(new Error('Aborted'), { name: 'AbortError' }));
         }, { once: true });
       });
-      window.ChatMCP.manager.requestExternalControl = async (method, params, options) => {
+      window.ChatMCP.manager.request = async (method, params, options) => {
         window.__waitCalls.push({ method, params });
         if (method === 'zerochat/jobs/end_wait') return { ended: true };
         if (method === 'zerochat/jobs/log') {

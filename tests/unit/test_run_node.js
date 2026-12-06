@@ -30,7 +30,7 @@ test('RunNode - startHeadlessRun valida parámetros y orquesta la conexión con 
 
   let connectCalled = false;
   let receivedRunId = null;
-  t.mock.method(MCP.manager, 'connectProxy', async options => {
+  t.mock.method(MCP.manager, 'connect', async options => {
     connectCalled = true;
     assert.equal(options.url, 'http://127.0.0.1:8181/');
     assert.equal(options.token, 'test_token');
@@ -83,7 +83,7 @@ test('RunNode - expone herramientas/tarjetas de Node e inhabilita las de UI/cono
 
 test('RunNode - switchToSession y submitComposerText preservan serverRun y profileId', async t => {
   let capturedOptions = null;
-  t.mock.method(MCP.manager, 'connectProxy', async () => ({ success: true }));
+  t.mock.method(MCP.manager, 'connect', async () => ({ success: true }));
   t.mock.method(RunMode, 'start', async (_runId, opts) => {
     capturedOptions = opts;
     return { ok: true };
@@ -98,7 +98,7 @@ test('RunNode - switchToSession y submitComposerText preservan serverRun y profi
   assert.ok(capturedOptions);
 
   let savedPayload = null;
-  t.mock.method(MCP.manager, 'requestExternalControl', async (method, params) => {
+  t.mock.method(MCP.manager, 'request', async (method, params) => {
     if (method === 'zerochat/conversations/get') {
       return {
         conversation: {
@@ -142,7 +142,7 @@ test('RunNode - switchToSession y submitComposerText preservan serverRun y profi
 
 test('RunNode - startNewSession guarda project, title y createdAt del proyecto conectado y omite general', async t => {
   let capturedOptions = null;
-  t.mock.method(MCP.manager, 'connectProxy', async () => ({ success: true }));
+  t.mock.method(MCP.manager, 'connect', async () => ({ success: true }));
   t.mock.method(RunMode, 'start', async (_runId, opts) => {
     capturedOptions = opts;
     return { ok: true };
@@ -155,7 +155,7 @@ test('RunNode - startNewSession guarda project, title y createdAt del proyecto c
   ]);
 
   const savedPayloads = [];
-  t.mock.method(MCP.manager, 'requestExternalControl', async (method, params) => {
+  t.mock.method(MCP.manager, 'request', async (method, params) => {
     if (method === 'zerochat/conversations/save') savedPayloads.push(params);
     return { success: true };
   });
@@ -188,14 +188,14 @@ test('RunNode - submitComposerText pasa al bucle la carpeta del proyecto y, con 
   const ProjectContext = require('../../js/project-context.js');
   const Config = require('../../js/config-store.js');
   let capturedOptions = null;
-  t.mock.method(MCP.manager, 'connectProxy', async () => ({ success: true }));
+  t.mock.method(MCP.manager, 'connect', async () => ({ success: true }));
   t.mock.method(RunMode, 'start', async (_runId, opts) => {
     capturedOptions = opts;
     return { ok: true };
   });
   await RunNode.startHeadlessRun(['--port', '8284', '--token', 'test_tok', '--run', 'run_project_context']);
 
-  t.mock.method(MCP.manager, 'requestExternalControl', async () => ({ success: true }));
+  t.mock.method(MCP.manager, 'request', async () => ({ success: true }));
   const project = { cwd: '/repo/proyecto-b', status: 'ready', rules: { content: 'Normas', truncated: false }, state: { content: 'Estado', truncated: false } };
   const refresh = t.mock.method(ProjectContext, 'refresh', async () => {
     State.setProjectContext(project);
@@ -229,13 +229,13 @@ test('RunNode - submitComposerText pasa al bucle la carpeta del proyecto y, con 
 
 test('RunNode - submitComposerText devuelve errorKind model_unavailable solo sin pasos previos', async t => {
   let capturedOptions = null;
-  t.mock.method(MCP.manager, 'connectProxy', async () => ({ success: true }));
+  t.mock.method(MCP.manager, 'connect', async () => ({ success: true }));
   t.mock.method(RunMode, 'start', async (_runId, opts) => {
     capturedOptions = opts;
     return { ok: true };
   });
   await RunNode.startHeadlessRun(['--port', '8285', '--token', 'test_tok', '--run', 'run_model_unavailable']);
-  t.mock.method(MCP.manager, 'requestExternalControl', async () => ({ success: true }));
+  t.mock.method(MCP.manager, 'request', async () => ({ success: true }));
 
   const networkError = Object.assign(new Error('fetch failed'), { modelUnavailable: true });
   let stepsCount = 0;

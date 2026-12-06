@@ -48,7 +48,7 @@ test('fetchPage - límite de longitud de contenido y error de Jina Reader', asyn
   assert.ok(res.content.includes('[... Content truncated at the size limit ...]'));
 
   // Una respuesta ya truncada por el servidor que roza el tope lleva el aviso una sola vez y entero
-  const proxy = t.mock.method(ChatMCP.manager, 'isProxyConnected', () => true);
+  const proxy = t.mock.method(ChatMCP.manager, 'isConnected', () => true);
   const notice = '\n\n[... Content truncated at the size limit ...]';
   for (const size of [59990, 60000, 60001]) {
     const backend = t.mock.method(ChatMCP.manager, 'fetchWebResource', async () => ({ ok: true, status: 200, content_type: 'text/plain', text: 'B'.repeat(size), truncated: true }));
@@ -67,7 +67,7 @@ test('fetchPage - límite de longitud de contenido y error de Jina Reader', asyn
 
 test('ChatWebBrowser.webFetch - backend si está conectado; sin backend, Jina Reader para leer y fetch directo para descargar', async t => {
   // 1. Con backend, la petición va por él con las opciones de un solo nombre
-  const connected = t.mock.method(ChatMCP.manager, 'isProxyConnected', () => true);
+  const connected = t.mock.method(ChatMCP.manager, 'isConnected', () => true);
   const backend = t.mock.method(ChatMCP.manager, 'fetchWebResource', async () => (
     { ok: true, status: 200, content_type: 'text/html; charset=utf-8', text: '<p>Contenido Backend</p>', byte_size: 24, truncated: true }
   ));
@@ -115,7 +115,7 @@ test('fetchBinaryResource - límites en el borde (N y N+1), Content-Length, vac�
   const bytes = length => new Uint8Array(length);
   // Por el backend: se le pide el límite exacto y corta en N marcando truncated.
   const viaBackend = reply => {
-    t.mock.method(ChatMCP.manager, 'isProxyConnected', () => true);
+    t.mock.method(ChatMCP.manager, 'isConnected', () => true);
     t.mock.method(ChatMCP.manager, 'fetchWebResource', async (_url, options) => {
       assert.equal(options.maxBytes, N);
       return { ok: true, status: 200, content_type: 'application/pdf', ...reply };
@@ -123,7 +123,7 @@ test('fetchBinaryResource - límites en el borde (N y N+1), Content-Length, vac�
   };
   // Directo (sin backend): el navegador entrega el cuerpo entero y se mide después.
   const direct = reply => {
-    t.mock.method(ChatMCP.manager, 'isProxyConnected', () => false);
+    t.mock.method(ChatMCP.manager, 'isConnected', () => false);
     t.mock.method(global, 'fetch', reply);
   };
   const ok = (length, headers = {}) => async () => new Response(bytes(length), { status: 200, headers: { 'content-type': 'image/png', ...headers } });
@@ -223,7 +223,7 @@ test('ChatWebBrowser.webFetch - valida URLs, bloquea protocolos/SSRF antes de pe
   t.mock.method(ChatMCP.manager, 'fetchWebResource', async url => { requested.push(`backend:${url}`); return { ok: true, status: 200, text: 'ok' }; });
 
   for (const connected of [true, false]) {
-    t.mock.method(ChatMCP.manager, 'isProxyConnected', () => connected);
+    t.mock.method(ChatMCP.manager, 'isConnected', () => connected);
     for (const binary of [false, true]) {
       const blocked = await WebBrowser.webFetch('http://169.254.169.254/latest/meta-data/', { binary });
       assert.equal(blocked.ok, false);

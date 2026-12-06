@@ -581,13 +581,13 @@ test('Browser UI - sincroniza conversaciones locales y remotas al conectar desde
       let connected = false;
 
       const mcpManager = window.ChatMCP.manager;
-      mcpManager.isProxyConnected = () => connected;
-      mcpManager.connectProxy = async () => {
+      mcpManager.isConnected = () => connected;
+      mcpManager.connect = async () => {
         connected = true;
         window.ChatState.set('mcp', { status: 'connected', endpoint: 'http://127.0.0.1:6388' });
         return { success: true };
       };
-      mcpManager.requestExternalControl = async (method, params) => {
+      mcpManager.request = async (method, params) => {
         if (method === 'zerochat/conversations/list') {
           return {
             conversations: Array.from(backendStore.values()).map(({ history, ...header }) => header)
@@ -634,8 +634,8 @@ test('Browser UI - el botón de sincronizar y conversationsRev muestran conversa
     await page.evaluate(() => {
       window.__backendChats = [];
       const mcp = window.ChatMCP.manager;
-      mcp.isProxyConnected = () => true;
-      mcp.requestExternalControl = async method => (
+      mcp.isConnected = () => true;
+      mcp.request = async method => (
         method === 'zerochat/conversations/list' ? { conversations: window.__backendChats } : {}
       );
       window.ChatState.set('mcp', { status: 'connected', endpoint: 'http://127.0.0.1:6388', conversationsRev: '1:100:100' });

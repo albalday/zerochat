@@ -182,8 +182,8 @@
 
   function executeInNode(code, timeoutMs) {
     const mcpManager = globalThis.ChatMCP?.manager;
-    if (mcpManager?.isProxyConnected?.()) {
-      return mcpManager.requestExternalControl(
+    if (mcpManager?.isConnected?.()) {
+      return mcpManager.request(
         'zerochat/sandbox/execute',
         { code, timeout_ms: timeoutMs },
         { timeoutMs: timeoutMs + 5000 }

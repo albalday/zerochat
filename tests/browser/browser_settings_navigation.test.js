@@ -152,7 +152,7 @@ describe('Browser UI - Navegación de Configuración Móvil y Sidebar', { concur
         window.__tokenCalls = [];
         window.__envPatches = [];
         window.ChatDialogs.confirm = async () => true;
-        window.ChatMCP.manager.clients.set('mcp_proxy', {
+        window.ChatMCP.manager.client = ({
           async request(method, params) {
             if (method === 'zerochat/browser/engines/list') {
               return { extensionTokenConfigured: false, engines: [{ id: 'chromium', installed: true }], systemBrowsers: { chrome: true }, extensions: {} };
@@ -219,7 +219,7 @@ describe('Browser UI - Navegación de Configuración Móvil y Sidebar', { concur
     await withTestApp({ viewport: { width: 1280, height: 800 } }, async page => {
       page.setDefaultTimeout(5000);
       await page.evaluate(() => {
-        window.ChatMCP.manager.clients.set('mcp_proxy', {
+        window.ChatMCP.manager.client = ({
           async request(method) {
             if (method === 'zerochat/project/environment/set') {
               window.__envSetFailed = true;
@@ -228,7 +228,7 @@ describe('Browser UI - Navegación de Configuración Móvil y Sidebar', { concur
             return {};
           }
         });
-        window.ChatToolSecurity.manager.setMcpClient(window.ChatMCP.manager.clients.get('mcp_proxy'));
+        window.ChatToolSecurity.manager.setMcpClient(window.ChatMCP.manager.client);
         window.ChatState.set('mcp', {
           status: 'connected',
           serverInfo: { name: 'ZeroChat', cwd: '/p' },
