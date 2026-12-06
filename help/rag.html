@@ -26,7 +26,7 @@
 
     <div class="card">
       <h2>1. Qué hace RAG</h2>
-      <p>RAG permite consultar documentos mediante búsquedas y aportar los fragmentos encontrados al modelo. ZeroChat extrae y divide el contenido en el navegador, lo guarda en IndexedDB y construye índices de texto con Orama. La búsqueda es léxica: no genera embeddings ni usa un índice vectorial.</p>
+      <p>RAG permite consultar documentos mediante búsquedas y aportar los fragmentos encontrados al modelo. ZeroChat extrae y divide el contenido en el navegador y lo guarda en una de dos bases: la del navegador (IndexedDB, con índices de texto Orama) o la del servidor local (una base SQLite con índice de texto completo por rama). La búsqueda es léxica en ambas: no genera embeddings ni usa un índice vectorial.</p>
       <p>La carga e indexación no necesitan un servicio de IA. Al responder, los fragmentos e imágenes recuperados se incorporan a la conversación y se envían al proveedor elegido. Usar almacenamiento local no hace privada una consulta a un proveedor remoto.</p>
     </div>
 
@@ -37,6 +37,14 @@
       <li>Guarda la rama, carga los archivos en su zona de documentos y espera a que termine el procesamiento.</li>
       <li>Vuelve a <strong>Ramas</strong> y activa el interruptor de las ramas que quieres consultar.</li></ol>
       <p>Puedes activar varias; la selección activa se guarda por proyecto. Si sus idiomas difieren, aparece un aviso y las selecciones se mantienen. Solo las ramas activas están disponibles para las herramientas de consulta. Desde la lista o desde la propia rama puedes guardar o mover una colección con <strong>Respaldo</strong> y <strong>Restaurar</strong> (archivos <code>.json.gz</code> o <code>.json</code>, hasta 512 MB descomprimidos).</p>
+    </div>
+
+    <div class="card">
+      <h2>2.1. Base del navegador o del servidor</h2>
+      <p>Con el servidor local conectado, el selector <strong>Base</strong> de la lista de ramas elige qué base gestiona el panel y consulta el chat:</p>
+      <ul><li><strong>Navegador:</strong> la de siempre, en este navegador. Funciona sin servidor y sus ramas activas se guardan por proyecto en este navegador.</li>
+      <li><strong>Servidor:</strong> las ramas se guardan en el servidor (<code>~/zerochat/rag/</code>, un fichero por rama) y sus ramas activas, en el proyecto del servidor. Es la única que consultan las ejecuciones en segundo plano, los agentes lanzados y los agentes CLI (Claude Code, Codex, Copilot, agy), y la misma desde cualquier dispositivo conectado a ese servidor.</li></ul>
+      <p>La elección se recuerda en el navegador y sin conexión siempre se usa la del navegador, cuyas ramas se conservan. Los archivos se leen siempre en el navegador: con la base del servidor se suben ya extraídos, así que solo se pueden cargar archivos del equipo donde está abierto ZeroChat. Para pasar una rama de una base a otra, haz un <strong>Respaldo</strong> en una y <strong>Restaurar</strong> en la otra: el formato es el mismo.</p>
     </div>
 
     <div class="card">
@@ -56,14 +64,15 @@
       <li><code>search_knowledge_base</code>: busca palabras en un documento concreto o en las ramas activas.</li>
       <li><code>read_knowledge_chunk</code>: recupera fragmentos identificados por la búsqueda.</li>
       <li><code>read_knowledge_image</code>: recupera una imagen extraída; interpretarla requiere un modelo con visión.</li></ul>
+      <p>Con la base del servidor, el modelo recibe en su lugar <code>knowledge_search</code> (búsqueda por relevancia en las ramas activas, opcionalmente en un documento), <code>knowledge_documents</code> (catálogo), <code>knowledge_read</code> (un fragmento con sus vecinos) y <code>knowledge_image</code> (una imagen citada). No piden permiso: solo leen las ramas que activaste para el proyecto.</p>
       <p>Indica el documento o tema y pide que se señalen las fuentes. Si faltan resultados, prueba términos presentes en el texto; una búsqueda léxica puede no encontrar sinónimos o traducciones.</p>
-      <p>RAG solo funciona con la conversación ejecutándose en el navegador. En modo servidor («Ejecución en segundo plano» en el selector de perfiles) la ejecución no consulta el conocimiento de este navegador, y el panel RAG avisa de ello en lugar de abrirse.</p>
+      <p>En modo servidor («Ejecución en segundo plano» en el selector de perfiles) la ejecución solo consulta la base del servidor: el panel RAG la muestra con una nota y sin selector.</p>
     </div>
 
     <div class="card">
       <h2>5. Configuración y límites</h2>
       <h3>Almacenamiento</h3>
-      <p>Documentos y fragmentos se conservan en IndexedDB; los índices Orama se construyen en memoria. El volumen utilizable depende de la memoria y de la cuota del navegador. Borrar los datos del sitio elimina la base documental.</p>
+      <p>En la base del navegador, documentos y fragmentos se conservan en IndexedDB y los índices Orama se construyen en memoria: el volumen utilizable depende de la memoria y de la cuota del navegador, y borrar los datos del sitio elimina esa base. La base del servidor no depende del navegador: cada rama es un fichero en <code>~/zerochat/rag/</code> que puedes copiar como respaldo y se borra al eliminar la rama.</p>
       <h3>Acceso a archivos</h3>
       <p>Seleccionar archivos permite leer esa carga, no da acceso general al disco. Conserva los originales: exportar una conversación no respalda las ramas RAG (para eso usa <strong>Respaldo / Restaurar</strong> en el diálogo <strong>Conocimiento (RAG)</strong>).</p>
       <h3>Calidad de las respuestas</h3>
