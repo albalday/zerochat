@@ -1322,7 +1322,7 @@ def parse_nonneg_int(value, label: str, default: int = 0) -> int:
 
 
 
-SOURCE_BACKEND_VERSION = "11.24.0"
+SOURCE_BACKEND_VERSION = "11.25.0"
 
 
 def _read_source_version(filename: str) -> str | None:
@@ -7171,14 +7171,16 @@ RUN_FILE_TEXT_KEYS = ("conversation_id", "prompt", "profile", "fallbackProfile",
 # Límites opcionales de la ejecución: llamadas al modelo y segundos desde el arranque del proceso, con su máximo.
 RUN_FILE_LIMIT_KEYS = {"maxSteps": 1000, "timeout": 24 * 60 * 60}
 # describeImages: la rama de la base del servidor cuyas imágenes sin descripción recorre la ejecución, una llamada al
-# modelo por imagen con el prompt como instrucción, en lugar de un turno de chat. Con minImageBytes y maxImageBytes
-# (bytes de la imagen, hasta lo que cabe en una parte de la base) se salta las que quedan fuera.
-RUN_FILE_IMAGE_BYTE_KEYS = ("minImageBytes", "maxImageBytes")
+# modelo por imagen con el prompt como instrucción, en lugar de un turno de chat. Se salta las que quedan fuera de sus
+# topes, cada uno con su rango (mínimo, máximo): minImageSide, el lado menor en píxeles (iconos y viñetas);
+# maxImageMegapixels, lo que el modelo procesa y cobra en tokens; y maxImageBytes, el tamaño de la petición, hasta lo que
+# cabe en una parte de la base.
+RUN_FILE_IMAGE_LIMIT_KEYS = {"minImageSide": (0, 10_000), "maxImageMegapixels": (1, 1000), "maxImageBytes": (1, RAG_PART_MAX_BYTES)}
 # El run-file es Markdown: una cabecera fija entre dos líneas '---' con estas claves (`clave: valor`) y un cuerpo con las
 # secciones <!-- system --> (systemDataPrompt, el manual del agente) y <!-- prompt --> (la tarea). El texto del cuerpo
 # que no va tras ningún marcador es el system.
 RUN_FILE_HEADER_KEYS = ("agent", "conversation_id", "profile", "fallbackProfile", "controller", "projectMode", "reasoning",
-                        "browserSession", "describeImages") + tuple(RUN_FILE_LIMIT_KEYS) + RUN_FILE_IMAGE_BYTE_KEYS
+                        "browserSession", "describeImages") + tuple(RUN_FILE_LIMIT_KEYS) + tuple(RUN_FILE_IMAGE_LIMIT_KEYS)
 RUN_FILE_SECTIONS = {"system": "systemDataPrompt", "prompt": "prompt"}
 _RUN_FILE_BOOLEAN_KEYS = ("controller", "projectMode")
 _RUN_FILE_SECTION = re.compile(r"<!--[ \t]*(system|prompt)[ \t]*-->[ \t]*")
@@ -7187,8 +7189,10 @@ _MARKDOWN_FENCE_CLOSE = re.compile(r"[ ]{0,3}(`{3,}|~{3,})[ \t]*")
 # Lo que una conversación de agente guarda de su lanzamiento (además del perfil) y repite al continuarla: con
 # fallbackProfile, cada continuación vuelve a probar primero el principal.
 RUN_LAUNCH_KEYS = ("fallbackProfile", "systemDataPrompt", "projectMode", "controller", "reasoning", "browserSession") + tuple(RUN_FILE_LIMIT_KEYS)
-# Niveles de razonamiento de --run-file (los del selector de la interfaz) y el que usa si no indica ninguno.
+# Niveles de razonamiento de --run-file (los del selector de la interfaz) y el que usa si no indica ninguno. Describir
+# una imagen es percepción, no razonamiento: describeImages va sin él salvo que lo pida, así cada imagen tarda menos.
 DEFAULT_RUN_REASONING = "medium"
+DEFAULT_DESCRIBE_REASONING = "none"
 # El prompt acaba en la conversación, que se guarda por HTTP: no cabe uno mayor que el cuerpo admitido.
 RUN_FILE_MAX_BYTES = MAX_HTTP_BODY_BYTES
 
@@ -7198,7 +7202,7 @@ def _header_value(key: str, raw: str):
     texto, que parse_run_request rechaza con el mensaje de esa clave si no vale."""
     if key in _RUN_FILE_BOOLEAN_KEYS and raw in ("true", "false"):
         return raw == "true"
-    if (key in RUN_FILE_LIMIT_KEYS or key in RUN_FILE_IMAGE_BYTE_KEYS) and raw.isascii() and raw.isdigit():
+    if (key in RUN_FILE_LIMIT_KEYS or key in RUN_FILE_IMAGE_LIMIT_KEYS) and raw.isascii() and raw.isdigit():
         return int(raw)
     return raw
 
@@ -7311,13 +7315,14 @@ def format_run_request(request: dict) -> str:
 
 def _agent_options(data: dict) -> dict:
     """projectMode (sin él, --run-file no inyecta AGENTS.md ni .zerochat/state.md: el agente sigue su propio manual),
-    reasoning (el nivel de razonamiento de la ejecución, DEFAULT_RUN_REASONING si no lo indica) y controller (la
-    ejecución consulta y lanza los agentes del proyecto con check_agents y launch_agent)."""
+    reasoning (el nivel de razonamiento de la ejecución; si no lo indica, DEFAULT_DESCRIBE_REASONING con describeImages
+    y DEFAULT_RUN_REASONING en lo demás) y controller (la ejecución consulta y lanza los agentes del proyecto con
+    check_agents y launch_agent)."""
     for key in _RUN_FILE_BOOLEAN_KEYS:
         if key in data and not isinstance(data[key], bool):
             raise ValueError(f"{key} debe ser true o false")
     options = {"projectMode": data.get("projectMode", False)}
-    reasoning = data.get("reasoning", DEFAULT_RUN_REASONING)
+    reasoning = data.get("reasoning", DEFAULT_DESCRIBE_REASONING if "describeImages" in data else DEFAULT_RUN_REASONING)
     if reasoning not in RUN_REASONING_LEVELS:
         raise ValueError(f"reasoning debe ser uno de: {', '.join(RUN_REASONING_LEVELS)}")
     options["reasoning"] = reasoning
@@ -7331,20 +7336,16 @@ def _agent_options(data: dict) -> dict:
 def _describe_options(data: dict) -> dict:
     """describeImages con sus topes de tamaño: necesita el prompt (la instrucción de cada imagen) y no es controladora."""
     if "describeImages" not in data:
-        if any(key in data for key in RUN_FILE_IMAGE_BYTE_KEYS):
-            raise ValueError("minImageBytes y maxImageBytes solo se usan con describeImages")
+        if any(key in data for key in RUN_FILE_IMAGE_LIMIT_KEYS):
+            raise ValueError(f"{', '.join(RUN_FILE_IMAGE_LIMIT_KEYS)} solo se usan con describeImages")
         return {}
     options: dict = {"describeImages": validate_rag_id(data["describeImages"], "describeImages")}
-    sizes: dict[str, int] = {}
-    for key in RUN_FILE_IMAGE_BYTE_KEYS:
+    for key, (minimum, maximum) in RUN_FILE_IMAGE_LIMIT_KEYS.items():
         if key in data:
             value = data[key]
-            if isinstance(value, bool) or not isinstance(value, int) or not 0 <= value <= RAG_PART_MAX_BYTES:
-                raise ValueError(f"{key} debe ser un entero entre 0 y {RAG_PART_MAX_BYTES}")
-            sizes[key] = value
-    options.update(sizes)
-    if sizes.get("minImageBytes", 0) > sizes.get("maxImageBytes", RAG_PART_MAX_BYTES):
-        raise ValueError("minImageBytes no puede superar maxImageBytes")
+            if isinstance(value, bool) or not isinstance(value, int) or not minimum <= value <= maximum:
+                raise ValueError(f"{key} debe ser un entero entre {minimum} y {maximum}")
+            options[key] = value
     if not isinstance(data.get("prompt"), str) or not data["prompt"].strip():
         raise ValueError("describeImages necesita prompt: la instrucción con la que se describe cada imagen")
     if data.get("controller") is True:
@@ -8572,7 +8573,7 @@ def _launch_description(params: dict, ctx: SecurityContext) -> dict:
     if not get_project_environment(ctx.key)["saved"]:
         raise ValueError("El proyecto no tiene entorno guardado: guarda sus herramientas y permisos antes de lanzar")
     fields = {"agent": RAG_DESCRIBE_AGENT, "profile": profile["name"], "describeImages": branch["id"], "prompt": params.get("prompt")}
-    fields.update({key: params[key] for key in RUN_FILE_IMAGE_BYTE_KEYS if params.get(key) is not None})
+    fields.update({key: params[key] for key in RUN_FILE_IMAGE_LIMIT_KEYS if params.get(key) is not None})
     if not isinstance(fields["prompt"], str):
         raise ValueError("prompt debe ser un texto")
     request = parse_run_request(format_run_request(fields).encode("utf-8"))
@@ -17064,7 +17065,7 @@ def _resolve_cli_run_profiles(parser: ZeroChatArgumentParser, args, requested_pr
 def _describe_images_options(parser: ZeroChatArgumentParser, options: dict, profile_name: str,
                              fallback_profile: str | None) -> dict | None:
     """describeImages y sus topes de --run-file, o None; llama al modelo desde el runner de Node, no desde un agente CLI."""
-    describe_images = {key: options[key] for key in ("describeImages", *RUN_FILE_IMAGE_BYTE_KEYS) if key in options} or None
+    describe_images = {key: options[key] for key in ("describeImages", *RUN_FILE_IMAGE_LIMIT_KEYS) if key in options} or None
     if describe_images and (profile_uses_cli(profile_name) or profile_uses_cli(fallback_profile)):
         parser.error("describeImages llama al modelo desde el runner de Node: no admite perfiles de agente CLI")
     return describe_images

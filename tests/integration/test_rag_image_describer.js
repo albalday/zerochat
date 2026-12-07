@@ -4,6 +4,20 @@ const Describer = require('../../js/rag-image-describer.js');
 
 const connection = { apiUrl: 'http://127.0.0.1:1234/v1', apiType: 'openai', apiKey: '', model: 'qwen-vl', temperature: 0.2 };
 const dataUrlOf = bytes => `data:image/png;base64,${Buffer.alloc(bytes, 1).toString('base64')}`;
+const u16 = value => [value >> 8, value & 0xFF];
+const u32 = value => [value >>> 24, (value >> 16) & 0xFF, (value >> 8) & 0xFF, value & 0xFF];
+/** Data URL de `bytes` bytes que empieza por la cabecera dada (los píxeles no se leen). */
+const headed = (mime, header, bytes) => {
+  const data = Buffer.alloc(Math.max(bytes, header.length), 1);
+  Buffer.from(header).copy(data);
+  return `data:${mime};base64,${data.toString('base64')}`;
+};
+const png = (width, height, bytes = 50) => headed('image/png', [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, ...u32(13),
+  ...Buffer.from('IHDR'), ...u32(width), ...u32(height)], bytes);
+// Un segmento APP1 antes de la trama, como el EXIF de una foto.
+const jpeg = (width, height) => headed('image/jpeg', [0xFF, 0xD8, 0xFF, 0xE1, ...u16(6), 1, 2, 3, 4, 0xFF, 0xC0, ...u16(17), 8,
+  ...u16(height), ...u16(width), 3], 50);
+const gif = (width, height) => headed('image/gif', [...Buffer.from('GIF89a'), width & 0xFF, width >> 8, height & 0xFF, height >> 8], 50);
 
 afterEach(() => { delete globalThis.ChatAPI; });
 
@@ -31,8 +45,9 @@ function fakeBranch(images) {
 }
 
 const image = (cursor, bytes, extra = {}) => ({ cursor, documentId: 'doc_a', imageId: `img_${cursor}`, dataUrl: dataUrlOf(bytes), ...extra });
+const picture = (cursor, dataUrl) => image(cursor, 0, { dataUrl });
 
-test('RagImageDescriber - describe las pendientes por páginas, salta por tamaño en el borde y reutiliza las idénticas', async () => {
+test('RagImageDescriber - describe las pendientes por páginas, salta por lado, megapíxeles y bytes en el borde y reutiliza las idénticas', async () => {
   const calls = [];
   globalThis.ChatAPI = {
     streamChatCompletion: async params => {
@@ -41,32 +56,39 @@ test('RagImageDescriber - describe las pendientes por páginas, salta por tamañ
     }
   };
   const { request, saved } = fakeBranch([
-    image(1, 10),
-    image(2, 9),
-    image(3, 100),
-    image(4, 101),
-    image(5, 50, { known: { text: 'Logo', model: 'otro' } })
+    picture(1, png(10, 20)),
+    picture(2, png(9, 20)),
+    picture(3, png(1000, 1000, 100)),
+    picture(4, png(1000, 1001)),
+    picture(5, png(10, 10, 101)),
+    picture(6, jpeg(10, 30)),
+    picture(7, jpeg(30, 9)),
+    picture(8, gif(9, 30)),
+    picture(9, 'data:image/svg+xml;base64,PHN2Zy8+'),
+    image(10, 50, { known: { text: 'Logo', model: 'otro' } })
   ]);
   const usage = [];
   const warnings = [];
   const summary = await Describer.describeBranchImages({
-    request, connection, instruction: 'Describe la imagen.', limits: { minImageBytes: 10, maxImageBytes: 100 },
+    request, connection, instruction: 'Describe la imagen.', limits: { minImageSide: 10, maxImageMegapixels: 1, maxImageBytes: 100 },
     onUsage: value => usage.push(value), onWarning: text => warnings.push(text)
   });
 
   assert.deepEqual(saved.map(({ imageId, text, model }) => [imageId, text, model]), [
     ['img_1', 'Gráfico 1', 'qwen-vl'],
     ['img_3', 'Gráfico 2', 'qwen-vl'],
-    ['img_5', 'Logo', 'otro']
+    ['img_6', 'Gráfico 3', 'qwen-vl'],
+    ['img_9', 'Gráfico 4', 'qwen-vl'],
+    ['img_10', 'Logo', 'otro']
   ]);
-  assert.equal(calls.length, 2, 'Ni las de fuera de tamaño ni la idéntica a una descrita llegan al modelo');
+  assert.equal(calls.length, 4, 'Ni las de fuera de los topes ni la idéntica a una descrita llegan al modelo; la de dimensiones desconocidas, sí');
   assert.equal(calls[0].model, 'qwen-vl');
-  const [text, picture] = calls[0].messages[0].content;
+  const [text, sent] = calls[0].messages[0].content;
   assert.match(text.text, /^Describe la imagen\.\n\nDocument: informe\.pdf\nImage label: Figura 1\nPage: 3\n\n.*\nVentas por región$/s);
-  assert.equal(picture.image_url.url, dataUrlOf(10));
-  assert.equal(usage.at(-1).modelCalls, 2);
+  assert.equal(sent.image_url.url, png(10, 20));
+  assert.equal(usage.at(-1).modelCalls, 4);
   assert.deepEqual(warnings, []);
-  assert.equal(summary, 'Described 2 of 5 pending images (6 in the branch): 1 reused from identical images, 2 skipped by size, 0 failed.');
+  assert.equal(summary, 'Described 4 of 10 pending images (11 in the branch): 1 reused from identical images, 5 skipped by size, 0 failed.');
 });
 
 test('RagImageDescriber - cuenta la imagen que falla y deja la ejecución tras MAX_CONSECUTIVE_FAILURES fallos seguidos', async () => {

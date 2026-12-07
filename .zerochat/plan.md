@@ -54,4 +54,6 @@ Done when: con backend y «Servidor» elegido, el panel gestiona ramas en ~/zero
 - [x] M108-T13 Trabajo de descripción de imágenes: modo del runner que recorre las imágenes pendientes de una rama con el perfil elegido (filtros de tamaño, sin repetidas por hash, reanudable, parable), progreso en step_text y registro en el historial de Agentes (2026-12-06)
 - [x] M108-T14 Panel de descripción de imágenes: contadores imágenes/descritas consultados al abrir la rama, lanzamiento con perfil y filtros, i18n ES/EN y ayuda (2026-12-06)
 - [x] M108-T15 Evitar parpadeo inicial (FOUC) y alinear botones de cabecera en openTextInNewTab (2026-12-06)
+- [x] M108-T16 Descripción de imágenes sin razonamiento: describeImages usa reasoning none salvo que el run-file indique otro (2026-12-07)
+- [x] M108-T17 Topes de imagen por dimensiones en describeImages: lado mínimo en píxeles y megapíxeles máximos leídos de la cabecera PNG/JPEG/GIF, maxImageBytes como tope de transporte (2026-12-07)
 
