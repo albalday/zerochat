@@ -98,11 +98,12 @@
 
   /**
    * Perfiles con los que el runner puede describir imágenes: de modelo con visión, no agentes CLI ni WebLLM, que no
-   * llaman al modelo desde el runner de Node.
+   * llaman al modelo desde el runner de Node, ni Espejo, que no llama a ninguno.
    */
   function describeProfiles() {
     const { registry } = getProviders();
     return getProfiles().list().filter(({ settings = {} }) => settings.apiType !== 'webllm' && !registry.isServerOnly(settings)
+      && !registry.isMirror(settings)
       && registry.resolve(settings.apiUrl, settings.apiType).getCapabilities(settings.model).vision !== false);
   }
 

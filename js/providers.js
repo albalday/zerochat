@@ -1216,6 +1216,11 @@
       return adapter.getCapabilities(model);
     }
 
+    /** Indica si una configuración o ajustes son del perfil Espejo, que muestra la petición sin llamar a ningún modelo. */
+    isMirror(config) {
+      return Boolean(config) && this.resolve(config.apiUrl, config.apiType).id === 'mirror';
+    }
+
     /** Indica si una configuración o ajustes corresponden a un perfil que solo se ejecuta en el servidor. */
     isServerOnly(config) {
       return Boolean(config) && this.resolve(config.apiUrl, config.apiType).getCapabilities().serverOnly === true;

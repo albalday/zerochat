@@ -196,9 +196,16 @@ class RagStoreTest(unittest.TestCase):
         self.assertEqual(([item["imageId"] for item in rest["items"]], rest["nextCursor"]), (["img_x"], None))
 
         limit = zerochat.RAG_MAX_IMAGE_DESCRIPTION_CHARS
+        mark = zerochat.RAG_TRUNCATION_MARK
+        saved = lambda: zerochat.rag_image_for_description(branch_id, "doc_a", "img_0")["known"]["text"]
         zerochat.rag_describe_image(branch_id, "doc_a", "img_0", "d" * limit, "m" * zerochat.RAG_MAX_DESCRIPTION_MODEL_CHARS)
-        with self.assertRaises(ValueError):
-            zerochat.rag_describe_image(branch_id, "doc_a", "img_0", "d" * (limit + 1), "m")
+        self.assertEqual(saved(), "d" * limit, "Justo en el tope se guarda entera")
+        # Una más se recorta por la última palabra que cabe con la marca; sin espacios, al tope con la marca.
+        words = "ab " * (limit // 3) + "cde"
+        zerochat.rag_describe_image(branch_id, "doc_a", "img_0", words, "m")
+        self.assertEqual((len(words), saved()), (limit + 1, " ".join(words.split()[:-1]) + mark))
+        zerochat.rag_describe_image(branch_id, "doc_a", "img_0", "d" * (limit + 1), "m")
+        self.assertEqual(saved(), "d" * (limit - len(mark)) + mark)
         with self.assertRaises(ValueError):
             zerochat.rag_describe_image(branch_id, "doc_a", "img_0", "d", "m" * (zerochat.RAG_MAX_DESCRIPTION_MODEL_CHARS + 1))
         # El fragmento con la descripción no pasa de RAG_MAX_CHUNK_CHARS: justo en el tope entra, uno más no.

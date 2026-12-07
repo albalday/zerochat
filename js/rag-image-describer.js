@@ -140,6 +140,14 @@
       onWarning?.(`${item.documentId}:${item.imageId}: ${error?.message || String(error)}`);
     };
 
+    /** Suma un fallo seguido del modelo o al guardar; al llegar a MAX_CONSECUTIVE_FAILURES deja la ejecución. */
+    const failInARow = error => {
+      consecutiveFailures += 1;
+      if (consecutiveFailures >= MAX_CONSECUTIVE_FAILURES) {
+        throw new Error(`Description failed ${consecutiveFailures} times in a row: ${error?.message || String(error)}`);
+      }
+    };
+
     /** Describe una imagen o la cuenta como omitida o fallida; solo lanza lo que deja la ejecución. */
     const processItem = async item => {
       let target;
@@ -162,15 +170,11 @@
           onUsage?.({ ...usage });
           ({ text } = described);
           model = connection.model || 'unknown model';
-          consecutiveFailures = 0;
         } catch (error) {
           if (signal?.aborted) return;
           // Sin ninguna descrita, un modelo inalcanzable deja la ejecución tal cual (el servidor prueba el de respaldo).
           if (error?.modelUnavailable === true && counts.described === 0) throw error;
-          consecutiveFailures += 1;
-          if (consecutiveFailures >= MAX_CONSECUTIVE_FAILURES) {
-            throw new Error(`The model failed ${consecutiveFailures} times in a row: ${error?.message || String(error)}`);
-          }
+          failInARow(error);
           fail(item, error);
           return;
         }
@@ -179,7 +183,10 @@
       try {
         await request('zerochat/run/rag/describe', { documentId: item.documentId, imageId: item.imageId, text, model });
         counts[target.known ? 'reused' : 'described'] += 1;
+        consecutiveFailures = 0;
       } catch (error) {
+        // Lo que no se guarda cuenta como fallo seguido: describir sin poder guardar solo gasta llamadas.
+        failInARow(error);
         fail(item, error);
       }
     };

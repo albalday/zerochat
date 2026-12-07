@@ -102,7 +102,9 @@ CREATE TRIGGER IF NOT EXISTS chunks_au AFTER UPDATE OF content ON chunks BEGIN
     INSERT INTO chunks_fts(rowid, title, doc_title, content) VALUES (new.rowid, new.title, new.doc_title, new.content);
 END;
 """
+# Una descripción más larga (un modelo que se extiende) se recorta por palabra y acaba en RAG_TRUNCATION_MARK.
 RAG_MAX_IMAGE_DESCRIPTION_CHARS = 2000
+RAG_TRUNCATION_MARK = "…"
 RAG_MAX_DESCRIPTION_MODEL_CHARS = 200
 # Texto del fragmento alrededor de la referencia que acompaña a la imagen al describirla, a cada lado.
 RAG_IMAGE_CONTEXT_CHARS = 1500
@@ -548,10 +550,26 @@ def rag_image_for_description(branch_id: str, document_id, image_id) -> dict:
             "known": {"text": known["text"], "model": known["model"]} if known else None}
 
 
+def _rag_description_text(raw) -> str:
+    """La descripción en una sola línea; si pasa de RAG_MAX_IMAGE_DESCRIPTION_CHARS, recortada por la última palabra
+    que cabe y terminada en RAG_TRUNCATION_MARK, sin pasar del tope."""
+    if not isinstance(raw, str):
+        raise ValueError("text debe ser texto")
+    clean = " ".join(raw.split())
+    if not clean:
+        raise ValueError("text es obligatorio")
+    if len(clean) <= RAG_MAX_IMAGE_DESCRIPTION_CHARS:
+        return clean
+    cut = clean[:RAG_MAX_IMAGE_DESCRIPTION_CHARS - len(RAG_TRUNCATION_MARK) + 1]
+    space = cut.rfind(" ")
+    return (cut[:space] if space > 0 else cut[:-1]).rstrip() + RAG_TRUNCATION_MARK
+
+
 def rag_describe_image(branch_id: str, document_id, image_id, text, model) -> dict:
     """Guarda la descripción de una imagen (sustituye a la anterior) y la escribe tras su referencia en los fragmentos
-    que la citan, que se reindexan en FTS; devuelve cuántos fragmentos cambió. El texto queda en una sola línea."""
-    clean = " ".join(_rag_text(text, "text", RAG_MAX_IMAGE_DESCRIPTION_CHARS, required=True).split())
+    que la citan, que se reindexan en FTS; devuelve cuántos fragmentos cambió. El texto queda en una sola línea,
+    recortado al tope (_rag_description_text)."""
+    clean = _rag_description_text(text)
     clean_model = _rag_text(model, "model", RAG_MAX_DESCRIPTION_MODEL_CHARS, required=True)
     with open_rag_branch(branch_id) as conn:
         _rag_descriptions(conn)

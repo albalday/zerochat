@@ -118,6 +118,18 @@ test('RagImageDescriber - cuenta la imagen que falla y deja la ejecución tras M
     new RegExp(`failed ${max} times in a row: HTTP 500`));
   assert.deepEqual(second.saved, []);
 
+  // El modelo responde pero el servidor no guarda: también son fallos seguidos, y no se sigue gastando llamadas.
+  let modelCalls = 0;
+  globalThis.ChatAPI = { streamChatCompletion: async () => ({ accumulatedText: `ok ${++modelCalls}`, stats: null }) };
+  const unsaved = fakeBranch([...images, image(max + 2, 5)]);
+  const rejectSave = async (method, params) => {
+    if (method === 'zerochat/run/rag/describe') throw new Error('MCP error (-32602)');
+    return unsaved.request(method, params);
+  };
+  await assert.rejects(Describer.describeBranchImages({ request: rejectSave, connection, instruction: 'x' }),
+    new RegExp(`failed ${max} times in a row: MCP error`));
+  assert.equal(modelCalls, max);
+
   globalThis.ChatAPI = {
     streamChatCompletion: async ({ onError }) => {
       onError(Object.assign(new Error('connect ECONNREFUSED'), { modelUnavailable: true }));

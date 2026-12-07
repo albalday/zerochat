@@ -418,6 +418,9 @@
       if (activeProfile?.settings?.apiType === 'webllm' || activeConfig.apiType === 'webllm') {
         return { error: 'WebLLM / WebGPU is not supported in the headless Node.js runner.' };
       }
+      if (resolveDep('ChatProviders', './providers.js').registry.isMirror(activeConfig)) {
+        return { error: 'The Mirror profile does not call a model: choose a vision model profile to describe images.' };
+      }
       currentAbortController = new AbortController();
       let outcome;
       try {
