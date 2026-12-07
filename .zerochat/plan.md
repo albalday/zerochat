@@ -58,4 +58,6 @@ Done when: con backend y «Servidor» elegido, el panel gestiona ramas en ~/zero
 - [x] M108-T17 Topes de imagen por dimensiones en describeImages: lado mínimo en píxeles y megapíxeles máximos leídos de la cabecera PNG/JPEG/GIF, maxImageBytes como tope de transporte (2026-12-07)
 - [x] M108-T18 Descripción de imágenes: saltar las de formato no admitido para visión (JPEG 2000 de PDF) con SAFE_IMAGE_MIME_TYPES en lugar de contarlas como fallos del modelo (2026-12-07)
 - [x] M108-T19 Robustez de la descripción de imágenes: excluir el perfil espejo (panel y RPC), contar los fallos al guardar como fallos seguidos y recortar en el servidor la descripción que pase de RAG_MAX_IMAGE_DESCRIPTION_CHARS (2026-12-07)
+- [x] M108-T20 Mantener el proyecto de la pestaña tras una reconexión del servidor local (2026-12-07)
+- [ ] M108-T21 Lado mínimo por defecto de 100 px al describir imágenes: salta iconos y logos pequeños
 

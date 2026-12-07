@@ -91,8 +91,9 @@
   }
 
   const KB = 1024;
-  // Con el lado menor por debajo de esto suelen ser iconos y viñetas, que no merecen una llamada al modelo.
-  const DEFAULT_DESCRIBE_MIN_SIDE = 64;
+  // Con el lado menor por debajo de esto suelen ser iconos, viñetas y logos, que no merecen una llamada al modelo: un
+  // gráfico o una tabla legibles rara vez miden menos.
+  const DEFAULT_DESCRIBE_MIN_SIDE = 100;
   // Por encima, hasta un modelo de visión grande (Qwen-VL admite unos 16 MP) reescala la imagen y la llamada se alarga.
   const DEFAULT_DESCRIBE_MAX_MEGAPIXELS = 16;
 

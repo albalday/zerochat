@@ -461,12 +461,13 @@
       this.projectSnapshot = null;
       this.profileSyncHandler = null;
       this.profileSyncPromise = null;
-      this.initialProject = '';
+      // Proyecto de esta pestaña (?project= inicial o último cwd confirmado): se reenvía al reconectar al mismo servidor.
+      this.tabProject = '';
     }
 
     /** Proyecto pedido en la URL de la pestaña al abrirla, antes de conectar con el servidor. */
     setInitialProject(project) {
-      this.initialProject = typeof project === 'string' ? project.trim() : '';
+      this.tabProject = typeof project === 'string' ? project.trim() : '';
     }
 
     /** Instantánea del contexto de proyecto entregada por initialize o set_directory para `cwd`, de un solo uso. */
@@ -575,6 +576,7 @@
       }
       const next = {};
       const cwd = typeof payload.cwd === 'string' ? payload.cwd.trim() : '';
+      if (cwd) this.tabProject = cwd;
       if (cwd && current.serverInfo && current.serverInfo.cwd !== cwd) {
         next.serverInfo = { ...current.serverInfo, cwd };
       }
@@ -658,6 +660,7 @@
           await this.markUnavailable(Object.assign(new Error(probe.error), { status: probe.status }));
           return { success: false, probe };
         }
+        this.tabProject = probe.serverInfo?.cwd || '';
         this.recordProjectContext(probe.serverInfo?.cwd, probe.projectContext);
         State.set('mcp', { status: 'connected', serverInfo: probe.serverInfo, latencyMs: probe.latencyMs, error: null });
         if (probe.policies) getSecurity().manager.applyPolicies(probe.policies);
@@ -772,11 +775,12 @@
      * pestaña) vigila este destino aunque falle: conecta en cuanto el servidor arranca o vuelve.
      */
     /** Sondea el destino de la conexión con el token de la sesión. */
-    probeTarget(timeoutMs = PROBE_TIMEOUT_MS) {
-      const headers = { ...proxyHeaders(this.target.proxyKey), ...projectHeaders() };
-      if (!headers['X-ZeroChat-Project'] && this.initialProject) {
-        headers['X-ZeroChat-Project'] = encodeURIComponent(this.initialProject);
-      }
+    probeTarget(timeoutMs = PROBE_TIMEOUT_MS, { reuseProject = true } = {}) {
+      const project = reuseProject ? (this.tabProject || getState().get('mcp').serverInfo?.cwd || '') : '';
+      const headers = {
+        ...proxyHeaders(this.target.proxyKey),
+        ...(project ? { 'X-ZeroChat-Project': encodeURIComponent(project) } : {})
+      };
       return probeConnection(this.target.url, { timeoutMs, token: this.sessionToken, headers });
     }
 
@@ -789,12 +793,14 @@
      */
     async connect({ url, proxyKey = null, timeoutMs = PROBE_TIMEOUT_MS, silentOnFailure = false, token = null, reconcile = false }) {
       if (token) this.setSessionToken(token);
+      const switchingServer = Boolean(this.target && this.target.url !== url);
+      if (switchingServer) this.tabProject = '';
       this.target = { url, proxyKey };
       this.setLiveStateWatch(true);
       const State = getState();
       if (!silentOnFailure) State.set('mcp', { status: 'connecting', endpoint: url, error: null });
 
-      const probe = await this.probeTarget(timeoutMs);
+      const probe = await this.probeTarget(timeoutMs, { reuseProject: !switchingServer });
       if (!probe.success) {
         if (this.client) await this.disconnect();
         const status = probe.status === 401 ? 'login_required' : silentOnFailure ? 'disconnected' : 'error';
@@ -831,7 +837,7 @@
         error
       });
       if (error) return { success: false, available: true, probe, error, tools };
-      this.initialProject = '';
+      this.tabProject = probe.serverInfo?.cwd || '';
 
       // initialize trae los servicios externos y el resto del estado vivo.
       this.liveServers = null;
@@ -922,6 +928,7 @@
           await this.verifyConnection();
           return false;
         }
+        this.tabProject = probe.serverInfo?.cwd || '';
         this.recordProjectContext(probe.serverInfo?.cwd, probe.projectContext);
         this.applyProjectEnvironment(probe.serverInfo?.cwd, probe.projectEnvironment);
         getState().set('mcp', { serverInfo: probe.serverInfo });

@@ -1154,3 +1154,74 @@ test('MCP - servicios lazy registran herramientas cacheadas sin arrancarse en re
   await manager.reconcileProjectServers({ mcpServers: ['brave', 'memory'] });
   assert.deepEqual(started, ['memory']);
 });
+
+test('MCP - mantiene el proyecto de la pestaña tras desconectar y reconectar al mismo servidor, pero no al cambiar de servidor', async (t) => {
+  const originalFetch = global.fetch;
+  const previousMcp = ChatState.get('mcp');
+  const manager = new MCP.McpManager();
+  const initProjects = [];
+
+  global.fetch = async (url, options = {}) => {
+    const body = JSON.parse(options.body || '{}');
+    const rawProject = options.headers?.['X-ZeroChat-Project'];
+    const requestedProject = rawProject ? decodeURIComponent(rawProject) : null;
+    if (body.method === 'initialize') {
+      initProjects.push({ url, project: requestedProject });
+      const defaultCwd = url.includes('7777') ? '/repo/remoto' : '/repo/default';
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          jsonrpc: '2.0',
+          id: body.id,
+          result: {
+            protocolVersion: '2024-11-05',
+            serverInfo: { name: 'ZeroChat', cwd: requestedProject || defaultCwd },
+            capabilities: { tools: {} },
+            tools: []
+          }
+        })
+      };
+    }
+    if (body.method === 'zerochat/project/set_directory') {
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({ jsonrpc: '2.0', id: body.id, result: { cwd: body.params.path } })
+      };
+    }
+    return { ok: true, status: 200, json: async () => ({ jsonrpc: '2.0', id: body.id, result: {} }) };
+  };
+
+  t.after(() => {
+    manager.setLiveStateWatch(false);
+    manager.dropClient();
+    global.fetch = originalFetch;
+    ChatState.set('mcp', previousMcp);
+  });
+
+  const first = await manager.connect({ url: 'http://127.0.0.1:6388', timeoutMs: 500 });
+  assert.equal(first.success, true);
+  assert.equal(ChatState.get('mcp').serverInfo.cwd, '/repo/default');
+
+  await manager.setProjectDirectory('/repo/otro');
+  assert.equal(ChatState.get('mcp').serverInfo.cwd, '/repo/otro');
+
+  // Caída de conexión: serverInfo pasa a null pero el proyecto de la pestaña se recuerda
+  await manager.markUnavailable(new Error('network error'));
+  assert.equal(ChatState.get('mcp').serverInfo, null);
+
+  initProjects.length = 0;
+  await manager.sendHeartbeat();
+  assert.equal(ChatState.get('mcp').status, 'connected');
+  assert.equal(ChatState.get('mcp').serverInfo.cwd, '/repo/otro');
+  assert.ok(initProjects.length >= 1);
+  assert.ok(initProjects.every(call => call.project === '/repo/otro'), 'Al reconectar al mismo servidor se reenvía el proyecto anterior');
+
+  // Al cambiar a otro servidor distinto no se arrastra el proyecto del servidor anterior
+  initProjects.length = 0;
+  const switched = await manager.connect({ url: 'http://127.0.0.1:7777', timeoutMs: 500 });
+  assert.equal(switched.success, true);
+  assert.equal(ChatState.get('mcp').serverInfo.cwd, '/repo/remoto');
+  assert.deepEqual(initProjects, [{ url: 'http://127.0.0.1:7777', project: null }]);
+});
