@@ -335,13 +335,16 @@ class ServerRunsInfrastructureTest(unittest.TestCase):
                                          [{"id": "img_1", "dataUrl": "data:image/png;base64,AA"}])
             zerochat.rag_commit_document(target, "doc_a")
         parse = lambda fields: zerochat.parse_run_request(run_md({"agent": "rag-images", "prompt": "Describe", **fields}).encode())
-        top = zerochat.RAG_PART_MAX_BYTES
-        request = parse({"describeImages": branch_id, "minImageBytes": 0, "maxImageBytes": top})
-        self.assertEqual((request["describeImages"], request["minImageBytes"], request["maxImageBytes"]), (branch_id, 0, top))
+        limits = zerochat.RUN_FILE_IMAGE_LIMIT_KEYS
+        edges = {key: maximum for key, (_, maximum) in limits.items()}
+        request = parse({"describeImages": branch_id, **edges})
+        self.assertEqual({key: request[key] for key in ("describeImages", *limits)}, {"describeImages": branch_id, **edges})
+        lows = {key: minimum for key, (minimum, _) in limits.items()}
+        self.assertEqual({key: parse({"describeImages": branch_id, **lows})[key] for key in limits}, lows)
         self.assertEqual(request["reasoning"], "none", "Sin reasoning en el run-file, describir imágenes no razona")
         self.assertEqual(parse({"describeImages": branch_id, "reasoning": "high"})["reasoning"], "high")
-        for fields in ({"describeImages": branch_id, "maxImageBytes": top + 1}, {"describeImages": branch_id, "minImageBytes": 2, "maxImageBytes": 1},
-                       {"maxImageBytes": 5}, {"describeImages": "../x"}, {"describeImages": branch_id, "controller": True}):
+        out_of_range = [{"describeImages": branch_id, key: edge} for key, (minimum, maximum) in limits.items() for edge in (minimum - 1, maximum + 1)]
+        for fields in (*out_of_range, {"maxImageBytes": 5}, {"describeImages": "../x"}, {"describeImages": branch_id, "controller": True}):
             with self.assertRaises(ValueError, msg=fields):
                 parse(fields)
         with self.assertRaises(ValueError):
@@ -375,12 +378,12 @@ class ServerRunsInfrastructureTest(unittest.TestCase):
         zerochat.save_project_environment(CTX.key, {"systemDataPrompt": "Prompt"})
         self.assertEqual(launch({"maxImageBytes": zerochat.RAG_PART_MAX_BYTES + 1})[1]["code"], -32602)
         with mock.patch.object(zerochat, "launch_run_file", return_value={"run_id": "run_1", "pid": 1}) as launched:
-            result, err, _ = launch({"minImageBytes": 100})
+            result, err, _ = launch({"minImageSide": 64})
         self.assertIsNone(err)
         request, cwd = launched.call_args.args
         self.assertEqual(cwd, Path(CTX.workspace_dir))
-        self.assertEqual({key: request[key] for key in ("agent", "profile", "describeImages", "minImageBytes", "prompt")},
-                         {"agent": "rag-images", "profile": "qwen", "describeImages": branch_id, "minImageBytes": 100, "prompt": "Describe"})
+        self.assertEqual({key: request[key] for key in ("agent", "profile", "describeImages", "minImageSide", "prompt")},
+                         {"agent": "rag-images", "profile": "qwen", "describeImages": branch_id, "minImageSide": 64, "prompt": "Describe"})
         self.assertEqual(result, {"conversationId": request["conversation_id"], "runId": "run_1"})
 
     def test_run_file_valida_la_peticion_crea_o_continua_la_conversacion_y_exige_entorno_guardado(self):

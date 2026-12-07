@@ -109,8 +109,8 @@
   const imageStats = branchId => request('zerochat/rag/images/stats', { branchId });
 
   /** Lanza en el proyecto la descripción de las imágenes pendientes de la rama con un perfil del servidor y sus topes. */
-  const describeImages = (branchId, { profile, minImageBytes, maxImageBytes }) => request('zerochat/rag/images/describe', {
-    branchId, profile, minImageBytes, maxImageBytes, prompt: IMAGE_DESCRIPTION_PROMPT
+  const describeImages = (branchId, { profile, minImageSide, maxImageMegapixels, maxImageBytes }) => request('zerochat/rag/images/describe', {
+    branchId, profile, minImageSide, maxImageMegapixels, maxImageBytes, prompt: IMAGE_DESCRIPTION_PROMPT
   });
 
   const activeBranchIds = () => getConfig().getActive().serverRagBranchIds;

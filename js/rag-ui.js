@@ -91,8 +91,10 @@
   }
 
   const KB = 1024;
-  // Por debajo de esto suelen ser iconos y viñetas, que no merecen una llamada al modelo.
-  const DEFAULT_DESCRIBE_MIN_KB = 4;
+  // Con el lado menor por debajo de esto suelen ser iconos y viñetas, que no merecen una llamada al modelo.
+  const DEFAULT_DESCRIBE_MIN_SIDE = 64;
+  // Por encima, hasta un modelo de visión grande (Qwen-VL admite unos 16 MP) reescala la imagen y la llamada se alarga.
+  const DEFAULT_DESCRIBE_MAX_MEGAPIXELS = 16;
 
   /**
    * Perfiles con los que el runner puede describir imágenes: de modelo con visión, no agentes CLI ni WebLLM, que no
@@ -104,11 +106,12 @@
       && registry.resolve(settings.apiUrl, settings.apiType).getCapabilities(settings.model).vision !== false);
   }
 
-  /** Topes en bytes de los campos en KB, o null si no son números válidos o el mínimo supera al máximo. */
-  function describeLimits(minKb, maxKb) {
+  /** Topes de la descripción a partir de los campos (lado en px, megapíxeles y KB), o null si alguno no vale. */
+  function describeLimits(minSide, maxMegapixels, maxKb) {
     const maxAllowed = ingestion().MAX_RAG_IMAGE_BYTES / KB;
-    if (!Number.isFinite(minKb) || !Number.isFinite(maxKb) || minKb < 0 || maxKb <= 0 || minKb > maxKb || maxKb > maxAllowed) return null;
-    return { minImageBytes: Math.round(minKb * KB), maxImageBytes: Math.round(maxKb * KB) };
+    if (!Number.isInteger(minSide) || minSide < 0 || !Number.isInteger(maxMegapixels) || maxMegapixels < 1
+      || !Number.isFinite(maxKb) || maxKb <= 0 || maxKb > maxAllowed) return null;
+    return { minImageSide: minSide, maxImageMegapixels: maxMegapixels, maxImageBytes: Math.round(maxKb * KB) };
   }
 
   // ==========================================================================
@@ -264,7 +267,8 @@
         <div class="toggle-card-desc">${escapeHtml(hint)}</div>
         <div class="rag-images-launch">
           <select id="rag-describe-profile" class="combobox-select-helper" aria-label="${escapeHtml(t('rag_images_profile'))}" title="${escapeHtml(t('rag_images_profile'))}">${options}</select>
-          <label>${escapeHtml(t('rag_images_min_kb'))} <input type="number" id="rag-describe-min" min="0" max="${maxKb}" step="1" value="${DEFAULT_DESCRIBE_MIN_KB}"></label>
+          <label>${escapeHtml(t('rag_images_min_side'))} <input type="number" id="rag-describe-min-side" min="0" step="1" value="${DEFAULT_DESCRIBE_MIN_SIDE}"></label>
+          <label>${escapeHtml(t('rag_images_max_mp'))} <input type="number" id="rag-describe-max-mp" min="1" step="1" value="${DEFAULT_DESCRIBE_MAX_MEGAPIXELS}"></label>
           <label>${escapeHtml(t('rag_images_max_kb'))} <input type="number" id="rag-describe-max" min="1" max="${maxKb}" step="1" value="${maxKb}"></label>
           <button type="button" class="btn-primary" data-rag-describe${pending === 0 || !profiles.length ? ' disabled' : ''}>${Icons.get('image', { size: 12 })} <span>${escapeHtml(t('rag_images_describe'))}</span></button>
         </div>
@@ -590,7 +594,7 @@
   /** Lanza la descripción de las imágenes de la rama como agente del proyecto, que se sigue en el historial de Agentes. */
   async function launchImageDescription(button) {
     const feedback = $('rag-describe-feedback');
-    const limits = describeLimits(Number($('rag-describe-min').value), Number($('rag-describe-max').value));
+    const limits = describeLimits(Number($('rag-describe-min-side').value), Number($('rag-describe-max-mp').value), Number($('rag-describe-max').value));
     if (!limits) {
       showTimedStatus(feedback, t('rag_images_invalid_sizes', { max: ingestion().MAX_RAG_IMAGE_BYTES / KB }), 'error');
       return;

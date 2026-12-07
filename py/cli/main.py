@@ -36,7 +36,7 @@ from core.version import DEFAULT_UI_URL, UI_VERSION, VERSION, check_version, is_
 from run_mode.acp import kill_active_agents
 from run_mode.acp_run import is_cli_run, run_acp
 from run_mode.acp_tools import ACP_TOOLS_ENV, serve_acp_tools
-from run_mode.run_file import RUN_FILE_IMAGE_BYTE_KEYS, RUN_FILE_MAX_BYTES, RUN_LAUNCH_KEYS, parse_run_request_explicit
+from run_mode.run_file import RUN_FILE_IMAGE_LIMIT_KEYS, RUN_FILE_MAX_BYTES, RUN_LAUNCH_KEYS, parse_run_request_explicit
 from run_mode.run_profiles import (
     DEFAULT_RUN_PROFILE,
     cli_ignored_options_warning,
@@ -252,7 +252,7 @@ def _resolve_cli_run_profiles(parser: ZeroChatArgumentParser, args, requested_pr
 def _describe_images_options(parser: ZeroChatArgumentParser, options: dict, profile_name: str,
                              fallback_profile: str | None) -> dict | None:
     """describeImages y sus topes de --run-file, o None; llama al modelo desde el runner de Node, no desde un agente CLI."""
-    describe_images = {key: options[key] for key in ("describeImages", *RUN_FILE_IMAGE_BYTE_KEYS) if key in options} or None
+    describe_images = {key: options[key] for key in ("describeImages", *RUN_FILE_IMAGE_LIMIT_KEYS) if key in options} or None
     if describe_images and (profile_uses_cli(profile_name) or profile_uses_cli(fallback_profile)):
         parser.error("describeImages llama al modelo desde el runner de Node: no admite perfiles de agente CLI")
     return describe_images

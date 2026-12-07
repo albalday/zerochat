@@ -26,7 +26,7 @@ from rag.store import (
     rag_read_document,
     rag_update_branch,
 )
-from run_mode.run_file import RUN_FILE_IMAGE_BYTE_KEYS, format_run_request, parse_run_request
+from run_mode.run_file import RUN_FILE_IMAGE_LIMIT_KEYS, format_run_request, parse_run_request
 from run_mode.run_profiles import profile_uses_cli, resolve_general_profile
 from run_mode.state import launch_run_file
 from security.context import SecurityContext
@@ -54,7 +54,7 @@ def _launch_description(params: dict, ctx: SecurityContext) -> dict:
     if not get_project_environment(ctx.key)["saved"]:
         raise ValueError("El proyecto no tiene entorno guardado: guarda sus herramientas y permisos antes de lanzar")
     fields = {"agent": RAG_DESCRIBE_AGENT, "profile": profile["name"], "describeImages": branch["id"], "prompt": params.get("prompt")}
-    fields.update({key: params[key] for key in RUN_FILE_IMAGE_BYTE_KEYS if params.get(key) is not None})
+    fields.update({key: params[key] for key in RUN_FILE_IMAGE_LIMIT_KEYS if params.get(key) is not None})
     if not isinstance(fields["prompt"], str):
         raise ValueError("prompt debe ser un texto")
     request = parse_run_request(format_run_request(fields).encode("utf-8"))

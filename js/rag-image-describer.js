@@ -4,7 +4,8 @@
  * Lo usa el runner de Node en una ejecución `describeImages`: recorre las imágenes sin descripción de la rama con
  * zerochat/run/rag/* (el servidor solo le deja la de su ejecución), pide al modelo una descripción por imagen con la
  * instrucción de la ejecución, el título del documento y el texto que la rodea, y la guarda. No llama al modelo con las
- * que quedan fuera de los topes de tamaño ni con las idénticas a otra ya descrita (`known`), cuya descripción reutiliza.
+ * que quedan fuera de los topes (lado menor y megapíxeles, leídos de la cabecera, y bytes) ni con las idénticas a otra
+ * ya descrita (`known`), cuya descripción reutiliza.
  * Lo hecho queda guardado imagen a imagen: otra ejecución sigue con las que falten.
  */
 (function (root, factory) {
@@ -22,6 +23,52 @@
 
   // Fallos seguidos del modelo tras los que se deja la ejecución: su servidor ha dejado de responder.
   const MAX_CONSECUTIVE_FAILURES = 5;
+  const PIXELS_PER_MEGAPIXEL = 1000 * 1000;
+  // Marcadores JPEG SOFn que llevan las dimensiones (C4, C8 y CC son otros segmentos).
+  const isJpegFrameMarker = marker => marker >= 0xC0 && marker <= 0xCF && marker !== 0xC4 && marker !== 0xC8 && marker !== 0xCC;
+
+  /**
+   * Ancho y alto de una imagen PNG, GIF o JPEG de un data URL, leídos de su cabecera sin decodificar los píxeles;
+   * null si el formato no los da (SVG, otros) o los datos no se pueden leer.
+   */
+  function imageDimensions(dataUrl) {
+    const text = String(dataUrl || '');
+    let bytes;
+    try {
+      bytes = Uint8Array.from(atob(text.slice(text.indexOf(',') + 1)), char => char.charCodeAt(0));
+    } catch {
+      return null;
+    }
+    const u16 = at => (bytes[at] << 8) | bytes[at + 1];
+    const u32 = at => ((bytes[at] << 24) >>> 0) + (bytes[at + 1] << 16) + (bytes[at + 2] << 8) + bytes[at + 3];
+    const sized = (width, height) => (width > 0 && height > 0 ? { width, height } : null);
+    if (bytes.length >= 24 && bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4E && bytes[3] === 0x47) {
+      return sized(u32(16), u32(20));
+    }
+    if (bytes.length >= 10 && bytes[0] === 0x47 && bytes[1] === 0x49 && bytes[2] === 0x46) {
+      return sized(bytes[6] | (bytes[7] << 8), bytes[8] | (bytes[9] << 8));
+    }
+    if (bytes[0] !== 0xFF || bytes[1] !== 0xD8) return null;
+    let offset = 2;
+    while (offset + 9 <= bytes.length) {
+      if (bytes[offset] !== 0xFF) return null;
+      const marker = bytes[offset + 1];
+      if (marker === 0xFF) { offset += 1; continue; }
+      if (isJpegFrameMarker(marker)) return sized(u16(offset + 7), u16(offset + 5));
+      // RSTn, SOI, EOI y TEM no tienen longitud; tras SOS ya no hay cabecera de trama que buscar.
+      if ((marker >= 0xD0 && marker <= 0xD8) || marker === 0x01) { offset += 2; continue; }
+      if (marker === 0xD9 || marker === 0xDA) return null;
+      offset += 2 + u16(offset + 2);
+    }
+    return null;
+  }
+
+  /** Si la imagen queda fuera de los topes; con dimensiones desconocidas solo cuenta el de bytes. */
+  function outsideLimits(dataUrl, { minSide, maxPixels, maxBytes }) {
+    if (dataUrlByteSize(dataUrl) > maxBytes) return true;
+    const size = imageDimensions(dataUrl);
+    return Boolean(size) && (Math.min(size.width, size.height) < minSide || size.width * size.height > maxPixels);
+  }
 
   function describePrompt(instruction, target) {
     const { image, documentTitle, context } = target;
@@ -64,14 +111,17 @@
 
   /**
    * Describe las imágenes pendientes de la rama. `request(method, params)` llama a zerochat/run/rag/*, `connection`
-   * es la del modelo (apiUrl, apiType, apiKey, model, temperature, reasoningEffort), `limits` lleva minImageBytes y
-   * maxImageBytes opcionales. Informa del avance (`onProgress`), de cada imagen que falla (`onWarning`) y del consumo
+   * es la del modelo (apiUrl, apiType, apiKey, model, temperature, reasoningEffort), `limits` lleva minImageSide,
+   * maxImageMegapixels y maxImageBytes opcionales. Informa del avance (`onProgress`), de cada imagen que falla (`onWarning`) y del consumo
    * acumulado (`onUsage`). Devuelve el resumen en texto; lanza si el modelo no responde a la primera o falla
    * MAX_CONSECUTIVE_FAILURES veces seguidas.
    */
   async function describeBranchImages({ request, connection, instruction, limits = {}, signal, onProgress, onWarning, onUsage }) {
-    const minBytes = Number.isInteger(limits.minImageBytes) ? limits.minImageBytes : 0;
-    const maxBytes = Number.isInteger(limits.maxImageBytes) ? limits.maxImageBytes : Infinity;
+    const bounds = {
+      minSide: Number.isInteger(limits.minImageSide) ? limits.minImageSide : 0,
+      maxPixels: Number.isInteger(limits.maxImageMegapixels) ? limits.maxImageMegapixels * PIXELS_PER_MEGAPIXEL : Infinity,
+      maxBytes: Number.isInteger(limits.maxImageBytes) ? limits.maxImageBytes : Infinity
+    };
     const counts = { described: 0, reused: 0, skipped: 0, failed: 0 };
     const usage = getMessageTurns().createUsageAccumulator();
     let consecutiveFailures = 0;
@@ -94,8 +144,7 @@
         fail(item, error);
         return;
       }
-      const size = dataUrlByteSize(target.image?.dataUrl);
-      if (size < minBytes || size > maxBytes) {
+      if (outsideLimits(target.image?.dataUrl, bounds)) {
         counts.skipped += 1;
         return;
       }
