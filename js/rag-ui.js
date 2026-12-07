@@ -13,7 +13,7 @@
 
   const { escapeHtml, formatBytes, resolveDep, showTimedStatus } = Utils;
   const { t } = I18n;
-  const { RAG_LANGUAGE_LABEL_KEYS, RAG_MAX_NAME_CHARS, RAG_MAX_DESCRIPTION_CHARS } = Defaults;
+  const { RAG_LANGUAGE_LABEL_KEYS, RAG_MAX_NAME_CHARS, RAG_MAX_DESCRIPTION_CHARS, DEFAULT_DESCRIBE_MIN_SIDE } = Defaults;
   const ingestion = () => resolveDep('ChatIngestionEngine', './ingestionEngine.js');
   const backup = () => resolveDep('ChatRagBackup', './rag-backup.js');
   const getConfig = () => resolveDep('ChatConfig', './config-store.js');
@@ -91,9 +91,6 @@
   }
 
   const KB = 1024;
-  // Con el lado menor por debajo de esto suelen ser iconos, viñetas y logos, que no merecen una llamada al modelo: un
-  // gráfico o una tabla legibles rara vez miden menos.
-  const DEFAULT_DESCRIBE_MIN_SIDE = 100;
   // Por encima, hasta un modelo de visión grande (Qwen-VL admite unos 16 MP) reescala la imagen y la llamada se alarga.
   const DEFAULT_DESCRIBE_MAX_MEGAPIXELS = 16;
 

@@ -149,13 +149,17 @@ class PolicyEvaluationTest(ControllerTestCase):
         dec = self.evaluate("run_command", {"command": "cat /etc/passwd"})
         self.assertEqual((dec.status, dec.requires_approval), ("ask", True))
 
+        # allowAll permite herramientas sin regla y comandos locales (sin frenos base), pero mantiene directoryRules
         set_allow_all(self.controller, True)
-        dec = self.evaluate("run_command", {"command": "rm -rf /"})
-        self.assertEqual((dec.status, dec.reason), ("allow", "project_allow_all"))
+        self.assertEqual((self.evaluate("custom_tool").status, self.evaluate("custom_tool").reason), ("allow", "project_allow_all"))
+        self.assertTrue(self.evaluate("run_command", {"command": "sudo ls"}).allowed)
+        self.assertEqual(self.evaluate("run_command", {"command": "rm -rf /"}).status, "ask")
+        self.assertEqual(self.evaluate("write_file", {"path": "/etc/passwd"}).status, "ask")
 
         # allowAll es por proyecto: otro proyecto sigue gobernado por sus reglas RWX y confirmando fuera
         other_ctx = zerochat.SecurityContext(workspace_dir=(self.base_dir / "other").resolve())
         self.assertFalse(allow_all_of(self.controller, other_ctx))
+        self.assertEqual(self.evaluate("custom_tool", ctx=other_ctx).status, "ask")
         self.assertEqual(self.evaluate("run_command", {"command": "cat /etc/passwd"}, other_ctx).status, "ask")
 
         # Una denegación concreta prevalece sobre allowAll
@@ -287,9 +291,10 @@ class PolicyEvaluationTest(ControllerTestCase):
         set_rules(self.controller, [f"RWX:{self.norm_ws}/**"], self.ctx)
         self.assertTrue(self.evaluate("read_file", {"path": f"{self.norm_ws}/inside.txt"}).allowed)
         self.assertTrue(self.evaluate("run_command", {"command": "ls -la | grep test"}).allowed)
-        # Cada subcomando se valida por separado; tras una tubería, solo un filtro
+        # Cada subcomando se valida por separado; cualquier tubería local pasa sin lista cerrada de filtros
         self.assertTrue(self.evaluate("run_command", {"command": "npm test && ls -la | grep x"}).allowed)
-        for command in ("npm test && cat /etc/passwd", "cat script.txt | sh", "npm test; sudo ls"):
+        self.assertTrue(self.evaluate("run_command", {"command": "cat data.json | python3 -m json.tool"}).allowed)
+        for command in ("npm test && cat /etc/passwd", "npm test; sudo ls"):
             self.assertEqual(self.evaluate("run_command", {"command": command}).status, "ask", command)
         for path in ("/etc/passwd", "~/.ssh/id_rsa", "$HOME/.bashrc", "../outside.txt", "/workspace/../etc/passwd"):
             self.assertEqual(self.evaluate("read_file", {"path": path}).status, "ask", path)
@@ -308,7 +313,8 @@ class PolicyEvaluationTest(ControllerTestCase):
         set_patterns(self.controller, "git status *")
         self.assertEqual(self.evaluate("run_command", {"command": "npm test"}).reason, "directory_rule_allow")
 
-        # Una regla RW de proyecto amplía los argumentos de ruta de run_command (R: solo lecturas de fichero) y RWX permite cd+ejecución
+        # Una regla R de proyecto permite lecturas y consultas desde run_command, pero bloquea escrituras y borrados;
+        # RW permite escrituras y RWX permite además cd+ejecución
         extra_ro = self.base_dir / "extra_ro"
         extra_rw = self.base_dir / "extra_rw"
         extra_ro.mkdir()
@@ -317,14 +323,28 @@ class PolicyEvaluationTest(ControllerTestCase):
         norm_rw = zerochat.normalize_directory_path(str(extra_rw.resolve()))
         set_rules(self.controller, [f"RWX:{self.norm_ws}/**", f"R:{norm_ro}/**", f"RW:{norm_rw}/**"], self.ctx)
         self.assertTrue(self.evaluate("read_file", {"path": f"{norm_ro}/a.txt"}).allowed)
-        self.assertEqual(self.evaluate("run_command", {"command": f"ls {norm_ro}"}).status, "ask")
+        self.assertTrue(self.evaluate("run_command", {"command": f"ls {norm_ro}"}).allowed)
+        self.assertTrue(self.evaluate("run_command", {"command": f"cat < {norm_ro}/a.txt"}).allowed)
+        self.assertEqual(self.evaluate("run_command", {"command": f"rm {norm_ro}/a.txt"}).status, "ask")
+        self.assertEqual(self.evaluate("run_command", {"command": f"echo x > {norm_ro}/a.txt"}).status, "ask")
         self.assertTrue(self.evaluate("run_command", {"command": f"ls {norm_rw}"}).allowed)
         self.assertTrue(self.evaluate("run_command", {"command": f"git -C {norm_rw} status"}).allowed)
         self.assertEqual(self.evaluate("run_command", {"command": f"cd {norm_rw} && ls ../extra_rw/x"}).reason, "command_directory_without_execute")
         set_rules(self.controller, [f"RWX:{self.norm_ws}/**", f"R:{norm_ro}/**", f"RWX:{norm_rw}/**"], self.ctx)
         self.assertTrue(self.evaluate("run_command", {"command": f"cd {norm_rw} && ls ../extra_rw/x"}).allowed)
-        self.assertEqual(self.evaluate("run_command", {"command": f"python3 -c \"import os; os.system('cat {norm_rw}/x')\""}).status, "ask")
-        self.assertEqual(self.evaluate("run_command", {"command": f"ls {norm_rw}/../extra_ro"}).status, "ask")
+        # URLs, código inline y variables dinámicas no provocan falsos positivos de ruta (fail-open)
+        for command in ("git clone https://github.com/org/repo tmp/repo", "curl http://127.0.0.1:8000/api",
+                        "awk '{print $1}' datos.csv", "python3 -c \"print(1 / 2)\"",
+                        "git show HEAD@{1}", "grep -E 'price: $5' a.txt"):
+            self.assertTrue(self.evaluate("run_command", {"command": command}).allowed, command)
+        # Los patrones de comando ('git *', '*') nunca desactivan el control de rutas
+        set_patterns(self.controller, "git *", "*")
+        self.assertEqual(self.evaluate("run_command", {"command": "git diff --no-index /etc/passwd a.txt"}).status, "ask")
+        self.assertTrue(self.evaluate("run_command", {"command": f"git status {self.norm_ws}/a.txt"}).allowed)
+        self.assertEqual(self.evaluate("run_command", {"command": "sudo ls"}).status, "ask")
+        set_patterns(self.controller)
+        self.assertTrue(self.evaluate("run_command", {"command": f"ls {norm_rw}/../extra_ro"}).allowed)
+        self.assertEqual(self.evaluate("run_command", {"command": f"rm {norm_rw}/../extra_ro/a.txt"}).status, "ask")
 
         # RWX:/** desbloquea todo el árbol y comandos compuestos solo en ese proyecto
         other = self.base_dir / "restricted_other"
@@ -342,12 +362,14 @@ class PolicyEvaluationTest(ControllerTestCase):
         norm_rw = zerochat.normalize_directory_path(str(extra_rw.resolve()))
         norm_x = zerochat.normalize_directory_path(str(extra_x.resolve()))
         with unittest.mock.patch.object(zerochat, "COMMAND_SHELL", "posix"):
-            # Un $ entre comillas simples es texto literal; entre comillas dobles o sin comillas lo expande la shell
+            # Sustituciones $(...) se extraen y validan; variables dinámicas ($PAT) se permiten en modo fail-open
             set_rules(self.controller, [f"RWX:{self.norm_ws}/**", f"RW:{norm_rw}/**"], self.ctx)
             self.assertTrue(self.evaluate("run_command", {"command": f"grep '\\$(' {norm_rw}/a.sh"}).allowed)
-            for command in (f'grep "$(id)" {norm_rw}/a.sh', f"grep $PAT {norm_rw}/a.sh", f"grep 'x'$(id) {norm_rw}/a.sh"):
+            self.assertTrue(self.evaluate("run_command", {"command": f'grep "$(id)" {norm_rw}/a.sh'}).allowed)
+            self.assertTrue(self.evaluate("run_command", {"command": f"grep $PAT {norm_rw}/a.sh"}).allowed)
+            for command in (f'grep "$(sudo id)" {norm_rw}/a.sh', f"grep 'x'$(sudo id) {norm_rw}/a.sh"):
                 self.assertEqual(self.evaluate("run_command", {"command": command}).status, "ask", command)
-            # El programa que se ejecuta (la primera palabra tras las asignaciones) vale con X o RW; sus argumentos, con RW
+            # El programa que se ejecuta vale con X o RW; sus argumentos de consulta con R (o RW), los de escritura con W
             set_rules(self.controller, [f"RWX:{self.norm_ws}/**", f"X:{norm_x}/**", f"RW:{norm_rw}/**"], self.ctx)
             for command in (f"{norm_x}/tool --out {norm_rw}/r.txt", f"A=1 {norm_x}/tool", f"{norm_rw}/tool",
                             f"python3 {norm_rw}/s.py"):
@@ -361,59 +383,57 @@ class PolicyEvaluationTest(ControllerTestCase):
                    'git commit -m "a && b; c | d"', "python3 -c 'import math\nprint(math.factorial(5))'")
         for command in allowed:
             self.assertTrue(self.evaluate("run_command", {"command": command}).allowed, command)
-        for command, offer in (("git log | sh", "sh *"), ("sudo make; git status", "sudo make *")):
+        for command, offer, family in (("sudo make; git status", "sudo make *", "sudo *"),):
             dec = self.evaluate("run_command", {"command": command})
-            self.assertEqual((dec.reason, dec.rule_offer["command"]), ("command_outside_allowed_patterns", offer), command)
-        # Un literal con ruta externa o '~' no se ofrece como patrón de comando (sería de un solo uso y ensuciaría global)
-        for command in ("git status && cat /etc/passwd", "ls -la ~root/logs"):
+            self.assertEqual((dec.reason, dec.rule_offer["command"], dec.rule_offer.get("family")),
+                             ("command_requires_approval", offer, family), command)
+        # Rutas fuera de ~ no reciben oferta de patrón de comando (un patrón no se salta directoryRules)
+        for command in ("git status && cat /etc/passwd", "ls -la /etc/hosts"):
             dec = self.evaluate("run_command", {"command": command})
-            self.assertEqual((dec.reason, dec.rule_offer), ("command_outside_allowed_patterns", None), command)
-        # Un salto de línea dentro de comillas no se salta la comprobación de rutas externas
-        outside_multiline = self.evaluate("run_command", {"command": "python3 -c 'import pathlib\nprint(pathlib.Path(\"/etc/passwd\").read_text())'"})
-        self.assertEqual(outside_multiline.reason, "command_outside_allowed_patterns")
-        # Un comando envuelto en `bash -lc '…'` (como los manda Codex) se valida y se ofrece por lo que lleva dentro,
-        # también tras un cd; lo de dentro que no se puede validar sigue sin oferta.
+            self.assertEqual((dec.reason, dec.rule_offer), ("command_outside_directory_rules", None), command)
+        # Código inline entrecomillado se permite en modo fail-open (controlar python3 se hace con reglas de comando)
+        self.assertTrue(self.evaluate("run_command", {"command": "python3 -c 'import pathlib\nprint(1 / 2)'"}).allowed)
+        # Un comando envuelto en `bash -lc '…'` (como los manda Codex) se valida y se ofrece por lo que lleva dentro
         with unittest.mock.patch.object(zerochat, "COMMAND_SHELL", "posix"):
             self.assertTrue(self.evaluate("run_command", {"command": "/bin/bash -lc 'git status && npm run lint'"}).allowed)
-            self.assertEqual(zerochat.split_command("cd /tmp && /bin/bash -lc 'du -sh . | sort'"),
-                             [("", "cd /tmp"), ("&&", "du -sh ."), ("|", "sort")])
+            self.assertEqual([pc.raw for pc in zerochat.parse_shell_commands("cd /tmp && /bin/bash -lc 'du -sh . | sort'")],
+                             ["cd /tmp", "du -sh .", "sort"])
             self.assertEqual(self.evaluate("run_command", {"command": "bash -lc 'sudo make'"}).rule_offer["command"], "sudo make *")
-            self.assertEqual(self.evaluate("run_command", {"command": "bash -c 'git log $(rm x)'"}).reason, "command_chaining_requires_approval")
-            self.assertEqual(zerochat.split_command("bash -c ls extra"), [("", "bash -c ls extra")])
-        # "$(cat <<'X' … X)" con el delimitador entre comillas es un argumento literal (el commit de los agentes CLI):
-        # se valida por partes con su cuerpo entre comillas simples, que las comprobaciones de rutas siguen viendo.
+            self.assertEqual(self.evaluate("run_command", {"command": "bash -c 'git log $(sudo rm x)'"}).status, "ask")
+            self.assertEqual([pc.raw for pc in zerochat.parse_shell_commands("bash -c ls extra")], ["bash -c ls extra"])
+        # Heredocs literales y sin comillas se preprocesan; las sustituciones dentro de heredocs sin comillas se evalúan
         with unittest.mock.patch.object(zerochat, "COMMAND_SHELL", "posix"):
             commit = "git commit -q -m \"$(cat <<'EOF'\nfix: a && b; $(rm x) `y`\n\nCo-Authored-By: X <x@y>\nEOF\n)\" && git log -1"
             self.assertTrue(self.evaluate("run_command", {"command": commit}).allowed)
-            self.assertEqual(zerochat.split_command("git commit -m \"$(cat <<\"E\"\na\nb\n\nE\n)\""), [("", "git commit -m 'a\nb'")])
-            heredoc_python = "python3 -c \"$(cat <<'E'\nprint(open('/etc/passwd').read())\nE\n)\""
-            self.assertEqual(self.evaluate("run_command", {"command": heredoc_python}).reason, "command_outside_allowed_patterns")
-            # Entre comillas simples es texto: no se reescribe ni desalinea las comillas del resto.
-            quoted = "echo 'a \"$(cat <<\"E\"\nx\nE\n)\" b'"
-            self.assertEqual(zerochat.split_command(quoted), [("", quoted)])
-            # Delimitador sin comillas (el cuerpo se expande), <<-, otra orden, cat con argumentos, una línea igual al
-            # delimitador dentro del cuerpo (sh lo cerraría ahí) o algo entre el delimitador y el ')'.
-            for command in ("git commit -m \"$(cat <<EOF\n$(rm x)\nEOF\n)\"", "git commit -m \"$(cat <<-'E'\nx\nE\n)\"",
-                            "git commit -m \"$(sh <<'E'\nrm x\nE\n)\"", "git commit -m \"$(cat f <<'E'\nx\nE\n)\"",
-                            "git commit -m \"$(cat <<'E'\nx\nE\nrm x\nE\n)\"", "git commit -m \"$(cat <<'E'\nx\nE\nrm x\n)\""):
-                dec = self.evaluate("run_command", {"command": command})
-                self.assertEqual((dec.reason, dec.rule_offer), ("command_chaining_requires_approval", None), command)
-        # Lo que no se puede validar por partes pide permiso sin oferta de patrón
-        # Una redirección segura solo lo es entera: ni un fichero que empieza por /dev/null ni el descriptor 10.
-        with unittest.mock.patch.object(zerochat, "COMMAND_SHELL", "posix"):
-            self.assertEqual(zerochat.split_command("git log >/dev/null 2>&1| git status"), [("", "git log"), ("|", "git status")])
-            self.assertTrue(self.evaluate("run_command", {"command": "git log --grep='$(x) `y` <(z)' && git status"}).allowed)
+            self.assertEqual(self.evaluate("run_command", {"command": "git commit -m \"$(cat <<EOF\n$(sudo rm x)\nEOF\n)\""}).status, "ask")
+            self.assertEqual(self.evaluate("run_command", {"command": "cat <<'EOF' > nota.txt\nhola mundo\nEOF\ngit status"}).status, "allow")
+            self.assertEqual(self.evaluate("run_command", {"command": "cat <<'EOF' > /etc/nota.txt\nhola\nEOF"}).status, "ask")
+            # Comentarios, saltos de línea, &, wrappers, env vars iniciales, basename, if/for y subshells con cd aislado
+            self.assertTrue(self.evaluate("run_command", {"command": "PYTHONPATH=. env -u DEBUG time timeout 30 .venv/bin/pytest -q > out.log 2>&1 # ok"}).allowed)
+            self.assertTrue(self.evaluate("run_command", {"command": "if test -f a.txt; then cat a.txt; fi\nfor f in a.py b.py; do echo ok; done"}).allowed)
+            self.assertEqual(self.evaluate("run_command", {"command": "git log >/dev/null.txt"}).status, "ask")
+            self.assertEqual(self.evaluate("run_command", {"command": "git log > /etc/out.txt"}).status, "ask")
             # La continuación '\' + salto se borra como en sh, salvo entre comillas simples.
-            self.assertEqual(zerochat.split_command("git log \\\n -e \"a\\\nb\" 'c\\\nd' && su\\\ndo x"),
-                             [("", "git log  -e \"ab\" 'c\\\nd'"), ("&&", "sudo x")])
-        unsplittable = ("git log >/dev/null.txt", "git log 2>/dev/null-x", "git log 2>&10", "git log > out.txt", "git log $(rm x)", "git log `rm x`", "git status & rm x", "(git status)",
-                        "if git status; then rm x; fi", "git status &&", "git log\nrm x", 'git log "a',
-                        "eval 'echo x > out'", "source evil.sh", ". evil.sh", "exec sh",
-                        'git log "$(rm x)"', "git log it\\'s $(rm x)")
-        for command in unsplittable:
+            self.assertEqual([pc.raw for pc in zerochat.parse_shell_commands("git log \\\n -e \"a\\\nb\" 'c\\\nd' && su\\\ndo x")],
+                             ["git log -e ab c\\\nd", "sudo x"])
+        # Comillas o sustituciones sin cerrar piden confirmación sin oferta de patrón
+        for command in ('git log "a', "git log $(rm x", "git log `rm x"):
             dec = self.evaluate("run_command", {"command": command})
             self.assertEqual((dec.reason, dec.rule_offer), ("command_chaining_requires_approval", None), command)
         self.assertFalse(zerochat.matches_command_pattern("git status && ls", "git *"))
+
+    def test_subshell_cd_isolation_and_wrappers_matching(self):
+        set_rules(self.controller, [f"RWX:{self.norm_ws}/**"], self.ctx)
+        sub = self.workspace / "sub"
+        sub.mkdir()
+        # Un cd dentro de (...) no altera el cwd de los comandos posteriores
+        self.assertTrue(self.evaluate("run_command", {"command": "(cd sub && cd .. && ls) && ls"}).allowed)
+        # Tras salir de (cd sub), 'cd ..' sale del proyecto porque el cwd volvió a la raíz
+        self.assertEqual(self.evaluate("run_command", {"command": "(cd sub && ls) && cd .. && ls"}).reason, "command_directory_outside_rules")
+        # Wrappers y basename de ejecutables casan con los patrones de comando
+        set_patterns(self.controller, "pytest *", "ask: git push *")
+        self.assertEqual(self.evaluate("run_command", {"command": "CI=1 time timeout 60 .venv/bin/pytest -q"}).reason, "command_pattern_allow")
+        self.assertEqual(self.evaluate("run_command", {"command": "GIT_PAGER=cat env git push origin main"}).status, "ask")
 
     def test_every_cd_must_be_covered_by_directory_rules(self):
         set_rules(self.controller, [f"RWX:{self.norm_ws}/**"], self.ctx)
@@ -425,11 +445,10 @@ class PolicyEvaluationTest(ControllerTestCase):
         for command in ("cd /etc && git status", "git status && cd /etc && ls", "cd src && cd .. && cd .. && ls"):
             dec = self.evaluate("run_command", {"command": command})
             self.assertEqual((dec.reason, dec.rule_offer), ("command_directory_outside_rules", None), command)
-        # Un cd que solo la shell resuelve o que va escondido no se valida por partes
-        for command in ("cd ~ && ls", "cd $HOME && ls", "cd - && ls", "cd && ls", "cd s* && ls", "x=1 cd /etc && ls",
-                        "command cd /etc; ls", "command -- cd /etc; ls", "command -p cd /etc; ls", "Set-Location /etc; ls",
+        # Un cd a ~, sin argumentos o tras wrappers se resuelve y se valida frente a las reglas de directorio
+        for command in ("cd ~ && ls", "cd && ls", "x=1 cd /etc && ls", "command cd /etc; ls", "command -p cd /etc; ls",
                         "pushd /etc && ls"):
-            self.assertEqual(self.evaluate("run_command", {"command": command}).reason, "command_chaining_requires_approval", command)
+            self.assertEqual(self.evaluate("run_command", {"command": command}).reason, "command_directory_outside_rules", command)
 
     def test_rule_offer_for_commands_and_directories(self):
         set_rules(self.controller, [f"RX:{self.norm_ws}/**"], self.ctx)
@@ -437,7 +456,6 @@ class PolicyEvaluationTest(ControllerTestCase):
             "sudo ./myui --port 8080": "sudo *",
             f"cd {self.norm_ws} && sudo git status": "sudo git *",  # el cd no forma parte del patrón
             "sudo npm a && sudo npm b": "sudo npm *",              # un patrón común a los subcomandos
-            "git log | tee -a out.log": "tee *",                    # una opción no es un subcomando
         }
         for command, pattern in offers.items():
             offer = self.evaluate("run_command", {"command": command}).rule_offer
@@ -460,12 +478,15 @@ class PolicyEvaluationTest(ControllerTestCase):
         (home / ".ssh").mkdir()
         norm_out = zerochat.normalize_directory_path(str(outbox))
         with unittest.mock.patch.object(Path, "home", return_value=home):
+            # Oferta de lectura (R:) cuando el comando solo consulta una carpeta bajo ~
+            offer_ro = self.evaluate("run_command", {"command": f"ls -la {norm_out}/"}).rule_offer
+            self.assertEqual(offer_ro, {"type": "directory", "access": "R", "directoryRule": f"R:{norm_out}/**"})
             for command in (f"cp informes/r.html {norm_out}/ && ls -la {norm_out}/", f"cp informes/r.html {norm_out}/nuevo.html",
                             f"{norm_out}/run.sh"):
                 offer = self.evaluate("run_command", {"command": command}).rule_offer
                 self.assertEqual(offer, {"type": "directory", "access": "RW", "directoryRule": f"RW:{norm_out}/**"}, command)
             # Ni la carpeta personal entera, ni una oculta, ni fuera de ella, ni si con la regla seguiría preguntando
-            for command in (f"ls {home}", f"cat {home}/.ssh/id_rsa", "cat /etc/hosts", f"ls {norm_out} | python3",
+            for command in (f"ls {home}", f"cat {home}/.ssh/id_rsa", "cat /etc/hosts",
                             f"sudo ls {norm_out}", f"cp {norm_out}/a ~/b"):
                 offer = self.evaluate("run_command", {"command": command}).rule_offer
                 self.assertNotEqual((offer or {}).get("type"), "directory", command)
@@ -479,17 +500,15 @@ class PolicyEvaluationTest(ControllerTestCase):
         set_rules(self.controller, [f"RWX:{self.norm_ws}/**", f"RWX:{norm_notes}/**"], self.ctx)
         with unittest.mock.patch.object(zerochat, "COMMAND_SHELL", "posix"), unittest.mock.patch.object(Path, "home", return_value=home):
             # ~ al empezar palabra fuera de comillas y $HOME/$PWD fuera de comillas simples son rutas como las demás;
-            # $PWD sigue a los cd del comando.
+            # $PWD sigue a los cd del comando (también en carpetas con espacios).
             for command in ("ls ~/notes ~/notes/", 'cat "$HOME/notes/a b.txt"', "cat ${HOME}/notes/a", "ls $PWD",
-                            "cat src/$HOME", f"cd {norm_notes} && cat $PWD/a"):
+                            "cat src/$HOME", f"cd {norm_notes} && cat $PWD/a", 'cd "a dir" && ls $PWD'):
                 self.assertTrue(self.evaluate("run_command", {"command": command}).allowed, command)
-            # Fuera de las reglas, lo que sh no expande (comillas, escape, ~user, tras '=', otra variable), un valor
-            # que no se puede pegar tal cual o una orden que puede cambiar HOME o PWD piden permiso.
-            for command in ("ls ~", "cat ~/secret", f"cd {norm_notes} && cat $PWD/../secret", "cat '$HOME/notes/a'",
-                            'cat "~/notes/a"', "cat \\~/notes/a", "cat ~root/notes", "grep --file=~/notes/a .",
-                            "cat $HOMEDIR/notes", 'cd "a dir" && ls $PWD', "HOME=src && ls ~/notes",
-                            'export H""OME=src; cat $HOME/notes/a', "read PWD; ls $PWD"):
+            # Rutas fuera de las reglas siguen pidiendo permiso; variables desconocidas o literales en comillas simples pasan en fail-open
+            for command in ("ls ~", "cat ~/secret", f"cd {norm_notes} && cat $PWD/../secret"):
                 self.assertEqual(self.evaluate("run_command", {"command": command}).status, "ask", command)
+            for command in ("cat '$HOME/notes/a'", "cat $HOMEDIR/notes"):
+                self.assertTrue(self.evaluate("run_command", {"command": command}).allowed, command)
             offer = self.evaluate("run_command", {"command": "cp informes/r.html ~/outbox/"}).rule_offer
             self.assertEqual(offer, {"type": "directory", "access": "RW",
                                      "directoryRule": f"RW:{zerochat.normalize_directory_path(str(home / 'outbox'))}/**"})
@@ -825,61 +844,89 @@ class ApprovedCallOnResumeTest(HandlerTestCase):
 
 
 class CommandPatternTest(HandlerTestCase):
-    def test_command_patterns_match_argument_by_argument(self):
+    def test_command_patterns_match_glob_expressions_and_precedence(self):
         cases = [
             ("git status", "git status", True),
             ("git status", "git status -s", False),        # sin * el texto es exacto
             ("git status *", "git status", True),          # * final: cero o más argumentos
             ("git status *", "git status -s --long", True),
             ("git status *", "git statusx", False),
-            ("git sta*", "git status", True),              # * dentro de una palabra
-            ("git status", "git  status", True),           # los espacios no cuentan
+            ("git *", "git", True),
+            ("git *", "git clone https://github.com/org/repo", True),
+            ("git *", "git show HEAD@{1}", True),
+            ("git *", "gitk", False),                      # el espacio exige límite de palabra
+            ("git*", "gitk", True),                        # comodín pegado al prefijo
+            ("git sta*", "git status", True),
+            ("git status", "git  status", True),
             ("git status", "/usr/bin/git status", True),
-            ("git * -n *", "git log -n 3", True),          # * suelto: un argumento
-            ("rm /tmp/z/*", "rm /tmp/z/a.txt", True),
-            ("rm /tmp/z/*", "rm '/tmp/z/a b'", True),      # comillas: un solo argumento
-            ("rm /tmp/z/*", "rm /tmp/z/a /etc/passwd", False),
-            ("rm /tmp/z/*", "rm /tmp/z/a/b", False),       # * no cruza /
-            ("rm /tmp/z/*", "rm /tmp/z/..", False),
-            ("rm /tmp/z/.*", "rm /tmp/z/..", False),
-            ("rm /tmp/z/*", "rm /tmp/z/$X", False),        # lo que expande la shell
-            ("rm /tmp/z/*", "rm /tmp/z/{a,b}", False),
+            ("git * -n *", "git log -n 3", True),
+            ("*", "pytest -q", True),                      # comodín total
+            ("pytest*", "pytest3 -q", True),
+            ("./scripts/*", "./scripts/build.sh --fast", True),
             ("echo *", 'echo "sin cerrar', False),
-            # Los argumentos del * final cumplen lo mismo que un comodín y no son rutas absolutas
-            ("cat *", "cat ../../etc/passwd", False),
-            ("cat *", "cat /etc/passwd", False),
-            ("cat *", "cat ~/.ssh/id_rsa", False),
-            ("cat *", "cat $HOME/.bashrc", False),
-            ("cat *", "cat .?/passwd", False),             # glob que alcanza ..
-            ("ls * *", "ls a ../x", False),
-            ("git log *", "git log --output=/tmp/x", False),
-            ("git log *", "git log HEAD~3 -- src/a.js", True),
+            ("grep *", "grep -n '^agent:\\|^---' a.md", True),
+            ("grep *", 'grep -n "$x" a.md', True),
         ]
         for pattern, command, expected in cases:
             with self.subTest(pattern=pattern, command=command):
                 self.assertIs(zerochat.matches_command_pattern(command, pattern), expected)
-        # En sh la \ no abre una ruta y entre comillas simples nada se expande; entre dobles o escapada, sí
-        sh_cases = [
-            ("grep *", "grep -n '^agent:\\|^---' a.md", True),
-            ("grep *", "grep -n '$x' a.md", True),
-            ("grep *", 'grep -n "$x" a.md', False),
-            ("grep *", "grep -n \"'\" $x", False),
-            ("grep *", "grep -n it\\'s $x", False),
-            ("cat *", "cat '/etc/passwd'", False),
-        ]
-        with unittest.mock.patch.object(zerochat, "COMMAND_SHELL", "posix"):
-            for pattern, command, expected in sh_cases:
-                with self.subTest(shell="posix", pattern=pattern, command=command):
-                    self.assertIs(zerochat.matches_command_pattern(command, pattern), expected)
+
+        # Precedencia por especificidad y desempate: regla de usuario > freno base y deny > ask > allow
+        rules = ["git *", "ask: git push *", "git push origin dev", "deny: git push --force *"]
+        self.assertEqual(zerochat.evaluate_command_rules("git status", rules)[0], "allow")
+        self.assertEqual(zerochat.evaluate_command_rules("git push origin main", rules)[0], "ask")
+        self.assertEqual(zerochat.evaluate_command_rules("git push origin dev", rules)[0], "allow")
+        self.assertEqual(zerochat.evaluate_command_rules("git push --force origin main", rules)[0], "deny")
+        # Empate de especificidad: deny > ask > allow
+        self.assertEqual(zerochat.evaluate_command_rules("git push", ["git push *", "ask: git push *"])[0], "ask")
+        self.assertEqual(zerochat.evaluate_command_rules("git push", ["ask: git push *", "deny: git push *"])[0], "deny")
+        # Freno base (is_user=0) frente a regla de usuario (is_user=1)
+        defaults = ["ask: sudo *", "ask: systemctl *"]
+        self.assertEqual(zerochat.evaluate_command_rules("sudo ls", ["*"], defaults)[0], "ask")
+        self.assertEqual(zerochat.evaluate_command_rules("sudo ls", ["sudo *"], defaults)[0], "allow")
+        self.assertEqual(zerochat.evaluate_command_rules("systemctl status nginx", ["systemctl status *"], defaults)[0], "allow")
+        self.assertEqual(zerochat.evaluate_command_rules("systemctl restart nginx", ["systemctl status *"], defaults)[0], "ask")
+
+    def test_command_rules_apply_deny_and_ask_in_controller(self):
+        set_patterns(self.controller, "git *", "ask: git push *", "deny: git reset --hard *")
+        self.assertTrue(self.evaluate("run_command", {"command": "git status"}).allowed)
+        self.assertEqual(self.evaluate("run_command", {"command": "git push origin main"}).status, "ask")
+        self.assertEqual(self.evaluate("run_command", {"command": "git reset --hard HEAD"}).status, "deny")
+
+    def test_tool_wildcard_patterns_and_ask_exceptions(self):
+        self.controller.import_state({
+            "tools": {
+                "playwright__*": {"policy": "allow"},
+                "playwright__browser_run_code*": {"policy": "ask"},
+                "playwright__browser_run_code_unsafe": {"policy": "deny"},
+                "*": {"policy": "allow"},
+            }
+        }, self.ctx)
+        self.assertTrue(self.evaluate("playwright__browser_click", {}, server_id="playwright").allowed)
+        self.assertEqual(self.evaluate("playwright__browser_run_code_extra", {}, server_id="playwright").status, "ask")
+        self.assertEqual(self.evaluate("playwright__browser_run_code_unsafe", {}, server_id="playwright").status, "deny")
+        # Un comodín '*' en tools nunca autoriza run_command (que usa commandPatterns)
+        self.assertEqual(self.evaluate("run_command", {"command": "sudo ls"}).status, "ask")
+        # Una regla ask explícita en tools prevalece sobre allowAll y allow_server_always
+        self.controller.import_state({
+            "allowAll": True,
+            "servers": {"playwright": {"policy": "allow"}},
+        }, self.ctx)
+        self.assertEqual(self.evaluate("playwright__browser_run_code_extra", {}, server_id="playwright").status, "ask")
 
     def test_command_patterns_are_validated_normalized_and_limited(self):
-        set_patterns(self.controller, "git status *", "git  status  *", "git status", "git diff *", "git diff --stat")
+        set_patterns(self.controller, "allow: git status **", "git  status  *", "git status", "git diff *", "git diff --stat")
         self.assertEqual(saved_patterns()["global"], ["git status *", "git diff *"])
+        # clean_pattern_list conserva excepciones intermedias de distinto efecto
+        self.controller.import_state({
+            "commandPatterns": {"global": ["git *", "ask: git push *", "git push origin *", "git status *"], "project": []}
+        }, self.ctx)
+        self.assertEqual(saved_patterns()["global"], ["git *", "ask: git push *", "git push origin *"])
 
         def store(global_patterns, project_patterns=None):
             self.controller.import_state({"commandPatterns": {"global": global_patterns, "project": project_patterns or []}}, self.ctx)
 
-        for bad in (["git; rm"], ["git $(x)"], [""], ["*"], ["g* log"], ["git **"], ["git 'x'"], [3], "git"):
+        for bad in (["git; rm"], ["git | sh"], ["git > out"], [""], ["ask:"], ["deny:   "], ["git\nrm"], [3], "git"):
             with self.assertRaises(ValueError, msg=repr(bad)):
                 store(bad)
         with self.assertRaises(ValueError):
@@ -892,7 +939,7 @@ class CommandPatternTest(HandlerTestCase):
         # Solo los patrones autorizan run_command de forma permanente, aunque la base de datos diga otra cosa
         zerochat.update_security_policy_data(
             cwd().key,
-            lambda global_data, proj_data, _other: ({
+            lambda global_data, proj_data: ({
                 **(global_data or {}),
                 "tools": {"run_command": {"policy": "allow", "scope": "permanent"}},
                 "commandPatterns": [],
@@ -915,14 +962,17 @@ class CommandPatternTest(HandlerTestCase):
         self.controller.import_state({"commandPatterns": {"global": [], "project": []}}, ctx_a)
         self.assertEqual(saved_patterns(), {"global": [], "projects": {ctx_b.key: ["npm test *"]}})
 
-        # El tope cuenta los patrones globales y los de todos los proyectos: N se acepta y N+1 no
+        # El tope MAX_COMMAND_PATTERNS se aplica por ámbito (global, project, session): N pasa y N+1 falla
         limit = zerochat.MAX_COMMAND_PATTERNS
-        half = limit // 2
-        self.controller.import_state({"commandPatterns": {"global": [], "project": [f"b{i}" for i in range(half)]}}, ctx_b)
-        self.controller.import_state({"commandPatterns": {"global": [], "project": [f"a{i}" for i in range(limit - half)]}}, ctx_a)
+        self.controller.import_state({"commandPatterns": {"global": [f"g{i}" for i in range(limit)], "project": [f"b{i}" for i in range(limit)]}}, ctx_b)
+        self.controller.import_state({"commandPatterns": {"global": [f"g{i}" for i in range(limit)], "project": [f"a{i}" for i in range(limit)]}}, ctx_a)
         with self.assertRaisesRegex(ValueError, "máximo"):
-            self.controller.import_state({"commandPatterns": {"global": [], "project": [f"a{i}" for i in range(limit - half + 1)]}}, ctx_a)
-        self.assertEqual(len(saved_patterns()["projects"][ctx_b.key]), half)
+            self.controller.import_state({"commandPatterns": {"global": [f"g{i}" for i in range(limit + 1)], "project": []}}, ctx_a)
+        with self.assertRaisesRegex(ValueError, "máximo"):
+            self.controller.import_state({"commandPatterns": {"global": [], "project": [f"a{i}" for i in range(limit + 1)]}}, ctx_a)
+        with self.assertRaisesRegex(ValueError, "máximo"):
+            self.controller.apply_session_overlay({"commandPatterns": {"session": [f"s{i}" for i in range(limit + 1)]}}, ctx_a)
+        self.assertEqual(len(saved_patterns()["projects"][ctx_b.key]), limit)
 
     @unittest.mock.patch.object(zerochat, "execute_tool", return_value=({"content": [], "isError": False}, None, ""))
     def test_approving_a_folder_offer_lets_the_command_pass_only_with_that_folder(self, _execute_tool):
@@ -1027,7 +1077,7 @@ class PowerShellCommandTest(ControllerTestCase):
     def test_powershell_commands_split_with_its_quoting_and_operators(self):
         split = zerochat.split_command
         # La \ no escapa: "C:\" cierra la comilla y lo que sigue es otro subcomando (sh lo leería como un solo echo)
-        self.assertEqual(split('echo "C:\\" ; Remove-Item src'), [("", 'echo "C:\\"'), (";", "Remove-Item src")])
+        self.assertEqual([s for _, s in split('echo "C:\\" ; Remove-Item src')], ['echo C:\\', "Remove-Item src"])
         with unittest.mock.patch.object(zerochat, "COMMAND_SHELL", "posix"):
             self.assertIsNone(split('echo "C:\\" ; Remove-Item src'))
         # La comilla se repite dentro de comillas; las tipográficas valen como las ASCII
@@ -1035,32 +1085,30 @@ class PowerShellCommandTest(ControllerTestCase):
         self.assertEqual(zerochat.split_words("cat \u2018C:\\x y\u2019"), ["cat", "C:\\x y"])
         with self.assertRaises(ValueError):
             zerochat.split_words("cat 'C:\\x")
-        # Bloques de script, comilla invertida, llamada con & y redirecciones a fichero no se validan por partes;
-        # /dev/null es un fichero más y lo descartado va a $null
-        for command in ("Invoke-Command { Remove-Item src }", "ls | % { $_ }", "echo `whoami`", "& .\\build.ps1",
-                        "npm test > /dev/null", "npm test > out.txt"):
-            self.assertIsNone(split(command), command)
-        for command in ("iex 'Remove-Item src'", "Invoke-Expression 'Remove-Item src'"):
-            self.assertEqual(self.evaluate("run_command", {"command": command}).reason, "command_chaining_requires_approval", command)
-        self.assertEqual(split("npm test 2>$null; npm run lint *>$null"), [("", "npm test"), (";", "npm run lint")])
-        for command in ("npm test >$null.txt", "npm test 2>$null-out.txt", "npm test 2>&10"):
-            self.assertIsNone(split(command), command)
-        # PowerShell no distingue mayúsculas: CD también cambia de carpeta
+        # Redirecciones a $null se descartan; redirecciones a fichero se extraen en writes
+        self.assertEqual([s for _, s in split("npm test 2>$null; npm run lint *>$null")], ["npm test", "npm run lint"])
+        parsed_redir = zerochat.parse_shell_commands("npm test > out.txt")
+        self.assertEqual((parsed_redir[0].raw, parsed_redir[0].writes), ("npm test", ("out.txt",)))
+        parsed_other = zerochat.parse_shell_commands("npm test >$null.txt")
+        self.assertEqual(parsed_other[0].writes, ("$null.txt",))
+        # PowerShell no distingue mayúsculas: CD y Set-Location también cambian de carpeta
         self.assertEqual(zerochat.cd_target("CD src"), "src")
+        self.assertEqual(zerochat.cd_target("Set-Location src"), "src")
 
     def test_powershell_paths_and_global_commands_need_approval(self):
-        # Las rutas de Windows llegan enteras a las reglas de directorio (sh dejaba C:\x en C:x, que no es una ruta)
-        self.assertEqual(zerochat.command_outside_references("Get-Content 'C:\\Users\\x\\a b.txt' C:\\Windows\\win.ini", None),
-                         [("C:\\Users\\x\\a b.txt", False), ("C:\\Windows\\win.ini", False)])
-        self.assertEqual(zerochat.command_outside_references("C:\\Tools\\tool.exe ..\\otro\\a.txt", None),
-                         [("C:\\Tools\\tool.exe", True), ("..\\otro\\a.txt", False)])
+        # Las rutas de Windows llegan enteras al extractor de paths (con R/W/X según la orden)
+        pc1 = zerochat.parse_shell_commands("Get-Content 'C:\\Users\\x\\a b.txt' C:\\Windows\\win.ini")[0]
+        self.assertEqual(zerochat.extract_command_paths(pc1, str(self.workspace)),
+                         [("C:\\Users\\x\\a b.txt", "R"), ("C:\\Windows\\win.ini", "R")])
+        pc2 = zerochat.parse_shell_commands("C:\\Tools\\tool.exe ..\\otro\\a.txt")[0]
+        self.assertEqual(zerochat.extract_command_paths(pc2, str(self.workspace)),
+                         [("C:\\Tools\\tool.exe", "X"), ("..\\otro\\a.txt", "R")])
         for command in ("cat ..\\otro\\a.txt", "C:\\Windows\\System32\\sudo.exe ls", "runas /user:admin cmd",
                         "Start-Process pwsh -Verb RunAs", "Format-Volume -DriveLetter D", "Stop-Service wuauserv",
                         "npm test; Restart-Computer"):
             self.assertEqual(self.evaluate("run_command", {"command": command}).status, "ask", command)
-        # En PowerShell la \ sí abre una ruta y las comillas simples no cambian nada
-        self.assertFalse(zerochat.matches_command_pattern("cat \\Windows\\win.ini", "cat *"))
-        self.assertFalse(zerochat.matches_command_pattern("echo '$x'", "echo *"))
+        # En PowerShell el ejecutable no distingue mayúsculas al casar expresiones
+        self.assertTrue(zerochat.matches_command_pattern("GIT status", "git *"))
         for command in ("Get-ChildItem src", "cat .\\src\\a.txt", "npm test 2>$null", "git status; git log"):
             self.assertTrue(self.evaluate("run_command", {"command": command}).allowed, command)
 
@@ -1122,7 +1170,7 @@ class SessionLifecycleTest(HandlerTestCase):
         self.assertFalse(allow_all_of(self.controller))
         self.assertIsNone(tool_entry(self.controller, "custom_tool"))
 
-    def test_unattended_run_respects_project_allow_all_except_explicit_deny(self):
+    def test_unattended_run_respects_project_allow_all_and_directory_rules(self):
         set_allow_all(self.controller, True)
         set_tool(self.controller, "db_tool", zerochat.POLICY_DENY)
         self.addCleanup(setattr, zerochat, "RUN_SESSION", None)
@@ -1131,8 +1179,10 @@ class SessionLifecycleTest(HandlerTestCase):
 
         self.assertTrue(allow_all_of(self.controller))
         self.assertTrue(self.evaluate("browser_session", {}).allowed)
-        self.assertTrue(self.evaluate("write_file", {"path": "/etc/passwd"}).allowed)
-        self.assertTrue(self.evaluate("run_command", {"command": "rm -rf /tmp/x"}).allowed)
+        self.assertTrue(self.evaluate("run_command", {"command": "sudo ls"}).allowed)
+        # Incluso con allowAll, directoryRules sigue protegiendo rutas fuera del proyecto
+        self.assertEqual(self.evaluate("write_file", {"path": "/etc/passwd"}).status, zerochat.POLICY_ASK)
+        self.assertEqual(self.evaluate("run_command", {"command": "rm -rf /tmp/x"}).status, zerochat.POLICY_ASK)
         self.assertEqual(self.evaluate("db_tool", {}).status, zerochat.POLICY_DENY)
 
     def test_maintenance_directory_with_root_rw_allows_unrestricted_run_while_other_stays_contained(self):

@@ -97,6 +97,10 @@ test('ChatToolSecurity - mutaciones envían parches parciales y adoptan la respu
   assert.equal(manager.getToolPolicy('tool1'), null);
   assert.equal(manager.getToolPolicy('tool2'), 'deny');
 
+  // 'ask' revoca por defecto; con explicitAsk: true guarda una regla de freno ask (p. ej. frente a comodines)
+  await manager.setToolPolicy('playwright__browser_run_code*', 'ask', { explicitAsk: true });
+  assert.equal(manager.getToolPolicy('playwright__browser_run_code*'), 'ask');
+
   // 4. Servidores: setServerPolicy y revokeServerPolicy con null
   await manager.setServerPolicy('srv1', 'allow', { serverName: 'srv1' });
   assert.equal(manager.getServerPolicy('srv1'), 'allow');

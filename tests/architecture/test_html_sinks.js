@@ -33,7 +33,7 @@ const REVIEWED_USES = {
   'js/ui-composer.js': 3,
   'js/ui-conversation.js': 12,
   'js/ui-dialogs.js': 1,
-  'js/ui-mcp.js': 6,
+  'js/ui-mcp.js': 5,
   'js/ui-models.js': 4,
   'js/ui-profile-test.js': 1,
   'js/ui-profiles.js': 2,

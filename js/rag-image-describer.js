@@ -11,14 +11,15 @@
  */
 (function (root, factory) {
   if (typeof exports === 'object' && typeof module !== 'undefined') {
-    module.exports = factory(require('./utils.js'));
+    module.exports = factory(require('./utils.js'), require('./defaults.js'));
   } else {
-    root.ChatRagImageDescriber = factory(root.ChatUtils);
+    root.ChatRagImageDescriber = factory(root.ChatUtils, root.ChatDefaults);
   }
-}(typeof self !== 'undefined' ? self : this, function (Utils) {
+}(typeof self !== 'undefined' ? self : this, function (Utils, Defaults) {
   'use strict';
 
   const { resolveDep, dataUrlByteSize, SAFE_IMAGE_MIME_TYPES } = Utils;
+  const { DEFAULT_DESCRIBE_MIN_SIDE } = Defaults;
   const getAPI = () => resolveDep('ChatAPI', './api.js');
   const getMessageTurns = () => resolveDep('ChatMessageTurns', './message-turns.js');
 
@@ -123,7 +124,7 @@
    */
   async function describeBranchImages({ request, connection, instruction, limits = {}, signal, onProgress, onWarning, onUsage }) {
     const bounds = {
-      minSide: Number.isInteger(limits.minImageSide) ? limits.minImageSide : 0,
+      minSide: Number.isInteger(limits.minImageSide) ? limits.minImageSide : DEFAULT_DESCRIBE_MIN_SIDE,
       maxPixels: Number.isInteger(limits.maxImageMegapixels) ? limits.maxImageMegapixels * PIXELS_PER_MEGAPIXEL : Infinity,
       maxBytes: Number.isInteger(limits.maxImageBytes) ? limits.maxImageBytes : Infinity
     };

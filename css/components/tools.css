@@ -1714,6 +1714,100 @@ button.command-jobs-link:focus-visible {
   cursor: not-allowed;
 }
 
+.tool-auth-cmd-presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.3rem;
+}
+
+.btn-auth-cmd-preset {
+  padding: 0.15rem 0.45rem;
+  font-size: 0.72rem;
+  color: var(--text-muted);
+  background: var(--bg-surface);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+
+.btn-auth-cmd-preset:hover,
+.btn-auth-cmd-preset[aria-pressed="true"] {
+  color: var(--primary);
+  background: var(--primary-soft);
+  border-color: var(--primary);
+}
+
+.mcp-auth-badge.status-ask {
+  color: var(--warning-text);
+  background: var(--warning-soft);
+  border: 1px solid var(--warning-border);
+}
+
+.mcp-auth-tool-add {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.4rem 0.5rem;
+  background: var(--bg-hover);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-sm);
+}
+
+.mcp-auth-tool-input {
+  flex: 1 1 10rem;
+  min-width: 0;
+  padding: 0.25rem 0.45rem;
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+  color: var(--text-main);
+  background: var(--bg-surface);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-sm);
+}
+
+.mcp-auth-tool-effect-select,
+.mcp-auth-cmd-effect-select {
+  flex: 0 0 auto;
+  padding: 0.25rem 0.35rem;
+  font-size: 0.72rem;
+  color: var(--text-main);
+  background: var(--bg-surface);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-sm);
+}
+
+.btn-add-tool-rule {
+  flex: 0 0 auto;
+  padding: 0.25rem 0.55rem;
+  white-space: nowrap;
+  font-size: 0.72rem;
+  color: var(--text-main);
+  background: var(--bg-surface);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+
+.mcp-auth-tool-error {
+  flex: 1 0 100%;
+  margin: 0;
+  font-size: 0.72rem;
+  color: var(--danger-text);
+}
+
+.mcp-auth-cmd-chip.is-ask {
+  color: var(--warning-text);
+  background: var(--warning-soft);
+  border-color: var(--warning-border);
+}
+
+.mcp-auth-cmd-chip.is-deny {
+  color: var(--danger-text);
+  background: var(--danger-soft);
+  border-color: var(--danger-border);
+}
+
 /* Patrones de comando: una fila por alcance (etiqueta | patrones) y la fila de alta con su alcance. */
 .mcp-auth-cmd-patterns {
   display: grid;

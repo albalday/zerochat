@@ -42,8 +42,8 @@ def prompt(msg):
         copilot = mode.startswith("cp")
         if mode == "zcwait":
             name, raw, output = (
-                "mcp_zerochat_run_command", {"command": "curl http://x", "toolSummary": "c"},
-                json.dumps({"awaitingApproval": True, "toolName": "run_command", "serverId": "", "arguments": {"command": "curl http://x"},
+                "mcp_zerochat_run_command", {"command": "sudo curl http://x", "toolSummary": "c"},
+                json.dumps({"awaitingApproval": True, "toolName": "run_command", "serverId": "", "arguments": {"command": "sudo curl http://x"},
                             "ruleOffer": None, "details": "fuera"}),
             )
         elif mode in ("zcask", "cpask"):
@@ -274,7 +274,7 @@ class AcpRunTest(unittest.TestCase):
         self.log = self.dir / "log.jsonl"
         (self.dir / "proj").mkdir()
         self.ctx = use_project(self, self.dir / "proj")
-        env = {"FAKE_ACP_LOG": str(self.log), "FAKE_ACP_CMD": "curl http://x"}
+        env = {"FAKE_ACP_LOG": str(self.log), "FAKE_ACP_CMD": "sudo curl http://x"}
         patcher = unittest.mock.patch.dict(os.environ, env)
         patcher.start()
         self.addCleanup(patcher.stop)
@@ -326,10 +326,10 @@ class AcpRunTest(unittest.TestCase):
         history = zerochat.get_conversation("session_acp_1")["history"]
         self.assertEqual([m["role"] for m in history], ["user", "assistant", "tool"])
         call = history[1]["tool_calls"][0]
-        self.assertEqual((call["function"]["name"], json.loads(call["function"]["arguments"])), ("run_command", {"command": "curl http://x"}))
+        self.assertEqual((call["function"]["name"], json.loads(call["function"]["arguments"])), ("run_command", {"command": "sudo curl http://x"}))
         result = json.loads(history[2]["content"])
-        self.assertEqual((result["awaitingApproval"], history[2]["tool_call_id"], result["arguments"]), (True, call["id"], {"command": "curl http://x"}))
-        self.assertEqual(zerochat.get_conversation_acp("session_acp_1")["pending"], {"tool": "run_command", "args": {"command": "curl http://x"}})
+        self.assertEqual((result["awaitingApproval"], history[2]["tool_call_id"], result["arguments"]), (True, call["id"], {"command": "sudo curl http://x"}))
+        self.assertEqual(zerochat.get_conversation_acp("session_acp_1")["pending"], {"tool": "run_command", "args": {"command": "sudo curl http://x"}})
 
     def stripped_history(self):
         """Lo que la interfaz deja al aprobar: la conversación sin el paso pausado."""
@@ -339,7 +339,7 @@ class AcpRunTest(unittest.TestCase):
     def test_al_reanudar_con_la_llamada_aprobada_se_ejecuta_en_la_misma_sesion_y_sin_pendiente(self):
         zerochat.run_acp(self.session(prompt="Descarga x"))
         self.stripped_history()
-        security = {"tool_decision": {"toolName": "run_command", "args": {"command": "curl http://x"}, "decision": "allow_once"}}
+        security = {"tool_decision": {"toolName": "run_command", "args": {"command": "sudo curl http://x"}, "decision": "allow_once"}}
         resumed = self.session(conversation_id="session_acp_1", tool_security=security)
         zerochat.run_acp(resumed)
         self.assertEqual((resumed.status, resumed.result), ("completed", {"text": "hecho fin"}))
@@ -348,19 +348,19 @@ class AcpRunTest(unittest.TestCase):
         loads = [item for item in self.log_items() if item["method"] == "session/load"]
         self.assertEqual(loads[0]["params"]["sessionId"], "sess-new")
         prompt = [item for item in self.log_items() if item["method"] == "session/prompt"][-1]["params"]["prompt"][0]["text"]
-        self.assertIn("The user approved this action: run_command curl http://x", prompt)
+        self.assertIn("The user approved this action: run_command sudo curl http://x", prompt)
 
     def test_al_reanudar_pending_con_sesion_perdida_conserva_la_peticion_en_el_resumen(self):
         zerochat.run_acp(self.session(prompt="Descarga x"))
         self.stripped_history()
-        security = {"tool_decision": {"toolName": "run_command", "args": {"command": "curl http://x"}, "decision": "allow_once"}}
+        security = {"tool_decision": {"toolName": "run_command", "args": {"command": "sudo curl http://x"}, "decision": "allow_once"}}
         with unittest.mock.patch.dict(os.environ, {"FAKE_ACP_MODE": "noload"}):
             resumed = self.session(conversation_id="session_acp_1", tool_security=security)
             zerochat.run_acp(resumed)
         self.assertEqual(resumed.status, "completed")
         prompt = self.prompts()[-1]
         self.assertIn("User: Descarga x", prompt)
-        self.assertIn("The user approved this action: run_command curl http://x", prompt)
+        self.assertIn("The user approved this action: run_command sudo curl http://x", prompt)
 
     def test_al_reanudar_sin_aprobacion_el_agente_sabe_que_se_denego_y_la_llamada_sigue_sin_permiso(self):
         zerochat.run_acp(self.session(prompt="Descarga x"))
@@ -368,7 +368,7 @@ class AcpRunTest(unittest.TestCase):
         resumed = self.session(conversation_id="session_acp_1")
         zerochat.run_acp(resumed)
         prompt = [item for item in self.log_items() if item["method"] == "session/prompt"][-1]["params"]["prompt"][0]["text"]
-        self.assertIn("The user denied this action: run_command curl http://x", prompt)
+        self.assertIn("The user denied this action: run_command sudo curl http://x", prompt)
         # La misma llamada vuelve a pedir permiso (no hay aprobación): se pausa otra vez en lugar de ejecutarse.
         self.assertEqual(resumed.status, "needs_input")
 
@@ -440,7 +440,7 @@ class AcpRunTest(unittest.TestCase):
         resumed = self.session(conversation_id="session_acp_1", tool_security=security)
         zerochat.run_acp(resumed)
         # El agente arranca con la tarea guardada (el de mentira pide luego permiso para su comando).
-        self.assertEqual(zerochat.get_conversation_acp("session_acp_1")["pending"], {"tool": "run_command", "args": {"command": "curl http://x"}})
+        self.assertEqual(zerochat.get_conversation_acp("session_acp_1")["pending"], {"tool": "run_command", "args": {"command": "sudo curl http://x"}})
         self.assertEqual([m["role"] for m in zerochat.get_conversation("session_acp_1")["history"]], ["user", "assistant", "tool"])
         self.assertIn("Haz algo", self.prompts()[-1])
         self.assertNotIn("approved this action", self.prompts()[-1])
@@ -462,7 +462,7 @@ class AcpRunTest(unittest.TestCase):
         session = self.session(prompt="Haz algo", allow_project_write=True)
         zerochat.run_acp(session)
         self.assertEqual(session.status, "needs_input")
-        self.assertEqual(zerochat.get_conversation_acp("session_acp_1")["pending"], {"tool": "run_command", "args": {"command": "curl http://x"}})
+        self.assertEqual(zerochat.get_conversation_acp("session_acp_1")["pending"], {"tool": "run_command", "args": {"command": "sudo curl http://x"}})
         self.assertTrue(zerochat.get_conversation_acp("session_acp_1").get("projectWrite"))
 
         outcome_after = zerochat.dispatch_security("zerochat/security/check_project_write", {"conversation_id": "session_acp_1"}, self.ctx)
@@ -525,8 +525,8 @@ class AcpRunTest(unittest.TestCase):
         self.assertEqual((session.status, session.pending), ("needs_input", {"kind": "tool_approval", "text": "run_command"}))
         history = zerochat.get_conversation("session_acp_1")["history"]
         self.assertEqual([m["role"] for m in history], ["user", "assistant", "tool"], "El paso que espera no queda además como tarjeta de agy")
-        self.assertEqual(json.loads(history[1]["tool_calls"][0]["function"]["arguments"]), {"command": "curl http://x"})
-        self.assertEqual(zerochat.get_conversation_acp("session_acp_1")["pending"], {"tool": "run_command", "args": {"command": "curl http://x"}})
+        self.assertEqual(json.loads(history[1]["tool_calls"][0]["function"]["arguments"]), {"command": "sudo curl http://x"})
+        self.assertEqual(zerochat.get_conversation_acp("session_acp_1")["pending"], {"tool": "run_command", "args": {"command": "sudo curl http://x"}})
         self.assertIn("session/cancel", [item["method"] for item in self.log_items()])
 
     def test_un_grafico_de_zerochat_se_guarda_como_render_chart_para_que_la_interfaz_lo_dibuje(self):
@@ -909,7 +909,7 @@ class AcpToolServerTest(unittest.TestCase):
         self.addCleanup(zerochat.set_active_browser_session, None, None)
         self.assertEqual(zerochat.active_browser_session(), (self.ctx.key, "wa"))
         self.assertEqual(
-            zerochat.decide_acp_permission({"kind": "execute", "rawInput": {"CommandLine": "curl http://x"}}, self.ctx),
+            zerochat.decide_acp_permission({"kind": "execute", "rawInput": {"CommandLine": "sudo curl http://x"}}, self.ctx),
             zerochat.ACP_ALLOW,
         )
         req = {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "browser_session", "arguments": {}}}
@@ -1060,9 +1060,9 @@ class AcpPermissionTest(unittest.TestCase):
             return "allow"
 
         # Un comando que las reglas del proyecto no cubren se pregunta; sin quien pregunte, se deniega.
-        self.assertEqual(zerochat.decide_acp_permission({"kind": "execute", "rawInput": {"CommandLine": "curl http://x"}}, self.ctx), "deny")
-        self.assertEqual(zerochat.decide_acp_permission({"kind": "execute", "rawInput": {"CommandLine": "curl http://x"}}, self.ctx, ask), "allow")
-        self.assertEqual(asked, [("run_command", {"command": "curl http://x"})])
+        self.assertEqual(zerochat.decide_acp_permission({"kind": "execute", "rawInput": {"CommandLine": "sudo curl http://x"}}, self.ctx), "deny")
+        self.assertEqual(zerochat.decide_acp_permission({"kind": "execute", "rawInput": {"CommandLine": "sudo curl http://x"}}, self.ctx, ask), "allow")
+        self.assertEqual(asked, [("run_command", {"command": "sudo curl http://x"})])
         # Una ruta fuera del proyecto sin permiso también se pregunta, y la respuesta negativa la deniega.
         asked.clear()
         self.assertEqual(zerochat.decide_acp_permission(write(outside), self.ctx, lambda *args: "deny"), "deny")
@@ -1571,20 +1571,20 @@ class ClaudeAdapterTest(unittest.TestCase):
         self.assertTrue(self.prompts()[-1].endswith("Tercera"))
 
     def test_un_permiso_que_las_reglas_no_deciden_pausa_y_al_reanudar_se_concede(self):
-        with unittest.mock.patch.dict(os.environ, {"FAKE_CLAUDE_CMD": "curl http://x"}):
+        with unittest.mock.patch.dict(os.environ, {"FAKE_CLAUDE_CMD": "sudo curl http://x"}):
             paused = self.session(prompt="Descarga x")
             zerochat.run_acp(paused)
             self.assertEqual((paused.status, paused.pending), ("needs_input", {"kind": "tool_approval", "text": "run_command"}))
-            self.assertEqual(zerochat.get_conversation_acp("session_claude_1")["pending"], {"tool": "run_command", "args": {"command": "curl http://x"}})
+            self.assertEqual(zerochat.get_conversation_acp("session_claude_1")["pending"], {"tool": "run_command", "args": {"command": "sudo curl http://x"}})
             replies = [item for item in self.log_items() if item.get("type") == "control_response"]
             self.assertEqual((replies[-1]["response"]["response"]["behavior"], replies[-1]["response"]["response"]["interrupt"]), ("deny", True))
             conv = zerochat.get_conversation("session_claude_1")
             zerochat.save_conversation({"id": "session_claude_1", "title": conv["title"]}, conv["history"][:1])
-            security = {"tool_decision": {"toolName": "run_command", "args": {"command": "curl http://x"}, "decision": "allow_once"}}
+            security = {"tool_decision": {"toolName": "run_command", "args": {"command": "sudo curl http://x"}, "decision": "allow_once"}}
             resumed = self.session(conversation_id="session_claude_1", tool_security=security)
             zerochat.run_acp(resumed)
         self.assertEqual((resumed.status, resumed.result), ("completed", {"text": "hecho fin"}))
-        self.assertIn("The user approved this action: run_command curl http://x", self.prompts()[-1])
+        self.assertIn("The user approved this action: run_command sudo curl http://x", self.prompts()[-1])
 
     def test_una_denegacion_de_las_reglas_sigue_el_turno_sin_interrumpir(self):
         zerochat.ACCESS_CONTROLLER.import_state({"tools": {"run_command": {"policy": "deny"}}}, self.ctx)

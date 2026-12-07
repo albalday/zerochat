@@ -84,13 +84,13 @@ test('Browser UI - autorización de comando concede la línea editable con alcan
       const hasGenericAlwaysInCmd = Boolean(cardCmd.querySelector('.btn-auth-allow-always'));
       const hasGenericSessionInCmd = Boolean(cardCmd.querySelector('.btn-auth-allow-session'));
       const scopes = [...cardCmd.querySelectorAll('.btn-auth-allow-cmd')].map(button => button.dataset.decision);
-      // La línea propuesta es el patrón y se edita; vacía o con "*" en el ejecutable no se acepta
+      // La línea propuesta es el patrón y se edita; vacía o con operadores de encadenado/redirección no se acepta
       const input = cardCmd.querySelector('.tool-auth-cmd-input');
       const buttons = [...cardCmd.querySelectorAll('.btn-auth-allow-cmd')];
       const projectButton = cardCmd.querySelector('.btn-auth-allow-cmd[data-decision="allow_project"]');
       const proposedPattern = input.value;
       const rejected = {};
-      for (const value of ['  ', '*', ' * ', 'l* -l']) {
+      for (const value of ['  ', 'git; rm', 'git | sh', 'git > out']) {
         input.value = value;
         input.dispatchEvent(new Event('input', { bubbles: true }));
         buttons.forEach(button => button.click());
@@ -135,7 +135,7 @@ test('Browser UI - autorización de comando concede la línea editable con alcan
     assert.equal(result.hasGenericAlwaysInChained, false, 'run_command solo se permite para siempre con un patrón');
     assert.equal(result.hasGenericSessionInCmd, false, 'En un comando la sesión se concede sobre la línea, no sobre run_command entero');
     assert.equal(result.proposedPattern, 'ls *');
-    assert.deepEqual(result.rejected, { '  ': true, '*': true, ' * ': true, 'l* -l': true });
+    assert.deepEqual(result.rejected, { '  ': true, 'git; rm': true, 'git | sh': true, 'git > out': true });
     assert.equal(result.stillPending, true, 'Una línea no válida no decide la autorización');
     assert.equal(result.enabledAgain, true);
     assert.deepEqual(result.cmdDecision, { decision: 'allow_project', commandPattern: 'ls -l *' });
@@ -387,6 +387,33 @@ test('Browser UI - la petición de permisos agrupa las autorizaciones ampliadas 
     assert.equal(expanded.cmdLayout, true);
     assert.equal(expanded.hasServerTrust, true);
     assert.equal(expanded.panelVisible, true);
+
+    // Con oferta familia/subcomando, el chip cambia la expresión y admite comodín '*' inicial
+    const presetCheck = await page.evaluate(async () => {
+      const card = document.createElement('div');
+      card.innerHTML = '<div class="tool-execution-card"><span class="tool-card-badge"></span><div class="tool-card-collapsible-body"></div></div>';
+      document.body.appendChild(card);
+      const pending = window.ChatToolCards.promptToolAuthorization(card, { function: { name: 'run_command' } }, {
+        args: { command: 'git push origin main' },
+        ruleOffer: { type: 'command', command: 'git push *', family: 'git *' }
+      });
+      card.querySelector('.btn-auth-more').click();
+      const presets = [...card.querySelectorAll('.btn-auth-cmd-preset')];
+      const input = card.querySelector('.tool-auth-cmd-input');
+      presets[1].click();
+      const afterFamily = input.value;
+      input.value = '*';
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      const starValid = !card.querySelector('.btn-auth-allow-cmd').disabled;
+      card.querySelector('.btn-auth-allow-cmd[data-decision="allow_project"]').click();
+      const decision = await pending;
+      card.remove();
+      return { presetCount: presets.length, afterFamily, starValid, decision };
+    });
+    assert.equal(presetCheck.presetCount, 2);
+    assert.equal(presetCheck.afterFamily, 'git *');
+    assert.equal(presetCheck.starValid, true);
+    assert.deepEqual(presetCheck.decision, { decision: 'allow_project', commandPattern: '*' });
   } finally { await browser.close(); }
 });
 

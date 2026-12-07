@@ -509,19 +509,15 @@
     const servers = security.listAuthorizedServers();
     const patterns = security.getCommandPatterns();
     const hasPatterns = Boolean(patterns.global.length || patterns.project.length || patterns.session.length);
-
-    if (tools.length === 0 && servers.length === 0 && !hasPatterns) {
-      container.innerHTML = `<div class="mcp-no-auths-msg label-hint">${escapeHtml(t('mcp_security_no_saved_auths'))}</div>`;
-      btnClear.hidden = true;
-      return;
-    }
-    btnClear.hidden = false;
+    const hasAny = Boolean(tools.length || servers.length || hasPatterns);
+    btnClear.hidden = !hasAny;
 
     const trashIcon = Icons.get('trash', { size: 12 });
     const revokeLabel = escapeHtml(t('mcp_security_btn_revoke'));
     const badge = item => {
-      const allowed = item.policy === 'allow';
-      return { className: allowed ? 'status-allowed' : 'status-denied', text: escapeHtml(t(allowed ? 'mcp_security_badge_allowed' : 'tool_auth_denied_badge')) };
+      if (item.policy === 'allow') return { className: 'status-allowed', text: escapeHtml(t('mcp_security_badge_allowed')) };
+      if (item.policy === 'ask') return { className: 'status-ask', text: escapeHtml(t('mcp_security_badge_ask')) };
+      return { className: 'status-denied', text: escapeHtml(t('tool_auth_denied_badge')) };
     };
     const scopeBadge = item => `<span class="mcp-auth-scope-badge">${escapeHtml(t(item.scope === 'session' ? 'mcp_security_scope_session' : 'mcp_security_scope_permanent'))}</span>`;
 
@@ -554,24 +550,47 @@
         </div>`;
     });
 
-    container.innerHTML = serverItems.join('') + toolItems.join('') + (hasPatterns ? renderCommandPatterns(patterns, revokeLabel, trashIcon) : '');
+    const emptyNotice = hasAny ? '' : `<div class="mcp-no-auths-msg label-hint">${escapeHtml(t('mcp_security_no_saved_auths'))}</div>`;
+    container.innerHTML = emptyNotice + serverItems.join('') + toolItems.join('')
+      + renderToolRuleAdder()
+      + renderCommandPatterns(patterns, revokeLabel, trashIcon, hasPatterns);
+  }
+
+  function renderEffectOptions() {
+    return [
+      `<option value="allow">${escapeHtml(t('mcp_security_effect_allow'))}</option>`,
+      `<option value="ask">${escapeHtml(t('mcp_security_effect_ask'))}</option>`,
+      `<option value="deny">${escapeHtml(t('mcp_security_effect_deny'))}</option>`
+    ].join('');
+  }
+
+  function renderToolRuleAdder() {
+    const addLabel = escapeHtml(t('mcp_security_add_tool_rule_label'));
+    const effectLabel = escapeHtml(t('mcp_security_add_effect_label'));
+    return `
+      <div class="mcp-auth-tool-add">
+        <select class="mcp-auth-tool-effect-select" aria-label="${effectLabel}">${renderEffectOptions()}</select>
+        <input type="text" class="mcp-auth-tool-input" placeholder="${addLabel}" aria-label="${addLabel}" spellcheck="false" autocomplete="off">
+        <button type="button" class="btn-add-tool-rule">${escapeHtml(t('mcp_security_add_pattern'))}</button>
+        <p class="mcp-auth-tool-error" role="alert" hidden></p>
+      </div>`;
   }
 
   /**
-   * Patrones de comando de run_command, una fila por alcance: etiqueta a la izquierda y sus patrones a la
-   * derecha. Los globales y del proyecto actual se quitan uno a uno; los de sesión duran hasta que se cierra
-   * ZeroChat o se cambia de proyecto. La papelera quita todos los guardados del alcance visible.
+   * Reglas de expresiones de run_command (allow, ask:, deny:), una fila por alcance y editor de alta.
    */
-  function renderCommandPatterns(patterns, revokeLabel, trashIcon) {
+  function renderCommandPatterns(patterns, revokeLabel, trashIcon, hasPatterns) {
     const addLabel = escapeHtml(t('mcp_security_add_pattern_label'));
+    const effectLabel = escapeHtml(t('mcp_security_add_effect_label'));
     const projectDir = String(getState().get('mcp').serverInfo?.cwd || '').trim();
     const folderName = dir => dir.split(/[\\/]+/).filter(Boolean).pop() || dir;
     const projectLabel = projectDir ? t('mcp_security_scope_this_project', { name: folderName(projectDir) }) : t('tool_auth_cmd_project');
+    const effectClass = pattern => (/^deny\s*:/i.test(pattern) ? ' is-deny' : (/^ask\s*:/i.test(pattern) ? ' is-ask' : ''));
     const chip = (pattern, scope) => {
       const removeLabel = escapeHtml(t('mcp_security_remove_pattern', { cmd: pattern }));
-      return `<span class="mcp-auth-constraint-tag mcp-auth-cmd-chip"><code>${escapeHtml(pattern)}</code><button type="button" class="btn-remove-cmd-pattern" data-pattern="${escapeHtml(pattern)}" data-scope="${scope}" title="${removeLabel}" aria-label="${removeLabel}">${Icons.get('close', { size: 10 })}</button></span>`;
+      return `<span class="mcp-auth-constraint-tag mcp-auth-cmd-chip${effectClass(pattern)}"><code>${escapeHtml(pattern)}</code><button type="button" class="btn-remove-cmd-pattern" data-pattern="${escapeHtml(pattern)}" data-scope="${scope}" title="${removeLabel}" aria-label="${removeLabel}">${Icons.get('close', { size: 10 })}</button></span>`;
     };
-    const sessionChip = pattern => `<span class="mcp-auth-constraint-tag mcp-auth-cmd-chip is-session"><code>${escapeHtml(pattern)}</code></span>`;
+    const sessionChip = pattern => `<span class="mcp-auth-constraint-tag mcp-auth-cmd-chip is-session${effectClass(pattern)}"><code>${escapeHtml(pattern)}</code></span>`;
     const group = (icon, label, title, chips) => `
               <span class="mcp-auth-cmd-scope" title="${escapeHtml(title)}">${icon}<span class="mcp-auth-cmd-scope-label">${escapeHtml(label)}</span></span>
               <div class="mcp-auth-cmd-chips">${chips}</div>`;
@@ -580,12 +599,15 @@
       `<option value="project">${escapeHtml(projectLabel)}</option>`
     ].join('');
     const toolName = escapeHtml(getMCP().LOCAL_COMMAND_TOOL);
+    const revokeBtn = hasPatterns
+      ? `<button type="button" class="btn-revoke-cmd-patterns" title="${revokeLabel}" aria-label="${revokeLabel}">${trashIcon}</button>`
+      : `<span class="mcp-auth-server-icon">${Icons.get('terminal', { size: 12 })}</span>`;
     return `
         <div class="mcp-auth-item" data-tool-id="${toolName}">
-          <button type="button" class="btn-revoke-cmd-patterns" title="${revokeLabel}" aria-label="${revokeLabel}">${trashIcon}</button>
+          ${revokeBtn}
           <div class="mcp-auth-item-info">
             <strong class="mcp-auth-item-name">${toolName}</strong>
-            <span class="mcp-auth-badge status-allowed">${escapeHtml(t('mcp_security_badge_allowed'))} (${escapeHtml(t('mcp_security_constrained'))})</span>
+            <span class="mcp-auth-badge status-allowed">${escapeHtml(t('mcp_security_cmd_rules_title'))}</span>
           </div>
             <div class="mcp-auth-cmd-patterns">
               ${patterns.global.length ? group(Icons.get('globe', { size: 12 }), t('mcp_security_scope_global'), t('mcp_security_scope_global'), patterns.global.map(pattern => chip(pattern, 'global')).join('')) : ''}
@@ -594,6 +616,7 @@
               <div class="mcp-auth-cmd-add">
                 <select class="mcp-auth-cmd-scope-select" aria-label="${escapeHtml(t('mcp_security_add_scope_label'))}">${scopeOptions}</select>
                 <div class="mcp-auth-cmd-add-line">
+                  <select class="mcp-auth-cmd-effect-select" aria-label="${effectLabel}">${renderEffectOptions()}</select>
                   <input type="text" class="mcp-auth-cmd-input" placeholder="${addLabel}" aria-label="${addLabel}" spellcheck="false" autocomplete="off">
                   <button type="button" class="btn-add-cmd-pattern">${escapeHtml(t('mcp_security_add_pattern'))}</button>
                 </div>
@@ -620,14 +643,33 @@
     }
   }
 
-  /** Añade el patrón del editor al alcance elegido: todos los proyectos o el proyecto actual. */
+  /** Añade la expresión de comando del editor con su efecto y alcance elegidos. */
   async function addCommandPattern(editor) {
-    const value = editor?.querySelector('.mcp-auth-cmd-input').value.trim();
-    if (!value) return;
+    const rawValue = editor?.querySelector('.mcp-auth-cmd-input').value.trim();
+    if (!rawValue) return;
+    const effect = editor.querySelector('.mcp-auth-cmd-effect-select')?.value || 'allow';
+    const hasPrefix = /^(allow|ask|deny)\s*:/i.test(rawValue);
+    const value = (!hasPrefix && effect !== 'allow') ? `${effect}: ${rawValue}` : rawValue;
     const scope = editor.querySelector('.mcp-auth-cmd-scope-select').value;
     await updateCommandPatterns(editor, current => (scope === 'project'
       ? { ...current, project: [...current.project, value] }
       : { ...current, global: [...current.global, value] }));
+  }
+
+  /** Añade una regla de herramienta (exacta o con comodín `*`) con efecto allow/ask/deny. */
+  async function addToolRule(editor) {
+    const input = editor?.querySelector('.mcp-auth-tool-input');
+    const errorEl = editor?.querySelector('.mcp-auth-tool-error');
+    const pattern = input?.value.trim() || '';
+    if (!pattern) return;
+    const policy = editor.querySelector('.mcp-auth-tool-effect-select')?.value || 'allow';
+    try {
+      await getSecurity().setToolPolicy(pattern, policy, { originalName: pattern, explicitAsk: policy === 'ask' });
+    } catch (err) {
+      if (!errorEl) throw err;
+      setText(errorEl, err?.message || String(err));
+      errorEl.hidden = false;
+    }
   }
 
   function renderCurrentToolsList(elements) {
@@ -692,12 +734,19 @@
       }
       const addPattern = event.target.closest('.btn-add-cmd-pattern');
       if (addPattern) await addCommandPattern(addPattern.closest('.mcp-auth-cmd-add'));
+      const addTool = event.target.closest('.btn-add-tool-rule');
+      if (addTool) await addToolRule(addTool.closest('.mcp-auth-tool-add'));
     });
-    // La lista vive dentro del formulario de ajustes: Enter añade el patrón y no envía ese formulario.
+    // La lista vive dentro del formulario de ajustes: Enter añade la regla y no envía ese formulario.
     on(elements.savedAuthsList, 'keydown', async event => {
-      if (event.key !== 'Enter' || !event.target.matches('.mcp-auth-cmd-input')) return;
-      event.preventDefault();
-      await addCommandPattern(event.target.closest('.mcp-auth-cmd-add'));
+      if (event.key !== 'Enter') return;
+      if (event.target.matches('.mcp-auth-cmd-input')) {
+        event.preventDefault();
+        await addCommandPattern(event.target.closest('.mcp-auth-cmd-add'));
+      } else if (event.target.matches('.mcp-auth-tool-input')) {
+        event.preventDefault();
+        await addToolRule(event.target.closest('.mcp-auth-tool-add'));
+      }
     });
     on(elements.btnClearAuths, 'click', async () => await security.clearAllAuthorizations());
 

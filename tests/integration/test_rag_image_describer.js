@@ -1,6 +1,7 @@
 const { test, afterEach } = require('node:test');
 const assert = require('node:assert/strict');
 const Describer = require('../../js/rag-image-describer.js');
+const { DEFAULT_DESCRIBE_MIN_SIDE } = require('../../js/defaults.js');
 
 const connection = { apiUrl: 'http://127.0.0.1:1234/v1', apiType: 'openai', apiKey: '', model: 'qwen-vl', temperature: 0.2 };
 const dataUrlOf = bytes => `data:image/png;base64,${Buffer.alloc(bytes, 1).toString('base64')}`;
@@ -90,6 +91,18 @@ test('RagImageDescriber - describe las pendientes por páginas, salta por lado, 
   assert.equal(usage.at(-1).modelCalls, 4);
   assert.deepEqual(warnings, []);
   assert.equal(summary, 'Described 4 of 11 pending images (12 in the branch): 1 reused from identical images, 6 skipped by size or format, 0 failed.');
+
+  // Sin minImageSide explícito aplica DEFAULT_DESCRIBE_MIN_SIDE (salta N-1 y describe N); con 0 describe las pequeñas.
+  const defBranch = fakeBranch([
+    picture(1, png(DEFAULT_DESCRIBE_MIN_SIDE - 1, 200)),
+    picture(2, png(DEFAULT_DESCRIBE_MIN_SIDE, 200))
+  ]);
+  await Describer.describeBranchImages({ request: defBranch.request, connection, instruction: 'Describe.' });
+  assert.deepEqual(defBranch.saved.map(item => item.imageId), ['img_2']);
+
+  const zeroBranch = fakeBranch([picture(1, png(16, 16))]);
+  await Describer.describeBranchImages({ request: zeroBranch.request, connection, instruction: 'Describe.', limits: { minImageSide: 0 } });
+  assert.deepEqual(zeroBranch.saved.map(item => item.imageId), ['img_1']);
 });
 
 test('RagImageDescriber - cuenta la imagen que falla y deja la ejecución tras MAX_CONSECUTIVE_FAILURES fallos seguidos', async () => {
