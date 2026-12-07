@@ -207,13 +207,25 @@ describe('Browser UI - panel MCP', { concurrency: 2 }, () => {
 
       const projectAll = await page.evaluate(async tools => {
         await window.ChatToolSecurity.manager.setAllowAll(true);
+        await window.ChatToolSecurity.manager.setToolPolicy('mcp_test_tool_1', 'deny');
+        await window.ChatToolSecurity.manager.setToolPolicy('mcp_test_tool_2', 'ask', { explicitAsk: true });
         const container = document.getElementById('mcp-tools-container');
         window.ChatUIMcp.renderToolsList(container, tools, {});
-        const text = container.textContent;
+        const state = {
+          tool1Select: container.querySelector('.mcp-tool-card[data-tool-id="mcp_test_tool_1"] .mcp-auth-select')?.value || null,
+          tool2Select: container.querySelector('.mcp-tool-card[data-tool-id="mcp_test_tool_2"] .mcp-auth-select')?.value || null,
+          text: container.textContent
+        };
+        await window.ChatToolSecurity.manager.revokeToolPolicy('mcp_test_tool_1');
+        await window.ChatToolSecurity.manager.revokeToolPolicy('mcp_test_tool_2');
+        window.ChatUIMcp.renderToolsList(container, tools, {});
+        state.afterRevoke = container.textContent;
         await window.ChatToolSecurity.manager.setAllowAll(false);
-        return text;
+        return state;
       }, tools);
-      assert.match(projectAll, /\(Proyecto\)/);
+      assert.equal(projectAll.tool1Select, 'deny', 'Una regla deny explícita prevalece visualmente sobre allowAll');
+      assert.equal(projectAll.tool2Select, 'ask', 'Una regla ask explícita prevalece visualmente sobre allowAll');
+      assert.match(projectAll.afterRevoke, /\(Proyecto\)/);
 
       const revoke = await page.evaluate(() => {
         window.ChatToolSecurity.manager.applyPolicies({
@@ -296,6 +308,39 @@ describe('Browser UI - panel MCP', { concurrency: 2 }, () => {
       await page.waitForFunction(() => window.ChatToolSecurity.manager.getCommandPatterns().project.length === 1);
       assert.deepEqual(await page.evaluate(() => window.ChatToolSecurity.manager.getCommandPatterns().project), ['npm test *']);
       assert.deepEqual(await patterns(), ['git status *', 'git log *']);
+
+      // Un patrón largo se trunca con elipsis pero mantiene visible y pulsable su botón de borrar (×)
+      const longPattern = 'python3 -m unittest tests/infrastructure/py/test_security.py --verbose --very-long-command-pattern-exceeding-container-width-1234567890 *';
+      await page.click('#btn-open-settings');
+      await page.click('[data-section="permissions"]');
+      await page.waitForFunction(() => document.getElementById('settings-dialog')?.open);
+      await page.evaluate(pattern => {
+        document.getElementById('mcp-saved-auths-list').closest('details').open = true;
+        window.ChatToolSecurity.manager.applyPolicies({
+          commandPatterns: { global: ['git status *'], project: [pattern], session: [] }
+        });
+        window.ChatUIMcp.renderSavedAuthorizations();
+      }, longPattern);
+      const layout = await page.evaluate(pattern => {
+        const btn = [...document.querySelectorAll('#mcp-saved-auths-list .btn-remove-cmd-pattern')]
+          .find(el => el.getAttribute('data-pattern') === pattern);
+        const chip = btn.closest('.mcp-auth-cmd-chip');
+        const chipsBox = chip.closest('.mcp-auth-cmd-chips');
+        const code = chip.querySelector('code');
+        const chipRect = chip.getBoundingClientRect();
+        const btnRect = btn.getBoundingClientRect();
+        const boxRect = chipsBox.getBoundingClientRect();
+        return {
+          title: code.title,
+          truncated: code.scrollWidth > code.clientWidth,
+          btnVisible: btnRect.width > 0 && btnRect.height > 0,
+          btnInsideChip: btnRect.left >= chipRect.left - 1 && btnRect.right <= chipRect.right + 1,
+          chipInsideBox: chipRect.right <= boxRect.right + 1
+        };
+      }, longPattern);
+      assert.deepEqual(layout, { title: longPattern, truncated: true, btnVisible: true, btnInsideChip: true, chipInsideBox: true });
+      await page.locator('#mcp-saved-auths-list .btn-remove-cmd-pattern[data-scope="project"]').click();
+      await page.waitForFunction(() => !window.ChatToolSecurity.manager.getCommandPatterns().project.length);
     });
   });
 

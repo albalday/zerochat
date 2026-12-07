@@ -69,4 +69,7 @@ Done when: `git *` (y `*`) permiten cualquier variante dentro de las rutas autor
 - [x] M109-T3 Análisis pragmático de paths (fail-open ante sintaxis ambigua, ignorando URLs y código inline, distinción R vs W) y evaluación ortogonal en AccessController (directoryRules siempre activas también con patrones y allowAll, órdenes globales como ask base, oferta de familia git * y subcomando) (2026-12-07)
 - [x] M109-T4 Interfaz de retos y Ajustes › Permisos (tool-cards.js, ui-mcp.js, ui-settings.js, i18n.js): comodín inicial en tarjeta, chips rápidos familia/subcomando, selector Permitir/Preguntar/Bloquear para expresiones de comandos y herramientas, y etiqueta de allowAll (2026-12-07)
 - [x] M109-T5 Recompilación de zerochat.py, retirada de código y pruebas huérfanas del parser estricto, actualización de architecture.md, py/README.md, js/README.md y help/ ES/EN, y validación completa de AGENTS.md §4 y lint (2026-12-07)
+- [x] M109-T6 Mantener visible el botón de borrar (x) en chips de patrones de comandos largos en Ajustes › Permisos (2026-12-07)
+- [x] M109-T7 Corregir analizador de comandos, validación de retos, paths RX:/symlinks, clean_pattern_list y PowerShell en py/security (F-01..F-05) (2026-12-07)
+- [x] M109-T8 Corregir prioridad visual de reglas de herramientas en Ajustes MCP y validación de tarjeta de reto en JS (F-06) (2026-12-07)
 

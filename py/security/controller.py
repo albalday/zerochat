@@ -27,6 +27,7 @@ from security.rules import (
     cd_target_words,
     check_command_pattern_limit,
     clean_pattern_list,
+    command_expr_matches,
     command_rule_offer,
     default_command_rules,
     directory_rule_offer,
@@ -37,7 +38,6 @@ from security.rules import (
     get_command_arg,
     get_integrated_path_access,
     get_path_arg,
-    matches_command_pattern,
     matches_directory_pattern,
     normalize_command_pattern,
     normalize_tool_pattern,
@@ -45,7 +45,7 @@ from security.rules import (
     parse_directory_rule,
     parse_shell_commands,
     rebinds_path_variables,
-    split_command,
+    references_path_variables,
 )
 from storage.db import get_security_policy_data, update_security_policy_data
 from tools.jobs import JOBS
@@ -282,9 +282,11 @@ class AccessController:
         """Valida un parche de commandPatterns: {global, project} para el proyecto activo."""
         if not isinstance(raw, dict):
             raise ValueError("commandPatterns debe ser un diccionario con global y project.")
+        raw_global = [] if raw.get("global") is None else raw["global"]
+        raw_project = [] if raw.get("project") is None else raw["project"]
         return {
-            "global": clean_pattern_list(raw.get("global") or [], "commandPatterns.global"),
-            "project": clean_pattern_list(raw.get("project") or [], "commandPatterns.project"),
+            "global": clean_pattern_list(raw_global, "commandPatterns.global"),
+            "project": clean_pattern_list(raw_project, "commandPatterns.project"),
         }
 
     def import_state(self, state: dict, context: SecurityContext):
@@ -320,8 +322,8 @@ class AccessController:
         if patch.servers is not None:
             global_state["servers"] = self._apply_entry_patch(global_state.get("servers"), patch.servers)
         if patch.command_patterns is not None:
-            global_state["commandPatterns"] = clean_pattern_list(patch.command_patterns["global"], "commandPatterns.global")
-            project_state["commandPatterns"] = clean_pattern_list(patch.command_patterns["project"], "commandPatterns.project")
+            global_state["commandPatterns"] = list(patch.command_patterns["global"])
+            project_state["commandPatterns"] = list(patch.command_patterns["project"])
 
     def _forget_session_overrides(self, project: str, patch: PolicyPatch):
         """Lo guardado sustituye o revoca lo equivalente en la sesión (las reglas y permitir todo, solo en su proyecto)."""
@@ -334,7 +336,7 @@ class AccessController:
                         session.directory_rules = None
                     elif patch.added_rules and session.directory_rules is not None:
                         session.directory_rules = self._append_rules(session.directory_rules, patch.added_rules)
-                    if patch.command_patterns is not None:
+                    if patch.command_patterns is not None and not patch.command_patterns["global"] and not patch.command_patterns["project"]:
                         session.command_patterns.clear()
                 for kind, entries in (("tools", patch.tools), ("servers", patch.servers)):
                     for item_id in entries or {}:
@@ -572,11 +574,13 @@ class AccessController:
         if not is_command:
             raise ValueError("Solo run_command admite patrones de comando.")
         pattern = normalize_command_pattern(raw_pattern)
-        effect, _ = parse_command_rule(pattern)
+        effect, expr = parse_command_rule(pattern)
         if effect != POLICY_ALLOW:
             raise ValueError(f"Un reto aprobado requiere una regla de permiso, no '{pattern}'.")
         command = get_command_arg(challenge["arguments"])
-        if not any(matches_command_pattern(segment, pattern) for _, segment in split_command(command) or []):
+        parsed = parse_shell_commands(command) or []
+        if not any(pc.words and cd_target_words([w.text for w in pc.words]) is None and command_expr_matches(pc.raw, expr)
+                   for pc in parsed):
             raise ValueError(f"El patrón '{pattern}' no cubre ningún subcomando de '{command}'.")
         return pattern
 
@@ -779,9 +783,11 @@ class AccessController:
     def _evaluate_parsed_paths(
         self, parsed: list, raw_command: str, dir_rules: list[str], ctx: SecurityContext
     ) -> tuple[list[tuple[str, str]], tuple[str, str, str, dict | None] | None]:
+        if rebinds_path_variables([raw_command]) and references_path_variables(parsed):
+            return [], (POLICY_ASK, "command_path_variable_rebound",
+                        "El comando reasigna HOME o PWD y referencia rutas con ellos.", None)
         cwd, cwd_stack = ctx.workspace_dir, []
         missing: list[tuple[str, str]] = []
-        expand_paths = not rebinds_path_variables([raw_command])
         for pc in parsed:
             cwd_stack.extend([cwd] * pc.enter_subshells)
             directory = cd_target_words([w.text for w in pc.words]) if pc.words else None
@@ -791,7 +797,7 @@ class AccessController:
                     return [], err
                 cwd = next_cwd or cwd
             else:
-                missing.extend(self._check_command_paths(pc, cwd, dir_rules, ctx, expand_paths))
+                missing.extend(self._check_command_paths(pc, cwd, dir_rules, ctx, True))
             for _ in range(pc.exit_subshells):
                 cwd = cwd_stack.pop() if cwd_stack else cwd
         return missing, None
