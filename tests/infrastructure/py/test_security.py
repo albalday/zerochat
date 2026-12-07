@@ -421,7 +421,8 @@ class PolicyEvaluationTest(ControllerTestCase):
                              ["git log -e ab c\\\nd", "sudo x"])
         # Comillas o sustituciones sin cerrar piden confirmación sin oferta de patrón
         for command in ('git log "a', "git log $(rm x", "git log `rm x"):
-            dec = self.evaluate("run_command", {"command": command})
+            with unittest.mock.patch.object(zerochat, "COMMAND_SHELL", "posix"):
+                dec = self.evaluate("run_command", {"command": command})
             self.assertEqual((dec.reason, dec.rule_offer), ("command_chaining_requires_approval", None), command)
         self.assertEqual(len(zerochat.parse_shell_commands("git status && ls")), 2)
         # Sustituciones no dejan palabras vacías ni espacios iniciales en pc.raw
@@ -471,7 +472,9 @@ class PolicyEvaluationTest(ControllerTestCase):
         self.assertTrue(self.evaluate("run_command", {"command": "sed -i 's/a/b/' out/b.txt"}).allowed)
         self.assertEqual(self.evaluate("run_command", {"command": "cat link_out/secret.txt"}).status, "ask")
         set_rules(self.controller, [f"RWX:{self.norm_ws}/**"], self.ctx)
-        self.assertEqual(self.evaluate("run_command", {"command": "HOME=$(printf '/et%s' c); cat $HOME/passwd"}).reason, "command_path_variable_rebound")
+        with unittest.mock.patch.object(zerochat, "COMMAND_SHELL", "posix"):
+            self.assertEqual(self.evaluate("run_command", {"command": "HOME=$(printf '/et%s' c); cat $HOME/passwd"}).reason,
+                             "command_path_variable_rebound")
         self.assertTrue(self.evaluate("run_command", {"command": "echo HOMER && ls"}).allowed)
 
     def test_every_cd_must_be_covered_by_directory_rules(self):
