@@ -338,6 +338,8 @@ class ServerRunsInfrastructureTest(unittest.TestCase):
         top = zerochat.RAG_PART_MAX_BYTES
         request = parse({"describeImages": branch_id, "minImageBytes": 0, "maxImageBytes": top})
         self.assertEqual((request["describeImages"], request["minImageBytes"], request["maxImageBytes"]), (branch_id, 0, top))
+        self.assertEqual(request["reasoning"], "none", "Sin reasoning en el run-file, describir imágenes no razona")
+        self.assertEqual(parse({"describeImages": branch_id, "reasoning": "high"})["reasoning"], "high")
         for fields in ({"describeImages": branch_id, "maxImageBytes": top + 1}, {"describeImages": branch_id, "minImageBytes": 2, "maxImageBytes": 1},
                        {"maxImageBytes": 5}, {"describeImages": "../x"}, {"describeImages": branch_id, "controller": True}):
             with self.assertRaises(ValueError, msg=fields):
