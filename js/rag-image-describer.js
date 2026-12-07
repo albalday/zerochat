@@ -4,7 +4,8 @@
  * Lo usa el runner de Node en una ejecución `describeImages`: recorre las imágenes sin descripción de la rama con
  * zerochat/run/rag/* (el servidor solo le deja la de su ejecución), pide al modelo una descripción por imagen con la
  * instrucción de la ejecución, el título del documento y el texto que la rodea, y la guarda. No llama al modelo con las
- * que quedan fuera de los topes (lado menor y megapíxeles, leídos de la cabecera, y bytes) ni con las idénticas a otra
+ * de formato que los modelos de visión no admiten (como el JPEG 2000 de los PDF), ni con las que quedan fuera de los
+ * topes (lado menor y megapíxeles, leídos de la cabecera, y bytes), ni con las idénticas a otra
  * ya descrita (`known`), cuya descripción reutiliza.
  * Lo hecho queda guardado imagen a imagen: otra ejecución sigue con las que falten.
  */
@@ -17,7 +18,7 @@
 }(typeof self !== 'undefined' ? self : this, function (Utils) {
   'use strict';
 
-  const { resolveDep, dataUrlByteSize } = Utils;
+  const { resolveDep, dataUrlByteSize, SAFE_IMAGE_MIME_TYPES } = Utils;
   const getAPI = () => resolveDep('ChatAPI', './api.js');
   const getMessageTurns = () => resolveDep('ChatMessageTurns', './message-turns.js');
 
@@ -63,9 +64,13 @@
     return null;
   }
 
-  /** Si la imagen queda fuera de los topes; con dimensiones desconocidas solo cuenta el de bytes. */
+  /**
+   * Si la imagen no se describe: formato que los modelos de visión no admiten o fuera de los topes (con dimensiones
+   * desconocidas solo cuenta el de bytes).
+   */
   function outsideLimits(dataUrl, { minSide, maxPixels, maxBytes }) {
-    if (dataUrlByteSize(dataUrl) > maxBytes) return true;
+    const mimeType = /^data:([^;,]+)/i.exec(String(dataUrl || ''))?.[1].toLowerCase();
+    if (!SAFE_IMAGE_MIME_TYPES.has(mimeType) || dataUrlByteSize(dataUrl) > maxBytes) return true;
     const size = imageDimensions(dataUrl);
     return Boolean(size) && (Math.min(size.width, size.height) < minSide || size.width * size.height > maxPixels);
   }
@@ -197,7 +202,7 @@
 
     const stopped = signal?.aborted ? ' Stopped before the end.' : '';
     return `Described ${counts.described} of ${total} pending images (${branchImages} in the branch): ` +
-      `${counts.reused} reused from identical images, ${counts.skipped} skipped by size, ${counts.failed} failed.${stopped}`;
+      `${counts.reused} reused from identical images, ${counts.skipped} skipped by size or format, ${counts.failed} failed.${stopped}`;
   }
 
   return { describeBranchImages, MAX_CONSECUTIVE_FAILURES };
