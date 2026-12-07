@@ -31,7 +31,7 @@
         <thead><tr><th>Level</th><th>What you need</th><th>What it enables</th></tr></thead>
         <tbody>
           <tr><td><strong>1. Simple chat (frontend only)</strong></td><td>Browser (or PWA)</td><td>Chat, profiles, attachments, in-browser RAG, sandboxed JavaScript, web search/reading and WebLLM (WebGPU). No access to local files.</td></tr>
-          <tr><td><strong>2. Chat with local backend</strong></td><td><code>zerochat</code> (Python)</td><td>Per-project controlled access to files and commands (<code>RWX</code> rules), project-mode development, MCP services, model browser and SQLite sync.</td></tr>
+          <tr><td><strong>2. Chat with local backend</strong></td><td><code>zerochat</code> (Python)</td><td>Per-project controlled access to files and commands (<code>RWX</code> rules), project-mode development, server RAG knowledge base, MCP services, model browser and SQLite sync.</td></tr>
           <tr><td><strong>3. CLI execution</strong></td><td><code>zerochat</code> + Node.js ≥ 22.13</td><td>Unattended shell or <code>cron</code> requests via <code>--prompt</code> and <code>--conversation</code> without opening a browser, returning answers on <code>stdout</code>.</td></tr>
           <tr><td><strong>4. Server background runs</strong></td><td><code>zerochat</code> + Node.js ≥ 22.13</td><td>Turns launched from the UI as independent processes: close the browser and return later to inspect progress or answer a <code>needs_input</code>.</td></tr>
           <tr><td><strong>5. Agent orchestrations</strong></td><td><code>zerochat</code> + Node.js ≥ 22.13</td><td>Unattended agents via <code>--run-file</code>, controller agents launching and monitoring workers (<code>launch_agent</code>, <code>check_agents</code>, <code>stop_agent</code>, <code>prune_agents</code>) and human supervision in the <strong>Agents</strong> tab.</td></tr>
@@ -57,8 +57,10 @@
 ├── storage/     SQLite database (conversations, profiles, permissions, secrets and runs)
 ├── config/      Daily session token
 ├── general/     Default folder for chats without a project
+├── rag/         Server knowledge base (one SQLite file per branch)
 ├── services/    Managed MCP services and their dependencies
 ├── cache/       Node.js runner module cache
+├── copilot/     Copilot CLI's own configuration (account only) for copilot-cli profiles
 └── .venv/       Isolated environment for Python MCP services</code></pre>
       <p>PyPI and the downloaded script share the same folder. Deleting it resets all backend state (including the database and managed services), without touching the executable, browser copies or your project files.</p>
     </div>
