@@ -56,4 +56,6 @@ Done when: con backend y «Servidor» elegido, el panel gestiona ramas en ~/zero
 - [x] M108-T15 Evitar parpadeo inicial (FOUC) y alinear botones de cabecera en openTextInNewTab (2026-12-06)
 - [x] M108-T16 Descripción de imágenes sin razonamiento: describeImages usa reasoning none salvo que el run-file indique otro (2026-12-07)
 - [x] M108-T17 Topes de imagen por dimensiones en describeImages: lado mínimo en píxeles y megapíxeles máximos leídos de la cabecera PNG/JPEG/GIF, maxImageBytes como tope de transporte (2026-12-07)
+- [x] M108-T18 Descripción de imágenes: saltar las de formato no admitido para visión (JPEG 2000 de PDF) con SAFE_IMAGE_MIME_TYPES en lugar de contarlas como fallos del modelo (2026-12-07)
+- [x] M108-T19 Robustez de la descripción de imágenes: excluir el perfil espejo (panel y RPC), contar los fallos al guardar como fallos seguidos y recortar en el servidor la descripción que pase de RAG_MAX_IMAGE_DESCRIPTION_CHARS (2026-12-07)
 

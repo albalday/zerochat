@@ -64,8 +64,9 @@ test('RagImageDescriber - describe las pendientes por páginas, salta por lado, 
     picture(6, jpeg(10, 30)),
     picture(7, jpeg(30, 9)),
     picture(8, gif(9, 30)),
-    picture(9, 'data:image/svg+xml;base64,PHN2Zy8+'),
-    image(10, 50, { known: { text: 'Logo', model: 'otro' } })
+    picture(9, 'data:image/png;base64,AAAA'),
+    picture(11, 'data:image/jp2;base64,AAAADGpQICANCocK'),
+    image(12, 50, { known: { text: 'Logo', model: 'otro' } })
   ]);
   const usage = [];
   const warnings = [];
@@ -79,16 +80,16 @@ test('RagImageDescriber - describe las pendientes por páginas, salta por lado, 
     ['img_3', 'Gráfico 2', 'qwen-vl'],
     ['img_6', 'Gráfico 3', 'qwen-vl'],
     ['img_9', 'Gráfico 4', 'qwen-vl'],
-    ['img_10', 'Logo', 'otro']
+    ['img_12', 'Logo', 'otro']
   ]);
-  assert.equal(calls.length, 4, 'Ni las de fuera de los topes ni la idéntica a una descrita llegan al modelo; la de dimensiones desconocidas, sí');
+  assert.equal(calls.length, 4, 'Ni las de fuera de los topes, ni las de formato no admitido, ni la idéntica a una descrita llegan al modelo; la de dimensiones desconocidas, sí');
   assert.equal(calls[0].model, 'qwen-vl');
   const [text, sent] = calls[0].messages[0].content;
   assert.match(text.text, /^Describe la imagen\.\n\nDocument: informe\.pdf\nImage label: Figura 1\nPage: 3\n\n.*\nVentas por región$/s);
   assert.equal(sent.image_url.url, png(10, 20));
   assert.equal(usage.at(-1).modelCalls, 4);
   assert.deepEqual(warnings, []);
-  assert.equal(summary, 'Described 4 of 10 pending images (11 in the branch): 1 reused from identical images, 5 skipped by size, 0 failed.');
+  assert.equal(summary, 'Described 4 of 11 pending images (12 in the branch): 1 reused from identical images, 6 skipped by size or format, 0 failed.');
 });
 
 test('RagImageDescriber - cuenta la imagen que falla y deja la ejecución tras MAX_CONSECUTIVE_FAILURES fallos seguidos', async () => {
@@ -116,6 +117,18 @@ test('RagImageDescriber - cuenta la imagen que falla y deja la ejecución tras M
   await assert.rejects(Describer.describeBranchImages({ request: second.request, connection, instruction: 'x' }),
     new RegExp(`failed ${max} times in a row: HTTP 500`));
   assert.deepEqual(second.saved, []);
+
+  // El modelo responde pero el servidor no guarda: también son fallos seguidos, y no se sigue gastando llamadas.
+  let modelCalls = 0;
+  globalThis.ChatAPI = { streamChatCompletion: async () => ({ accumulatedText: `ok ${++modelCalls}`, stats: null }) };
+  const unsaved = fakeBranch([...images, image(max + 2, 5)]);
+  const rejectSave = async (method, params) => {
+    if (method === 'zerochat/run/rag/describe') throw new Error('MCP error (-32602)');
+    return unsaved.request(method, params);
+  };
+  await assert.rejects(Describer.describeBranchImages({ request: rejectSave, connection, instruction: 'x' }),
+    new RegExp(`failed ${max} times in a row: MCP error`));
+  assert.equal(modelCalls, max);
 
   globalThis.ChatAPI = {
     streamChatCompletion: async ({ onError }) => {

@@ -4,7 +4,8 @@
  * Lo usa el runner de Node en una ejecución `describeImages`: recorre las imágenes sin descripción de la rama con
  * zerochat/run/rag/* (el servidor solo le deja la de su ejecución), pide al modelo una descripción por imagen con la
  * instrucción de la ejecución, el título del documento y el texto que la rodea, y la guarda. No llama al modelo con las
- * que quedan fuera de los topes (lado menor y megapíxeles, leídos de la cabecera, y bytes) ni con las idénticas a otra
+ * de formato que los modelos de visión no admiten (como el JPEG 2000 de los PDF), ni con las que quedan fuera de los
+ * topes (lado menor y megapíxeles, leídos de la cabecera, y bytes), ni con las idénticas a otra
  * ya descrita (`known`), cuya descripción reutiliza.
  * Lo hecho queda guardado imagen a imagen: otra ejecución sigue con las que falten.
  */
@@ -17,7 +18,7 @@
 }(typeof self !== 'undefined' ? self : this, function (Utils) {
   'use strict';
 
-  const { resolveDep, dataUrlByteSize } = Utils;
+  const { resolveDep, dataUrlByteSize, SAFE_IMAGE_MIME_TYPES } = Utils;
   const getAPI = () => resolveDep('ChatAPI', './api.js');
   const getMessageTurns = () => resolveDep('ChatMessageTurns', './message-turns.js');
 
@@ -63,9 +64,13 @@
     return null;
   }
 
-  /** Si la imagen queda fuera de los topes; con dimensiones desconocidas solo cuenta el de bytes. */
+  /**
+   * Si la imagen no se describe: formato que los modelos de visión no admiten o fuera de los topes (con dimensiones
+   * desconocidas solo cuenta el de bytes).
+   */
   function outsideLimits(dataUrl, { minSide, maxPixels, maxBytes }) {
-    if (dataUrlByteSize(dataUrl) > maxBytes) return true;
+    const mimeType = /^data:([^;,]+)/i.exec(String(dataUrl || ''))?.[1].toLowerCase();
+    if (!SAFE_IMAGE_MIME_TYPES.has(mimeType) || dataUrlByteSize(dataUrl) > maxBytes) return true;
     const size = imageDimensions(dataUrl);
     return Boolean(size) && (Math.min(size.width, size.height) < minSide || size.width * size.height > maxPixels);
   }
@@ -135,6 +140,14 @@
       onWarning?.(`${item.documentId}:${item.imageId}: ${error?.message || String(error)}`);
     };
 
+    /** Suma un fallo seguido del modelo o al guardar; al llegar a MAX_CONSECUTIVE_FAILURES deja la ejecución. */
+    const failInARow = error => {
+      consecutiveFailures += 1;
+      if (consecutiveFailures >= MAX_CONSECUTIVE_FAILURES) {
+        throw new Error(`Description failed ${consecutiveFailures} times in a row: ${error?.message || String(error)}`);
+      }
+    };
+
     /** Describe una imagen o la cuenta como omitida o fallida; solo lanza lo que deja la ejecución. */
     const processItem = async item => {
       let target;
@@ -157,15 +170,11 @@
           onUsage?.({ ...usage });
           ({ text } = described);
           model = connection.model || 'unknown model';
-          consecutiveFailures = 0;
         } catch (error) {
           if (signal?.aborted) return;
           // Sin ninguna descrita, un modelo inalcanzable deja la ejecución tal cual (el servidor prueba el de respaldo).
           if (error?.modelUnavailable === true && counts.described === 0) throw error;
-          consecutiveFailures += 1;
-          if (consecutiveFailures >= MAX_CONSECUTIVE_FAILURES) {
-            throw new Error(`The model failed ${consecutiveFailures} times in a row: ${error?.message || String(error)}`);
-          }
+          failInARow(error);
           fail(item, error);
           return;
         }
@@ -174,7 +183,10 @@
       try {
         await request('zerochat/run/rag/describe', { documentId: item.documentId, imageId: item.imageId, text, model });
         counts[target.known ? 'reused' : 'described'] += 1;
+        consecutiveFailures = 0;
       } catch (error) {
+        // Lo que no se guarda cuenta como fallo seguido: describir sin poder guardar solo gasta llamadas.
+        failInARow(error);
         fail(item, error);
       }
     };
@@ -197,7 +209,7 @@
 
     const stopped = signal?.aborted ? ' Stopped before the end.' : '';
     return `Described ${counts.described} of ${total} pending images (${branchImages} in the branch): ` +
-      `${counts.reused} reused from identical images, ${counts.skipped} skipped by size, ${counts.failed} failed.${stopped}`;
+      `${counts.reused} reused from identical images, ${counts.skipped} skipped by size or format, ${counts.failed} failed.${stopped}`;
   }
 
   return { describeBranchImages, MAX_CONSECUTIVE_FAILURES };
