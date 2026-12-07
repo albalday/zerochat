@@ -124,7 +124,7 @@
         ? `\n- Documents are in **${branchLang}**; formulate search queries in that language.`
         : '';
 
-      return `${label}${langNote}\n- Start with search_knowledge_base using short key terms; use list_documents only if you need the catalog or a search misses a known title.\n- After locating relevant chunks, fetch deeper or adjacent content with read_knowledge_chunk (and inspect relevant ![description](rag-image://docId:imgId) references with read_knowledge_image if you have vision) instead of repeating searches.\n- If the documents do not contain enough evidence, state so directly instead of guessing.`;
+      return `${label}${langNote}\n- When the question may relate to the indexed documents, consult the active knowledge base first before falling back to web search: start with search_knowledge_base using short key terms; use list_documents only if you need the catalog or a search misses a known title.\n- After locating relevant chunks, fetch deeper or adjacent content with read_knowledge_chunk (and inspect relevant ![description](rag-image://docId:imgId) references with read_knowledge_image if you have vision) instead of repeating searches.\n- If the documents do not contain enough evidence, state so directly instead of guessing.`;
     } catch (err) {
       console.warn('[ChatRagService] Error building RAG system context:', err);
       return '';
