@@ -529,7 +529,7 @@ zerochat</code></pre>
               </button>
             </div>
             <p class="label-hint mcp-section-hint" data-i18n="mcp_bootstrap_direct">Alternativa sin instalación: descarga zerochat.py y ejecútalo con Python.</p>
-            <a href="help/mcp.html" target="_blank" rel="noopener noreferrer" class="mcp-bootstrap-help" data-i18n="mcp_bootstrap_help">Abrir ayuda de MCP</a>
+            <a href="help/mcp.html" target="_blank" rel="noopener noreferrer" class="mcp-bootstrap-help" data-i18n="mcp_bootstrap_help" data-i18n-href="mcp_help_href">Abrir ayuda de MCP</a>
           </div>
 
           <!-- Tarjeta de Servidores MCP Disponibles (plegable) -->

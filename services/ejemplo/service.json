@@ -11,7 +11,10 @@
     "en": "Minimal template for creating ZeroChat-managed MCP services. It demonstrates the stdio protocol and configuration structure for a new MCP."
   },
   "help": {
-    "url": "help/mcp.html#crear-mcp-con-agente",
+    "url": {
+      "es": "help/mcp.html#crear-mcp-con-agente",
+      "en": "help/en/mcp.html#crear-mcp-con-agente"
+    },
     "label": {
       "es": "Guía para crear un MCP gestionado",
       "en": "Guide to creating a managed MCP"
