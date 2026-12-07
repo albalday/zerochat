@@ -97,6 +97,9 @@
   });
   const RAG_MAX_NAME_CHARS = 200;
   const RAG_MAX_DESCRIPTION_CHARS = 1000;
+  // Con el lado menor por debajo de esto suelen ser iconos, viñetas y logos, que no merecen una llamada al modelo: un
+  // gráfico o una tabla legibles rara vez miden menos.
+  const DEFAULT_DESCRIBE_MIN_SIDE = 100;
 
   return Object.freeze({
     APP_VERSION,
@@ -105,6 +108,7 @@
     RAG_LANGUAGE_LABEL_KEYS,
     RAG_MAX_NAME_CHARS,
     RAG_MAX_DESCRIPTION_CHARS,
+    DEFAULT_DESCRIBE_MIN_SIDE,
     USER_BROWSERS,
     OWN_SYSTEM_ENGINES,
     USER_AGENT_MODES,
