@@ -44,13 +44,13 @@
         <tbody>
           <tr>
             <td><strong>Modelos y proveedores</strong></td>
-            <td>Totalmente agnóstico: locales (Ollama, LM Studio, llama.cpp, WebLLM) y remotos (OpenAI, Claude, Gemini, OpenRouter), con cambio en mitad del turno y <code>fallbackProfile</code>.</td>
+            <td>Totalmente agnóstico: locales (Ollama, LM Studio, llama.cpp, WebLLM) y remotos (OpenAI, Claude, Gemini, OpenRouter), con cambio en mitad del turno y <code>fallbackProfile</code>; además, agentes CLI (Claude Code, Codex, Copilot, <code>agy</code>) como perfiles bajo las reglas del proyecto.</td>
             <td>Solo familia Claude de Anthropic (conmutación entre niveles de la misma familia).</td>
             <td>Solo modelos de OpenAI.</td>
           </tr>
           <tr>
             <td><strong>Privacidad y soberanía de datos</strong></td>
-            <td>Historial, SQLite, RAG, perfiles y memoria de proyecto viven en tu equipo/navegador; código abierto MIT auditable.</td>
+            <td>Historial, SQLite, RAG (en el navegador o en el servidor), perfiles y memoria de proyecto viven en tu equipo/navegador; código abierto MIT auditable.</td>
             <td>Historial en la nube de Anthropic (en Claude Code los ficheros son locales, las sesiones y llamadas pasan por su API).</td>
             <td>Historial, memoria y archivos gestionados en la nube de OpenAI.</td>
           </tr>
@@ -80,7 +80,7 @@
           </tr>
           <tr>
             <td><strong>Aislamiento de ejecución</strong></td>
-            <td>Reglas <code>RWX</code> y patrones de comando (filtro de accidentes; requiere contenedor/VM si no te fías).</td>
+            <td>Reglas de directorio <code>RWX</code> siempre activas y expresiones de comandos y herramientas (permitir, <code>ask:</code>, <code>deny:</code>) como filtro de accidentes; requiere contenedor/VM si no te fías.</td>
             <td>Sandbox nativo de SO en Claude Code (Seatbelt / Bubblewrap) muy maduro por defecto.</td>
             <td>Contenedores gestionados en la nube de OpenAI (muy seguro, pero desconectado de tu disco local).</td>
           </tr>
@@ -115,7 +115,7 @@
 
     <div class="card" id="firma">
       <h2>4. Metodología y firma</h2>
-      <p>Las capacidades de ZeroChat de esta comparativa están verificadas directamente contra el código y las pruebas de <code>zerochat@11.0.0</code> (29 de noviembre de 2026). Las capacidades de Claude y ChatGPT reflejan su diseño público y posicionamiento habitual como productos comerciales de referencia, sin pruebas de rendimiento en vivo ni comparativas de calidad de respuesta entre modelos (que dependen del modelo conectado, no del cliente). Más detalles de las condiciones de auditoría en <a href="audit-maturity.html#firma">la página de madurez</a>.</p>
+      <p>Las capacidades de ZeroChat de esta comparativa están verificadas directamente contra el código y las pruebas de <code>zerochat@11.0.0</code> (29 de noviembre de 2026) y revisadas de nuevo contra <code>zerochat@11.29.0</code> el 7 de diciembre de 2026. Las capacidades de Claude y ChatGPT reflejan su diseño público y posicionamiento habitual como productos comerciales de referencia, sin pruebas de rendimiento en vivo ni comparativas de calidad de respuesta entre modelos (que dependen del modelo conectado, no del cliente). Más detalles de las condiciones de auditoría en <a href="audit-maturity.html#firma">la página de madurez</a>.</p>
       <p><em>Firmado: Auditoría técnica de harness e IA elaborada con Antigravity (Gemini 4 Neon) sobre el repositorio local de ZeroChat 11.0.0.</em></p>
     </div>
 

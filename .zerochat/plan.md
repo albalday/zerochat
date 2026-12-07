@@ -72,4 +72,5 @@ Done when: `git *` (y `*`) permiten cualquier variante dentro de las rutas autor
 - [x] M109-T6 Mantener visible el botón de borrar (x) en chips de patrones de comandos largos en Ajustes › Permisos (2026-12-07)
 - [x] M109-T7 Corregir analizador de comandos, validación de retos, paths RX:/symlinks, clean_pattern_list y PowerShell en py/security (F-01..F-05) (2026-12-07)
 - [x] M109-T8 Corregir prioridad visual de reglas de herramientas en Ajustes MCP y validación de tarjeta de reto en JS (F-06) (2026-12-07)
+- [x] M109-T9 Revisar documentación, auditorías de la ayuda y enlaces internos tras M104–M109 (2026-12-07)
 
