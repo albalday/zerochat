@@ -60,6 +60,7 @@ Done when: con backend y «Servidor» elegido, el panel gestiona ramas en ~/zero
 - [x] M108-T19 Robustez de la descripción de imágenes: excluir el perfil espejo (panel y RPC), contar los fallos al guardar como fallos seguidos y recortar en el servidor la descripción que pase de RAG_MAX_IMAGE_DESCRIPTION_CHARS (2026-12-07)
 - [x] M108-T20 Mantener el proyecto de la pestaña tras una reconexión del servidor local (2026-12-07)
 - [x] M108-T21 Lado mínimo por defecto de 100 px al describir imágenes: salta iconos y logos pequeños (2026-12-07)
+- [x] M108-T22 Indicar prioridad del RAG local activo frente a búsqueda web en prompt de sistema y knowledge_search (2026-12-07)
 
 ## M109 Simplificación del control de permisos y reglas por expresiones
 Goal: Simplificar el control de permisos como filtro pragmático de errores del modelo: separar el control de rutas (`directoryRules`) de las reglas de acción, evaluar comandos y herramientas mediante expresiones con comodines (`allow` / `ask:` / `deny:`) por especificidad, y analizar shell y rutas en modo fail-open ante sintaxis dudosa.
@@ -73,4 +74,5 @@ Done when: `git *` (y `*`) permiten cualquier variante dentro de las rutas autor
 - [x] M109-T7 Corregir analizador de comandos, validación de retos, paths RX:/symlinks, clean_pattern_list y PowerShell en py/security (F-01..F-05) (2026-12-07)
 - [x] M109-T8 Corregir prioridad visual de reglas de herramientas en Ajustes MCP y validación de tarjeta de reto en JS (F-06) (2026-12-07)
 - [x] M109-T9 Revisar documentación, auditorías de la ayuda y enlaces internos tras M104–M109 (2026-12-07)
+- [x] M109-T10 Documento esquemático de permisos de acceso a ficheros (docs/file-permissions.md) (2026-12-07)
 
