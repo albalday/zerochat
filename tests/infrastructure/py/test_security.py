@@ -300,10 +300,11 @@ class PolicyEvaluationTest(ControllerTestCase):
             self.assertEqual(self.evaluate("read_file", {"path": path}).status, "ask", path)
         self.assertEqual(self.evaluate("run_command", {"command": "sudo apt update"}).status, "ask")
         # Una orden global se reconoce por el ejecutable que verá la shell, no por el texto del comando
-        for command in ("'sudo' ls", '"sudo" ls', "s\\udo ls", "/usr/bin/sudo ls", "env -i sudo ls", "x=1 command sudo ls",
-                        "nice -n 5 doas ls", "pkexec ls", "run0 ls", "mkfs.ext4 disk.img", "sh -c 'sudo ls'",
-                        "sh -c 's\\udo ls'", "SUDO ls", '"su""do" ls', "sudo"):
-            self.assertEqual(self.evaluate("run_command", {"command": command}).status, "ask", command)
+        with unittest.mock.patch.object(zerochat, "COMMAND_SHELL", "posix"):
+            for command in ("'sudo' ls", '"sudo" ls', "s\\udo ls", "/usr/bin/sudo ls", "env -i sudo ls", "x=1 command sudo ls",
+                            "nice -n 5 doas ls", "pkexec ls", "run0 ls", "mkfs.ext4 disk.img", "sh -c 'sudo ls'",
+                            "sh -c 's\\udo ls'", "SUDO ls", '"su""do" ls', "sudo"):
+                self.assertEqual(self.evaluate("run_command", {"command": command}).status, "ask", command)
         for command in ("npm run sudoku", "grep -r pseudo src", "cat mkfs-notes.txt", "ls systemctl-backup"):
             self.assertTrue(self.evaluate("run_command", {"command": command}).allowed, command)
         # Una ruta externa que las comillas pegan a una opción no deja referencia que validar: pide permiso
@@ -401,8 +402,8 @@ class PolicyEvaluationTest(ControllerTestCase):
             self.assertEqual(self.evaluate("run_command", {"command": "bash -lc 'sudo make'"}).rule_offer["command"], "sudo make *")
             self.assertEqual(self.evaluate("run_command", {"command": "bash -c 'git log $(sudo rm x)'"}).status, "ask")
             # bash -c con argumentos posicionales ($0, $1...) desenvuelve el script y conserva las rutas de los argumentos extra
-        self.assertEqual([pc.raw for pc in zerochat.parse_shell_commands("bash -c ls _ extra")], ["ls"])
-        self.assertEqual(self.evaluate("run_command", {"command": "bash -c 'cat \"$1\"' _ /etc/passwd"}).status, "ask")
+            self.assertEqual([pc.raw for pc in zerochat.parse_shell_commands("bash -c ls _ extra")], ["ls"])
+            self.assertEqual(self.evaluate("run_command", {"command": "bash -c 'cat \"$1\"' _ /etc/passwd"}).status, "ask")
         # Heredocs literales y sin comillas se preprocesan; las sustituciones dentro de heredocs sin comillas se evalúan
         with unittest.mock.patch.object(zerochat, "COMMAND_SHELL", "posix"):
             commit = "git commit -q -m \"$(cat <<'EOF'\nfix: a && b; $(rm x) `y`\n\nCo-Authored-By: X <x@y>\nEOF\n)\" && git log -1"
@@ -451,7 +452,8 @@ class PolicyEvaluationTest(ControllerTestCase):
             "cd -P /etc && cat passwd",
             "cd -- /etc && cat passwd",
         ):
-            self.assertEqual(self.evaluate("run_command", {"command": blocked}).status, "ask", blocked)
+            with unittest.mock.patch.object(zerochat, "COMMAND_SHELL", "posix"):
+                self.assertEqual(self.evaluate("run_command", {"command": blocked}).status, "ask", blocked)
         # env -C dentro del proyecto sí funciona y aísla el cwd solo a ese subcomando
         self.assertTrue(self.evaluate("run_command", {"command": "env -C sub ls && ls"}).allowed)
 
@@ -483,9 +485,10 @@ class PolicyEvaluationTest(ControllerTestCase):
             dec = self.evaluate("run_command", {"command": command})
             self.assertEqual((dec.reason, dec.rule_offer), ("command_directory_outside_rules", None), command)
         # Un cd a ~, sin argumentos o tras wrappers se resuelve y se valida frente a las reglas de directorio
-        for command in ("cd ~ && ls", "cd && ls", "x=1 cd /etc && ls", "command cd /etc; ls", "command -p cd /etc; ls",
-                        "pushd /etc && ls"):
-            self.assertEqual(self.evaluate("run_command", {"command": command}).reason, "command_directory_outside_rules", command)
+        with unittest.mock.patch.object(zerochat, "COMMAND_SHELL", "posix"):
+            for command in ("cd ~ && ls", "cd && ls", "x=1 cd /etc && ls", "command cd /etc; ls", "command -p cd /etc; ls",
+                            "pushd /etc && ls"):
+                self.assertEqual(self.evaluate("run_command", {"command": command}).reason, "command_directory_outside_rules", command)
 
     def test_rule_offer_for_commands_and_directories(self):
         set_rules(self.controller, [f"RX:{self.norm_ws}/**"], self.ctx)
@@ -525,7 +528,8 @@ class PolicyEvaluationTest(ControllerTestCase):
             # Ni la carpeta personal entera, ni una oculta, ni fuera de ella, ni si con la regla seguiría preguntando
             for command in (f"ls {home}", f"cat {home}/.ssh/id_rsa", "cat /etc/hosts",
                             f"sudo ls {norm_out}", f"cp {norm_out}/a ~/b"):
-                offer = self.evaluate("run_command", {"command": command}).rule_offer
+                with unittest.mock.patch.object(zerochat, "COMMAND_SHELL", "posix"):
+                    offer = self.evaluate("run_command", {"command": command}).rule_offer
                 self.assertNotEqual((offer or {}).get("type"), "directory", command)
 
     @unittest.skipIf(os.name == "nt", "~, $HOME y $PWD son de sh")
@@ -881,6 +885,7 @@ class ApprovedCallOnResumeTest(HandlerTestCase):
 
 
 class CommandPatternTest(HandlerTestCase):
+    @unittest.mock.patch.object(zerochat, "COMMAND_SHELL", "posix")
     def test_command_patterns_match_glob_expressions_and_precedence(self):
         cases = [
             ("git status", "git status", True),

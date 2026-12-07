@@ -20,8 +20,8 @@
       "files": {
         "ejemplo_mcp_server.py": "9f9be071bdf75e2b858c2316f467ea6f83c559369ed7c17a75d67c2d656b443b",
         "installer.json.example": "701acdf0cef210077bbba5e574a05683951e3f4bc34a8d5d429e5b7aeb55fd97",
-        "README.md": "d491e0ec0ae4cecf5621ca0ea9432facb255a405303bb7444d4f5eac26721b7c",
-        "service.json": "34aeb3591189d0adac02aea1b75467394323d4a0686b42d116e4f389a7a32b51"
+        "README.md": "0b84046f775a7addebc1594ecc5b852e725495e1c92c41113db77e3435372ee4",
+        "service.json": "35e5a56e853f4e5055f781e2530ba3e2c61c35f945709bfe4e02a28960d616cf"
       }
     },
     "mail": {
