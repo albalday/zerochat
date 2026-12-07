@@ -45,14 +45,15 @@
       <ul>
         <li><strong>Context management built for long agent runs:</strong> dynamic budgeting using the model's real published limit, atomic grouping of tool calls and visual evidence, two-tier pruning (closed turns vs active turn), KV-cache-preserving hysteresis and an in-turn scratchpad (<code>update_plan</code>) that survives pauses and compaction.</li>
         <li><strong>Reliable periodic automation:</strong> Markdown <code>--run-file</code> that can never widen project permissions, structured exit codes (<code>0</code> through <code>7</code>, including <code>cron</code> overlap and budget limits), step-by-step SQLite persistence, automatic backup profile (<code>fallbackProfile</code>) when a local model is down, and human supervision in the <strong>Agents</strong> inbox (<code>needs_input</code> and attention alerts).</li>
-        <li><strong>Practical tools for real workflows:</strong> foreground commands that hand off to the background instead of being killed on timeout, duplicate-command prevention, pure-Python IMAP/SMTP mail with <code>outbox</code> attachments, Playwright MCP with named persistent sessions (<code>browserSession</code>) and safe credential filling (<code>browser_fill_secret</code>).</li>
+        <li><strong>Practical tools for real workflows:</strong> foreground commands that hand off to the background instead of being killed on timeout, duplicate-command prevention, pure-Python IMAP/SMTP mail with <code>outbox</code> attachments, Playwright MCP with named persistent sessions (<code>browserSession</code>) and safe credential filling (<code>browser_fill_secret</code>), plus editing and deleting files from the <strong>Files</strong> tab with conflict detection.</li>
+        <li><strong>Command-line agents as profiles:</strong> Claude Code, Codex, Copilot and <code>agy</code> can be used as a profile in chats, <code>--run-file</code> and <code>launch_agent</code>, with every command and every write outside the project decided by the project rules and <code>needs_input</code> pauses as with the built-in engine.</li>
         <li><strong>Multi-device continuity:</strong> the <code>Session = Project</code> model and bidirectional sync let you start or watch a task on desktop and answer or approve a challenge from an Android tablet without fragmenting state.</li>
       </ul>
       <h3>Honest functional limits</h3>
       <ul>
         <li><strong>No WebKit / iOS:</strong> Safari and every iPhone/iPad browser are unsupported due to WebKit's Private Network Access and web storage restrictions.</li>
         <li><strong>No built-in scheduler UI:</strong> periodic scheduling relies on OS tools such as <code>cron</code> or <code>systemd</code>. This keeps the backend simple by design, at the cost of basic shell familiarity.</li>
-        <li><strong>Lexical-only RAG without OCR:</strong> in-browser Orama search is fast, deterministic and free, but does not offer semantic embeddings or OCR for scanned PDFs.</li>
+        <li><strong>Lexical RAG without OCR:</strong> its two bases (Orama in the browser and one SQLite FTS5 file per branch on the server, also for runs and agents) are fast, deterministic and free, but do not offer semantic embeddings or OCR for scanned PDFs. Images in a server branch can, however, be described by a vision model so that search finds them.</li>
         <li><strong>No real-time voice or native mobile app:</strong> it remains a web/CLI harness focused on text, documents and automation.</li>
       </ul>
     </div>
@@ -70,7 +71,7 @@
       </ul>
       <h3>Technical debt and conscious trade-offs</h3>
       <ul>
-        <li><strong>Large core hub files:</strong> despite clear modularity, a few files exceed a thousand lines (<code>js/i18n.js</code> at 2,100, <code>py/storage/db.py</code> at 1,617, <code>js/file-parser.js</code> at 1,548, <code>js/providers.js</code> at 1,397 and <code>py/run_mode/state.py</code> at 1,186). Still maintainable today, though splitting backend hubs (<code>db.py</code> and <code>run_mode/state.py</code>) is worthwhile before adding more surface.</li>
+        <li><strong>Large core hub files:</strong> despite clear modularity, a few files exceed a thousand lines (in 11.29: <code>js/i18n.js</code> at 2,080, <code>js/file-parser.js</code> at 1,548, <code>py/storage/db.py</code> at 1,488, <code>py/security/rules.py</code> at 1,450 after the expression-based command analyzer, <code>js/providers.js</code> at 1,250 and <code>py/run_mode/state.py</code> at 1,032 after splitting out the run-file format). Still maintainable today, though further splitting of backend hubs is worthwhile before adding more surface.</li>
         <li><strong>Flat namespace in <code>zerochat.py</code>:</strong> compiling <code>py/</code> into one flat script simplifies distribution at the expense of guarding against name collisions and module-level globals (currently checked by the AST builder).</li>
         <li><strong>Untyped UMD frontend:</strong> UMD modules and manual DOM keep the build step at zero across browser and Node, but unlike Python (checked by <code>pyright</code>), the frontend relies on tests rather than static type checking.</li>
       </ul>
@@ -81,6 +82,7 @@
       <p>This assessment is based on <strong>direct source-code inspection</strong> (agent core, context manager, permission engine, SQLite storage, unattended runner, MCP services and the active decision log in <code>.zerochat/log.md</code>), real repository metrics and <strong>full execution of the test suites and linters</strong> (<code>ruff</code>, <code>pyright</code> and all five test levels).</p>
       <ul>
         <li><strong>Scope and conditions:</strong> review performed on <strong>29 November 2026</strong> against <code>zerochat@11.0.0</code> (<code>dev</code> branch) on Linux <code>x86_64</code> with Python 3.14 and Node.js 24. It does not include external penetration testing or live paid-API quality benchmarks.</li>
+        <li><strong>Factual update:</strong> on <strong>7 December 2026</strong> the facts in this series were rechecked against <code>zerochat@11.29.0</code> (server knowledge base, CLI agents as profiles, file editing and expression-based permissions). Line and test counts in section 3 remain those measured on 11.0.0, except for the size of the large modules, and the suite was not re-run.</li>
         <li><strong>Report series:</strong> complemented by the <a href="audit-security.html">current security posture</a> and the <a href="audit-comparison.html">comparison against Claude and ChatGPT</a>.</li>
       </ul>
       <p><em>Signed: Technical AI &amp; agent-harness audit prepared with Antigravity (Gemini 4 Neon) on the local ZeroChat 11.0.0 repository.</em></p>
