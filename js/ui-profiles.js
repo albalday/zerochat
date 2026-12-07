@@ -31,7 +31,7 @@
     server: 'profile_check_server', model_not_found: 'profile_check_model_not_found'
   };
 
-  const FREE_TIER_HELP = { openrouter: 'help/openrouter-free.html', gemini: 'help/gemini-free.html' };
+  const FREE_TIER_HELP = { openrouter: 'openrouter_free_help_href', gemini: 'gemini_free_help_href' };
 
   // Elementos y callbacks de la aplicación, fijados en mount().
   let els = null;
@@ -215,9 +215,12 @@
     const apiKeyHintKey = ['openai', 'ollama'].includes(providerId) ? 'field_api_key_hint' : 'field_api_key_required_hint';
     els.apiKeyHintText.dataset.i18n = apiKeyHintKey;
     els.apiKeyHintText.textContent = t(apiKeyHintKey);
-    const helpUrl = FREE_TIER_HELP[providerId];
-    els.apiKeyFreeHelpLink.hidden = !helpUrl;
-    if (helpUrl) els.apiKeyFreeHelpLink.href = helpUrl;
+    const helpHrefKey = FREE_TIER_HELP[providerId];
+    els.apiKeyFreeHelpLink.hidden = !helpHrefKey;
+    if (helpHrefKey) {
+      els.apiKeyFreeHelpLink.dataset.i18nHref = helpHrefKey;
+      els.apiKeyFreeHelpLink.href = t(helpHrefKey);
+    }
 
     // Un agente CLI gestiona su contexto y su muestreo, y Gemini rechaza la temperatura: esos campos no se muestran.
     const { contextWindow, temperature } = getAdapter().getCapabilities();

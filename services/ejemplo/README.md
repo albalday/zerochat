@@ -44,6 +44,8 @@ ZeroChat también puede usar `mcp-remote` como puente para un MCP remoto HTTP/SS
 }
 ```
 
+  `url` admite también `{ "es": ..., "en": ... }` cuando la página tiene versión por idioma (p. ej. la ayuda de ZeroChat en `help/` y `help/en/`).
+
 ## Concurrencia y ejecuciones paralelas
 
 Todo servicio MCP debe diseñarse para permitir invocaciones simultáneas (varias pestañas, múltiples sesiones o ejecuciones paralelas en línea de comandos como `zerochat --prompt`):

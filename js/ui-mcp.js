@@ -52,7 +52,8 @@
   // Keep arbitrary schemes out of an HTML attribute even though the value is escaped.
   function getServiceHelp(help, language) {
     if (!help || typeof help !== 'object') return null;
-    const rawUrl = typeof help.url === 'string' ? help.url.trim() : '';
+    const url = localized(help.url, language);
+    const rawUrl = typeof url === 'string' ? url.trim() : '';
     const isHttpUrl = /^https?:\/\//i.test(rawUrl);
     const isSafeRelativeUrl = /^(?!\/\/)[a-zA-Z0-9][a-zA-Z0-9._~!$&'()*+,;=@\/?#%-]*$/.test(rawUrl);
     if (!isHttpUrl && !isSafeRelativeUrl) return null;
@@ -292,7 +293,7 @@
       remote ? `<p class="mcp-server-remote"><span class="mcp-server-remote-badge">${escapeHtml(t('mcp_remote_transport'))}</span>${remoteEndpoint ? ` <span>${escapeHtml(remoteEndpoint)}</span>` : ''}</p>` : '',
       help ? `<p class="mcp-server-help"><a href="${escapeHtml(help.url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(help.label)}</a></p>` : '',
       server.id === 'playwright' ? '<div class="mcp-server-browser" data-browser-root></div>' : '',
-      server.error ? `<div class="mcp-server-error"><p>${escapeHtml(server.error)}</p><a href="help/mcp.html" target="_blank" rel="noopener noreferrer">${escapeHtml(t('mcp_external_help'))}</a></div>` : '',
+      server.error ? `<div class="mcp-server-error"><p>${escapeHtml(server.error)}</p><a href="${escapeHtml(t('mcp_help_href'))}" target="_blank" rel="noopener noreferrer">${escapeHtml(t('mcp_external_help'))}</a></div>` : '',
       server.oauthUrl ? `<div class="mcp-server-oauth-banner"><p class="mcp-server-oauth-msg">${escapeHtml(t('mcp_oauth_required_msg'))}</p><a class="btn-secondary btn-mcp-oauth-open" href="${sanitizeUrl(server.oauthUrl)}" target="_blank" rel="noopener noreferrer" data-server-id="${id}">${escapeHtml(t('mcp_btn_oauth_authorize'))}</a></div>` : '',
       renderServerSecrets(server, language),
       renderServerOptions(server, language),

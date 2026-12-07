@@ -273,7 +273,7 @@ describe('Servidor local zerochat.py', () => {
     for (const id of ['ejemplo', 'composio', 'playwright', 'memory']) assert.ok(serverIds.includes(id), `${id} debe estar provisto`);
     const exampleServer = listedServers.find(server => server.id === 'ejemplo');
     assert.equal(exampleServer?.status, 'stopped');
-    assert.equal(exampleServer?.help?.url, 'help/mcp.html#crear-mcp-con-agente');
+    assert.deepEqual(exampleServer?.help?.url, { es: 'help/mcp.html#crear-mcp-con-agente', en: 'help/en/mcp.html#crear-mcp-con-agente' });
     assert.deepEqual(listedServers.find(server => server.id === 'composio')?.remote, {
       type: 'mcp-remote',
       transport: 'streamable-http',
