@@ -27,6 +27,33 @@
     commandPatterns: { global: [], project: [], session: [] }
   });
 
+  const POLICY_PRIORITY = { allow: 1, ask: 2, deny: 3 };
+
+  const globMatch = (text, pattern) => {
+    let ti = 0, pi = 0, star = -1, match = 0;
+    while (ti < text.length) {
+      if (pi < pattern.length && pattern[pi] === '*') { star = pi++; match = ti; }
+      else if (pi < pattern.length && pattern[pi] === text[ti]) { ti++; pi++; }
+      else if (star !== -1) { ti = ++match; pi = star + 1; }
+      else return false;
+    }
+    while (pi < pattern.length && pattern[pi] === '*') pi++;
+    return pi === pattern.length;
+  };
+
+  const ruleSpecificity = expr => {
+    const exact = expr.includes('*') ? 0 : 1;
+    const tokens = expr.split(/\s+/).filter(Boolean);
+    const fixedTokens = tokens.filter(tok => !tok.includes('*')).length;
+    const literalChars = tokens.reduce((sum, tok) => sum + tok.replace(/\*/g, '').length, 0);
+    return [exact, fixedTokens, literalChars];
+  };
+
+  const compareTuple = (a, b) => {
+    for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return a[i] - b[i];
+    return 0;
+  };
+
   const entryOf = (map, id) => (typeof id === 'string' && Object.hasOwn(map, id) ? map[id] : null);
 
   const listOf = (map, keyProp) => Object.entries(map)
@@ -118,6 +145,25 @@
 
     getToolPolicy(toolId) {
       return entryOf(this.policies.tools, toolId)?.policy || null;
+    }
+
+    /** Política efectiva de una herramienta aplicando reglas exactas y con comodín `*` por especificidad (deny > ask > allow). */
+    resolveToolPolicy(toolId) {
+      if (typeof toolId !== 'string' || !toolId) return null;
+      let bestKey = null;
+      let bestPolicy = null;
+      for (const [pattern, entry] of Object.entries(this.policies.tools || {})) {
+        const policy = entry?.policy;
+        if (!policy || !POLICY_PRIORITY[policy]) continue;
+        if (pattern !== toolId && toolId === 'run_command') continue;
+        if (!globMatch(toolId, pattern)) continue;
+        const key = [...ruleSpecificity(pattern), POLICY_PRIORITY[policy]];
+        if (!bestKey || compareTuple(key, bestKey) > 0) {
+          bestKey = key;
+          bestPolicy = policy;
+        }
+      }
+      return bestPolicy;
     }
 
     /** 'ask' revoca la política guardada salvo con explicitAsk (regla de freno); 'allow' o 'deny' la concede. */

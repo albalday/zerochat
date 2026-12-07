@@ -92,14 +92,22 @@
   function renderToolAuthorization(tool, serverName, originalName) {
     const security = getSecurity();
     const allowed = escapeHtml(t('mcp_security_badge_allowed'));
-    if (security.getAllowAll()) {
-      return `<span class="mcp-auth-badge status-allowed" title="${escapeHtml(t('mcp_security_allow_all'))}">${allowed} (${escapeHtml(t('mcp_security_badge_project'))})</span>`;
-    }
-    const policy = security.getToolPolicy(tool.name) || 'ask';
+    const exactPolicy = security.getToolPolicy(tool.name);
+    const effectivePolicy = security.resolveToolPolicy(tool.name);
     const serverId = tool.metadata.mcpServerId;
-    if (serverId && security.getServerPolicy(serverId) === 'allow' && policy === 'ask') {
-      return `<span class="mcp-auth-badge status-allowed" title="${escapeHtml(t('mcp_security_trusted_server'))}">${allowed} (${escapeHtml(t('mcp_security_badge_server'))})</span>`;
+    const serverPolicy = serverId ? security.getServerPolicy(serverId) : null;
+    if ((effectivePolicy === 'deny' || serverPolicy === 'deny') && exactPolicy !== 'deny') {
+      return `<span class="mcp-auth-badge status-denied">${escapeHtml(t('tool_auth_denied_badge'))}</span>`;
     }
+    if (effectivePolicy !== 'ask' && effectivePolicy !== 'deny') {
+      if (security.getAllowAll()) {
+        return `<span class="mcp-auth-badge status-allowed" title="${escapeHtml(t('mcp_security_allow_all'))}">${allowed} (${escapeHtml(t('mcp_security_badge_project'))})</span>`;
+      }
+      if (serverPolicy === 'allow' && effectivePolicy === null) {
+        return `<span class="mcp-auth-badge status-allowed" title="${escapeHtml(t('mcp_security_trusted_server'))}">${allowed} (${escapeHtml(t('mcp_security_badge_server'))})</span>`;
+      }
+    }
+    const policy = effectivePolicy || 'ask';
     // run_command solo se permite siempre con patrones, que se conceden desde la tarjeta o el editor.
     const canAllow = policy === 'allow' || tool.name !== getMCP().LOCAL_COMMAND_TOOL;
     const selectTitle = escapeHtml(t('mcp_security_select_title'));
@@ -588,9 +596,13 @@
     const effectClass = pattern => (/^deny\s*:/i.test(pattern) ? ' is-deny' : (/^ask\s*:/i.test(pattern) ? ' is-ask' : ''));
     const chip = (pattern, scope) => {
       const removeLabel = escapeHtml(t('mcp_security_remove_pattern', { cmd: pattern }));
-      return `<span class="mcp-auth-constraint-tag mcp-auth-cmd-chip${effectClass(pattern)}"><code>${escapeHtml(pattern)}</code><button type="button" class="btn-remove-cmd-pattern" data-pattern="${escapeHtml(pattern)}" data-scope="${scope}" title="${removeLabel}" aria-label="${removeLabel}">${Icons.get('close', { size: 10 })}</button></span>`;
+      const escaped = escapeHtml(pattern);
+      return `<span class="mcp-auth-constraint-tag mcp-auth-cmd-chip${effectClass(pattern)}"><code title="${escaped}">${escaped}</code><button type="button" class="btn-remove-cmd-pattern" data-pattern="${escaped}" data-scope="${scope}" title="${removeLabel}" aria-label="${removeLabel}">${Icons.get('close', { size: 10 })}</button></span>`;
     };
-    const sessionChip = pattern => `<span class="mcp-auth-constraint-tag mcp-auth-cmd-chip is-session${effectClass(pattern)}"><code>${escapeHtml(pattern)}</code></span>`;
+    const sessionChip = pattern => {
+      const escaped = escapeHtml(pattern);
+      return `<span class="mcp-auth-constraint-tag mcp-auth-cmd-chip is-session${effectClass(pattern)}"><code title="${escaped}">${escaped}</code></span>`;
+    };
     const group = (icon, label, title, chips) => `
               <span class="mcp-auth-cmd-scope" title="${escapeHtml(title)}">${icon}<span class="mcp-auth-cmd-scope-label">${escapeHtml(label)}</span></span>
               <div class="mcp-auth-cmd-chips">${chips}</div>`;

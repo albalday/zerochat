@@ -755,7 +755,10 @@
       const presetButtons = [...authPromptEl.querySelectorAll('.btn-auth-cmd-preset')];
       // Admite expresiones glob con '*' en cualquier posición (incluido '*'); el backend valida el resto.
       const commandLine = () => cmdInput?.value.trim() || '';
-      const isValidCommandLine = line => Boolean(line) && !/[;&|<>\n\r]/.test(line);
+      const isValidCommandLine = line => Boolean(line)
+        && !/[;&|<>\n\r]/.test(line)
+        && !/^(ask|deny)\s*:/i.test(line)
+        && Boolean(line.replace(/^allow\s*:/i, '').trim());
       const syncInspectVisibility = () => {
         if (!cmdInput || !inspectBtn) return;
         inspectBtn.hidden = cmdInput.scrollWidth <= cmdInput.clientWidth + 1;

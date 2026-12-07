@@ -920,10 +920,9 @@
   border: 1px dashed var(--border-color);
   border-radius: var(--radius-sm);
   color: var(--text-muted);
-  max-width: min(260px, 100%);
+  max-width: 100%;
+  min-width: 0;
   overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .mcp-section-hint {
@@ -1834,10 +1833,20 @@ button.command-jobs-link:focus-visible {
   display: inline-flex;
   align-items: center;
   gap: 0.25rem;
+  max-width: 100%;
+  min-width: 0;
+}
+
+.mcp-auth-cmd-chip code {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .btn-remove-cmd-pattern {
   display: inline-flex;
+  flex-shrink: 0;
   padding: 0.1rem;
   color: var(--text-muted);
   background: none;

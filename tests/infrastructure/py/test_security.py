@@ -400,7 +400,9 @@ class PolicyEvaluationTest(ControllerTestCase):
                              ["cd /tmp", "du -sh .", "sort"])
             self.assertEqual(self.evaluate("run_command", {"command": "bash -lc 'sudo make'"}).rule_offer["command"], "sudo make *")
             self.assertEqual(self.evaluate("run_command", {"command": "bash -c 'git log $(sudo rm x)'"}).status, "ask")
-            self.assertEqual([pc.raw for pc in zerochat.parse_shell_commands("bash -c ls extra")], ["bash -c ls extra"])
+            # bash -c con argumentos posicionales ($0, $1...) desenvuelve el script y conserva las rutas de los argumentos extra
+        self.assertEqual([pc.raw for pc in zerochat.parse_shell_commands("bash -c ls _ extra")], ["ls"])
+        self.assertEqual(self.evaluate("run_command", {"command": "bash -c 'cat \"$1\"' _ /etc/passwd"}).status, "ask")
         # Heredocs literales y sin comillas se preprocesan; las sustituciones dentro de heredocs sin comillas se evalúan
         with unittest.mock.patch.object(zerochat, "COMMAND_SHELL", "posix"):
             commit = "git commit -q -m \"$(cat <<'EOF'\nfix: a && b; $(rm x) `y`\n\nCo-Authored-By: X <x@y>\nEOF\n)\" && git log -1"
@@ -420,7 +422,9 @@ class PolicyEvaluationTest(ControllerTestCase):
         for command in ('git log "a', "git log $(rm x", "git log `rm x"):
             dec = self.evaluate("run_command", {"command": command})
             self.assertEqual((dec.reason, dec.rule_offer), ("command_chaining_requires_approval", None), command)
-        self.assertFalse(zerochat.matches_command_pattern("git status && ls", "git *"))
+        self.assertEqual(len(zerochat.parse_shell_commands("git status && ls")), 2)
+        # Sustituciones no dejan palabras vacías ni espacios iniciales en pc.raw
+        self.assertEqual([pc.raw for pc in zerochat.parse_shell_commands("$(which git) status")], ["$() status", "which git"])
 
     def test_subshell_cd_isolation_and_wrappers_matching(self):
         set_rules(self.controller, [f"RWX:{self.norm_ws}/**"], self.ctx)
@@ -434,6 +438,39 @@ class PolicyEvaluationTest(ControllerTestCase):
         set_patterns(self.controller, "pytest *", "ask: git push *")
         self.assertEqual(self.evaluate("run_command", {"command": "CI=1 time timeout 60 .venv/bin/pytest -q"}).reason, "command_pattern_allow")
         self.assertEqual(self.evaluate("run_command", {"command": "GIT_PAGER=cat env git push origin main"}).status, "ask")
+
+        # F-02: env -C / --chdir / -S, sh -e -c / bash -c ... arg0, eval, function f { ... } y cd -P / --
+        for blocked in (
+            "env -C /etc cat passwd",
+            "env --chdir=/etc ls",
+            'env -S "sudo ls"',
+            "sh -e -c 'cat /etc/passwd'",
+            "bash -c 'sudo ls' _ arg0",
+            'eval "sudo ls"',
+            "function f { sudo rm -rf /; }; f",
+            "cd -P /etc && cat passwd",
+            "cd -- /etc && cat passwd",
+        ):
+            self.assertEqual(self.evaluate("run_command", {"command": blocked}).status, "ask", blocked)
+        # env -C dentro del proyecto sí funciona y aísla el cwd solo a ese subcomando
+        self.assertTrue(self.evaluate("run_command", {"command": "env -C sub ls && ls"}).allowed)
+
+        # F-03: escrituras relativas en RX:, symlinks relativos y rebinds de HOME/PWD
+        out_dir = self.workspace / "out"
+        out_dir.mkdir()
+        outside_dir = self.base_dir / "outside_sym"
+        outside_dir.mkdir()
+        (outside_dir / "secret.txt").write_text("s")
+        (self.workspace / "link_out").symlink_to(outside_dir, target_is_directory=True)
+        set_rules(self.controller, [f"RX:{self.norm_ws}/**", f"RW:{self.norm_ws}/out/**"], self.ctx)
+        for write_cmd in ("rm README.md", "touch nuevo.txt", "sed -i 's/a/b/' a.txt", "cp a.txt b.txt"):
+            self.assertEqual(self.evaluate("run_command", {"command": write_cmd}).status, "ask", write_cmd)
+        self.assertTrue(self.evaluate("run_command", {"command": "cp a.txt out/b.txt"}).allowed)
+        self.assertTrue(self.evaluate("run_command", {"command": "sed -i 's/a/b/' out/b.txt"}).allowed)
+        self.assertEqual(self.evaluate("run_command", {"command": "cat link_out/secret.txt"}).status, "ask")
+        set_rules(self.controller, [f"RWX:{self.norm_ws}/**"], self.ctx)
+        self.assertEqual(self.evaluate("run_command", {"command": "HOME=$(printf '/et%s' c); cat $HOME/passwd"}).reason, "command_path_variable_rebound")
+        self.assertTrue(self.evaluate("run_command", {"command": "echo HOMER && ls"}).allowed)
 
     def test_every_cd_must_be_covered_by_directory_rules(self):
         set_rules(self.controller, [f"RWX:{self.norm_ws}/**"], self.ctx)
@@ -869,7 +906,10 @@ class CommandPatternTest(HandlerTestCase):
         ]
         for pattern, command, expected in cases:
             with self.subTest(pattern=pattern, command=command):
-                self.assertIs(zerochat.matches_command_pattern(command, pattern), expected)
+                parsed = zerochat.parse_shell_commands(command)
+                _, expr = zerochat.parse_command_rule(pattern)
+                matched = bool(parsed and len(parsed) == 1 and zerochat.command_expr_matches(parsed[0].raw, expr))
+                self.assertIs(matched, expected)
 
         # Precedencia por especificidad y desempate: regla de usuario > freno base y deny > ask > allow
         rules = ["git *", "ask: git push *", "git push origin dev", "deny: git push --force *"]
@@ -915,13 +955,24 @@ class CommandPatternTest(HandlerTestCase):
         self.assertEqual(self.evaluate("playwright__browser_run_code_extra", {}, server_id="playwright").status, "ask")
 
     def test_command_patterns_are_validated_normalized_and_limited(self):
+        # clean_pattern_list normaliza y deduplica exactos sin podar reglas necesarias frente a frenos base u otros ámbitos
         set_patterns(self.controller, "allow: git status **", "git  status  *", "git status", "git diff *", "git diff --stat")
-        self.assertEqual(saved_patterns()["global"], ["git status *", "git diff *"])
-        # clean_pattern_list conserva excepciones intermedias de distinto efecto
+        self.assertEqual(saved_patterns()["global"], ["git status *", "git status", "git diff *", "git diff --stat"])
+        # '*' + 'sudo echo *' se conservan ambos para poder superar el freno base 'ask: sudo *'
         self.controller.import_state({
-            "commandPatterns": {"global": ["git *", "ask: git push *", "git push origin *", "git status *"], "project": []}
+            "commandPatterns": {"global": ["ask: git push *"], "project": ["*", "sudo echo *", "git *", "git push origin dev"]}
         }, self.ctx)
-        self.assertEqual(saved_patterns()["global"], ["git *", "ask: git push *", "git push origin *"])
+        self.assertEqual(self.controller.export_state(self.ctx)["commandPatterns"]["project"],
+                         ["*", "sudo echo *", "git *", "git push origin dev"])
+        self.assertEqual(self.status("sudo echo ok"), "allow")
+        self.assertEqual(self.status("sudo rm -rf x"), "ask")
+        self.assertEqual(self.status("git push origin dev"), "allow")
+        self.assertEqual(self.status("git push origin main"), "ask")
+        # Editar un patrón permanente no borra los patrones de sesión activos
+        self.controller._allow_for_session(self.ctx, "run_command", "", "make *")
+        self.controller.import_state({"commandPatterns": {"global": ["ask: git push *"], "project": ["git *"]}}, self.ctx)
+        self.assertEqual(self.controller.export_state(self.ctx)["commandPatterns"]["session"], ["make *"])
+        self.controller.import_state({"commandPatterns": {"global": [], "project": []}}, self.ctx)
 
         def store(global_patterns, project_patterns=None):
             self.controller.import_state({"commandPatterns": {"global": global_patterns, "project": project_patterns or []}}, self.ctx)
@@ -1028,6 +1079,17 @@ class CommandPatternTest(HandlerTestCase):
         self.assertEqual(self.status("sudo echo otra cosa"), "allow")
         self.assertEqual(self.status("sudo rm -rf /"), "ask")
 
+        # F-01: aprobar retos con operadores entrecomillados o comillas simples internas no falla por doble parseo
+        for quoted_cmd, pat in (
+            ('sudo grep "a|b" file.txt', "sudo grep *"),
+            ('sudo python3 -c "import sys; print(1)"', "sudo python3 *"),
+            ('sudo printf "it\'s"', "sudo printf *"),
+        ):
+            q_gate = self.command_challenge(quoted_cmd)
+            q_res, q_err = self.authorize(q_gate["challengeId"], "allow_session", commandPattern=pat)
+            self.assertIsNone(q_err, quoted_cmd)
+            self.assertTrue(q_res["authorized"], quoted_cmd)
+
     # Aprobar un reto ejecuta el comando pendiente: aquí se sustituye la ejecución para no lanzar sudo de verdad.
     @unittest.mock.patch.object(zerochat, "execute_tool", return_value=({"content": [], "isError": False}, None, ""))
     def test_command_pattern_scopes_session_project_and_global(self, execute_tool):
@@ -1075,25 +1137,27 @@ class PowerShellCommandTest(ControllerTestCase):
         self.addCleanup(patcher.stop)
 
     def test_powershell_commands_split_with_its_quoting_and_operators(self):
-        split = zerochat.split_command
+        split = lambda cmd: [pc.raw for pc in zerochat.parse_shell_commands(cmd)] if zerochat.parse_shell_commands(cmd) is not None else None
+        words = lambda seg: [w.text for w in zerochat.shell_words(seg)]
         # La \ no escapa: "C:\" cierra la comilla y lo que sigue es otro subcomando (sh lo leería como un solo echo)
-        self.assertEqual([s for _, s in split('echo "C:\\" ; Remove-Item src')], ['echo C:\\', "Remove-Item src"])
+        self.assertEqual(split('echo "C:\\" ; Remove-Item src'), ['echo C:\\', "Remove-Item src"])
         with unittest.mock.patch.object(zerochat, "COMMAND_SHELL", "posix"):
             self.assertIsNone(split('echo "C:\\" ; Remove-Item src'))
-        # La comilla se repite dentro de comillas; las tipográficas valen como las ASCII
-        self.assertEqual(zerochat.split_words("cat 'C:\\a b\\it''s.txt' \"x\"\"y\""), ["cat", "C:\\a b\\it's.txt", 'x"y'])
-        self.assertEqual(zerochat.split_words("cat \u2018C:\\x y\u2019"), ["cat", "C:\\x y"])
+        # La comilla se repite dentro de comillas; las tipográficas valen como las ASCII; ` escapa fuera de comillas simples
+        self.assertEqual(words("cat 'C:\\a b\\it''s.txt' \"x\"\"y\""), ["cat", "C:\\a b\\it's.txt", 'x"y'])
+        self.assertEqual(words("cat \u2018C:\\x y\u2019"), ["cat", "C:\\x y"])
+        self.assertEqual(words("s`u`d`o ls"), ["sudo", "ls"])
         with self.assertRaises(ValueError):
-            zerochat.split_words("cat 'C:\\x")
+            words("cat 'C:\\x")
         # Redirecciones a $null se descartan; redirecciones a fichero se extraen en writes
-        self.assertEqual([s for _, s in split("npm test 2>$null; npm run lint *>$null")], ["npm test", "npm run lint"])
+        self.assertEqual(split("npm test 2>$null; npm run lint *>$null"), ["npm test", "npm run lint"])
         parsed_redir = zerochat.parse_shell_commands("npm test > out.txt")
         self.assertEqual((parsed_redir[0].raw, parsed_redir[0].writes), ("npm test", ("out.txt",)))
         parsed_other = zerochat.parse_shell_commands("npm test >$null.txt")
         self.assertEqual(parsed_other[0].writes, ("$null.txt",))
         # PowerShell no distingue mayúsculas: CD y Set-Location también cambian de carpeta
-        self.assertEqual(zerochat.cd_target("CD src"), "src")
-        self.assertEqual(zerochat.cd_target("Set-Location src"), "src")
+        self.assertEqual(zerochat.cd_target_words(words("CD src")), "src")
+        self.assertEqual(zerochat.cd_target_words(words("Set-Location src")), "src")
 
     def test_powershell_paths_and_global_commands_need_approval(self):
         # Las rutas de Windows llegan enteras al extractor de paths (con R/W/X según la orden)
@@ -1105,10 +1169,10 @@ class PowerShellCommandTest(ControllerTestCase):
                          [("C:\\Tools\\tool.exe", "X"), ("..\\otro\\a.txt", "R")])
         for command in ("cat ..\\otro\\a.txt", "C:\\Windows\\System32\\sudo.exe ls", "runas /user:admin cmd",
                         "Start-Process pwsh -Verb RunAs", "Format-Volume -DriveLetter D", "Stop-Service wuauserv",
-                        "npm test; Restart-Computer"):
+                        "npm test; Restart-Computer", 'Write-Output "$(Stop-Service wuauserv)"', "s`u`d`o ls"):
             self.assertEqual(self.evaluate("run_command", {"command": command}).status, "ask", command)
         # En PowerShell el ejecutable no distingue mayúsculas al casar expresiones
-        self.assertTrue(zerochat.matches_command_pattern("GIT status", "git *"))
+        self.assertTrue(zerochat.command_expr_matches("GIT status", "git *"))
         for command in ("Get-ChildItem src", "cat .\\src\\a.txt", "npm test 2>$null", "git status; git log"):
             self.assertTrue(self.evaluate("run_command", {"command": command}).allowed, command)
 

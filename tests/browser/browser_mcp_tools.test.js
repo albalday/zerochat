@@ -90,7 +90,7 @@ test('Browser UI - autorización de comando concede la línea editable con alcan
       const projectButton = cardCmd.querySelector('.btn-auth-allow-cmd[data-decision="allow_project"]');
       const proposedPattern = input.value;
       const rejected = {};
-      for (const value of ['  ', 'git; rm', 'git | sh', 'git > out']) {
+      for (const value of ['  ', 'git; rm', 'git | sh', 'git > out', 'ask: git *', 'deny: sudo *', 'allow:   ']) {
         input.value = value;
         input.dispatchEvent(new Event('input', { bubbles: true }));
         buttons.forEach(button => button.click());
@@ -135,7 +135,7 @@ test('Browser UI - autorización de comando concede la línea editable con alcan
     assert.equal(result.hasGenericAlwaysInChained, false, 'run_command solo se permite para siempre con un patrón');
     assert.equal(result.hasGenericSessionInCmd, false, 'En un comando la sesión se concede sobre la línea, no sobre run_command entero');
     assert.equal(result.proposedPattern, 'ls *');
-    assert.deepEqual(result.rejected, { '  ': true, 'git; rm': true, 'git | sh': true, 'git > out': true });
+    assert.deepEqual(result.rejected, { '  ': true, 'git; rm': true, 'git | sh': true, 'git > out': true, 'ask: git *': true, 'deny: sudo *': true, 'allow:   ': true });
     assert.equal(result.stillPending, true, 'Una línea no válida no decide la autorización');
     assert.equal(result.enabledAgain, true);
     assert.deepEqual(result.cmdDecision, { decision: 'allow_project', commandPattern: 'ls -l *' });

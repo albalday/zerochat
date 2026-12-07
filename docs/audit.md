@@ -51,7 +51,7 @@ Confirmar con referencias estáticas y dinámicas:
 - **Motor de permisos (`AccessController`) y credenciales (`TokenGrant`):**
   - Ninguna herramienta se ejecuta fuera del punto único (`server/tool_calls.py`) ni reutiliza un `challengeId`.
   - La credencial `runner` está acotada a su `run_id` y `conversation_id`, sin acceso a métodos de la persona (`project/browse`, `project/create_directory`, `files/*`, `security/authorize`, listado de perfiles/conversaciones ajenas).
-  - Análisis de `run_command` acorde a la shell real (`sh` o PowerShell), detección de órdenes globales y validación de comodines en `commandPatterns`.
+  - Análisis de `run_command` acorde a la shell real (`sh` o PowerShell), *fail-open* solo ante sintaxis dudosa y nunca ante rutas explícitas fuera de `directoryRules`; expresiones glob de `commandPatterns` y `tools` (`allow`, `ask:`, `deny:`) resueltas por especificidad, frenos base `ask` para órdenes globales y `directoryRules` siempre activas, también con `allowAll` (salvo `RWX:/**`).
 - **Soberanía de secretos:** ninguna ruta RPC, error, telemetría o exportación devuelve API keys ni secretos de MCP en claro (`hasApiKey` / `configured`; excepción única `zerochat/profiles/reveal` y entrega en memoria al runner). Los secretos de MCP solo se expanden en `launch.env`, nunca en argumentos de proceso.
 - **Inserción segura en DOM y red:** todo dato de modelos, herramientas, MCP, documentos o red se inserta como texto (`textContent`, `setText`, `escapeHtml`), nunca en `innerHTML` fuera de la lista cerrada de `test_html_sinks.js`. En red (`webFetch` y `zerochat/web/fetch`), validación anti-SSRF en cada salto y control de frecuencia (`RATE_LIMITER`).
 

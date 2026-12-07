@@ -31,7 +31,7 @@
         <thead><tr><th>Nivel</th><th>Qué necesitas</th><th>Qué permite</th></tr></thead>
         <tbody>
           <tr><td><strong>1. Chat simple (solo frontend)</strong></td><td>Navegador (o PWA)</td><td>Chat, perfiles, adjuntos, RAG local en navegador, JavaScript en sandbox, búsqueda/lectura web y WebLLM (WebGPU). Sin acceso a archivos del equipo.</td></tr>
-          <tr><td><strong>2. Chat con backend local</strong></td><td><code>zerochat</code> (Python)</td><td>Acceso controlado por proyecto a ficheros y comandos (reglas <code>RWX</code>), desarrollo con modo proyecto, servicios MCP, navegador del modelo y sincronización en SQLite.</td></tr>
+          <tr><td><strong>2. Chat con backend local</strong></td><td><code>zerochat</code> (Python)</td><td>Acceso controlado por proyecto a ficheros y comandos (reglas <code>RWX</code>), desarrollo con modo proyecto, base de conocimiento RAG del servidor, servicios MCP, navegador del modelo y sincronización en SQLite.</td></tr>
           <tr><td><strong>3. Ejecución por CLI</strong></td><td><code>zerochat</code> + Node.js ≥ 22.13</td><td>Peticiones desde shell o <code>cron</code> con <code>--prompt</code> y <code>--conversation</code> sin abrir navegador, con la respuesta directa en <code>stdout</code>.</td></tr>
           <tr><td><strong>4. Segundo plano en servidor</strong></td><td><code>zerochat</code> + Node.js ≥ 22.13</td><td>Turnos lanzados desde la interfaz como procesos independientes: puedes cerrar el cliente y volver luego para ver el avance o responder un <code>needs_input</code>.</td></tr>
           <tr><td><strong>5. Orquestaciones de agentes</strong></td><td><code>zerochat</code> + Node.js ≥ 22.13</td><td>Agentes desatendidos con <code>--run-file</code>, agentes controladores que lanzan y supervisan workers (<code>launch_agent</code>, <code>check_agents</code>, <code>stop_agent</code>, <code>prune_agents</code>) y consola de supervisión humana (pestaña <strong>Agentes</strong>).</td></tr>
@@ -57,8 +57,10 @@
 ├── storage/     Base de datos SQLite (conversaciones, perfiles, permisos, secretos y runs)
 ├── config/      Token diario de sesión
 ├── general/     Carpeta por defecto para chats sin proyecto
+├── rag/         Base de conocimiento del servidor (un SQLite por rama)
 ├── services/    Servicios MCP gestionados y sus dependencias
 ├── cache/       Caché de módulos del runner de Node.js
+├── copilot/     Configuración propia de Copilot CLI (solo la cuenta) para perfiles copilot-cli
 └── .venv/       Entorno aislado para servicios MCP en Python</code></pre>
       <p>PyPI y el script descargado utilizan la misma carpeta. Borrarla restablece todo el estado del backend (incluida la base de datos y los servicios gestionados), sin tocar el ejecutable, la copia del navegador ni archivos de tus proyectos.</p>
     </div>
