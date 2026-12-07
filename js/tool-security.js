@@ -120,9 +120,9 @@
       return entryOf(this.policies.tools, toolId)?.policy || null;
     }
 
-    /** 'ask' revoca la política guardada; 'allow' o 'deny' la concede. */
-    async setToolPolicy(toolId, policy, { serverName = '', originalName = toolId } = {}) {
-      if (policy === 'ask') return this.revokeToolPolicy(toolId);
+    /** 'ask' revoca la política guardada salvo con explicitAsk (regla de freno); 'allow' o 'deny' la concede. */
+    async setToolPolicy(toolId, policy, { serverName = '', originalName = toolId, explicitAsk = false } = {}) {
+      if (policy === 'ask' && !explicitAsk) return this.revokeToolPolicy(toolId);
       await this._patchBackend({ tools: { [toolId]: { policy, serverName, originalName } } });
     }
 

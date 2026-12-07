@@ -19,26 +19,31 @@ from security.rules import (
     COMMAND_TOOL,
     DIRECTORY_PATH_TOOLS,
     JOB_CONTROL_TOOL,
-    MAX_COMMAND_PATTERNS,
     POLICY_ALLOW,
     POLICY_ASK,
     POLICY_DENY,
     SCOPE_PERMANENT,
     SCOPE_SESSION,
-    WORKSPACE_TRUST_PIPE_FILTERS,
-    cd_target,
+    cd_target_words,
     check_command_pattern_limit,
     clean_pattern_list,
-    command_outside_references,
     command_rule_offer,
+    default_command_rules,
     directory_rule_offer,
+    evaluate_command_rules,
+    evaluate_tool_policy,
+    expand_plain_path,
+    extract_command_paths,
     get_command_arg,
     get_integrated_path_access,
     get_path_arg,
     matches_command_pattern,
     matches_directory_pattern,
     normalize_command_pattern,
+    normalize_tool_pattern,
+    parse_command_rule,
     parse_directory_rule,
+    parse_shell_commands,
     rebinds_path_variables,
     split_command,
 )
@@ -149,11 +154,12 @@ class AccessController:
 
     def _update_permanent(self, context: SecurityContext, mutator: typing.Callable[[dict, dict], None]) -> tuple[dict, dict | None]:
         """Lectura-modificación-escritura transaccional sobre las filas global y del proyecto."""
-        def apply(raw_global: dict | None, raw_project: dict | None, other_pattern_count: int) -> tuple[dict, dict | None]:
+        def apply(raw_global: dict | None, raw_project: dict | None) -> tuple[dict, dict | None]:
             global_state = self._normalize_global(raw_global)
             project_state = self._normalize_project(raw_project)
             mutator(global_state, project_state)
-            check_command_pattern_limit(global_state["commandPatterns"], project_state["commandPatterns"], other_pattern_count)
+            check_command_pattern_limit(global_state["commandPatterns"], "commandPatterns.global")
+            check_command_pattern_limit(project_state["commandPatterns"], "commandPatterns.project")
             self._check_entry_limit({
                 "directoryRules": project_state["directoryRules"] or [],
                 "tools": global_state["tools"],
@@ -210,11 +216,12 @@ class AccessController:
     def _validate_policy_entries(raw_entries: dict, kind: str, scope: str) -> dict:
         kind_desc = "herramientas" if kind == "tools" else "servidores"
         kind_label = "la herramienta" if kind == "tools" else "el servidor"
+        valid_policies = (POLICY_ALLOW, POLICY_ASK, POLICY_DENY) if kind == "tools" else (POLICY_ALLOW, POLICY_DENY)
         if not isinstance(raw_entries, dict):
             raise ValueError(f"{kind} debe ser un diccionario de {kind_desc}.")
         clean_map = {}
         for item_id, entry in raw_entries.items():
-            clean_key = str(item_id).strip()
+            clean_key = normalize_tool_pattern(str(item_id)) if kind == "tools" and str(item_id).strip() else str(item_id).strip()
             if not clean_key:
                 continue
             if entry is None:
@@ -223,8 +230,8 @@ class AccessController:
             if not isinstance(entry, dict):
                 raise ValueError(f"La entrada para {kind_label} '{item_id}' debe ser un diccionario o None.")
             pol = entry.get("policy")
-            if pol not in (POLICY_ALLOW, POLICY_DENY):
-                raise ValueError(f"Política inválida para {kind_label} '{item_id}': '{pol}'. Válidas: allow, deny.")
+            if pol not in valid_policies:
+                raise ValueError(f"Política inválida para {kind_label} '{item_id}': '{pol}'. Válidas: {', '.join(valid_policies)}.")
             # Como en un reto (allow_always), run_command solo se autoriza siempre con patrones de comando.
             if kind == "tools" and clean_key == COMMAND_TOOL and pol == POLICY_ALLOW and scope == SCOPE_PERMANENT:
                 raise ValueError("allow_always_requires_command_pattern")
@@ -375,8 +382,7 @@ class AccessController:
 
     @staticmethod
     def _limit_patterns(patterns: list[str]) -> list[str]:
-        if len(patterns) > MAX_COMMAND_PATTERNS:
-            raise ValueError(f"Hay {len(patterns)} patrones de comando; el máximo es {MAX_COMMAND_PATTERNS}.")
+        check_command_pattern_limit(patterns, "commandPatterns.session")
         return patterns
 
     @staticmethod
@@ -427,10 +433,10 @@ class AccessController:
         return {"allowed": False, "rule": None, "path": normalized_dest}
 
     def allows_path(self, access: str, path: str, context: SecurityContext) -> bool:
-        """Si las reglas de directorio del proyecto (o su allowAll) dan `access` sobre `path`, sin preguntar: para las
+        """Si las reglas de directorio del proyecto dan `access` sobre `path`, sin preguntar: para las
         herramientas del controlador que actúan sobre otra carpeta (check_agents, launch_agent, stop_agent y prune_agents)."""
         view = self._effective_state(context)
-        return bool(view["allowAll"]) or self.evaluate_directory_rule(access, path, view["directoryRules"], context)["allowed"]
+        return self.evaluate_directory_rule(access, path, view["directoryRules"], context)["allowed"]
 
     def clear_session(self):
         """Olvida lo autorizado en la sesión y los retos pendientes de todos los proyectos."""
@@ -566,6 +572,9 @@ class AccessController:
         if not is_command:
             raise ValueError("Solo run_command admite patrones de comando.")
         pattern = normalize_command_pattern(raw_pattern)
+        effect, _ = parse_command_rule(pattern)
+        if effect != POLICY_ALLOW:
+            raise ValueError(f"Un reto aprobado requiere una regla de permiso, no '{pattern}'.")
         command = get_command_arg(challenge["arguments"])
         if not any(matches_command_pattern(segment, pattern) for _, segment in split_command(command) or []):
             raise ValueError(f"El patrón '{pattern}' no cubre ningún subcomando de '{command}'.")
@@ -635,14 +644,14 @@ class AccessController:
         """
         Evalúa si la invocación de una herramienta está permitida, denegada o requiere confirmación.
         Jerarquía:
-        1. Lista negra explícita (deny individual o de servidor).
+        1. Lista negra explícita (deny en regla de herramienta o servidor).
         2. Herramientas de control de procesos (check_command).
-        3. Interruptor allowAll del proyecto -> allow incondicional.
-        4. Política granular de herramienta -> allow.
-        5. Política de servidor completo -> allow incondicional para sus herramientas.
-        6. run_command: reglas de directorio (RWX:/** permite todo; X habilita la carpeta) y patrones de comando.
-        7. Herramientas con ruta: reglas de directorio.
-        8. Por defecto -> ask (solicitar confirmación), con la regla sugerida si la hay.
+        3. Regla explícita ask en herramienta (prevalece sobre allowAll y servidor).
+        4. run_command: reglas de directorio (siempre activas salvo RWX:/**) Y expresiones de comando (deny/ask/allow).
+        5. Herramientas integradas con ruta: reglas de directorio (salvo allow exacto de esa herramienta).
+        6. Interruptor allowAll del proyecto -> permite herramientas restantes (respetando rutas y deny/ask).
+        7. Regla allow de herramienta (exacta o con comodín) o de servidor completo.
+        8. Por defecto -> ask.
         """
         status, reason, details, offer = self._evaluate(tool_name, dict(raw_args or {}), context, server_id)
         return AccessDecision(allowed=status == POLICY_ALLOW, status=status, reason=reason,
@@ -651,7 +660,7 @@ class AccessController:
 
     def _evaluate(self, tool_name: str, args: dict, ctx: SecurityContext, server_id: str) -> tuple[str, str, str, dict | None]:
         view = self._effective_state(ctx)
-        tool_policy = (view["tools"].get(tool_name) or {}).get("policy")
+        tool_policy, matched_tool = evaluate_tool_policy(tool_name, view["tools"])
         server_policy = (view["servers"].get(server_id) or {}).get("policy") if server_id else None
         if tool_policy == POLICY_DENY:
             return POLICY_DENY, "granular_deny_rule", "", None
@@ -659,18 +668,23 @@ class AccessController:
             return POLICY_DENY, "server_deny_rule", "", None
         if tool_name == JOB_CONTROL_TOOL:
             return POLICY_ALLOW, "job_control_tool", "", None
+        if tool_policy == POLICY_ASK:
+            return POLICY_ASK, "granular_ask_rule", "", None
+        if tool_name == COMMAND_TOOL:
+            session_allow = tool_policy == POLICY_ALLOW and matched_tool == COMMAND_TOOL
+            return self._evaluate_command(get_command_arg(args), view, ctx, session_allow=session_allow)
+        access = get_integrated_path_access(tool_name)
+        path = get_path_arg(args) or ("." if tool_name in DIRECTORY_PATH_TOOLS else "")
+        if access and path:
+            if tool_policy == POLICY_ALLOW and matched_tool == tool_name:
+                return POLICY_ALLOW, "granular_allow_rule", "", None
+            return self._evaluate_path(tool_name, access, path, view, ctx)
         if view["allowAll"]:
             return POLICY_ALLOW, "project_allow_all", "", None
         if tool_policy == POLICY_ALLOW:
             return POLICY_ALLOW, "granular_allow_rule", "", None
         if server_policy == POLICY_ALLOW:
             return POLICY_ALLOW, "server_allow_rule", "", None
-        if tool_name == COMMAND_TOOL:
-            return self._evaluate_command(get_command_arg(args), view, ctx)
-        access = get_integrated_path_access(tool_name)
-        path = get_path_arg(args) or ("." if tool_name in DIRECTORY_PATH_TOOLS else "")
-        if access and path:
-            return self._evaluate_path(tool_name, access, path, view, ctx)
         return POLICY_ASK, "mcp_default_ask", "", None
 
     @staticmethod
@@ -689,73 +703,121 @@ class AccessController:
 
     @staticmethod
     def _command_target(cwd: Path, raw_path: str) -> str:
-        return raw_path if re.match(r"^(/|[A-Za-z]:[\\/])", raw_path) else str(cwd / raw_path)
+        expanded = expand_plain_path(raw_path, str(cwd))
+        return expanded if re.match(r"^(/|[A-Za-z]:[\\/])", expanded) else str(cwd / expanded)
 
-    def _evaluate_command(self, raw_command: str, view: dict, ctx: SecurityContext) -> tuple[str, str, str, dict | None]:
+    def _advance_command_cwd(self, cwd: Path, directory: str, rules: list[str], ctx: SecurityContext) -> tuple[Path | None, tuple[str, str, str, dict | None] | None]:
+        target = self._command_target(cwd, directory)
+        if not any(self.evaluate_directory_rule(a, target, rules, ctx)["allowed"] for a in ("R", "W", "X")):
+            return None, (POLICY_ASK, "command_directory_outside_rules",
+                          f"El comando se ejecuta fuera de las reglas de directorio: {directory}", None)
+        next_cwd = ctx.resolve_path(target) or cwd
+        if not self.evaluate_directory_rule("X", str(next_cwd), rules, ctx)["allowed"]:
+            return None, (POLICY_ASK, "command_directory_without_execute",
+                          f"La carpeta no tiene permiso de ejecución (X): {next_cwd}", None)
+        return next_cwd, None
+
+    def _check_command_paths(self, pc, cwd: Path, rules: list[str], ctx: SecurityContext, expand: bool) -> list[tuple[str, str]]:
+        missing: list[tuple[str, str]] = []
+        for raw_path, req in extract_command_paths(pc, str(cwd), expand=expand):
+            target = self._command_target(cwd, raw_path)
+            accepted = ("X", "RW") if req == "X" else (req,)
+            if not any(self.evaluate_directory_rule(acc, target, rules, ctx)["allowed"] for acc in accepted):
+                missing.append((target, req))
+        return missing
+
+    def _evaluate_command(
+        self, raw_command: str, view: dict, ctx: SecurityContext, *, session_allow: bool = False
+    ) -> tuple[str, str, str, dict | None]:
         """
-        Valida cada subcomando por separado: con RWX:/** el proyecto queda sin restricción de comandos.
-        En otro caso, la carpeta donde se ejecuta (inicial y tras cada cd) requiere permiso X en directoryRules;
-        cada cd debe llevar a una carpeta cubierta por las reglas de directorio, y el resto tiene que estar
-        cubierto por un patrón o quedarse en el proyecto o en reglas RW del proyecto (el programa también vale con
-        X; tras una tubería, solo un filtro).
+        Evaluación ortogonal de `run_command`:
+        1. Parsea en modo fail-open (`parse_shell_commands`); solo comillas/sustituciones rotas piden confirmación.
+        2. Evalúa las reglas de expresión de cada subcomando (siempre aplica deny/ask; los frenos base de sistema
+           se aplican salvo allowAll, RWX:/** o run_command permitido en sesión).
+        3. Salvo con RWX:/**, exige `X` en la carpeta de ejecución (y tras cada cd) y valida todas las rutas reales
+           detectadas contra `directoryRules` (`R` para lectura, `W` para escritura, `X`/`RW` para ejecutables).
         """
-        if self._has_full_directory_access(view["directoryRules"]):
-            return POLICY_ALLOW, "directory_rule_allow", "", None
-        if not self.evaluate_directory_rule("X", str(ctx.workspace_dir), view["directoryRules"], ctx)["allowed"]:
+        parsed = parse_shell_commands(raw_command)
+        if parsed is None:
+            return (POLICY_ASK, "command_chaining_requires_approval",
+                    f"El comando tiene comillas o sustituciones sin cerrar: {raw_command}", None)
+        dir_rules = view["directoryRules"]
+        full_access = self._has_full_directory_access(dir_rules)
+        patterns = self._command_patterns(view)
+        defaults = () if (view["allowAll"] or full_access or session_allow) else default_command_rules()
+        denied, ask_commands, matched_allow = self._evaluate_parsed_rules(parsed, patterns, defaults)
+        if denied is not None:
+            return denied
+        if full_access:
+            return self._finish_command_decision(raw_command, [], ask_commands, matched_allow, view, ctx, full_access=True)
+        if not self.evaluate_directory_rule("X", str(ctx.workspace_dir), dir_rules, ctx)["allowed"]:
             return (POLICY_ASK, "command_directory_without_execute",
                     f"La carpeta no tiene permiso de ejecución (X): {ctx.workspace_dir}", None)
-        segments = split_command(raw_command)
-        if segments is None:
-            return (POLICY_ASK, "command_chaining_requires_approval",
-                    f"El comando usa sintaxis de shell que no se puede validar por partes: {raw_command}", None)
-        patterns = self._command_patterns(view)
-        cwd, by_rule, uncovered = ctx.workspace_dir, False, []
-        # Rutas que dejan sin cubrir un subcomando; None si alguno pide permiso por otra causa ($, ~, órdenes globales).
-        outside: list[str] | None = []
-        expand_paths = not rebinds_path_variables([segment for _, segment in segments])
-        for operator, segment in segments:
-            directory = cd_target(segment)
-            if directory is not None:
-                target = self._command_target(cwd, directory)
-                if not any(self.evaluate_directory_rule(a, target, view["directoryRules"], ctx)["allowed"] for a in ("R", "W", "X")):
-                    return (POLICY_ASK, "command_directory_outside_rules",
-                            f"El comando se ejecuta fuera de las reglas de directorio: {directory}", None)
-                cwd = ctx.resolve_path(target) or cwd
-                if not self.evaluate_directory_rule("X", str(cwd), view["directoryRules"], ctx)["allowed"]:
-                    return (POLICY_ASK, "command_directory_without_execute",
-                            f"La carpeta no tiene permiso de ejecución (X): {cwd}", None)
-            elif any(matches_command_pattern(segment, p) for p in patterns):
-                continue
-            else:
-                # Local o con rutas dentro de reglas RW del proyecto (el programa, también X), con ~, $HOME y $PWD ya expandidos.
-                refs = command_outside_references(segment, str(cwd) if expand_paths else None)
-                missing = None if refs is None else [
-                    target for target, program in ((self._command_target(cwd, ref), program) for ref, program in refs)
-                    if not any(self.evaluate_directory_rule(access, target, view["directoryRules"], ctx)["allowed"]
-                               for access in (("RW", "X") if program else ("RW",)))]
-                if missing == [] and (operator != "|" or segment.split()[0] in WORKSPACE_TRUST_PIPE_FILTERS):
-                    by_rule = True
-                    continue
-                uncovered.append(segment)
-                outside = None if missing is None or outside is None else outside + missing
-        if not uncovered:
-            return POLICY_ALLOW, "directory_rule_allow" if by_rule else "command_pattern_allow", "", None
-        reason, details = (
-            ("command_outside_allowed_patterns", f"Comando fuera de los patrones autorizados: {'; '.join(uncovered)}")
-            if patterns
-            else ("command_outside_directory_rules", "El comando accede a recursos globales o rutas fuera de las reglas de directorio.")
-        )
-        offer = self._command_folder_offer(raw_command, outside, view, ctx) if outside else None
-        return POLICY_ASK, reason, details, offer or command_rule_offer(uncovered)
+        missing_paths, cd_err = self._evaluate_parsed_paths(parsed, raw_command, dir_rules, ctx)
+        if cd_err is not None:
+            return cd_err
+        return self._finish_command_decision(raw_command, missing_paths, ask_commands, matched_allow, view, ctx, full_access=False)
 
-    def _command_folder_offer(self, raw_command: str, targets: list[str], view: dict, ctx: SecurityContext) -> dict | None:
+    @staticmethod
+    def _evaluate_parsed_rules(
+        parsed: list, patterns: list[str], defaults: tuple[str, ...]
+    ) -> tuple[tuple[str, str, str, dict | None] | None, list[str], bool]:
+        ask_commands: list[str] = []
+        matched_allow = False
+        for pc in parsed:
+            if not pc.words or cd_target_words([w.text for w in pc.words]) is not None:
+                continue
+            effect, matched = evaluate_command_rules(pc.raw, patterns, defaults)
+            if effect == POLICY_DENY:
+                return (POLICY_DENY, "command_denied_by_rule", f"Comando bloqueado por regla ({matched}): {pc.raw}", None), [], False
+            if effect == POLICY_ASK:
+                ask_commands.append(pc.raw)
+            elif effect == POLICY_ALLOW:
+                matched_allow = True
+        return None, ask_commands, matched_allow
+
+    def _evaluate_parsed_paths(
+        self, parsed: list, raw_command: str, dir_rules: list[str], ctx: SecurityContext
+    ) -> tuple[list[tuple[str, str]], tuple[str, str, str, dict | None] | None]:
+        cwd, cwd_stack = ctx.workspace_dir, []
+        missing: list[tuple[str, str]] = []
+        expand_paths = not rebinds_path_variables([raw_command])
+        for pc in parsed:
+            cwd_stack.extend([cwd] * pc.enter_subshells)
+            directory = cd_target_words([w.text for w in pc.words]) if pc.words else None
+            if directory is not None:
+                next_cwd, err = self._advance_command_cwd(cwd, directory, dir_rules, ctx)
+                if err is not None:
+                    return [], err
+                cwd = next_cwd or cwd
+            else:
+                missing.extend(self._check_command_paths(pc, cwd, dir_rules, ctx, expand_paths))
+            for _ in range(pc.exit_subshells):
+                cwd = cwd_stack.pop() if cwd_stack else cwd
+        return missing, None
+
+    def _finish_command_decision(
+        self, raw_command: str, missing_paths: list[tuple[str, str]], ask_commands: list[str],
+        matched_allow: bool, view: dict, ctx: SecurityContext, *, full_access: bool
+    ) -> tuple[str, str, str, dict | None]:
+        if not missing_paths and not ask_commands:
+            if view["allowAll"] and not matched_allow and not full_access:
+                return POLICY_ALLOW, "project_allow_all", "", None
+            return POLICY_ALLOW, "command_pattern_allow" if matched_allow else "directory_rule_allow", "", None
+        if missing_paths:
+            offer = self._command_folder_offer(raw_command, missing_paths, view, ctx) if not ask_commands else None
+            return (POLICY_ASK, "command_outside_directory_rules",
+                    "El comando accede a rutas fuera de las reglas de directorio.", offer)
+        details = f"El comando requiere confirmación por regla: {'; '.join(ask_commands)}"
+        return POLICY_ASK, "command_requires_approval", details, command_rule_offer(ask_commands)
+
+    def _command_folder_offer(self, raw_command: str, missing_paths: list[tuple[str, str]], view: dict, ctx: SecurityContext) -> dict | None:
         """
-        Regla RW sobre la carpeta común de las rutas que faltan, solo si con ella el comando entero pasaría y la
-        carpeta está dentro de la personal (nunca ella entera, una oculta como .ssh ni las del sistema): un nombre de
-        fichero que cambia cada día no cabe en un patrón de comando, y la carpeta sí se puede conceder en el proyecto.
+        Regla de carpeta (`R:` si solo lee, `RW:` si escribe o ejecuta) sobre la carpeta común de las rutas que faltan,
+        solo si con ella el comando entero pasaría y la carpeta está dentro de la personal (nunca ella entera ni ocultas).
         """
         folders = []
-        for target in targets:
+        for target, _access in missing_paths:
             resolved = ctx.resolve_path(target)
             if resolved is None:
                 return None
@@ -767,11 +829,12 @@ class AccessController:
         home = Path.home().resolve()
         if home not in common.parents or any(part.startswith(".") for part in common.relative_to(home).parts):
             return None
-        rule = f"RW:{normalize_directory_path(str(common))}/**"
+        access = "RW" if any(req in ("W", "X") for _, req in missing_paths) else "R"
+        rule = f"{access}:{normalize_directory_path(str(common))}/**"
         widened = {**view, "directoryRules": [*view["directoryRules"], rule]}
         if self._evaluate_command(raw_command, widened, ctx)[0] != POLICY_ALLOW:
             return None
-        return {"type": "directory", "access": "RW", "directoryRule": rule}
+        return {"type": "directory", "access": access, "directoryRule": rule}
 
     def _evaluate_path(self, tool_name: str, access: str, path: str, view: dict, ctx: SecurityContext) -> tuple[str, str, str, dict | None]:
         """Herramientas integradas de ficheros: reglas de directorio del proyecto."""

@@ -975,19 +975,6 @@ def _upsert_security_policy_row(conn: sqlite3.Connection, row_id: str, data: dic
     """, (row_id, json.dumps(data, ensure_ascii=False), now))
 
 
-def _count_other_project_patterns(conn: sqlite3.Connection, excluded_id: str) -> int:
-    rows = conn.execute(
-        "SELECT data_json FROM security_policies WHERE substr(id, 1, ?) = ? AND id != ?;",
-        (len(PROJECT_KEY_PREFIX), PROJECT_KEY_PREFIX, excluded_id),
-    ).fetchall()
-    total = 0
-    for row in rows:
-        parsed = _parse_security_policy_row(row)
-        if parsed and isinstance(parsed.get("commandPatterns"), list):
-            total += len(parsed["commandPatterns"])
-    return total
-
-
 def get_security_policy_data(project_key: str) -> tuple[dict | None, dict | None]:
     """Recupera de SQLite las políticas globales y las del proyecto (None si aún no existen)."""
     proj_id = project_security_policy_id(project_key)
@@ -999,7 +986,7 @@ def get_security_policy_data(project_key: str) -> tuple[dict | None, dict | None
 
 def update_security_policy_data(
     project_key: str,
-    mutator: typing.Callable[[dict | None, dict | None, int], tuple[dict, dict | None]],
+    mutator: typing.Callable[[dict | None, dict | None], tuple[dict, dict | None]],
 ) -> tuple[dict, dict | None]:
     """Ejecuta una lectura-modificación-escritura atómica sobre la fila global y la del proyecto en BEGIN IMMEDIATE."""
     proj_id = project_security_policy_id(project_key)
@@ -1007,11 +994,9 @@ def update_security_policy_data(
         with _immediate_transaction(conn):
             global_row = conn.execute("SELECT data_json FROM security_policies WHERE id = ?;", (GLOBAL_SECURITY_POLICY_ID,)).fetchone()
             proj_row = conn.execute("SELECT data_json FROM security_policies WHERE id = ?;", (proj_id,)).fetchone()
-            other_pattern_count = _count_other_project_patterns(conn, proj_id)
             new_global, new_project = mutator(
                 _parse_security_policy_row(global_row),
                 _parse_security_policy_row(proj_row),
-                other_pattern_count,
             )
             now = int(time.time() * 1000)
             _upsert_security_policy_row(conn, GLOBAL_SECURITY_POLICY_ID, new_global, now)

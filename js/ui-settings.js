@@ -589,11 +589,11 @@ zerochat</code></pre>
 
               <div class="setting-toggle-card">
                 <div class="toggle-card-info">
-                  <div class="toggle-card-title"><span data-i18n="mcp_security_allow_all">Permitir todo en este proyecto</span></div>
-                  <p class="toggle-card-desc" data-i18n="mcp_security_allow_all_hint">Ejecuta inmediatamente cualquier herramienta o comando en este proyecto sin pedir confirmación, salvo lo denegado explícitamente.</p>
+                  <div class="toggle-card-title"><span data-i18n="mcp_security_allow_all">Permitir comandos y herramientas en carpetas autorizadas</span></div>
+                  <p class="toggle-card-desc" data-i18n="mcp_security_allow_all_hint">Ejecuta herramientas y comandos sin pedir confirmación dentro de las reglas de directorio del proyecto, respetando siempre las reglas explícitas de preguntar o denegar.</p>
                 </div>
                 <label class="switch">
-                  <input type="checkbox" id="mcp-allow-all" data-i18n-aria="mcp_security_allow_all" aria-label="Permitir todo en este proyecto">
+                  <input type="checkbox" id="mcp-allow-all" data-i18n-aria="mcp_security_allow_all" aria-label="Permitir comandos y herramientas en carpetas autorizadas">
                   <span class="slider"></span>
                 </label>
               </div>

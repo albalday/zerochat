@@ -585,6 +585,11 @@
       const patternLabel = escapeHtml(t('tool_auth_cmd_pattern_label'));
       const inspectLabel = escapeHtml(t('tool_auth_cmd_inspect_title'));
       const scopeButton = (decision, icon, label, title) => `<button type="button" class="btn-auth-action btn-auth-allow-cmd" data-decision="${decision}" title="${escapeHtml(title)}">${icon} <span>${escapeHtml(label)}</span></button>`;
+      const presetRow = ruleOffer.family ? `
+          <div class="tool-auth-cmd-presets" role="group" aria-label="${escapeHtml(t('tool_auth_cmd_presets_label'))}">
+            <button type="button" class="btn-auth-cmd-preset" data-pattern="${escapeHtml(ruleOffer.command)}" aria-pressed="true"><code>${escapeHtml(ruleOffer.command)}</code></button>
+            <button type="button" class="btn-auth-cmd-preset" data-pattern="${escapeHtml(ruleOffer.family)}" aria-pressed="false"><code>${escapeHtml(ruleOffer.family)}</code></button>
+          </div>` : '';
       contextualButtonsHtml = `
         <div class="tool-auth-cmd-rule" role="group" aria-label="${escapeHtml(t('tool_auth_allow_cmd_title'))}">
           ${scopeButton('allow_session', CLOCK_SVG, t('tool_auth_cmd_session'), t('tool_auth_cmd_session_title'))}
@@ -594,6 +599,7 @@
             <input type="text" class="tool-auth-cmd-input" value="${escapeHtml(ruleOffer.command)}" aria-label="${patternLabel}" title="${escapeHtml(t('tool_auth_allow_cmd_title'))}" spellcheck="false" autocomplete="off">
             <button type="button" class="btn-auth-cmd-inspect" title="${inspectLabel}" aria-label="${inspectLabel}" hidden>${SEARCH_SVG}</button>
           </div>
+          ${presetRow}
         </div>
       `;
     } else if (ruleOffer?.type === 'directory') {
@@ -746,20 +752,32 @@
       const cmdInput = authPromptEl.querySelector('.tool-auth-cmd-input');
       const inspectBtn = authPromptEl.querySelector('.btn-auth-cmd-inspect');
       const cmdButtons = [...authPromptEl.querySelectorAll('.btn-auth-allow-cmd')];
-      // La línea vale si el ejecutable no lleva "*" (el backend valida el resto del patrón).
+      const presetButtons = [...authPromptEl.querySelectorAll('.btn-auth-cmd-preset')];
+      // Admite expresiones glob con '*' en cualquier posición (incluido '*'); el backend valida el resto.
       const commandLine = () => cmdInput?.value.trim() || '';
-      const isValidCommandLine = line => Boolean(line) && !line.split(/\s+/)[0].includes('*');
+      const isValidCommandLine = line => Boolean(line) && !/[;&|<>\n\r]/.test(line);
       const syncInspectVisibility = () => {
         if (!cmdInput || !inspectBtn) return;
         inspectBtn.hidden = cmdInput.scrollWidth <= cmdInput.clientWidth + 1;
       };
+      const syncPresets = (value) => {
+        presetButtons.forEach(btn => btn.setAttribute('aria-pressed', String(btn.dataset.pattern === value)));
+      };
       const syncCommandLine = () => {
-        const valid = isValidCommandLine(commandLine());
+        const line = commandLine();
+        const valid = isValidCommandLine(line);
         cmdButtons.forEach(button => { button.disabled = !valid; });
         cmdInput?.setAttribute('aria-invalid', String(!valid));
+        syncPresets(line);
         syncInspectVisibility();
       };
       cmdInput?.addEventListener('input', syncCommandLine);
+      presetButtons.forEach(button => button.addEventListener('click', (e) => {
+        e.stopPropagation();
+        if (!cmdInput) return;
+        cmdInput.value = button.dataset.pattern || '';
+        syncCommandLine();
+      }));
       inspectBtn?.addEventListener('click', async (e) => {
         e.stopPropagation();
         await getDialogs().alert(commandLine(), { title: t('tool_auth_cmd_pattern_label') });
