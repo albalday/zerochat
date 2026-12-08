@@ -153,9 +153,6 @@ class RagStoreTest(unittest.TestCase):
         upload(branch_id, "doc_a", [chunk(0, f"Antes\n{ref}\nDespués"), chunk(1, f"Solape {ref}"), chunk(2, "sin imagen")],
                [{"id": "img_1", **png}, {"id": "img_2", "dataUrl": "data:image/png;base64,BBBB"}])
         upload(branch_id, "doc_b", [chunk(0, "Otro ![x](rag-image://doc_b:img_9)")], [{"id": "img_9", **png}])
-        # Una rama anterior a las descripciones las recibe al describir o contar.
-        with zerochat.open_rag_branch(branch_id) as conn:
-            conn.executescript("DROP TABLE image_descriptions; DROP TRIGGER chunks_au;")
         self.assertEqual(rpc("zerochat/rag/images/stats", {"branchId": branch_id})[0], {"images": 3, "described": 0})
 
         target = zerochat.rag_image_for_description(branch_id, "doc_a", "img_1")

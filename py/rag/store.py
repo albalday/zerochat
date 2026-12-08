@@ -82,11 +82,8 @@ CREATE TABLE IF NOT EXISTS images (
     record_json TEXT NOT NULL,
     PRIMARY KEY (document_id, id)
 );
-"""
-# Descripciones de imágenes hechas por un modelo con visión. Con IF NOT EXISTS, también las ramas creadas antes las
-# reciben al describir o contar (_rag_descriptions), sin migrar nada. La descripción se copia además en el texto de los
-# fragmentos que referencian la imagen (RAG_IMAGE_DESCRIPTION_LINE), que chunks_au reindexa en FTS.
-_RAG_DESCRIPTIONS_SCHEMA = """
+-- Descripciones de imágenes hechas por un modelo con visión. La descripción se copia además en el texto de los
+-- fragmentos que referencian la imagen (RAG_IMAGE_DESCRIPTION_LINE), que chunks_au reindexa en FTS.
 CREATE TABLE IF NOT EXISTS image_descriptions (
     document_id TEXT NOT NULL,
     image_id TEXT NOT NULL,
@@ -281,7 +278,7 @@ def rag_create_branch(raw: dict) -> dict:
     now = _rag_now()
     try:
         with open_rag_branch(branch_id) as conn:
-            conn.executescript(_RAG_SCHEMA + _RAG_DESCRIPTIONS_SCHEMA)
+            conn.executescript(_RAG_SCHEMA)
             with _rag_write(conn):
                 _rag_write_meta(conn, {**fields, "createdAt": now, "updatedAt": now})
             return _rag_branch_of(branch_id, conn)
@@ -475,11 +472,6 @@ def rag_find_image(document_id, image_id) -> dict | None:
     return None
 
 
-def _rag_descriptions(conn: sqlite3.Connection) -> None:
-    """Asegura la tabla de descripciones y el disparador que reindexa un fragmento editado (ramas anteriores a ellos)."""
-    conn.executescript(_RAG_DESCRIPTIONS_SCHEMA)
-
-
 def _rag_image_ref(document_id: str, image_id: str) -> str:
     return f"(rag-image://{document_id}:{image_id})"
 
@@ -487,7 +479,6 @@ def _rag_image_ref(document_id: str, image_id: str) -> str:
 def rag_image_stats(branch_id: str) -> dict:
     """Imágenes de los documentos publicados de la rama y cuántas tienen descripción, contadas al momento."""
     with open_rag_branch(branch_id) as conn:
-        _rag_descriptions(conn)
         row = conn.execute(
             "SELECT COUNT(*) AS images, COUNT(x.image_id) AS described FROM images i"
             " JOIN documents d ON d.id = i.document_id AND d.status = 'ready'"
@@ -501,7 +492,6 @@ def rag_pending_images(branch_id: str, after) -> dict:
     if isinstance(after, bool) or not isinstance(after, int) or after < 0:
         raise ValueError("after debe ser un entero no negativo")
     with open_rag_branch(branch_id) as conn:
-        _rag_descriptions(conn)
         rows = conn.execute(
             "SELECT i.rowid AS cursor, i.document_id, i.id FROM images i"
             " JOIN documents d ON d.id = i.document_id AND d.status = 'ready'"
@@ -531,7 +521,6 @@ def rag_image_for_description(branch_id: str, document_id, image_id) -> dict:
     primer fragmento que la referencia (hasta RAG_IMAGE_CONTEXT_CHARS a cada lado) y, si otra imagen idéntica de la
     rama ya está descrita, esa descripción (`known`), para no volver a pedirla al modelo."""
     with open_rag_branch(branch_id) as conn:
-        _rag_descriptions(conn)
         document_id, image_id, record, title, image_hash = _rag_image_row(conn, document_id, image_id)
         ref = _rag_image_ref(document_id, image_id)
         row = conn.execute("SELECT content FROM chunks WHERE document_id = ? AND instr(content, ?) > 0 ORDER BY ord LIMIT 1;",
@@ -567,7 +556,6 @@ def rag_describe_image(branch_id: str, document_id, image_id, text, model) -> di
     clean = _rag_description_text(text)
     clean_model = _rag_text(model, "model", RAG_MAX_DESCRIPTION_MODEL_CHARS, required=True)
     with open_rag_branch(branch_id) as conn:
-        _rag_descriptions(conn)
         with _rag_write(conn):
             document_id, image_id, _, _, image_hash = _rag_image_row(conn, document_id, image_id)
             ref = _rag_image_ref(document_id, image_id)
