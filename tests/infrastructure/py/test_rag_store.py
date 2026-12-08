@@ -40,6 +40,20 @@ class RagStoreTest(unittest.TestCase):
         self.assertIsNone(zerochat.rag_get_branch(branch["id"]))
         self.assertEqual(zerochat.rag_list_branches(), [])
 
+    def test_id_legible_del_nombre_sin_colision_y_db_copiado_sin_nombre(self):
+        names = ("Manuales Técnicos", "manuales  técnicos!", "Manuales técnicos", "日本語")
+        ids = [zerochat.rag_create_branch({"name": name})["id"] for name in names]
+        self.assertEqual(ids, ["manuales-tecnicos", "manuales-tecnicos-2", "manuales-tecnicos-3", "branch"])
+        cap = zerochat.RAG_SLUG_MAX_CHARS
+        self.assertEqual(zerochat.rag_create_branch({"name": "a" * cap})["id"], "a" * cap)
+        self.assertEqual(zerochat.rag_create_branch({"name": "a" * (cap + 1)})["id"], "a" * cap + "-2")
+        # Un .db copiado a mano con otro nombre de fichero y sin nombre en meta se lista con el nombre del fichero.
+        copy = zerochat.get_rag_dir() / "copia_a_mano.db"
+        copy.write_bytes((zerochat.get_rag_dir() / "branch.db").read_bytes())
+        with zerochat.open_rag_branch("copia_a_mano") as conn:
+            conn.execute("DELETE FROM meta WHERE key = 'name';")
+        self.assertEqual(zerochat.rag_get_branch("copia_a_mano")["name"], "copia_a_mano")
+
     def test_ids_que_saldrian_de_la_carpeta_se_rechazan(self):
         for bad in ("../x", "a/b", "", "x" * 81, None, "a.db"):
             _, err, _ = rpc("zerochat/rag/branches/delete", {"branchId": bad})

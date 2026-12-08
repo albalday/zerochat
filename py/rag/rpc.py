@@ -31,6 +31,7 @@ from run_mode.run_profiles import profile_uses_cli, resolve_general_profile
 from run_mode.state import launch_run_file
 from security.context import SecurityContext
 from storage.db import get_project_environment, remove_project_rag_branch
+from tools.knowledge import KNOWLEDGE_DEFAULT_RESULTS, knowledge_document_items, knowledge_search_hits
 
 # Agente de las ejecuciones que describen imágenes: así aparecen en el historial de Agentes.
 RAG_DESCRIBE_AGENT = "rag-images"
@@ -81,6 +82,10 @@ _RAG_HANDLERS = {
 }
 _RAG_TABLE = {name: (lambda p, _ctx, h=handler: rpc_result(h(p))) for name, handler in _RAG_HANDLERS.items()}
 _RAG_TABLE["zerochat/rag/images/describe"] = lambda p, ctx: rpc_result(_launch_description(p, ctx))
+# Búsqueda y catálogo de las ramas del servidor activas en el proyecto, en datos: el navegador los mezcla con su rama local.
+_RAG_TABLE["zerochat/rag/search"] = lambda p, ctx: rpc_result(knowledge_search_hits(
+    p.get("query"), p.get("document") or "", p.get("limit", KNOWLEDGE_DEFAULT_RESULTS), ctx))
+_RAG_TABLE["zerochat/rag/documents"] = lambda p, ctx: rpc_result(knowledge_document_items(p.get("filter") or "", ctx))
 
 
 def dispatch_rag(method: str, params: dict, ctx: SecurityContext) -> RpcOutcome:

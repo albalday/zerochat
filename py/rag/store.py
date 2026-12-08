@@ -16,11 +16,13 @@ from pathlib import Path
 import re
 import sqlite3
 import time
-import uuid
+import unicodedata
 
 from core.environment import get_data_dir
 
 RAG_ID_PATTERN = r"[A-Za-z0-9_-]{1,80}"
+# Base del id legible de una rama nueva; el resto hasta 80 queda para el sufijo -<n> que evita colisiones.
+RAG_SLUG_MAX_CHARS = 72
 RAG_IMAGE_ID_PATTERN = r"[A-Za-z0-9_.-]{1,80}"
 RAG_BRANCH_ID_RE = re.compile(rf"^{RAG_ID_PATTERN}$")
 RAG_IMAGE_ID_RE = re.compile(rf"^{RAG_IMAGE_ID_PATTERN}$")
@@ -140,14 +142,11 @@ def _rag_branch_path(branch_id: str) -> Path:
 
 
 @contextlib.contextmanager
-def _rag_connect(path: Path, create: bool = False):
-    if not create and not path.exists():
+def _rag_connect(path: Path):
+    if not path.exists():
         raise RagNotFoundError("La rama no existe")
     if os.name != "nt":
-        if not path.exists():
-            os.close(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600))
-        else:
-            path.chmod(0o600)
+        path.chmod(0o600)
     conn = sqlite3.connect(str(path), timeout=5.0, isolation_level=None)
     try:
         conn.row_factory = sqlite3.Row
@@ -159,9 +158,9 @@ def _rag_connect(path: Path, create: bool = False):
 
 
 @contextlib.contextmanager
-def open_rag_branch(branch_id: str, create: bool = False):
-    """Conexión a la base de una rama existente (o nueva con create=True); se cierra al salir."""
-    with _rag_connect(_rag_branch_path(branch_id), create) as conn:
+def open_rag_branch(branch_id: str):
+    """Conexión a la base de una rama existente; se cierra al salir."""
+    with _rag_connect(_rag_branch_path(branch_id)) as conn:
         yield conn
 
 
@@ -221,7 +220,7 @@ def _rag_branch_of(branch_id: str, conn: sqlite3.Connection) -> dict:
     row = conn.execute("SELECT COUNT(*) AS n, COALESCE(SUM(file_size), 0) AS bytes FROM documents WHERE status = 'ready';").fetchone()
     return {
         "id": branch_id,
-        "name": meta.get("name", ""),
+        "name": meta.get("name") or branch_id,
         "description": meta.get("description", ""),
         "language": meta.get("language", "spanish"),
         "createdAt": meta.get("createdAt", 0),
@@ -253,15 +252,42 @@ def rag_get_branch(branch_id: str) -> dict | None:
         return None
 
 
+def _rag_slug_id(name: str) -> str:
+    """Id legible del nombre: sin tildes, en minúsculas, con '-' entre palabras y a lo sumo RAG_SLUG_MAX_CHARS
+    (deja sitio al sufijo -<n> dentro de RAG_ID_PATTERN); 'branch' si no queda ningún carácter válido."""
+    folded = "".join(ch for ch in unicodedata.normalize("NFKD", name.lower()) if not unicodedata.combining(ch))
+    return re.sub(r"[^a-z0-9]+", "-", folded).strip("-")[:RAG_SLUG_MAX_CHARS].strip("-") or "branch"
+
+
+def _rag_reserve_branch_id(name: str) -> str:
+    """Reserva <slug>.db (o <slug>-2.db, <slug>-3.db…) creando el fichero en exclusiva: nunca pisa una rama existente,
+    tampoco si dos creaciones con el mismo nombre coinciden."""
+    base = _rag_slug_id(name)
+    rag_dir = get_rag_dir()
+    suffix = 1
+    while True:
+        branch_id = base if suffix == 1 else f"{base}-{suffix}"
+        try:
+            os.close(os.open(rag_dir / f"{branch_id}.db", os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600))
+            return branch_id
+        except FileExistsError:
+            suffix += 1
+
+
 def rag_create_branch(raw: dict) -> dict:
+    """Crea la rama en ~/zerochat/rag/<slug del nombre>.db; si falla al prepararla, no deja el fichero reservado."""
     fields = _rag_branch_fields(raw)
-    branch_id = f"branch_{uuid.uuid4()}"
+    branch_id = _rag_reserve_branch_id(fields["name"])
     now = _rag_now()
-    with open_rag_branch(branch_id, create=True) as conn:
-        conn.executescript(_RAG_SCHEMA + _RAG_DESCRIPTIONS_SCHEMA)
-        with _rag_write(conn):
-            _rag_write_meta(conn, {**fields, "createdAt": now, "updatedAt": now})
-        return _rag_branch_of(branch_id, conn)
+    try:
+        with open_rag_branch(branch_id) as conn:
+            conn.executescript(_RAG_SCHEMA + _RAG_DESCRIPTIONS_SCHEMA)
+            with _rag_write(conn):
+                _rag_write_meta(conn, {**fields, "createdAt": now, "updatedAt": now})
+            return _rag_branch_of(branch_id, conn)
+    except BaseException:
+        rag_delete_branch(branch_id)
+        raise
 
 
 def rag_update_branch(branch_id: str, raw: dict) -> dict:

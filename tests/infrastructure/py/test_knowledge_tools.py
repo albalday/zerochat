@@ -93,6 +93,25 @@ class KnowledgeToolsTest(unittest.TestCase):
         self.assertIn("doc_n:chunk:0", self.call("knowledge_search", query=q_exact))
         self.assertNotIn("doc_over:chunk:0", self.call("knowledge_search", query=q_over))
 
+    def test_busqueda_y_catalogo_en_datos_para_mezclar_en_el_navegador(self):
+        def rpc(method, params):
+            return zerochat.dispatch_local(method, params, self.ctx)
+
+        first = new_branch("Energía", {"doc_a": ["turbina eólica", "turbina"]})
+        second = new_branch("Otra", {"doc_b": ["turbina"]})
+        self.assertEqual(rpc("zerochat/rag/search", {"query": "turbina"})[0], {"branches": [], "hits": []})
+        self.activate(first, second)
+        result, err, _ = rpc("zerochat/rag/search", {"query": "turbina eolica", "limit": 2})
+        self.assertIsNone(err)
+        self.assertEqual([branch["name"] for branch in result["branches"]], ["Energía", "Otra"])
+        self.assertEqual([(hit["chunkId"], hit["branch"], hit["rank"], hit["matched"]) for hit in result["hits"]],
+                         [("doc_a:chunk:0", "Energía", 1, 2), ("doc_b:chunk:0", "Otra", 1, 1)])
+        self.assertEqual(rpc("zerochat/rag/search", {"query": " , "})[1]["code"], -32602)
+        self.assertEqual(rpc("zerochat/rag/search", {"query": 3})[1]["code"], -32602)
+        documents, err, _ = rpc("zerochat/rag/documents", {"filter": "DOC_B"})
+        self.assertIsNone(err)
+        self.assertEqual((documents["total"], [(doc["id"], doc["branch"]) for doc in documents["documents"]]), (1, [("doc_b", "Otra")]))
+
     def test_lectura_con_vecinos_acotados_y_tope_de_caracteres_en_el_borde(self):
         def header(doc_id, order):
             return len(f"--- {doc_id}:chunk:{order} · S{order} ---\n")
