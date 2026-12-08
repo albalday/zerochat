@@ -26,34 +26,34 @@
 
     <div class="card">
       <h2>1. Qué hace RAG</h2>
-      <p>RAG permite consultar documentos mediante búsquedas y aportar los fragmentos encontrados al modelo. ZeroChat extrae y divide el contenido en el navegador y lo guarda en una de dos bases: la del navegador (IndexedDB, con índices de texto Orama) o la del servidor local (una base SQLite con índice de texto completo por rama). La búsqueda es léxica en ambas: no genera embeddings ni usa un índice vectorial.</p>
+      <p>RAG permite consultar documentos mediante búsquedas y aportar los fragmentos encontrados al modelo. ZeroChat extrae y divide el contenido en el navegador y lo guarda en ramas: la rama del navegador (IndexedDB, con índices de texto Orama) y, con el servidor local conectado, las ramas del servidor (un fichero SQLite con índice de texto completo por rama). La búsqueda es léxica en todas: no genera embeddings ni usa un índice vectorial.</p>
       <p>La carga e indexación no necesitan un servicio de IA. Al responder, los fragmentos e imágenes recuperados se incorporan a la conversación y se envían al proveedor elegido. Usar almacenamiento local no hace privada una consulta a un proveedor remoto.</p>
     </div>
 
     <div class="card">
       <h2>2. Ramas de conocimiento</h2>
       <p>Una rama agrupa documentos de un tema o proyecto. Son colecciones documentales, distintas de las ramas de conversación.</p>
-      <ol><li>Pulsa el botón <strong>Conocimiento (RAG)</strong> del cuadro de entrada y elige <strong>Nueva rama</strong> (o abre una rama existente de la lista) para definir su nombre, idioma y descripción.</li>
+      <ol><li>Pulsa el botón <strong>Conocimiento (RAG)</strong> del cuadro de entrada y abre una rama de la lista (o, con el servidor conectado, crea una con <strong>Nueva rama</strong>) para definir su nombre, idioma y descripción.</li>
       <li>Guarda la rama, carga los archivos en su zona de documentos y espera a que termine el procesamiento.</li>
       <li>Vuelve a <strong>Ramas</strong> y activa el interruptor de las ramas que quieres consultar.</li></ol>
-      <p>Puedes activar varias; la selección activa se guarda por proyecto. Si sus idiomas difieren, aparece un aviso y las selecciones se mantienen. Solo las ramas activas están disponibles para las herramientas de consulta. Desde la lista o desde la propia rama puedes guardar o mover una colección con <strong>Respaldo</strong> y <strong>Restaurar</strong> (archivos <code>.json.gz</code> o <code>.json</code>, hasta 512 MB descomprimidos).</p>
+      <p>Puedes activar varias, del navegador y del servidor a la vez; la selección activa se guarda por proyecto. Si sus idiomas difieren, aparece un aviso y las selecciones se mantienen. Solo las ramas activas están disponibles para las herramientas de consulta.</p>
     </div>
 
     <div class="card">
-      <h2>2.1. Base del navegador o del servidor</h2>
-      <p>Con el servidor local conectado, el selector <strong>Base</strong> de la lista de ramas elige qué base gestiona el panel y consulta el chat:</p>
-      <ul><li><strong>Navegador:</strong> la de siempre, en este navegador. Funciona sin servidor y sus ramas activas se guardan por proyecto en este navegador.</li>
-      <li><strong>Servidor:</strong> las ramas se guardan en el servidor (<code>~/zerochat/rag/</code>, un fichero por rama) y sus ramas activas, en el proyecto del servidor. Es la única que consultan las ejecuciones en segundo plano, los agentes lanzados y los agentes CLI (Claude Code, Codex, Copilot, agy), y la misma desde cualquier dispositivo conectado a ese servidor.</li></ul>
-      <p>La elección se recuerda en el navegador y sin conexión siempre se usa la del navegador, cuyas ramas se conservan. Los archivos se leen siempre en el navegador: con la base del servidor se suben ya extraídos, así que solo se pueden cargar archivos del equipo donde está abierto ZeroChat. Para pasar una rama de una base a otra, haz un <strong>Respaldo</strong> en una y <strong>Restaurar</strong> en la otra: el formato es el mismo.</p>
+      <h2>2.1. Rama del navegador y ramas del servidor</h2>
+      <p>La lista de ramas indica en cada una dónde se guarda:</p>
+      <ul><li><strong>Navegador:</strong> una sola rama, siempre presente, en este navegador. Funciona sin servidor; no se crea ni se elimina, sino que se <strong>vacía</strong> (conserva nombre, descripción e idioma), y si está activa en un proyecto se guarda solo en este navegador.</li>
+      <li><strong>Servidor:</strong> con el servidor local conectado, se crean con <strong>Nueva rama</strong> y cada una es un fichero <code>~/zerochat/rag/&lt;nombre&gt;.db</code> con el nombre legible de la rama; sus ramas activas se guardan en el proyecto del servidor. Son las únicas que consultan las ejecuciones en segundo plano, los agentes lanzados y los agentes CLI (Claude Code, Codex, Copilot, agy), y las mismas desde cualquier dispositivo conectado a ese servidor.</li></ul>
+      <p>Sin conexión solo aparece la rama del navegador; las del servidor siguen activas en el proyecto para cuando vuelva. Los archivos se leen siempre en el navegador: en una rama del servidor se suben ya extraídos, así que solo se pueden cargar archivos del equipo donde está abierto ZeroChat. Para copiar o mover una rama del servidor a otro equipo, copia su fichero <code>.db</code> en la carpeta <code>~/zerochat/rag/</code> del otro servidor.</p>
     </div>
 
     <div class="card">
-      <h2>2.2. Descripción de imágenes (base del servidor)</h2>
-      <p>Al cargar un documento sus imágenes se guardan, pero su contenido no entra en la búsqueda: solo el texto que las rodea. En una rama del servidor con imágenes, el detalle de la rama muestra cuántas están descritas y permite <strong>Describir imágenes</strong>: un modelo con visión describe cada imagen pendiente (tipo de imagen, lo que muestra y el texto visible) en el idioma del documento, y la descripción se añade al fragmento que la cita, así que la búsqueda, la lectura de fragmentos y los respaldos la incluyen.</p>
+      <h2>2.2. Descripción de imágenes (ramas del servidor)</h2>
+      <p>Al cargar un documento sus imágenes se guardan, pero su contenido no entra en la búsqueda: solo el texto que las rodea. En una rama del servidor con imágenes, el detalle de la rama muestra cuántas están descritas y permite <strong>Describir imágenes</strong>: un modelo con visión describe cada imagen pendiente (tipo de imagen, lo que muestra y el texto visible) en el idioma del documento, y la descripción se añade al fragmento que la cita, así que la búsqueda y la lectura de fragmentos la incluyen.</p>
       <ul><li><strong>Perfil:</strong> uno de modelo con visión (no agentes CLI ni WebLLM). Para muchas imágenes conviene un modelo local multimodal de 7–12B (familias Qwen-VL o Gemma 3) o uno barato en la nube; un modelo grande no compensa para esta tarea.</li>
       <li><strong>Lado mín. px, Máx. MP y Máx. KB:</strong> no se describen las imágenes cuyo lado menor queda por debajo del mínimo (iconos, viñetas y logos pequeños, 100 px por defecto), las que pasan de esos megapíxeles (16 por defecto, lo que admite un modelo de visión grande como Qwen-VL) ni las que ocupan más de esos KB. Las dimensiones se leen de la cabecera de las PNG, JPEG y GIF; de las demás solo cuenta el tamaño en KB. Tampoco se describen las de formatos que los modelos de visión no admiten, como el JPEG 2000 de algunos PDF. La descripción se pide sin razonamiento, que apenas la mejora y alarga cada llamada. Las imágenes idénticas a otra ya descrita reutilizan su descripción sin llamar al modelo.</li>
       <li><strong>Seguimiento:</strong> se lanza como el agente <code>rag-images</code> del proyecto (que necesita su entorno guardado): su avance, avisos y resumen se ven en el historial de <strong>Agentes</strong>, desde donde se puede parar. Lo descrito queda guardado imagen a imagen; volver a lanzarla sigue con las pendientes.</li></ul>
-      <p>Cada imagen es una llamada al modelo: con un modelo local, cuenta del orden de un segundo o más por imagen. Las ramas del navegador no se describen. Desde la línea de órdenes, un run-file con <code>describeImages: &lt;id de la rama&gt;</code> (y <code>minImageSide</code>, <code>maxImageMegapixels</code> y <code>maxImageBytes</code> opcionales; <code>reasoning</code> la hace razonar) y la instrucción en <code>&lt;!-- prompt --&gt;</code> hace lo mismo.</p>
+      <p>Cada imagen es una llamada al modelo: con un modelo local, cuenta del orden de un segundo o más por imagen. La rama del navegador no se describe. Desde la línea de órdenes, un run-file con <code>describeImages: &lt;id de la rama&gt;</code> (y <code>minImageSide</code>, <code>maxImageMegapixels</code> y <code>maxImageBytes</code> opcionales; <code>reasoning</code> la hace razonar) y la instrucción en <code>&lt;!-- prompt --&gt;</code> hace lo mismo.</p>
     </div>
 
     <div class="card">
@@ -69,21 +69,21 @@
     <div class="card">
       <h2>4. Búsqueda y herramientas de consulta</h2>
       <p>El modelo necesita admitir llamadas a herramientas y tener disponibles las herramientas RAG. Activar una rama no equivale a enviar todos sus documentos ni garantiza que el modelo los consulte.</p>
-      <ul><li><code>list_documents</code>: lista los documentos disponibles.</li>
-      <li><code>search_knowledge_base</code>: busca palabras en un documento concreto o en las ramas activas.</li>
-      <li><code>read_knowledge_chunk</code>: recupera fragmentos identificados por la búsqueda.</li>
-      <li><code>read_knowledge_image</code>: recupera una imagen extraída; interpretarla requiere un modelo con visión.</li></ul>
-      <p>Con la base del servidor, el modelo recibe en su lugar <code>knowledge_search</code> (búsqueda por relevancia en las ramas activas, opcionalmente en un documento), <code>knowledge_documents</code> (catálogo), <code>knowledge_read</code> (un fragmento con sus vecinos) y <code>knowledge_image</code> (una imagen citada). No piden permiso: solo leen las ramas que activaste para el proyecto.</p>
+      <ul><li><code>knowledge_search</code>: busca por relevancia en las ramas activas, opcionalmente en un documento.</li>
+      <li><code>knowledge_documents</code>: lista los documentos de las ramas activas.</li>
+      <li><code>knowledge_read</code>: lee un fragmento con sus vecinos.</li>
+      <li><code>knowledge_image</code>: recupera una imagen citada; interpretarla requiere un modelo con visión.</li></ul>
+      <p>Son las mismas tanto si las ramas activas son del navegador, del servidor o de ambos: con ramas de los dos sitios, la búsqueda y el catálogo juntan los resultados. No piden permiso: solo leen las ramas que activaste para el proyecto.</p>
       <p>Indica el documento o tema y pide que se señalen las fuentes. Si faltan resultados, prueba términos presentes en el texto; una búsqueda léxica puede no encontrar sinónimos o traducciones.</p>
-      <p>En modo servidor («Ejecución en segundo plano» en el selector de perfiles) la ejecución solo consulta la base del servidor: el panel RAG la muestra con una nota y sin selector.</p>
+      <p>En modo servidor («Ejecución en segundo plano» en el selector de perfiles) la ejecución solo consulta las ramas del servidor: el panel RAG solo muestra esas, con una nota.</p>
     </div>
 
     <div class="card">
       <h2>5. Configuración y límites</h2>
       <h3>Almacenamiento</h3>
-      <p>En la base del navegador, documentos y fragmentos se conservan en IndexedDB y los índices Orama se construyen en memoria: el volumen utilizable depende de la memoria y de la cuota del navegador, y borrar los datos del sitio elimina esa base. La base del servidor no depende del navegador: cada rama es un fichero en <code>~/zerochat/rag/</code> que puedes copiar como respaldo y se borra al eliminar la rama.</p>
+      <p>En la rama del navegador, documentos y fragmentos se conservan en IndexedDB y los índices Orama se construyen en memoria: el volumen utilizable depende de la memoria y de la cuota del navegador, y borrar los datos del sitio la vacía. Las ramas del servidor no dependen del navegador: cada una es un fichero en <code>~/zerochat/rag/</code> que puedes copiar como respaldo y se borra al eliminar la rama.</p>
       <h3>Acceso a archivos</h3>
-      <p>Seleccionar archivos permite leer esa carga, no da acceso general al disco. Conserva los originales: exportar una conversación no respalda las ramas RAG (para eso usa <strong>Respaldo / Restaurar</strong> en el diálogo <strong>Conocimiento (RAG)</strong>).</p>
+      <p>Seleccionar archivos permite leer esa carga, no da acceso general al disco. Conserva los originales: exportar una conversación no respalda las ramas RAG; la del navegador no tiene copia de seguridad y las del servidor se respaldan copiando sus ficheros <code>.db</code>.</p>
       <h3>Calidad de las respuestas</h3>
       <p>La eficacia del RAG depende en gran medida del razonamiento agéntico y la visión multimodal del modelo elegido (para formular búsquedas precisas, revisar fragmentos contiguos e interpretar tablas, gráficos e imágenes). Una temperatura baja puede reducir variaciones, pero no garantiza fidelidad. Contrasta cifras y citas con el documento original, especialmente si el PDF tiene tablas o escaneos.</p>
       <p>El RAG se ha ajustado con FinanceBench hasta que un modelo local como Qwen resolvió las dos primeras y las dos últimas pruebas. Eso no garantiza que un modelo pequeño resuelva todas las preguntas del banco.</p>
