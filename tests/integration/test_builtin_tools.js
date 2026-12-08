@@ -58,33 +58,29 @@ test('Builtin Tools - fetch_web_page acepta los nombres de URL que usan los mode
   assert.match(getTool('fetch_web_page').toMarkdown({ url: 'https://example.com/document.pdf' }, page), /fetch_web_page[\s\S]*document\.pdf/);
 });
 
-test('Builtin Tools - las herramientas de conocimiento delegan en el servicio RAG con sus argumentos', async () => {
+test('Builtin Tools - las herramientas knowledge_* delegan en el servicio RAG y dan al modelo su texto o su error', async () => {
   const calls = [];
+  const reply = (kind, value) => async (args, context) => { calls.push([kind, args, context.signal]); return value; };
   const ragService = {
-    listDocuments: async args => { calls.push(['list', args]); return { success: true, count: 1, text: 'Documento' }; },
-    searchKnowledgeBase: async args => { calls.push(['search', args]); return { success: true, matchesCount: 1, text: 'Coincidencia' }; },
-    readKnowledgeChunk: async args => { calls.push(['read', args]); return { success: true, chunkIds: args.chunkIds, content: 'Contenido' }; },
-    readKnowledgeImage: async args => { calls.push(['image', args]); return { success: true, imageRef: args.imageRef, documentTitle: 'Doc', page: 2 }; }
+    knowledgeSearch: reply('search', { success: true, text: '[KNOWLEDGE SEARCH "x" in Browser: 2 results]' }),
+    knowledgeDocuments: reply('documents', { success: true, text: '[KNOWLEDGE DOCUMENTS: 1]' }),
+    knowledgeRead: reply('read', { success: false, error: 'Chunk c9 is not in the active knowledge branches.' }),
+    knowledgeImage: reply('image', { success: true, imageRef: 'rag-image://d:i', label: 'Logo', page: 2, mimeType: 'image/png', dataUrl: 'data:image/png;base64,AA==' })
   };
-  const context = { services: { ragService } };
-  const searchArgs = { query: 'seguridad', scope: 'document', documentHint: 'manual interno', limit: 3 };
+  const signal = new AbortController().signal;
+  const context = { signal, services: { ragService } };
+  const run = async (name, args) => getTool(name).toModel(args, await getTool(name).execute(args, context));
 
-  assert.equal(getTool('list_documents').toModel({}, await getTool('list_documents').execute({ filter: 'Walmart' }, context)), 'Documento');
-  assert.equal(getTool('search_knowledge_base').toModel({}, await getTool('search_knowledge_base').execute(searchArgs, context)), 'Coincidencia');
-  const chunk = await getTool('read_knowledge_chunk').execute({ chunkIds: ['c1', 'c2'] }, context);
-  assert.equal(getTool('read_knowledge_chunk').toModel({}, chunk), 'Contenido');
-  const image = await getTool('read_knowledge_image').execute({ imageRef: 'rag-image://d:i' }, context);
-  assert.match(getTool('read_knowledge_image').toModel({}, image), /Image retrieved: rag-image:\/\/d:i \(Doc, page 2\)/);
-
-  assert.deepEqual(calls, [
-    ['list', { filter: 'Walmart' }],
-    ['search', searchArgs],
-    ['read', { chunkIds: ['c1', 'c2'] }],
-    ['image', { imageRef: 'rag-image://d:i' }]
+  assert.equal(await run('knowledge_search', { query: 'x' }), '[KNOWLEDGE SEARCH "x" in Browser: 2 results]');
+  assert.equal(await run('knowledge_documents', { filter: 'a' }), '[KNOWLEDGE DOCUMENTS: 1]');
+  assert.deepEqual(JSON.parse(await run('knowledge_read', { chunk_id: 'c9' })), { success: false, error: 'Chunk c9 is not in the active knowledge branches.' });
+  assert.deepEqual(JSON.parse(await run('knowledge_image', { ref: 'rag-image://d:i' })),
+    { success: true, ref: 'rag-image://d:i', label: 'Logo', markdown: '![Logo](rag-image://d:i)', page: 2, mime_type: 'image/png' });
+  assert.deepEqual(calls.map(([kind, args, received]) => [kind, args, received === signal]), [
+    ['search', { query: 'x' }, true], ['documents', { filter: 'a' }, true], ['read', { chunk_id: 'c9' }, true], ['image', { ref: 'rag-image://d:i' }, true]
   ]);
-  assert.match(getTool('list_documents').toMarkdown({ filter: 'Walmart' }, { count: 1 }), /filter "Walmart"/);
-  assert.doesNotMatch(getTool('list_documents').toMarkdown({}, { count: 5 }), /filter/);
-  assert.match(getTool('read_knowledge_chunk').toMarkdown({ chunkId: 'c9' }, {}), /\(c9\)/);
+  assert.match(getTool('knowledge_search').toMarkdown({ query: 'x' }, { text: '[KNOWLEDGE SEARCH "x" in Browser: 2 results]' }), /\[2 results\]/);
+  assert.match(getTool('knowledge_documents').toMarkdown({ filter: 'Walmart' }, { text: '[KNOWLEDGE DOCUMENTS: 1]' }), /1 indexed documents, filter "Walmart"/);
 });
 
 test('Builtin Tools - wait espera unos segundos o hasta una hora local, y se corta con el turno', async t => {

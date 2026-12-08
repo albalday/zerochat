@@ -120,19 +120,18 @@ test('ChatEngine - buildEffectiveMessages inyecta fecha estable, RAG, directorio
   assert.ok(messages[0].content.includes('Conversation start date:'));
 
   // En RAG de servidor, buildEffectiveMessages inyecta nombre, idioma y descripción de las ramas activas.
-  const State = require('../../js/state.js');
-  const prevMcp = State.get('mcp');
+  const { manager } = require('../../js/mcp.js');
+  const previousIsConnected = manager.isConnected;
   try {
-    State.set('mcp', { status: 'connected' });
+    manager.isConnected = () => true;
     const serverMessages = buildMessages(history, {
-      ragSource: 'server',
       serverRagBranchIds: ['b1'],
       serverRagBranches: [{ id: 'b1', name: 'Manuales', language: 'english', description: 'Service guides' }]
     }, { enableTools: true });
     assert.ok(serverMessages[0].content.includes('[ACTIVE KNOWLEDGE BASE: Manuales (english — Service guides)]'));
     assert.ok(serverMessages[0].content.includes('knowledge_search'));
   } finally {
-    State.set('mcp', prevMcp);
+    manager.isConnected = previousIsConnected;
   }
   assert.ok(messages[0].content.includes('[Format: Always use standard Markdown and plain text.]'));
   assert.ok(messages[0].content.includes(ChatAgentCore.TOOL_WORKFLOW_INSTRUCTION));

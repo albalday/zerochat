@@ -25,7 +25,6 @@ test('AgentCore - ToolRegistry resuelve nativas/alias y conserva mayúsculas en 
   assert.equal(registry.getTool('download_doc').name, 'fetch_web_page');
   assert.equal(registry.getTool('downloadpdf').name, 'fetch_web_page');
   assert.equal(registry.getTool('renderchart').name, 'render_chart');
-  assert.equal(registry.getTool('buscar_en_documentos').name, 'search_knowledge_base');
   assert.equal(registry.getTool('unknown_tool'), null);
 
   const jsDef = registry.getActiveDefinitions(ConfigStore.normalize({})).find(d => d.function.name === 'execute_javascript');
@@ -151,23 +150,22 @@ test('AgentCore - las definiciones y la guía del prompt siguen los interruptore
   assert.ok(names.includes('execute_javascript'));
   assert.ok(names.includes('fetch_web_page'));
   assert.ok(!names.includes('search_web'));
-  // Las de conocimiento local no tienen interruptor: dependen de que haya ramas RAG activas.
-  assert.ok(!names.includes('list_documents'));
-  const ragNames = registry.getActiveDefinitions(ConfigStore.normalize({ localRagActive: true })).map(d => d.function.name);
-  for (const name of ['list_documents', 'search_knowledge_base', 'read_knowledge_chunk', 'read_knowledge_image']) {
-    assert.ok(ragNames.includes(name), name);
-  }
-  // Con la base del servidor elegida y conectada, sus knowledge_* sustituyen a las del navegador; sin conexión, vuelven.
-  const State = require('../../js/state.js');
-  const previousMcp = State.get('mcp');
-  const serverRag = ConfigStore.normalize({ localRagActive: true, ragSource: 'server' });
+  // Las de conocimiento no tienen interruptor: dependen de que haya ramas activas, la del navegador o, con conexión,
+  // alguna del servidor (entonces las mismas herramientas nativas las consultan).
+  const knowledgeNames = ['knowledge_search', 'knowledge_documents', 'knowledge_read', 'knowledge_image'];
+  const knowledgeOffered = cfg => knowledgeNames.filter(name => registry.getActiveDefinitions(cfg).some(d => d.function.name === name));
+  assert.deepEqual(knowledgeOffered(config({})), []);
+  assert.deepEqual(knowledgeOffered(ConfigStore.normalize({ localRagActive: true })), knowledgeNames);
+  const { manager } = require('../../js/mcp.js');
+  const previousIsConnected = manager.isConnected;
+  const serverOnly = ConfigStore.normalize({ serverRagBranchIds: ['manuales'] });
   try {
-    State.set('mcp', { status: 'connected' });
-    assert.ok(!registry.getActiveDefinitions(serverRag).some(d => d.function.name === 'search_knowledge_base'));
-    State.set('mcp', { status: 'disconnected' });
-    assert.ok(registry.getActiveDefinitions(serverRag).some(d => d.function.name === 'search_knowledge_base'));
+    manager.isConnected = () => true;
+    assert.deepEqual(knowledgeOffered(serverOnly), knowledgeNames);
+    manager.isConnected = () => false;
+    assert.deepEqual(knowledgeOffered(serverOnly), []);
   } finally {
-    State.set('mcp', previousMcp);
+    manager.isConnected = previousIsConnected;
   }
 
   // Las herramientas de Playwright y sus locales solo con Playwright entre los servicios MCP del proyecto.
@@ -182,8 +180,8 @@ test('AgentCore - las definiciones y la guía del prompt siguen los interruptore
   assert.deepEqual(browserTools(['memory']), []);
 
   // enabledTools también desactiva herramientas sin interruptor en Ajustes (p. ej. RAG o del controlador).
-  const ragOff = registry.getActiveDefinitions(config({ list_documents: false })).map(d => d.function.name);
-  assert.ok(!ragOff.includes('list_documents'));
+  const ragOff = registry.getActiveDefinitions(ConfigStore.normalize({ localRagActive: true, enabledTools: { knowledge_documents: false } })).map(d => d.function.name);
+  assert.ok(!ragOff.includes('knowledge_documents') && ragOff.includes('knowledge_search'));
 });
 
 test('AgentCore - una herramienta MCP activa sustituye a las nativas que declara en replaces, y al apagarse vuelven', () => {
@@ -192,7 +190,7 @@ test('AgentCore - una herramienta MCP activa sustituye a las nativas que declara
   const mcpTool = (name, replaces, defaultEnabled = true) => makeTool({
     name, category: 'mcp', settings: { showInSettings: true, defaultEnabled }, metadata: { mcpServerId: 'brave', replaces }, execute: async () => ''
   });
-  registry.registerTool(mcpTool('brave_brave_web_search', ['search_web', 'search_knowledge_base']));
+  registry.registerTool(mcpTool('brave_brave_web_search', ['search_web', 'knowledge_search']));
   // Empieza apagada por su service.json: mientras no se encienda no sustituye a nadie.
   registry.registerTool(mcpTool('brave_brave_news_search', ['fetch_web_page'], false));
   const active = enabledTools => registry.getActiveDefinitions(config(enabledTools)).map(d => d.function.name);
@@ -201,7 +199,7 @@ test('AgentCore - una herramienta MCP activa sustituye a las nativas que declara
   assert.deepEqual(web({}), ['fetch_web_page', 'brave_brave_web_search']);
   assert.equal(registry.replacementOf(registry.getTool('search_web'), config({})).name, 'brave_brave_web_search');
   // Una herramienta sin interruptor en Ajustes (las de la base de conocimiento) no se puede sustituir.
-  assert.equal(registry.replacementOf(registry.getTool('search_knowledge_base'), config({})), null);
+  assert.equal(registry.replacementOf(registry.getTool('knowledge_search'), config({})), null);
   // Apagar la MCP en Ajustes devuelve la nativa; encender la que empezaba apagada la activa con su sustitución.
   assert.deepEqual(web({ brave_brave_web_search: false }), ['search_web', 'fetch_web_page']);
   assert.deepEqual(web({ brave_brave_news_search: true }), ['brave_brave_web_search', 'brave_brave_news_search']);

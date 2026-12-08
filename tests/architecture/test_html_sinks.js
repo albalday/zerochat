@@ -22,7 +22,7 @@ const REVIEWED_USES = {
   'js/tools/builtin/ask-user.tool.js': 2,
   'js/tools/builtin/download-image.tool.js': 1,
   'js/tools/builtin/execute-javascript.tool.js': 2,
-  'js/tools/builtin/read-knowledge-image.tool.js': 1,
+  'js/tools/builtin/knowledge-image.tool.js': 1,
   'js/tools/builtin/render-chart.tool.js': 2,
   'js/tools/builtin/search-web.tool.js': 4,
   'js/tools/builtin/switch-model.tool.js': 1,

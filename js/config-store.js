@@ -286,8 +286,6 @@
 
   /** La base de conocimiento en uso es la del servidor: elegida en el panel RAG y con el servidor conectado. */
   const usesServerRag = config => config.ragSource === 'server' && State.get('mcp')?.status === 'connected';
-  /** La base de conocimiento del navegador está activa para el turno (no se usa la del servidor y su rama está activa). */
-  const usesBrowserRag = config => !usesServerRag(config) && config.localRagActive;
 
   function subscribe(listener) {
     return State.subscribe('config', listener);
@@ -297,6 +295,6 @@
     DEFAULT_SYSTEM_DATA_PROMPT, GLOBAL_PREFERENCE_KEYS, normalize,
     getGeneralEnvironment, backupProjectEnvironment, applyProjectEnvironment, setLocalRagActive,
     initialize, getActive, updateRuntime, activateProfile, deactivateProfile, refreshActiveProfile, subscribe,
-    usesServerRag, usesBrowserRag
+    usesServerRag
   };
 }));

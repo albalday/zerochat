@@ -69,20 +69,6 @@
   }
 
 
-  /** Contexto de sistema con las ramas activas de la base del servidor (nombre, idioma y descripción). */
-  function buildServerRagSystemContext(appConfig = {}) {
-    if (!getConfig().usesServerRag(appConfig) || !appConfig.serverRagBranches?.length) return '';
-    const branches = appConfig.serverRagBranches;
-    const summary = branches.map(branch => {
-      const details = branch.description ? `${branch.language} — ${branch.description}` : branch.language;
-      return `${branch.name} (${details})`;
-    }).join(', ');
-    const label = branches.length === 1
-      ? `[ACTIVE KNOWLEDGE BASE: ${summary}]`
-      : `[ACTIVE KNOWLEDGE BASES: ${summary}]`;
-    return `${label}\n- When the question may relate to the indexed documents, consult the active knowledge base first (start with knowledge_search using short key terms in each branch's language, or knowledge_documents for the catalog) before falling back to web search. Use knowledge_read for full chunks (or pass a document_id directly to read from the start) and neighbors.\n- Inspect relevant ![description](rag-image://docId:imgId) references with knowledge_image if you have vision. To show a RAG image to the user in chat, embed ![description](rag-image://docId:imgId) directly in Markdown (never local file paths). If the documents do not contain enough evidence, state so directly instead of guessing.`;
-  }
-
   /** Instrucciones del proyecto activo (las predeterminadas si el proyecto no las ha cambiado). */
   function getConfiguredSystemPrompt(appConfig = {}) {
     return String(appConfig.systemDataPrompt || '').trim();
@@ -211,7 +197,8 @@
       : '';
 
     // 4. Base de conocimiento (estable mientras no cambien las ramas) y fecha inicial persistida.
-    const ragContext = options.currentRagSystemContext || buildServerRagSystemContext(appConfig);
+    // Sin contexto del turno (runner de Node, que no tiene la rama del navegador), el de las ramas del servidor activas.
+    const ragContext = options.currentRagSystemContext || resolveDep('ChatRagService', './rag-service.js').serverKnowledgeContext(getConfig().normalize(appConfig));
     const dateAnchor = ensureConversationDate(chatHistory);
 
     const fullSystemPrompt = [baseSystemPrompt, toolsGuide, directoryLine, projectBlock, ragContext, dateAnchor]

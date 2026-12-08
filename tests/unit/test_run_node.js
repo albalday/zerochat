@@ -51,11 +51,8 @@ test('RunNode - startHeadlessRun valida parámetros y orquesta la conexión con 
   assert.deepEqual(result, { ok: true });
 });
 
-test('RunNode - expone herramientas/tarjetas de Node e inhabilita las de UI/conocimiento', async () => {
-  for (const globalName of [
-    'ChatBuiltinListDocumentsTool', 'ChatBuiltinSearchKnowledgeBaseTool', 'ChatBuiltinReadKnowledgeChunkTool',
-    'ChatBuiltinReadKnowledgeImageTool', 'ChatBuiltinWaitTool'
-  ]) {
+test('RunNode - expone herramientas/tarjetas de Node e inhabilita las de UI', async () => {
+  for (const globalName of ['ChatBuiltinWaitTool']) {
     const tool = globalThis[globalName];
     assert.ok(tool, `${globalName} debe estar registrado en globalThis`);
     assert.equal(tool.isAvailable(), false);
