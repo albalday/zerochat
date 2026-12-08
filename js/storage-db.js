@@ -36,12 +36,12 @@
     messageStore.createIndex('by_blobId', 'blobIds', { multiEntry: true });
     db.createObjectStore(STORES.blobs, { keyPath: 'id' }).createIndex('by_createdAt', 'createdAt');
 
+    // La base de conocimiento del navegador es una sola rama: rag_branches guarda solo su registro (nombre,
+    // descripción e idioma) y todos los documentos, fragmentos e imágenes son suyos.
     db.createObjectStore(STORES.ragBranches, { keyPath: 'id' });
-    db.createObjectStore(STORES.ragDocuments, { keyPath: 'id' }).createIndex('by_branchId', 'branchId');
-    db.createObjectStore(STORES.ragImages, { keyPath: 'documentId' }).createIndex('by_branchId', 'branchId');
-    const chunks = db.createObjectStore(STORES.ragChunks, { keyPath: 'id' });
-    chunks.createIndex('by_branchId', 'branchId');
-    chunks.createIndex('by_documentId', 'documentId');
+    db.createObjectStore(STORES.ragDocuments, { keyPath: 'id' });
+    db.createObjectStore(STORES.ragImages, { keyPath: 'documentId' });
+    db.createObjectStore(STORES.ragChunks, { keyPath: 'id' }).createIndex('by_documentId', 'documentId');
   }
 
   /** Conexión compartida; se rechaza si el navegador no puede abrir la base. */
@@ -101,11 +101,11 @@
   }
 
   /**
-   * Lee con un cursor los registros de un índice. Evita el límite de IPC de Chromium con getAll()
-   * ("The serialized value is too large") en ramas con cientos de documentos.
+   * Lee con un cursor los registros de un índice, o de todo el almacén sin `indexName`. Evita el límite de IPC de
+   * Chromium con getAll() ("The serialized value is too large") en bases con cientos de documentos.
    */
   function getAllByIndex(store, indexName, query) {
-    const request = store.index(indexName).openCursor(query);
+    const request = (indexName ? store.index(indexName) : store).openCursor(query);
     const results = [];
     return new Promise((resolve, reject) => {
       request.onsuccess = () => {

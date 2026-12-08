@@ -1,4 +1,4 @@
-/** In-memory Orama indexes derived from chunks stored in IndexedDB. */
+/** Índices Orama en memoria derivados de los fragmentos de la rama del navegador guardados en IndexedDB. */
 (function (root, factory) {
   if (typeof exports === 'object' && typeof module !== 'undefined') {
     module.exports = factory(require('@orama/orama'), require('./ragStorage.js'));
@@ -8,23 +8,19 @@
 })(typeof self !== 'undefined' ? self : this, function (Orama, RagStorage) {
   'use strict';
 
-  const indexes = new Map();
-  const builds = new Map();
+  // Índice de toda la rama del navegador y, perezosos, los de un solo documento; `revision` descarta los que terminan
+  // de construirse después de una escritura.
+  let index = null;
+  let build = null;
   const documentIndexes = new Map();
   const documentBuilds = new Map();
-  const revisions = new Map();
+  let revision = 0;
 
-
-  function documentCacheKey(branchId, documentId) {
-    return `${branchId}:${documentId}`;
-  }
-
-  async function createSearchIndex(branch, chunks, documents) {
+  async function createSearchIndex(language, chunks, documents) {
     const documentsById = new Map(documents.map(document => [document.id, document]));
     const db = await Orama.create({
       schema: {
         id: 'string',
-        branchId: 'string',
         documentId: 'string',
         chunkId: 'string',
         rawTitle: 'string',
@@ -34,7 +30,7 @@
         fileType: 'string',
         order: 'number'
       },
-      components: { tokenizer: { language: branch.language || 'spanish', stemming: false } }
+      components: { tokenizer: { language: language || 'spanish', stemming: false } }
     });
     if (chunks.length > 0) {
       const records = chunks.map(chunk => {
@@ -46,7 +42,6 @@
           : rawDocTitle;
         return {
           id: chunk.id,
-          branchId: chunk.branchId || branch.id,
           documentId: chunk.documentId,
           chunkId: chunk.id,
           rawTitle: rawDocTitle,
@@ -62,59 +57,41 @@
     return db;
   }
 
-  async function buildBranchIndex(branchId) {
-    if (!branchId) throw new Error('A branch is required to build the index.');
-    if (indexes.has(branchId)) return indexes.get(branchId);
-    if (builds.has(branchId)) return builds.get(branchId);
-
-    const revision = revisions.get(branchId) || 0;
+  async function buildIndex() {
+    if (index) return index;
+    if (build) return build;
+    const startRevision = revision;
     const pending = (async () => {
-      const branch = await RagStorage.getBranchById(branchId);
-      if (!branch) throw new Error(`Branch ${branchId} does not exist.`);
-      const [chunks, documents] = await Promise.all([
-        RagStorage.getChunksByBranch(branchId),
-        RagStorage.getDocumentsByBranch(branchId)
-      ]);
-      const db = await createSearchIndex(branch, chunks, documents);
-      if ((revisions.get(branchId) || 0) === revision) indexes.set(branchId, db);
+      const [branch, chunks, documents] = await Promise.all([RagStorage.getLocalBranch(), RagStorage.getChunks(), RagStorage.getDocuments()]);
+      const db = await createSearchIndex(branch.language, chunks, documents);
+      if (revision === startRevision) index = db;
       return db;
     })();
-
-    builds.set(branchId, pending);
+    build = pending;
     try {
       return await pending;
     } finally {
-      if (builds.get(branchId) === pending) builds.delete(branchId);
+      if (build === pending) build = null;
     }
   }
 
-  async function buildDocumentIndex(branchId, documentId) {
-    if (!branchId || !documentId) throw new Error('A branch and a document are required to build the index.');
-    const key = documentCacheKey(branchId, documentId);
-    if (documentIndexes.has(key)) return documentIndexes.get(key);
-    if (documentBuilds.has(key)) return documentBuilds.get(key);
-
-    const revision = revisions.get(branchId) || 0;
+  async function buildDocumentIndex(documentId) {
+    if (!documentId) throw new Error('A document is required to build the index.');
+    if (documentIndexes.has(documentId)) return documentIndexes.get(documentId);
+    if (documentBuilds.has(documentId)) return documentBuilds.get(documentId);
+    const startRevision = revision;
     const pending = (async () => {
-      const [branch, document] = await Promise.all([
-        RagStorage.getBranchById(branchId),
-        RagStorage.getDocumentById(documentId)
-      ]);
-      if (!branch) throw new Error(`Branch ${branchId} does not exist.`);
-      if (!document || document.branchId !== branchId) {
-        throw new Error(`Document ${documentId} does not exist in branch ${branchId}.`);
-      }
-      const chunks = await RagStorage.getChunksByDocument(documentId);
-      const db = await createSearchIndex(branch, chunks, [document]);
-      if ((revisions.get(branchId) || 0) === revision) documentIndexes.set(key, db);
+      const [branch, document] = await Promise.all([RagStorage.getLocalBranch(), RagStorage.getDocumentById(documentId)]);
+      if (!document) throw new Error(`Document ${documentId} does not exist.`);
+      const db = await createSearchIndex(branch.language, await RagStorage.getChunksByDocument(documentId), [document]);
+      if (revision === startRevision) documentIndexes.set(documentId, db);
       return db;
     })();
-
-    documentBuilds.set(key, pending);
+    documentBuilds.set(documentId, pending);
     try {
       return await pending;
     } finally {
-      if (documentBuilds.get(key) === pending) documentBuilds.delete(key);
+      if (documentBuilds.get(documentId) === pending) documentBuilds.delete(documentId);
     }
   }
 
@@ -204,26 +181,21 @@
         documentTitle: hit.document.rawTitle || hit.document.documentTitle,
         sectionTitle: hit.document.sectionTitle,
         content: hit.document.content,
-        order: hit.document.order,
-        branchId: hit.document.branchId
+        order: hit.document.order
       }))
     };
   }
 
-  async function searchBranch(branchId, term, options = {}) {
-    const db = await buildBranchIndex(branchId);
-    return searchIndex(db, term, options);
+  async function search(term, options = {}) {
+    return searchIndex(await buildIndex(), term, options);
   }
 
-  async function searchDocuments(branchId, documentIds, term, options = {}) {
+  async function searchDocuments(documentIds, term, options = {}) {
     const ids = Array.from(new Set((Array.isArray(documentIds) ? documentIds : [documentIds])
       .map(id => String(id || '').trim()).filter(Boolean)));
-    if (!branchId || ids.length === 0) return { count: 0, elapsed: null, hits: [] };
+    if (ids.length === 0) return { count: 0, elapsed: null, hits: [] };
     const limit = Number(options.limit) > 0 ? Number(options.limit) : 10;
-    const results = await Promise.all(ids.map(async documentId => {
-      const db = await buildDocumentIndex(branchId, documentId);
-      return searchIndex(db, term, { ...options, limit });
-    }));
+    const results = await Promise.all(ids.map(async documentId => searchIndex(await buildDocumentIndex(documentId), term, { ...options, limit })));
     const hits = results.flatMap(result => result.hits || [])
       .sort((a, b) => (b.score || 0) - (a.score || 0))
       .slice(0, limit);
@@ -234,47 +206,14 @@
     };
   }
 
-  async function searchBranches(branchIds, term, options = {}) {
-    const list = Array.isArray(branchIds) ? branchIds : (branchIds ? [branchIds] : []);
-    const cleanIds = Array.from(new Set(list.map(id => String(id || '').trim()).filter(Boolean)));
-    if (cleanIds.length === 0) return { count: 0, elapsed: null, hits: [] };
-    if (cleanIds.length === 1) return searchBranch(cleanIds[0], term, options);
-
-    const limit = Number(options.limit) > 0 ? Number(options.limit) : 10;
-    const branchResults = await Promise.all(
-      cleanIds.map(async (id) => {
-        try {
-          const res = await searchBranch(id, term, { ...options, limit });
-          return (res.hits || []).map(hit => ({ ...hit, branchId: id }));
-        } catch (_) {
-          return [];
-        }
-      })
-    );
-
-    const allHits = branchResults.flat();
-    allHits.sort((a, b) => (b.score || 0) - (a.score || 0));
-    const topHits = allHits.slice(0, limit);
-
-    return {
-      count: allHits.length,
-      elapsed: null,
-      hits: topHits
-    };
+  /** Descarta los índices tras cualquier escritura en la rama del navegador; se reconstruyen en la próxima búsqueda. */
+  function invalidate() {
+    index = null;
+    build = null;
+    documentIndexes.clear();
+    documentBuilds.clear();
+    revision += 1;
   }
 
-  function invalidateBranch(branchId) {
-    indexes.delete(branchId);
-    builds.delete(branchId);
-    const prefix = `${branchId}:`;
-    for (const key of documentIndexes.keys()) if (key.startsWith(prefix)) documentIndexes.delete(key);
-    for (const key of documentBuilds.keys()) if (key.startsWith(prefix)) documentBuilds.delete(key);
-    revisions.set(branchId, (revisions.get(branchId) || 0) + 1);
-  }
-
-  return {
-    buildDocumentIndex,
-    searchBranch, searchBranches, searchDocuments,
-    invalidateBranch
-  };
+  return { search, searchDocuments, invalidate };
 });

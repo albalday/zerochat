@@ -33,7 +33,7 @@
     settings: { showInSettings: false },
     // Solo con la base de conocimiento del navegador en uso; la del servidor tiene sus herramientas knowledge_*.
     isAvailable: config => Utils.resolveDep('ChatConfig', './config-store.js').usesBrowserRag(config),
-    execute: (args, context) => context.services.ragService.readKnowledgeChunk(context.activeRagBranchIds, args),
+    execute: (args, context) => context.services.ragService.readKnowledgeChunk(args),
     result: {
       toModel: (_args, result) => result.content || JSON.stringify(result),
       toMarkdown: (args, result) => `> **read_knowledge_chunk** (${(result.chunkIds || getChunkIds(args)).join(', ')})\n\n`

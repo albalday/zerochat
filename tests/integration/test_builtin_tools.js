@@ -58,15 +58,15 @@ test('Builtin Tools - fetch_web_page acepta los nombres de URL que usan los mode
   assert.match(getTool('fetch_web_page').toMarkdown({ url: 'https://example.com/document.pdf' }, page), /fetch_web_page[\s\S]*document\.pdf/);
 });
 
-test('Builtin Tools - las herramientas de conocimiento usan las ramas activas del contexto', async () => {
+test('Builtin Tools - las herramientas de conocimiento delegan en el servicio RAG con sus argumentos', async () => {
   const calls = [];
   const ragService = {
-    listDocuments: async (branchIds, args) => { calls.push(['list', branchIds, args]); return { success: true, count: 1, text: 'Documento' }; },
-    searchKnowledgeBase: async (branchIds, args) => { calls.push(['search', branchIds, args]); return { success: true, matchesCount: 1, text: 'Coincidencia' }; },
-    readKnowledgeChunk: async (branchIds, args) => { calls.push(['read', branchIds, args]); return { success: true, chunkIds: args.chunkIds, content: 'Contenido' }; },
-    readKnowledgeImage: async (branchIds, args) => { calls.push(['image', branchIds, args]); return { success: true, imageRef: args.imageRef, documentTitle: 'Doc', page: 2 }; }
+    listDocuments: async args => { calls.push(['list', args]); return { success: true, count: 1, text: 'Documento' }; },
+    searchKnowledgeBase: async args => { calls.push(['search', args]); return { success: true, matchesCount: 1, text: 'Coincidencia' }; },
+    readKnowledgeChunk: async args => { calls.push(['read', args]); return { success: true, chunkIds: args.chunkIds, content: 'Contenido' }; },
+    readKnowledgeImage: async args => { calls.push(['image', args]); return { success: true, imageRef: args.imageRef, documentTitle: 'Doc', page: 2 }; }
   };
-  const context = { activeRagBranchIds: ['branch-1'], services: { ragService } };
+  const context = { services: { ragService } };
   const searchArgs = { query: 'seguridad', scope: 'document', documentHint: 'manual interno', limit: 3 };
 
   assert.equal(getTool('list_documents').toModel({}, await getTool('list_documents').execute({ filter: 'Walmart' }, context)), 'Documento');
@@ -77,10 +77,10 @@ test('Builtin Tools - las herramientas de conocimiento usan las ramas activas de
   assert.match(getTool('read_knowledge_image').toModel({}, image), /Image retrieved: rag-image:\/\/d:i \(Doc, page 2\)/);
 
   assert.deepEqual(calls, [
-    ['list', ['branch-1'], { filter: 'Walmart' }],
-    ['search', ['branch-1'], searchArgs],
-    ['read', ['branch-1'], { chunkIds: ['c1', 'c2'] }],
-    ['image', ['branch-1'], { imageRef: 'rag-image://d:i' }]
+    ['list', { filter: 'Walmart' }],
+    ['search', searchArgs],
+    ['read', { chunkIds: ['c1', 'c2'] }],
+    ['image', { imageRef: 'rag-image://d:i' }]
   ]);
   assert.match(getTool('list_documents').toMarkdown({ filter: 'Walmart' }, { count: 1 }), /filter "Walmart"/);
   assert.doesNotMatch(getTool('list_documents').toMarkdown({}, { count: 5 }), /filter/);

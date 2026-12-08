@@ -107,7 +107,7 @@ test('ChatEngine - buildEffectiveMessages inyecta fecha estable, RAG, directorio
   const appConfig = {
     systemDataPrompt: '[Format: Always use standard Markdown and plain text.]',
     language: 'es',
-    activeRagBranchIds: ['branch_123']
+    localRagActive: true
   };
   const messages = buildMessages(history, appConfig, {
     currentRagSystemContext: '[BASE DE CONOCIMIENTO ACTIVA: Manual GA-Z77P-D3]',
@@ -214,7 +214,7 @@ test('ChatEngine - executeAgentTurnLoop conserva evidencia RAG multimodal, orden
     const history = [{ role: 'user', content: 'Inspect the diagram.' }];
     const result = await runTurn({
       chatHistory: history,
-      appConfig: { apiUrl: 'http://localhost:1234/v1', apiType: 'openai', model: 'test-model', activeRagBranchIds: ['branch_1'] },
+      appConfig: { apiUrl: 'http://localhost:1234/v1', apiType: 'openai', model: 'test-model', localRagActive: true },
       projectContext: {
         status: 'ready',
         cwd: '/home/u/repo',

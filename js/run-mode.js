@@ -108,7 +108,7 @@
       // herramientas del controlador que publica su servidor.
       getConfig().updateRuntime({ subagents: subagents === true });
       // El runner no tiene base de conocimiento del navegador: consulta la del servidor con las ramas del proyecto.
-      getConfig().updateRuntime({ ragSource: 'server' });
+      getConfig().updateRuntime({ ragSource: 'server', localRagActive: false });
 
       const isConversationMode = Boolean(conversationId);
       if (!isConversationMode && (typeof prompt !== 'string' || !prompt)) {

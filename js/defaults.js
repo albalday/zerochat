@@ -56,7 +56,8 @@
     enableRawLogs: false, enableContextCache: true,
     apiKeyLocked: false,
     theme: DEFAULT_THEME, language: getBrowserLanguage(), enableDebugMessages: false,
-    activeRagBranchIds: Object.freeze([]),
+    // Rama del navegador activa en el proyecto (selección guardada solo en este navegador).
+    localRagActive: false,
     serverRagBranchIds: Object.freeze([]),
     serverRagBranches: Object.freeze([]),
     // Base de conocimiento elegida en el panel RAG: 'browser' (IndexedDB) o 'server' (solo con el servidor conectado).
@@ -96,6 +97,9 @@
     portuguese: 'rag_lang_portuguese'
   });
   const RAG_MAX_NAME_CHARS = 200;
+  // Id fijo de la única rama del navegador: el ':' no cabe en los ids de rama del servidor ([A-Za-z0-9_-]), así que
+  // nunca coincide con un <id>.db de ~/zerochat/rag/.
+  const BROWSER_RAG_BRANCH_ID = 'browser:local';
   const RAG_MAX_DESCRIPTION_CHARS = 1000;
   // Con el lado menor por debajo de esto suelen ser iconos, viñetas y logos, que no merecen una llamada al modelo: un
   // gráfico o una tabla legibles rara vez miden menos.
@@ -108,6 +112,7 @@
     RAG_LANGUAGE_LABEL_KEYS,
     RAG_MAX_NAME_CHARS,
     RAG_MAX_DESCRIPTION_CHARS,
+    BROWSER_RAG_BRANCH_ID,
     DEFAULT_DESCRIBE_MIN_SIDE,
     USER_BROWSERS,
     OWN_SYSTEM_ENGINES,

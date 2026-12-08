@@ -7,9 +7,9 @@ const { clearRagData } = require('../helpers/rag-data.js');
 beforeEach(clearRagData);
 
 async function seed() {
-  const branch = await RagStorage.createBranch('Operaciones', 'Procedimientos internos');
+  const branch = await RagStorage.updateLocalBranch({ name: 'Operaciones', description: 'Procedimientos internos' });
   const document = await RagStorage.saveDocument({
-    branchId: branch.id, title: 'servidores.md', fileType: 'md',
+    title: 'servidores.md', fileType: 'md',
     chunks: [
       { title: 'Despliegue', content: 'El despliegue de Kubernetes utiliza Helm y el namespace producción.' },
       { title: 'Copias', content: 'Las copias PostgreSQL se ejecutan cada noche a las 02:00.' }
@@ -27,17 +27,17 @@ test('RagService - detecta un contexto conocido inferior a 32K como insuficiente
   assert.equal(RagService.getInsufficientRagContextLimit({ modelContextLimit: 'abc' }), null);
 });
 
-test('RagService - lista, busca y lee chunks simples, múltiples y de múltiples ramas', async () => {
+test('RagService - lista, busca y lee chunks simples y múltiples', async () => {
   const { branch, document } = await seed();
-  const list = await RagService.listDocuments(branch.id);
+  const list = await RagService.listDocuments();
   assert.equal(list.count, 1);
   assert.equal(list.documents[0].id, document.id);
 
-  const search = await RagService.searchKnowledgeBase(branch.id, { query: 'copias PostgreSQL', tolerance: 0 });
+  const search = await RagService.searchKnowledgeBase({ query: 'copias PostgreSQL', tolerance: 0 });
   assert.ok(search.matchesCount >= 1);
   assert.match(search.text, /chunkId/);
   const chunkId = search.matches[0].chunkId;
-  const read = await RagService.readKnowledgeChunk(branch.id, { chunkId });
+  const read = await RagService.readKnowledgeChunk({ chunkId });
   assert.equal(read.success, true);
   assert.match(read.content, /PostgreSQL/);
   assert.equal(read.totalChunks, 2);
@@ -48,43 +48,21 @@ test('RagService - lista, busca y lee chunks simples, múltiples y de múltiples
   // Lectura múltiple mediante array o string separado por comas
   const id0 = `${document.id}:chunk:0`;
   const id1 = `${document.id}:chunk:1`;
-  const multiRead = await RagService.readKnowledgeChunk(branch.id, { chunkIds: [id0, id1] });
+  const multiRead = await RagService.readKnowledgeChunk({ chunkIds: [id0, id1] });
   assert.equal(multiRead.success, true);
   assert.equal(multiRead.count, 2);
   assert.equal(multiRead.items[0].prevChunkId, null);
   assert.equal(multiRead.items[0].nextChunkId, id1);
   assert.equal(multiRead.items[1].prevChunkId, id0);
   assert.equal(multiRead.items[1].nextChunkId, null);
-  assert.equal((await RagService.readKnowledgeChunk(branch.id, { chunkIds: `${id0}, ${id1}` })).count, 2);
+  assert.equal((await RagService.readKnowledgeChunk({ chunkIds: `${id0}, ${id1}` })).count, 2);
 
-  // Múltiples ramas activas
-  const b2 = await RagStorage.createBranch('Redes', 'Configuración de red');
-  await RagStorage.saveDocument({
-    branchId: b2.id, title: 'firewall.md', fileType: 'md',
-    chunks: [{ title: 'Puertos', content: 'El puerto 443 HTTPS y el puerto 22 SSH están abiertos.' }]
-  });
-  const context = await RagService.buildRagSystemContext([branch.id, b2.id]);
-  assert.match(context, /ACTIVE KNOWLEDGE BASES/);
-  assert.match(context, /Operaciones/);
-  assert.match(context, /Redes/);
-  const multiList = await RagService.listDocuments([branch.id, b2.id]);
-  assert.equal(multiList.count, 2);
-  const multiSearch = await RagService.searchKnowledgeBase([branch.id, b2.id], { query: 'puerto SSH', tolerance: 0 });
-  assert.match(multiSearch.text, /Branch: Redes/);
-  const multiBranchRead = await RagService.readKnowledgeChunk([branch.id, b2.id], { chunkId: multiSearch.matches[0].chunkId });
-  assert.equal(multiBranchRead.success, true);
-  assert.match(multiBranchRead.content, /puerto 443/);
-
-  // Impide leer chunks de una rama distinta y valida parámetros vacíos
-  const foreign = await RagStorage.createBranch('Otra rama');
-  assert.match((await RagService.readKnowledgeChunk(foreign.id, { chunkId: search.matches[0].chunkId })).error, /active branches|ramas activas/);
-  assert.equal((await RagService.listDocuments('')).success, false);
-  assert.equal((await RagService.searchKnowledgeBase('', { query: '' })).success, false);
-  assert.equal((await RagService.readKnowledgeChunk('', {})).success, false);
+  assert.equal((await RagService.searchKnowledgeBase({ query: '' })).success, false);
+  assert.equal((await RagService.readKnowledgeChunk({})).success, false);
 });
 
 test('RagService - search_knowledge_base preserva saltos de línea y estructura de tablas en snippets', async () => {
-  const branch = await RagStorage.createBranch('Finanzas', 'Informes 10-K');
+  const branch = await RagStorage.updateLocalBranch({ name: 'Finanzas', description: 'Informes 10-K' });
   const tableContent = [
     'Consolidated Statements of Income',
     'Fiscal Years Ended January 31, 2020 | 2019 | 2018',
@@ -93,11 +71,11 @@ test('RagService - search_knowledge_base preserva saltos de línea y estructura 
   ].join('\n');
 
   await RagStorage.saveDocument({
-    branchId: branch.id, title: 'WMT_2020_10K.pdf', fileType: 'pdf',
+    title: 'WMT_2020_10K.pdf', fileType: 'pdf',
     chunks: [{ title: 'P&L Statement', content: tableContent }]
   });
 
-  const search = await RagService.searchKnowledgeBase(branch.id, { query: 'Operating income', tolerance: 0 });
+  const search = await RagService.searchKnowledgeBase({ query: 'Operating income', tolerance: 0 });
   assert.equal(search.success, true);
   assert.ok(search.matches.length >= 1);
   const snippet = search.matches[0].snippet;
@@ -106,36 +84,30 @@ test('RagService - search_knowledge_base preserva saltos de línea y estructura 
   assert.match(snippet, /Operating income: 20568/);
 });
 
-test('RagService - recupera una imagen solo desde una rama activa y valida referencias e inexistentes', async () => {
+test('RagService - recupera una imagen y valida referencias e inexistentes', async () => {
   const { branch, document: seedDoc } = await seed();
   const document = await RagStorage.saveDocument({
-    branchId: branch.id, title: 'diagrama.md', fileType: 'md',
+    title: 'diagrama.md', fileType: 'md',
     chunks: [{ content: '![Diagrama](rag-image://__DOC_ID__:img_1)' }]
   }, [{ id: 'img_1', page: 2, label: 'Diagrama', mimeType: 'image/png', dataUrl: 'data:image/png;base64,AA==' }]);
 
-  const result = await RagService.readKnowledgeImage(branch.id, { imageRef: `rag-image://${document.id}:img_1` });
+  const result = await RagService.readKnowledgeImage({ imageRef: `rag-image://${document.id}:img_1` });
   assert.equal(result.success, true);
   assert.equal(result.documentTitle, 'diagrama.md');
   assert.equal(result.page, 2);
   assert.equal(result.dataUrl, 'data:image/png;base64,AA==');
 
-  const foreign = await RagStorage.createBranch('Ajena');
-  const rejected = await RagService.readKnowledgeImage(foreign.id, { imageRef: result.imageRef });
-  assert.equal(rejected.success, false);
-  assert.match(rejected.error, /active branches|ramas activas/);
-
-  const invalid = await RagService.readKnowledgeImage(branch.id, { imageRef: 'imagen.png' });
+  const invalid = await RagService.readKnowledgeImage({ imageRef: 'imagen.png' });
   assert.equal(invalid.success, false);
   assert.match(invalid.error, /imageRef/);
-  const missing = await RagService.readKnowledgeImage(branch.id, { imageRef: `rag-image://${seedDoc.id}:img_404` });
+  const missing = await RagService.readKnowledgeImage({ imageRef: `rag-image://${seedDoc.id}:img_404` });
   assert.equal(missing.success, false);
   assert.match(missing.error, /No usable image exists|No existe/);
 });
 
 test('RagService - focaliza una fuente identificable sin contaminar con otros documentos', async () => {
-  const branch = await RagStorage.createBranch('Catálogo de productos');
+  const branch = await RagStorage.updateLocalBranch({ name: 'Catálogo de productos' });
   const alpha = await RagStorage.saveDocument({
-    branchId: branch.id,
     title: 'Product_Alpha_datasheet.pdf',
     chunks: [
       { title: 'Battery', content: 'Battery runtime is twelve hours.' },
@@ -143,12 +115,11 @@ test('RagService - focaliza una fuente identificable sin contaminar con otros do
     ]
   });
   await RagStorage.saveDocument({
-    branchId: branch.id,
     title: 'Product_Beta_datasheet.pdf',
     chunks: [{ title: 'Battery', content: 'Battery runtime is eight hours.' }]
   });
 
-  const result = await RagService.searchKnowledgeBase(branch.id, {
+  const result = await RagService.searchKnowledgeBase({
     query: 'What is the battery runtime?',
     scope: 'document',
     documentHint: 'Product Alpha',
@@ -165,31 +136,29 @@ test('RagService - focaliza una fuente identificable sin contaminar con otros do
 });
 
 test('RagService - documentHint focaliza el documento exacto sin contaminarse por años en la consulta', async () => {
-  const branch = await RagStorage.createBranch('WalmartFinance');
+  const branch = await RagStorage.updateLocalBranch({ name: 'WalmartFinance' });
   const m3 = await RagStorage.saveDocument({
-    branchId: branch.id,
     title: '3M_2018_10K.pdf',
     chunks: [{ title: 'Cash Flows', content: 'Purchases of property plant and equipment were 1577 million dollars.' }]
   });
   await RagStorage.saveDocument({
-    branchId: branch.id,
     title: 'ADOBE_2017_10K.pdf',
     chunks: [{ title: 'Capitalization', content: 'Cash flows and capital expenditure discussion.' }]
   });
   await RagStorage.saveDocument({
-    branchId: branch.id, title: 'WALMART_2018_10K.pdf',
+    title: 'WALMART_2018_10K.pdf',
     chunks: [{ title: 'P&L 2018', content: 'Operating income 2018 was 20437.' }]
   });
   const w2020 = await RagStorage.saveDocument({
-    branchId: branch.id, title: 'WALMART_2020_10K.pdf',
+    title: 'WALMART_2020_10K.pdf',
     chunks: [{ title: 'P&L 2020', content: 'Operating income 2020 was 20568. 2019 was 21957. 2018 was 20437.' }]
   });
   await RagStorage.saveDocument({
-    branchId: branch.id, title: 'PG_E_2023Q3_10Q.pdf',
+    title: 'PG_E_2023Q3_10Q.pdf',
     chunks: [{ title: 'Instruments', content: 'Operating income revenues 2020 2019 2018.' }]
   });
 
-  const autoRes = await RagService.searchKnowledgeBase(branch.id, {
+  const autoRes = await RagService.searchKnowledgeBase({
     query: '3M FY2018 cash flow statement capital expenditure',
     scope: 'auto',
     documentHint: '3M',
@@ -199,7 +168,7 @@ test('RagService - documentHint focaliza el documento exacto sin contaminarse po
   assert.equal(autoRes.selectedDocument.documentId, m3.id);
   assert.ok(autoRes.matches.every(match => match.documentId === m3.id));
 
-  const docRes = await RagService.searchKnowledgeBase(branch.id, {
+  const docRes = await RagService.searchKnowledgeBase({
     query: 'Consolidated Statements of Income Revenues Operating income Fiscal Year Ended January 31 2020 2019 2018',
     scope: 'document',
     documentHint: 'WALMART_2020_10K.pdf',
@@ -212,19 +181,17 @@ test('RagService - documentHint focaliza el documento exacto sin contaminarse po
 });
 
 test('RagService - mantiene alcance corpus ante referencias ambiguas o títulos idénticos', async () => {
-  const manualBranch = await RagStorage.createBranch('Manuales');
+  const manualBranch = await RagStorage.updateLocalBranch({ name: 'Manuales' });
   await RagStorage.saveDocument({
-    branchId: manualBranch.id,
     title: 'Product_Alpha_manual.pdf',
     chunks: [{ content: 'Alpha wireless connection setup procedure.' }]
   });
   await RagStorage.saveDocument({
-    branchId: manualBranch.id,
     title: 'Product_Alpha_accessories.pdf',
     chunks: [{ content: 'Alpha wireless accessories and connection options.' }]
   });
 
-  const ambRes = await RagService.searchKnowledgeBase(manualBranch.id, {
+  const ambRes = await RagService.searchKnowledgeBase({
     query: 'Alpha wireless connection',
     scope: 'document',
     documentHint: 'Product Alpha',
@@ -236,27 +203,27 @@ test('RagService - mantiene alcance corpus ante referencias ambiguas o títulos 
   assert.equal(new Set(ambRes.matches.map(match => match.documentId)).size, 2);
   assert.match(ambRes.text, /Document candidates/);
 
-  const dupBranch = await RagStorage.createBranch('Duplicados');
+  await clearRagData();
+  const dupBranch = await RagStorage.updateLocalBranch({ name: 'Duplicados' });
   const duplicates = [];
   for (const content of ['First raven evidence.', 'Second raven evidence.']) {
-    duplicates.push(await RagStorage.saveDocument({ branchId: dupBranch.id, title: 'Raven_2024.pdf', chunks: [{ content }] }));
+    duplicates.push(await RagStorage.saveDocument({ title: 'Raven_2024.pdf', chunks: [{ content }] }));
   }
   for (let index = 0; index < 18; index += 1) {
-    await RagStorage.saveDocument({ branchId: dupBranch.id, title: `Other_${index}.pdf`, chunks: [{ content: `Unrelated ${index}.` }] });
+    await RagStorage.saveDocument({ title: `Other_${index}.pdf`, chunks: [{ content: `Unrelated ${index}.` }] });
   }
 
-  const dupRes = await RagService.searchKnowledgeBase(dupBranch.id, { query: 'Raven_2024.pdf', scope: 'auto', tolerance: 0 });
+  const dupRes = await RagService.searchKnowledgeBase({ query: 'Raven_2024.pdf', scope: 'auto', tolerance: 0 });
   assert.equal(dupRes.appliedScope, 'corpus');
   assert.equal(dupRes.selectedDocument, null);
   assert.deepEqual(new Set(dupRes.matches.map(m => m.documentId)), new Set(duplicates.map(d => d.id)));
 });
 
 test('RagService - diversifica corpus entre documentos y aplica maxPerDocument dinámico o explícito', async () => {
-  const compBranch = await RagStorage.createBranch('Comparador');
+  const compBranch = await RagStorage.updateLocalBranch({ name: 'Comparador' });
   const productIds = [];
   for (const product of ['Alpha', 'Beta', 'Gamma']) {
     const doc = await RagStorage.saveDocument({
-      branchId: compBranch.id,
       title: `Product_${product}_datasheet.pdf`,
       chunks: [
         { title: 'Battery', content: `${product} battery runtime specification.` },
@@ -267,7 +234,7 @@ test('RagService - diversifica corpus entre documentos y aplica maxPerDocument d
     productIds.push(doc.id);
   }
 
-  const transRes = await RagService.searchKnowledgeBase(compBranch.id, {
+  const transRes = await RagService.searchKnowledgeBase({
     query: 'Compare battery specification',
     scope: 'corpus',
     limit: 6,
@@ -280,9 +247,9 @@ test('RagService - diversifica corpus entre documentos y aplica maxPerDocument d
   }
 
   // No pierde documentos secundarios tras un documento dominante ni ignora maxPerDocument explícito.
-  const skewBranch = await RagStorage.createBranch('Resultados desiguales');
+  await clearRagData();
+  const skewBranch = await RagStorage.updateLocalBranch({ name: 'Resultados desiguales' });
   const dominant = await RagStorage.saveDocument({
-    branchId: skewBranch.id,
     title: 'Dominant.pdf',
     chunks: Array.from({ length: 30 }, (_, index) => ({
       title: `Battery ${index}`,
@@ -290,11 +257,10 @@ test('RagService - diversifica corpus entre documentos y aplica maxPerDocument d
     }))
   });
   const secondary = await RagStorage.saveDocument({
-    branchId: skewBranch.id,
     title: 'Secondary.pdf',
     chunks: [{ title: 'Battery', content: 'Battery specification secondary evidence.' }]
   });
-  const skewRes = await RagService.searchKnowledgeBase(skewBranch.id, {
+  const skewRes = await RagService.searchKnowledgeBase({
     query: 'battery specification',
     scope: 'corpus',
     limit: 4,
@@ -303,7 +269,7 @@ test('RagService - diversifica corpus entre documentos y aplica maxPerDocument d
   assert.ok(skewRes.matches.some(m => m.documentId === dominant.id));
   assert.ok(skewRes.matches.some(m => m.documentId === secondary.id));
 
-  const explicitRes = await RagService.searchKnowledgeBase(skewBranch.id, {
+  const explicitRes = await RagService.searchKnowledgeBase({
     query: 'battery specification',
     scope: 'corpus',
     maxPerDocument: 3,
@@ -314,7 +280,7 @@ test('RagService - diversifica corpus entre documentos y aplica maxPerDocument d
   assert.ok(explicitRes.matches.filter(m => m.documentId === dominant.id).length === 3);
 
   // Un maxPerDocument enorme termina al agotarse los resultados de cada documento.
-  const hugeRes = await RagService.searchKnowledgeBase(skewBranch.id, {
+  const hugeRes = await RagService.searchKnowledgeBase({
     query: 'battery specification',
     scope: 'corpus',
     maxPerDocument: Number.MAX_SAFE_INTEGER,
@@ -324,9 +290,9 @@ test('RagService - diversifica corpus entre documentos y aplica maxPerDocument d
   assert.equal(hugeRes.matches.length, 31);
 
   // En scope auto con un solo documento candidato amplía la profundidad.
-  const autoBranch = await RagStorage.createBranch('FinancialBench_Auto');
+  await clearRagData();
+  const autoBranch = await RagStorage.updateLocalBranch({ name: 'FinancialBench_Auto' });
   await RagStorage.saveDocument({
-    branchId: autoBranch.id,
     title: 'WALMART_2020_10K.pdf',
     chunks: [
       { title: 'TOC', content: 'Table of Contents financial statements 2020 2019 2018.' },
@@ -335,7 +301,7 @@ test('RagService - diversifica corpus entre documentos y aplica maxPerDocument d
       { title: 'Segments', content: 'Segment assets net sales operating income depreciation 2020 2019 2018.' }
     ]
   });
-  const autoRes = await RagService.searchKnowledgeBase(autoBranch.id, {
+  const autoRes = await RagService.searchKnowledgeBase({
     query: 'operating income depreciation amortization net sales 2020 2019 2018',
     scope: 'auto',
     limit: 10,
@@ -345,31 +311,28 @@ test('RagService - diversifica corpus entre documentos y aplica maxPerDocument d
 });
 
 test('RagService - listDocuments filtra por palabra clave, empresa o año con coincidencia flexible', async () => {
-  const branch = await RagStorage.createBranch('Catalog_Branch');
+  const branch = await RagStorage.updateLocalBranch({ name: 'Catalog_Branch' });
   await RagStorage.saveDocument({
-    branchId: branch.id,
     title: 'WMT_2020_10K.pdf',
     chunks: [{ title: 'Intro', content: 'Walmart 2020 10-K report.' }]
   });
   await RagStorage.saveDocument({
-    branchId: branch.id,
     title: 'WMT_2019_10K.pdf',
     chunks: [{ title: 'Intro', content: 'Walmart 2019 10-K report.' }]
   });
   await RagStorage.saveDocument({
-    branchId: branch.id,
     title: 'TGT_2020_10K.pdf',
     chunks: [{ title: 'Intro', content: 'Target 2020 10-K report.' }]
   });
 
   // Sin filtro -> devuelve todos los documentos
-  const allList = await RagService.listDocuments(branch.id);
+  const allList = await RagService.listDocuments();
   assert.equal(allList.count, 3);
   assert.equal(allList.filter, null);
   assert.doesNotMatch(allList.text, /filtered by/);
 
   // Filtro por keyword/empresa 'WMT'
-  const wmtList = await RagService.listDocuments(branch.id, { filter: 'WMT' });
+  const wmtList = await RagService.listDocuments({ filter: 'WMT' });
   assert.equal(wmtList.count, 2);
   assert.equal(wmtList.filter, 'WMT');
   assert.match(wmtList.text, /filtered by "WMT"/);
@@ -378,21 +341,21 @@ test('RagService - listDocuments filtra por palabra clave, empresa o año con co
   assert.ok(!wmtList.documents.some(d => d.title === 'TGT_2020_10K.pdf'));
 
   // Filtro por año '2019'
-  const y2019List = await RagService.listDocuments(branch.id, { filter: '2019' });
+  const y2019List = await RagService.listDocuments({ filter: '2019' });
   assert.equal(y2019List.count, 1);
   assert.equal(y2019List.documents[0].title, 'WMT_2019_10K.pdf');
 
   // Filtro sin coincidencias
-  const noneList = await RagService.listDocuments(branch.id, { filter: 'Costco' });
+  const noneList = await RagService.listDocuments({ filter: 'Costco' });
   assert.equal(noneList.count, 0);
   assert.match(noneList.text, /No documents matching "Costco" were found/);
 
   // Soporta paso directo de string como argumento rawArgs
-  const strList = await RagService.listDocuments(branch.id, 'TGT');
+  const strList = await RagService.listDocuments('TGT');
   assert.equal(strList.count, 1);
   assert.equal(strList.documents[0].title, 'TGT_2020_10K.pdf');
 
   // Coincidencia insensible a guiones / variantes morfológicas ("10-K" coincide con "10K")
-  const hyphenList = await RagService.listDocuments(branch.id, { filter: '10-K' });
+  const hyphenList = await RagService.listDocuments({ filter: '10-K' });
   assert.equal(hyphenList.count, 3);
 });

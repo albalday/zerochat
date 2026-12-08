@@ -148,9 +148,9 @@
     setStorageItem('general_environment_v1', JSON.stringify(environment));
   }
 
-  // Ramas RAG activas por proyecto: el conocimiento local vive en este navegador y el servidor no las guarda.
-  function loadRagBranchSelections() {
-    const raw = getStorageItem('rag_branch_selection_v1');
+  // Proyectos con la rama RAG del navegador activa ({ [proyecto]: true }): vive en este navegador y el servidor no la guarda.
+  function loadLocalRagSelections() {
+    const raw = getStorageItem('local_rag_selection_v1');
     if (!raw) return {};
     try {
       const parsed = JSON.parse(raw);
@@ -160,11 +160,11 @@
     }
   }
 
-  function saveRagBranchSelections(selections) {
+  function saveLocalRagSelections(selections) {
     if (!selections || typeof selections !== 'object' || Array.isArray(selections)) {
-      throw new Error('The RAG branch selection must be an object.');
+      throw new Error('The local RAG selection must be an object.');
     }
-    setStorageItem('rag_branch_selection_v1', JSON.stringify(selections));
+    setStorageItem('local_rag_selection_v1', JSON.stringify(selections));
   }
 
   // El origen (albalday.github.io) es compartido con otras aplicaciones: el borrado completo solo
@@ -885,8 +885,8 @@
     saveRuntimeConfigV2,
     loadGeneralEnvironment,
     saveGeneralEnvironment,
-    loadRagBranchSelections,
-    saveRagBranchSelections,
+    loadLocalRagSelections,
+    saveLocalRagSelections,
     clearAllStorage,
     getLastClearAllStorageError,
     getConversationsList,

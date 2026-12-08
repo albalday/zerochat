@@ -28,7 +28,7 @@
     settings: { showInSettings: false },
     // Solo con la base de conocimiento del navegador en uso; la del servidor tiene sus herramientas knowledge_*.
     isAvailable: config => Utils.resolveDep('ChatConfig', './config-store.js').usesBrowserRag(config),
-    execute: (args, context) => context.services.ragService.listDocuments(context.activeRagBranchIds, args),
+    execute: (args, context) => context.services.ragService.listDocuments(args),
     result: {
       toModel: (_args, result) => result.text || JSON.stringify(result),
       toMarkdown: (args, result) => `> **list_documents** (${result.count || 0} indexed documents${args.filter ? `, filter "${args.filter}"` : ''})\n\n`

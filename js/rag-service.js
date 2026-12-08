@@ -20,12 +20,6 @@
     try { return JSON.parse(String(rawArgs)); } catch (_) { return { query: String(rawArgs) }; }
   }
 
-  function normalizeBranchIds(input) {
-    if (!input) return [];
-    const list = Array.isArray(input) ? input : String(input).split(',');
-    return Array.from(new Set(list.map(id => String(id || '').trim()).filter(Boolean)));
-  }
-
   const DOCUMENT_REFERENCE_STOPWORDS = new Set([
     'a', 'al', 'and', 'annual', 'archivo', 'de', 'del', 'document', 'documento',
     'el', 'en', 'file', 'for', 'form', 'in', 'informe', 'la', 'las', 'los',
@@ -78,7 +72,6 @@
       const exactTitle = queryText === document.normalizedTitle;
       if (exactTitle) score += 10;
       return {
-        branchId: document.branchId,
         documentId: document.id,
         title: document.title,
         score,
@@ -99,18 +92,15 @@
     return { selected: confident ? best : null, candidates: candidates.slice(0, 5), confident };
   }
 
-  async function resolveBranches(branchIdsInput) {
-    const ids = normalizeBranchIds(branchIdsInput);
-    if (ids.length === 0) throw new Error('No hay ninguna rama de conocimiento activa.');
-    const branches = (await Promise.all(ids.map(id => RagStorage.getBranchById(id)))).filter(Boolean);
-    if (branches.length === 0) throw new Error(`None of the requested branches exist: ${ids.join(', ')}.`);
-    return branches;
+  /** La rama del navegador; sin nombre propio, el modelo la conoce como «Browser». */
+  async function localBranch() {
+    const branch = await RagStorage.getLocalBranch();
+    return { ...branch, name: branch.name || 'Browser' };
   }
 
-  async function buildRagSystemContext(branchIds, options = {}) {
-    if (!branchIds) return '';
+  async function buildRagSystemContext(options = {}) {
     try {
-      const branches = await resolveBranches(branchIds);
+      const branches = [await localBranch()];
       const names = branches.map(b => (b.description ? `${b.name} (${b.description})` : b.name)).join(', ');
 
       const label = branches.length === 1
@@ -131,9 +121,9 @@
     }
   }
 
-  async function listDocuments(branchIds, rawArgs) {
+  async function listDocuments(rawArgs) {
     try {
-      const branches = await resolveBranches(branchIds);
+      const branches = [await localBranch()];
       const args = (typeof rawArgs === 'string')
         ? { filter: rawArgs }
         : parseArguments(rawArgs);
@@ -143,7 +133,7 @@
       const allDocs = [];
       const sections = [];
       for (const branch of branches) {
-        const documents = await RagStorage.getDocumentsByBranch(branch.id);
+        const documents = await RagStorage.getDocuments();
         const filteredDocs = filterText
           ? documents.filter(doc => {
               const normTitle = normalizeDocumentReference(doc.title);
@@ -222,21 +212,19 @@
     return `${start > 0 ? '… ' : ''}${slice}${end < text.length ? ' …' : ''}`;
   }
 
-  async function searchKnowledgeBase(branchIds, rawArgs) {
+  async function searchKnowledgeBase(rawArgs) {
     const args = parseArguments(rawArgs);
     const query = String(args.query || '').trim();
     if (!query) return { success: false, error: 'The search query is empty.' };
     try {
-      const branches = await resolveBranches(branchIds);
-      const branchNamesById = new Map(branches.map(b => [b.id, b.name]));
+      const branches = [await localBranch()];
       const ids = branches.map(b => b.id);
       const limit = Number(args.limit) > 0 ? Number(args.limit) : 10;
       const requestedScope = ['auto', 'document', 'corpus'].includes(String(args.scope || '').toLowerCase())
         ? String(args.scope).toLowerCase()
         : 'auto';
       const hint = String(args.documentHint || '').trim();
-      const documentsByBranch = await Promise.all(branches.map(branch => RagStorage.getDocumentsByBranch(branch.id)));
-      const documents = documentsByBranch.flat();
+      const documents = await RagStorage.getDocuments();
 
       let selection = { selected: null, candidates: [], confident: false };
       if (requestedScope !== 'corpus') {
@@ -264,7 +252,6 @@
         appliedScope = 'document';
         scopeReason = `Unambiguous match with title "${selection.selected.title}".`;
         result = await RagIndex.searchDocuments(
-          selection.selected.branchId,
           [selection.selected.documentId],
           query,
           { limit, tolerance: args.tolerance }
@@ -291,14 +278,13 @@
           groupByDocument: true,
           maxPerDocument: dynamicMaxPerDoc
         };
-        result = await RagIndex.searchBranches(ids, query, corpusOptions);
+        result = await RagIndex.search(query, corpusOptions);
       }
 
       const matches = result.hits.map(hit => {
-        const bName = branchNamesById.get(hit.branchId) || branches[0].name;
         return {
-          branchId: hit.branchId || branches[0].id,
-          branchName: bName,
+          branchId: branches[0].id,
+          branchName: branches[0].name,
           documentId: hit.documentId,
           chunkId: hit.chunkId,
           documentTitle: hit.documentTitle,
@@ -350,7 +336,7 @@
     }
   }
 
-  async function readKnowledgeChunk(branchIds, rawArgs) {
+  async function readKnowledgeChunk(rawArgs) {
     const args = parseArguments(rawArgs);
     let requestedIds = [];
     if (Array.isArray(args.chunkIds)) {
@@ -373,14 +359,12 @@
     const uniqueIds = Array.from(new Set(requestedIds)).slice(0, MAX_CHUNKS_PER_CALL);
 
     try {
-      const branches = await resolveBranches(branchIds);
-      const allowedBranchIds = new Set(branches.map(b => b.id));
       const docCache = new Map();
 
       const items = [];
       for (const id of uniqueIds) {
         const chunk = await RagStorage.getChunkById(id);
-        if (!chunk || !allowedBranchIds.has(chunk.branchId)) continue;
+        if (!chunk) continue;
         let document = docCache.get(chunk.documentId);
         if (!document) {
           document = await RagStorage.getDocumentById(chunk.documentId);
@@ -394,7 +378,6 @@
         items.push({
           chunkId: chunk.id,
           documentId: chunk.documentId,
-          branchId: chunk.branchId,
           documentTitle: document?.title || '',
           sectionTitle: chunk.title,
           order,
@@ -425,7 +408,6 @@
           chunkId: single.chunkId,
           chunkIds: [single.chunkId],
           documentId: single.documentId,
-          branchId: single.branchId,
           documentTitle: single.documentTitle,
           sectionTitle: single.sectionTitle,
           order: single.order,
@@ -467,16 +449,15 @@
     }
   }
 
-  async function readKnowledgeImage(branchIds, rawArgs) {
+  async function readKnowledgeImage(rawArgs) {
     const args = parseArguments(rawArgs);
     const imageRef = String(args.imageRef || '').trim();
     const reference = parseRagImageRef(imageRef);
     if (!reference) return { success: false, error: 'imageRef must be a valid rag-image://docId:imgId reference.' };
 
     try {
-      const branches = await resolveBranches(branchIds);
       const document = await RagStorage.getDocumentById(reference.documentId);
-      if (!document || !branches.some(branch => branch.id === document.branchId)) {
+      if (!document) {
         return { success: false, error: `The requested image does not belong to active branches.` };
       }
       const image = await RagStorage.getDocumentImage(reference.documentId, reference.imageId);
@@ -513,8 +494,7 @@
 
   return {
     RAG_MIN_CONTEXT_TOKENS, getInsufficientRagContextLimit,
-    parseArguments, normalizeBranchIds, resolveBranches,
-    documentReferenceTokens, selectDocumentCandidate,
+    parseArguments, documentReferenceTokens, selectDocumentCandidate,
     buildRagSystemContext,
     listDocuments, searchKnowledgeBase, readKnowledgeChunk, readKnowledgeImage
   };

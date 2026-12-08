@@ -477,6 +477,8 @@
     const seq = ++renderSeq;
     showingServer = usesServer();
     paintSourcePicker(isConnected(), isServerMode(), getConfig().getActive().ragSource);
+    // La base del navegador es una sola rama fija: solo se crean ramas en el servidor.
+    $('btn-rag-new-branch').hidden = !showingServer;
     const branches = await source().listBranches();
     if (seq !== renderSeq) return;
     cachedBranches = branches;
@@ -772,7 +774,7 @@
         syncSource();
         return;
       }
-      const selectionChanged = JSON.stringify(next?.activeRagBranchIds) !== JSON.stringify(prev?.activeRagBranchIds)
+      const selectionChanged = next?.localRagActive !== prev?.localRagActive
         || JSON.stringify(next?.serverRagBranchIds) !== JSON.stringify(prev?.serverRagBranchIds);
       if (!selectionChanged) return;
       updateToolbarStatus();

@@ -20,7 +20,7 @@ beforeEach(async () => {
 });
 
 test('Ingesta RAG: los documentos ofimáticos se indexan con sus imágenes antes del rechazo de ZIP', async () => {
-  const branch = await RagStorage.createBranch('Ofimática');
+  const branch = await RagStorage.getLocalBranch();
   const result = await Ingestion.processDocumentQueue(LocalSource, [
     fixtureFile('pandoc.odt', 'informe.odt'),
     fixtureFile('libreoffice.pptx', 'charla.pptx'),
@@ -34,7 +34,7 @@ test('Ingesta RAG: los documentos ofimáticos se indexan con sus imágenes antes
   assert.match(result.errors[0].error, /Word 97-2003 files \(\.doc\) are not supported/);
   assert.match(result.errors[1].error, /ZIP archive/);
 
-  const documents = await RagStorage.getDocumentsByBranch(branch.id);
+  const documents = await RagStorage.getDocuments();
   const byTitle = Object.fromEntries(documents.map(document => [document.title, document]));
   assert.deepEqual(Object.keys(byTitle).sort(), ['charla.pptx', 'informe.odt', 'ventas.ods']);
   assert.equal(byTitle['informe.odt'].fileType, 'odt');
@@ -51,7 +51,7 @@ test('Ingesta RAG: los documentos ofimáticos se indexan con sus imágenes antes
   assert.equal(Math.min(...slideChunks.map(chunk => chunk.pageStart)), 1);
   assert.equal(Math.max(...slideChunks.map(chunk => chunk.pageEnd)), 2);
 
-  const found = await RagIndex.searchBranch(branch.id, 'Café', { tolerance: 0 });
+  const found = await RagIndex.search('Café', { tolerance: 0 });
   assert.ok(found.hits.some(hit => hit.documentTitle === 'informe.odt'));
   assert.ok(found.hits.some(hit => hit.documentTitle === 'ventas.ods'));
 });

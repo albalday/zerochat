@@ -153,14 +153,14 @@ test('AgentCore - las definiciones y la guía del prompt siguen los interruptore
   assert.ok(!names.includes('search_web'));
   // Las de conocimiento local no tienen interruptor: dependen de que haya ramas RAG activas.
   assert.ok(!names.includes('list_documents'));
-  const ragNames = registry.getActiveDefinitions(ConfigStore.normalize({ activeRagBranchIds: ['branch_1'] })).map(d => d.function.name);
+  const ragNames = registry.getActiveDefinitions(ConfigStore.normalize({ localRagActive: true })).map(d => d.function.name);
   for (const name of ['list_documents', 'search_knowledge_base', 'read_knowledge_chunk', 'read_knowledge_image']) {
     assert.ok(ragNames.includes(name), name);
   }
   // Con la base del servidor elegida y conectada, sus knowledge_* sustituyen a las del navegador; sin conexión, vuelven.
   const State = require('../../js/state.js');
   const previousMcp = State.get('mcp');
-  const serverRag = ConfigStore.normalize({ activeRagBranchIds: ['branch_1'], ragSource: 'server' });
+  const serverRag = ConfigStore.normalize({ localRagActive: true, ragSource: 'server' });
   try {
     State.set('mcp', { status: 'connected' });
     assert.ok(!registry.getActiveDefinitions(serverRag).some(d => d.function.name === 'search_knowledge_base'));

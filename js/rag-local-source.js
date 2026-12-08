@@ -1,85 +1,90 @@
 /**
- * Base de conocimiento del navegador (IndexedDB) vista por el panel RAG y la ingesta. Toda base
- * de conocimiento ofrece esta misma interfaz, con cada operación acotada a su rama:
- *   listBranches() -> ramas con metrics { documentCount, totalBytes }, getBranch(id), createBranch(fields),
- *   updateBranch(id, fields), deleteBranch(id), listDocuments(branchId), findDocumentByPath(branchId, path),
- *   saveDocument(branchId, data, images, replaceId), deleteDocument(branchId, documentId), y la selección de
- *   ramas activas del proyecto: activeBranchIds(), setActiveBranchIds(ids), pruneSelections(existingIds).
+ * Base de conocimiento del navegador (IndexedDB) vista por el panel RAG y la ingesta: una sola rama fija
+ * (BROWSER_RAG_BRANCH_ID) que siempre existe. Toda base de conocimiento ofrece esta misma interfaz, con cada
+ * operación acotada a su rama:
+ *   listBranches() -> ramas con metrics { documentCount, totalBytes }, getBranch(id), updateBranch(id, fields),
+ *   deleteBranch(id), listDocuments(branchId), findDocumentByPath(branchId, path),
+ *   saveDocument(branchId, data, images, replaceId), deleteDocument(branchId, documentId), y la selección de ramas
+ *   activas del proyecto: activeBranchIds(), setActiveBranchIds(ids), pruneSelections(existingIds).
+ * La del navegador no crea ramas y borrar la suya la vacía (conserva su nombre, descripción e idioma).
  * Las escrituras invalidan aquí el índice Orama y las imágenes en caché de esta base.
  */
 (function (root, factory) {
   if (typeof exports === 'object' && typeof module !== 'undefined') {
-    module.exports = factory(require('./ragStorage.js'), require('./rag-index.js'), require('./utils.js'));
+    module.exports = factory(require('./ragStorage.js'), require('./rag-index.js'), require('./utils.js'), require('./i18n.js'), require('./defaults.js'));
   } else {
-    root.ChatRagLocalSource = factory(root.ChatRagStorage, root.ChatRagIndex, root.ChatUtils);
+    root.ChatRagLocalSource = factory(root.ChatRagStorage, root.ChatRagIndex, root.ChatUtils, root.ChatI18n, root.ChatDefaults);
   }
-})(typeof self !== 'undefined' ? self : this, function (RagStorage, RagIndex, Utils) {
+})(typeof self !== 'undefined' ? self : this, function (RagStorage, RagIndex, Utils, I18n, Defaults) {
   'use strict';
 
   const { resolveDep } = Utils;
+  const { BROWSER_RAG_BRANCH_ID } = Defaults;
   const getConfig = () => resolveDep('ChatConfig', './config-store.js');
   const getMCP = () => resolveDep('ChatMCP', './mcp.js');
   const clearImages = documentId => resolveDep('ChatMarkdown', './markdown.js').clearRagImagesCache(documentId);
 
-  async function listBranches() {
-    const branches = await RagStorage.getBranches();
-    return Promise.all(branches.map(async branch => {
-      const documents = await RagStorage.getDocumentsByBranch(branch.id);
-      return {
-        ...branch,
-        metrics: {
-          documentCount: documents.length,
-          totalBytes: documents.reduce((sum, document) => sum + (Number(document.fileSize) || 0), 0)
-        }
-      };
-    }));
+  /** La rama del navegador con sus métricas; sin nombre propio, se muestra con el de la base («Navegador»). */
+  async function localBranch() {
+    const [branch, documents] = await Promise.all([RagStorage.getLocalBranch(), RagStorage.getDocuments()]);
+    return {
+      ...branch,
+      name: branch.name || I18n.t('rag_browser_branch_name'),
+      metrics: {
+        documentCount: documents.length,
+        totalBytes: documents.reduce((sum, document) => sum + (Number(document.fileSize) || 0), 0)
+      }
+    };
   }
 
-  const getBranch = id => RagStorage.getBranchById(id);
-  const createBranch = fields => RagStorage.createBranch(fields);
+  const listBranches = async () => [await localBranch()];
+  const getBranch = async id => (id === BROWSER_RAG_BRANCH_ID ? localBranch() : null);
 
-  async function updateBranch(id, fields) {
-    const branch = await RagStorage.updateBranch(id, fields);
-    RagIndex.invalidateBranch(id);
-    return branch;
+  async function updateBranch(_id, fields) {
+    await RagStorage.updateLocalBranch(fields);
+    RagIndex.invalidate();
+    return localBranch();
   }
 
-  async function deleteBranch(id) {
-    if (!(await RagStorage.getBranchById(id))) return;
-    await RagStorage.deleteBranch(id);
-    RagIndex.invalidateBranch(id);
+  /** Vacía la rama: borra todos sus documentos y conserva su nombre, descripción e idioma. */
+  async function clearBranch() {
+    await RagStorage.clearDocuments();
+    RagIndex.invalidate();
     clearImages();
   }
 
-  const listDocuments = branchId => RagStorage.getDocumentsByBranch(branchId);
-  const findDocumentByPath = (branchId, path) => RagStorage.findDocumentByPath(branchId, path);
+  const listDocuments = () => RagStorage.getDocuments();
+  const findDocumentByPath = (_branchId, path) => RagStorage.findDocumentByPath(path);
 
-  /** Guarda un documento en la rama; con `replaceId`, sustituye ese documento de la rama en la misma operación. */
-  async function saveDocument(branchId, data, images = [], replaceId = null) {
-    const payload = { ...data, branchId };
+  /** Guarda un documento en la rama; con `replaceId`, sustituye ese documento en la misma operación. */
+  async function saveDocument(_branchId, data, images = [], replaceId = null) {
     const document = replaceId
-      ? await RagStorage.replaceDocument(replaceId, payload, images)
-      : await RagStorage.saveDocument(payload, images);
-    RagIndex.invalidateBranch(branchId);
+      ? await RagStorage.replaceDocument(replaceId, data, images)
+      : await RagStorage.saveDocument(data, images);
+    RagIndex.invalidate();
     return document;
   }
 
-  /** Borra el documento si pertenece a la rama; devuelve si lo borró. */
-  async function deleteDocument(branchId, documentId) {
-    const document = await RagStorage.getDocumentById(documentId);
-    if (!document || document.branchId !== branchId) return false;
-    await RagStorage.deleteDocument(documentId);
-    RagIndex.invalidateBranch(branchId);
+  /** Borra el documento; devuelve si existía. */
+  async function deleteDocument(_branchId, documentId) {
+    if (!(await RagStorage.deleteDocument(documentId))) return false;
+    RagIndex.invalidate();
     clearImages(documentId);
     return true;
   }
 
-  const activeBranchIds = () => getConfig().getActive().activeRagBranchIds;
-  const setActiveBranchIds = ids => getConfig().setActiveRagBranchIds(getMCP().currentProject(), ids);
-  const pruneSelections = existingIds => getConfig().pruneRagBranchSelections(existingIds);
+  const activeBranchIds = () => (getConfig().getActive().localRagActive ? [BROWSER_RAG_BRANCH_ID] : []);
+
+  async function setActiveBranchIds(ids) {
+    getConfig().setLocalRagActive(getMCP().currentProject(), ids.includes(BROWSER_RAG_BRANCH_ID));
+    return activeBranchIds();
+  }
+
+  // La rama del navegador siempre existe: no hay selecciones que podar.
+  const pruneSelections = () => {};
 
   return {
-    listBranches, getBranch, createBranch, updateBranch, deleteBranch,
+    listBranches, getBranch, updateBranch, deleteBranch: clearBranch,
     listDocuments, findDocumentByPath, saveDocument, deleteDocument,
     activeBranchIds, setActiveBranchIds, pruneSelections
   };

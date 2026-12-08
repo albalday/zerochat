@@ -107,7 +107,7 @@
     if (!getConfig().usesBrowserRag(config)) return '';
     getGenerationStatus().setStatus(elements.generationStatus, { phase: 'rag', text: t('generation_status_rag') });
     try {
-      return await resolveDep('ChatRagService', './rag-service.js').buildRagSystemContext(config.activeRagBranchIds, { lang: config.language });
+      return await resolveDep('ChatRagService', './rag-service.js').buildRagSystemContext({ lang: config.language });
     } catch (err) {
       console.warn('[GenerationController] Could not load the initial RAG context:', err);
       getDebug().addLog('warning', `[RAG] Could not load the initial context: ${err?.message || String(err)}`);

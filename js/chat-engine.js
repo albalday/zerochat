@@ -367,7 +367,6 @@
         cards: view.cards,
         onLog,
         language: appConfig.language,
-        activeRagBranchIds: appConfig.activeRagBranchIds,
         modelSwitch,
         ...context
       }),

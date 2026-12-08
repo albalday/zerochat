@@ -64,7 +64,7 @@
     settings: { showInSettings: false },
     // Solo con la base de conocimiento del navegador en uso; la del servidor tiene sus herramientas knowledge_*.
     isAvailable: config => Utils.resolveDep('ChatConfig', './config-store.js').usesBrowserRag(config),
-    execute: (args, context) => context.services.ragService.readKnowledgeImage(context.activeRagBranchIds, args),
+    execute: (args, context) => context.services.ragService.readKnowledgeImage(args),
     result: {
       toModel: (_args, result) => (result.success
         ? `${SUCCESS_MODEL_PREFIX} ${result.imageRef}${result.documentTitle ? ` (${result.documentTitle}${result.page ? `, page ${result.page}` : ''})` : ''}. Inspect it visually to answer.`
