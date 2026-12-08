@@ -139,11 +139,14 @@
     const RenderChartTool = require('./tools/builtin/render-chart.tool.js');
     globalThis.ChatBuiltinRenderChartTool = RenderChartTool;
 
+    // knowledge_*: el runner solo tiene ramas del servidor, que consultan por tools/call.
+    globalThis.ChatRagService = require('./rag-service.js');
+    globalThis.ChatBuiltinKnowledgeSearchTool = require('./tools/builtin/knowledge-search.tool.js');
+    globalThis.ChatBuiltinKnowledgeDocumentsTool = require('./tools/builtin/knowledge-documents.tool.js');
+    globalThis.ChatBuiltinKnowledgeReadTool = require('./tools/builtin/knowledge-read.tool.js');
+    globalThis.ChatBuiltinKnowledgeImageTool = require('./tools/builtin/knowledge-image.tool.js');
+
     const disabledTools = [
-      { globalName: 'ChatBuiltinListDocumentsTool', name: 'list_documents' },
-      { globalName: 'ChatBuiltinSearchKnowledgeBaseTool', name: 'search_knowledge_base' },
-      { globalName: 'ChatBuiltinReadKnowledgeChunkTool', name: 'read_knowledge_chunk' },
-      { globalName: 'ChatBuiltinReadKnowledgeImageTool', name: 'read_knowledge_image' },
       // Esperar sin nadie delante no tiene sentido: es una espera optimista del chat abierto.
       { globalName: 'ChatBuiltinWaitTool', name: 'wait' }
     ];
@@ -161,9 +164,6 @@
     if (!globalThis.ChatSandbox) {
       globalThis.ChatSandboxNodeScript = require('./sandbox-node-script.js');
       globalThis.ChatSandbox = require('./sandbox.js');
-    }
-    if (!globalThis.ChatRagService) {
-      globalThis.ChatRagService = {};
     }
 
     const AgentCore = require('./agent-core.js');

@@ -1,11 +1,14 @@
 const RagStorage = require('../../js/ragStorage.js');
+const RagIndex = require('../../js/rag-index.js');
 
 /**
- * Deja la base de conocimiento vacía con la API de la aplicación: borrar una rama elimina en
- * cascada sus documentos, fragmentos e imágenes e invalida su índice.
+ * Deja la rama del navegador vacía y sin nombre con la API de la aplicación: vaciarla elimina sus documentos,
+ * fragmentos e imágenes, y se invalida su índice.
  */
 async function clearRagData() {
-  for (const branch of await RagStorage.getBranches()) await RagStorage.deleteBranch(branch.id);
+  await RagStorage.clearDocuments();
+  await RagStorage.updateLocalBranch({ name: '', description: '', language: 'spanish' });
+  RagIndex.invalidate();
 }
 
 module.exports = { clearRagData };

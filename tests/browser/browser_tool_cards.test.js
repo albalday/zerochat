@@ -56,24 +56,24 @@ describe('Browser UI - tarjetas y contenido interactivo', { concurrency: 2 }, ()
         const cards = window.ChatToolCards;
         const out = {};
         const args = { query: '<b>margen</b>' };
-        const search = cards.createLiveToolCard('search_knowledge_base', args);
+        const search = cards.createLiveToolCard('knowledge_search', args);
         out.queryTitle = search.querySelector('.tool-card-title').textContent;
-        cards.updateLiveToolCard(search, 'search_knowledge_base', args, { success: true, matchesCount: 2, appliedScope: 'corpus', text: 'Fragmento <script>' }, 7);
+        cards.updateLiveToolCard(search, 'knowledge_search', args, { success: true, text: '[KNOWLEDGE SEARCH "m" in Browser: 2 results]\nFragmento <script>' }, 7);
         out.searchBadge = search.querySelector('.tool-card-badge').textContent;
         out.searchText = search.querySelector('.tool-result-pre').textContent;
         out.searchScript = Boolean(search.querySelector('script'));
 
         // El historial guarda lo que recibió el modelo: aquí, el texto sin JSON.
-        const list = cards.renderHistoricalToolCard({ function: { name: 'list_documents', arguments: '{}' } }, { content: 'Catálogo: informe.pdf' });
+        const list = cards.renderHistoricalToolCard({ function: { name: 'knowledge_documents', arguments: '{}' } }, { content: 'Catálogo: informe.pdf' });
         out.listText = list.querySelector('.tool-result-pre').textContent;
         out.listCollapsed = list.querySelector('.tool-execution-card').classList.contains('collapsed');
-        const failed = cards.renderHistoricalToolCard({ function: { name: 'read_knowledge_chunk', arguments: '{"chunkId":"x"}' } }, { content: JSON.stringify({ success: false, error: 'Chunk not found' }) });
+        const failed = cards.renderHistoricalToolCard({ function: { name: 'knowledge_read', arguments: '{"chunk_id":"x"}' } }, { content: JSON.stringify({ success: false, error: 'Chunk not found' }) });
         out.failedBadge = [failed.querySelector('.tool-card-badge').className, failed.querySelector('.tool-card-badge').textContent];
 
-        const imageArgs = { imageRef: 'rag-image://doc<img src=x onerror=alert(1)>:img1' };
-        const image = cards.createLiveToolCard('read_knowledge_image', imageArgs);
+        const imageArgs = { ref: 'rag-image://doc<img src=x onerror=alert(1)>:img1' };
+        const image = cards.createLiveToolCard('knowledge_image', imageArgs);
         out.imageImg = Boolean(image.querySelector('img'));
-        cards.updateLiveToolCard(image, 'read_knowledge_image', imageArgs, { success: true, documentTitle: '<script>alert("xss")</script>' }, 0);
+        cards.updateLiveToolCard(image, 'knowledge_image', imageArgs, { success: true, label: '<script>alert("xss")</script>' }, 0);
         out.imageTitle = image.querySelector('.rag-image-result').textContent;
         out.imageScript = Boolean(image.querySelector('script'));
 
@@ -85,8 +85,8 @@ describe('Browser UI - tarjetas y contenido interactivo', { concurrency: 2 }, ()
         return out;
       });
       assert.match(result.queryTitle, /<b>margen<\/b>/, 'La consulta se muestra como texto');
-      assert.match(result.searchBadge, /2 coincidencias · corpus \(7ms\)/);
-      assert.equal(result.searchText, 'Fragmento <script>');
+      assert.match(result.searchBadge, /2 coincidencias \(7ms\)/);
+      assert.equal(result.searchText, '[KNOWLEDGE SEARCH "m" in Browser: 2 results]\nFragmento <script>');
       assert.equal(result.searchScript, false);
       assert.equal(result.listText, 'Catálogo: informe.pdf');
       assert.equal(result.listCollapsed, true);

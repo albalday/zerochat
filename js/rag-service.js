@@ -1,504 +1,321 @@
-/** Connects the agent tools with IndexedDB storage and the Orama index. */
+/**
+ * Las cuatro herramientas knowledge_* sobre las ramas activas del turno: la del navegador (IndexedDB + Orama) si está
+ * activa y las del servidor activas en el proyecto si hay conexión. Solo con ramas del servidor delega en su
+ * herramienta (tools/call, también en el runner de Node); solo con la del navegador resuelve aquí; con las dos, mezcla
+ * la búsqueda por (términos cubiertos, reciprocal rank fusion) y el catálogo con el mismo tope, y lleva cada lectura o
+ * imagen a la base que tiene el documento. Textos, topes y formato son los de py/tools/knowledge.py.
+ */
 (function (root, factory) {
   if (typeof exports === 'object' && typeof module !== 'undefined') {
-    module.exports = factory(require('./ragStorage.js'), require('./rag-index.js'), require('./utils.js'));
+    module.exports = factory(require('./utils.js'), require('./defaults.js'));
   } else {
-    root.ChatRagService = factory(root.ChatRagStorage, root.ChatRagIndex, root.ChatUtils);
+    root.ChatRagService = factory(root.ChatUtils, root.ChatDefaults);
   }
-})(typeof self !== 'undefined' ? self : this, function (RagStorage, RagIndex, Utils) {
+})(typeof self !== 'undefined' ? self : this, function (Utils, Defaults) {
   'use strict';
 
-  const { resolveDep, parseRagImageRef } = Utils;
+  const { resolveDep, dataUrlByteSize, SAFE_IMAGE_MIME_TYPES } = Utils;
+  const {
+    KNOWLEDGE_MAX_QUERY_CHARS, KNOWLEDGE_MAX_QUERY_TERMS, KNOWLEDGE_DEFAULT_RESULTS, KNOWLEDGE_MAX_RESULTS, KNOWLEDGE_RESULTS_PER_DOCUMENT,
+    KNOWLEDGE_LIST_MAX, KNOWLEDGE_READ_MAX_NEIGHBORS, KNOWLEDGE_READ_MAX_CHARS, KNOWLEDGE_CHUNK_SEPARATOR, KNOWLEDGE_RRF_K, KNOWLEDGE_STOPWORDS
+  } = Defaults;
+  const getConfig = () => resolveDep('ChatConfig', './config-store.js');
+  const getManager = () => resolveDep('ChatMCP', './mcp.js').manager;
+  const getIngestion = () => resolveDep('ChatIngestionEngine', './ingestionEngine.js');
+  // La rama del navegador se carga al usarla: el runner de Node, que solo consulta el servidor, no tiene IndexedDB ni Orama.
+  const getStorage = () => resolveDep('ChatRagStorage', './ragStorage.js');
+  const getIndex = () => resolveDep('ChatRagIndex', './rag-index.js');
 
-  function getFileParser() {
-    return resolveDep('ChatFileParser', './file-parser.js');
+  const NO_BRANCHES = 'No knowledge branches are active for this project. Ask the user to activate one in the RAG panel.';
+  const ID_PATTERN = '[A-Za-z0-9_-]{1,80}';
+  const CHUNK_RE = new RegExp(`^(${ID_PATTERN})(?:[#:/](?:chunk:?)?(\\d{1,6}))?$`, 'i');
+  const IMAGE_RE = new RegExp(`^(?:rag-image://)?(${ID_PATTERN}):([A-Za-z0-9_.-]{1,80})$`);
+  // Como el tokenizador unicode61 de FTS5: letras y dígitos; '_' separa términos.
+  const TERM_RE = /[\p{L}\p{N}\p{M}]+/gu;
+  const STOPWORDS = new Set(KNOWLEDGE_STOPWORDS);
+  // Extracto de un acierto de la rama del navegador, del tamaño aproximado del snippet de FTS5.
+  const SNIPPET_MAX_CHARS = 320;
+
+  // ==========================================================================
+  // Ramas activas
+  // ==========================================================================
+
+  // serverRagBranches solo trae las ramas activas que existen en disco: una borrada a mano no ofrece las herramientas.
+  const serverActive = config => config.serverRagBranches.length > 0 && getManager().isConnected();
+
+  /** Hay alguna rama de conocimiento activa para el turno: la del navegador o alguna del servidor conectado. */
+  const hasActiveKnowledge = config => config.localRagActive === true || serverActive(config);
+
+  /** La rama del navegador para el modelo: sin nombre propio, «Browser». */
+  async function localBranch() {
+    const branch = await getStorage().getLocalBranch();
+    return { id: branch.id, name: branch.name || 'Browser', language: branch.language, description: branch.description };
   }
 
-  function parseArguments(rawArgs) {
-    if (!rawArgs) return {};
-    if (typeof rawArgs === 'object') return rawArgs;
-    try { return JSON.parse(String(rawArgs)); } catch (_) { return { query: String(rawArgs) }; }
+  /** Ramas activas del turno con nombre, idioma y descripción: la del navegador primero. */
+  async function activeBranches(config) {
+    return [
+      ...(config.localRagActive === true ? [await localBranch()] : []),
+      ...(serverActive(config) ? config.serverRagBranches : [])
+    ];
   }
 
-  function normalizeBranchIds(input) {
-    if (!input) return [];
-    const list = Array.isArray(input) ? input : String(input).split(',');
-    return Array.from(new Set(list.map(id => String(id || '').trim()).filter(Boolean)));
+  const formatBranch = branch => `${branch.name} (${branch.description ? `${branch.language} — ${branch.description}` : branch.language})`;
+
+  /** Contexto de sistema con las ramas activas (nombre, idioma y descripción) y cómo usar las herramientas. */
+  function formatKnowledgeContext(branches) {
+    if (!branches.length) return '';
+    const summary = branches.map(formatBranch).join(', ');
+    const label = branches.length === 1 ? `[ACTIVE KNOWLEDGE BASE: ${summary}]` : `[ACTIVE KNOWLEDGE BASES: ${summary}]`;
+    return `${label}\n- When the question may relate to the indexed documents, consult the active knowledge base first (start with knowledge_search using short key terms in each branch's language, or knowledge_documents for the catalog) before falling back to web search. Use knowledge_read for full chunks (or pass a document_id directly to read from the start) and neighbors.\n- Inspect relevant ![description](rag-image://docId:imgId) references with knowledge_image if you have vision. To show a RAG image to the user in chat, embed ![description](rag-image://docId:imgId) directly in Markdown (never local file paths). If the documents do not contain enough evidence, state so directly instead of guessing.`;
   }
 
-  const DOCUMENT_REFERENCE_STOPWORDS = new Set([
-    'a', 'al', 'and', 'annual', 'archivo', 'de', 'del', 'document', 'documento',
-    'el', 'en', 'file', 'for', 'form', 'in', 'informe', 'la', 'las', 'los',
-    'of', 'para', 'por', 'report', 'the', 'un', 'una', 'y', '10k', '10q'
-  ]);
-  function normalizeDocumentReference(value) {
-    return String(value || '')
-      .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
-      .toLowerCase()
-      .replace(/\.(?:pdf|txt|md|csv|json)\b/g, ' ')
-      .replace(/[_\-]+/g, ' ')
-      .replace(/[^a-z0-9]+/g, ' ')
-      .replace(/\bfy\s*(\d{4})\b/g, '$1')
-      .replace(/\s+/g, ' ')
-      .trim();
-  }
+  /** Contexto de sistema de las ramas del servidor activas, sin leer el navegador (runner de Node). */
+  const serverKnowledgeContext = config => formatKnowledgeContext(serverActive(config) ? config.serverRagBranches : []);
 
-  function documentReferenceTokens(value) {
-    return Array.from(new Set(normalizeDocumentReference(value).split(' ')
-      .map(token => /^fy\d{4}$/.test(token) ? token.slice(2) : token)
-      .filter(token => token && !DOCUMENT_REFERENCE_STOPWORDS.has(token))));
-  }
+  const buildKnowledgeSystemContext = async config => formatKnowledgeContext(await activeBranches(config));
 
-  function selectDocumentCandidate(documents, reference) {
-    const queryText = normalizeDocumentReference(reference);
-    const queryTokens = documentReferenceTokens(reference);
-    if (!queryText || queryTokens.length === 0 || documents.length === 0) {
-      return { selected: null, candidates: [], confident: false };
+  // ==========================================================================
+  // Delegación en el servidor
+  // ==========================================================================
+
+  const errorResult = error => ({ success: false, error });
+
+  /** Ejecuta la herramienta knowledge_* del servidor y devuelve su texto (el error JSON de Python, como error). */
+  async function serverTool(name, args, signal) {
+    const result = await getManager().client.callTool(name, args, { signal });
+    const text = (result.rawResult?.content || []).filter(item => item?.type === 'text').map(item => item.text).join('\n\n');
+    if (!result.isError) return { success: true, text };
+    try {
+      return errorResult(JSON.parse(text).error || text);
+    } catch (_) {
+      return errorResult(text);
     }
+  }
 
-    const prepared = documents.map(document => {
-      const normalizedTitle = normalizeDocumentReference(document.title);
-      return { ...document, normalizedTitle, titleTokens: new Set(documentReferenceTokens(document.title)) };
+  // ==========================================================================
+  // Rama del navegador
+  // ==========================================================================
+
+  const foldDiacritics = text => String(text).toLowerCase().normalize('NFKD').replace(/\p{M}/gu, '');
+
+  function queryTerms(query) {
+    let terms = [...new Set(String(query).toLowerCase().match(TERM_RE) || [])];
+    if (terms.length > 2) {
+      const meaningful = terms.filter(term => !STOPWORDS.has(term));
+      if (meaningful.length) terms = meaningful;
+    }
+    return terms.slice(0, KNOWLEDGE_MAX_QUERY_TERMS);
+  }
+
+  /** Términos de la consulta presentes en los campos (sin tildes); con un solo término, 1. */
+  function matchedTerms(normTerms, ...fields) {
+    if (normTerms.size <= 1) return 1;
+    const haystack = new Set(foldDiacritics(fields.join(' ')).match(TERM_RE) || []);
+    return [...normTerms].filter(term => haystack.has(term)).length;
+  }
+
+  /** Extracto de una línea alrededor del primer término encontrado. */
+  function snippet(content, terms) {
+    const text = String(content).replace(/\s+/g, ' ').trim();
+    if (text.length <= SNIPPET_MAX_CHARS) return text;
+    const folded = foldDiacritics(text);
+    const found = terms.map(term => folded.indexOf(foldDiacritics(term))).filter(index => index >= 0);
+    const start = found.length ? Math.max(0, Math.min(...found) - Math.floor(SNIPPET_MAX_CHARS / 3)) : 0;
+    const end = Math.min(text.length, start + SNIPPET_MAX_CHARS);
+    return `${start > 0 ? '…' : ''}${text.slice(start, end).trim()}${end < text.length ? '…' : ''}`;
+  }
+
+  const clampLimit = raw => Math.max(1, Math.min(Number.parseInt(raw, 10) || KNOWLEDGE_DEFAULT_RESULTS, KNOWLEDGE_MAX_RESULTS));
+  const clampNeighbors = raw => Math.max(0, Math.min(Number.parseInt(raw, 10) || 0, KNOWLEDGE_READ_MAX_NEIGHBORS));
+
+  /** Documentos de la rama del navegador que nombra `document` (id exacto, o parte del título o la ruta). */
+  async function matchingDocumentIds(document) {
+    const needle = document.toLowerCase();
+    return (await getStorage().getDocuments())
+      .filter(doc => doc.id === document || doc.title.toLowerCase().includes(needle) || doc.path.toLowerCase().includes(needle))
+      .map(doc => doc.id);
+  }
+
+  /** Mejores fragmentos de la rama del navegador con su posición y sus términos cubiertos, como knowledge_search_hits. */
+  async function localSearchHits(branch, terms, document, limit) {
+    let result;
+    if (document) {
+      const ids = await matchingDocumentIds(document);
+      result = ids.length ? await getIndex().searchDocuments(ids, terms.join(' '), { limit }) : { hits: [] };
+    } else {
+      result = await getIndex().search(terms.join(' '), { limit, groupByDocument: true, maxPerDocument: KNOWLEDGE_RESULTS_PER_DOCUMENT });
+    }
+    const normTerms = new Set(terms.map(foldDiacritics));
+    return result.hits.map((hit, index) => ({
+      branch: branch.name,
+      rank: index + 1,
+      matched: matchedTerms(normTerms, hit.sectionTitle, hit.documentTitle, hit.content),
+      chunkId: hit.chunkId,
+      documentId: hit.documentId,
+      title: hit.sectionTitle,
+      docTitle: hit.documentTitle,
+      pageStart: hit.pageStart,
+      pageEnd: hit.pageEnd,
+      snippet: snippet(hit.content, terms)
+    }));
+  }
+
+  function pagesLabel(start, end) {
+    if (start === null || start === undefined) return '';
+    return end === null || end === undefined || end === start ? ` (page ${start})` : ` (pages ${start}-${end})`;
+  }
+
+  /** Orden de reciprocal rank fusion: más términos cubiertos y, a igualdad, mejor posición en su rama. */
+  const byFusion = (a, b) => (b.matched - a.matched) || ((1 / (KNOWLEDGE_RRF_K + b.rank)) - (1 / (KNOWLEDGE_RRF_K + a.rank)));
+
+  function formatSearch(query, branches, hits) {
+    const names = branches.map(branch => branch.name).join(', ');
+    const lines = [`[KNOWLEDGE SEARCH "${query.trim()}" in ${names}: ${hits.length} result${hits.length === 1 ? '' : 's'}]`];
+    hits.forEach((hit, index) => {
+      const branchNote = branches.length > 1 ? ` [branch: ${hit.branch}]` : '';
+      lines.push(`${index + 1}. ${hit.docTitle} · ${hit.title}${pagesLabel(hit.pageStart, hit.pageEnd)}${branchNote}`);
+      lines.push(`   chunk_id: ${hit.chunkId}`);
+      lines.push(`   ${hit.snippet}`);
     });
-    const frequencies = new Map();
-    for (const token of queryTokens) {
-      frequencies.set(token, prepared.filter(document => document.titleTokens.has(token)).length);
-    }
-    const rareThreshold = Math.max(1, Math.floor(prepared.length * 0.1));
-    const candidates = prepared.map(document => {
-      const matchedTerms = queryTokens.filter(token => document.titleTokens.has(token));
-      const distinctiveTerms = matchedTerms.filter(token => (frequencies.get(token) || 0) <= rareThreshold);
-      let score = matchedTerms.reduce((total, token) => {
-        const frequency = frequencies.get(token) || prepared.length;
-        let weight = 1 + Math.log2((prepared.length + 1) / (frequency + 1));
-        if (/^\d{4}$/.test(token)) weight *= 0.8;
-        if (/^[a-z]{1,2}$/.test(token)) weight *= 0.75;
-        return total + weight;
-      }, 0);
-      const exactTitle = queryText === document.normalizedTitle;
-      if (exactTitle) score += 10;
-      return {
-        branchId: document.branchId,
-        documentId: document.id,
-        title: document.title,
-        score,
-        matchedTerms,
-        distinctiveTerms,
-        exactTitle
-      };
-    }).filter(candidate => candidate.matchedTerms.length > 0)
-      .sort((a, b) => b.score - a.score || b.matchedTerms.length - a.matchedTerms.length);
-
-    const best = candidates[0] || null;
-    const second = candidates[1] || null;
-    const exactTitleCount = candidates.filter(candidate => candidate.exactTitle).length;
-    const hasDistinctiveMatch = Boolean(best && (best.distinctiveTerms.length > 0 || (best.exactTitle && exactTitleCount === 1)));
-    const leadsClearly = Boolean(best && (!second || (best.exactTitle && exactTitleCount === 1) ||
-      best.matchedTerms.length > second.matchedTerms.length || best.score >= second.score * 1.25));
-    const confident = Boolean(best && hasDistinctiveMatch && leadsClearly);
-    return { selected: confident ? best : null, candidates: candidates.slice(0, 5), confident };
+    lines.push(hits.length
+      ? 'Read a full chunk (and its neighbors) with knowledge_read; if nothing fits, try other key terms or knowledge_documents.'
+      : 'No matches: try other key terms, the document language, or knowledge_documents.');
+    return lines.join('\n');
   }
 
-  async function resolveBranches(branchIdsInput) {
-    const ids = normalizeBranchIds(branchIdsInput);
-    if (ids.length === 0) throw new Error('No hay ninguna rama de conocimiento activa.');
-    const branches = (await Promise.all(ids.map(id => RagStorage.getBranchById(id)))).filter(Boolean);
-    if (branches.length === 0) throw new Error(`None of the requested branches exist: ${ids.join(', ')}.`);
-    return branches;
+  // ==========================================================================
+  // Herramientas
+  // ==========================================================================
+
+  const turnConfig = () => getConfig().getActive();
+
+  async function knowledgeSearch(args, { signal } = {}) {
+    const config = turnConfig();
+    if (!hasActiveKnowledge(config)) return errorResult(NO_BRANCHES);
+    if (config.localRagActive !== true) return serverTool('knowledge_search', args, signal);
+    const query = String(args.query ?? '');
+    if (query.length > KNOWLEDGE_MAX_QUERY_CHARS) return errorResult(`query cannot exceed ${KNOWLEDGE_MAX_QUERY_CHARS} characters.`);
+    const document = String(args.document ?? '').trim();
+    const terms = queryTerms(query);
+    if (!terms.length) return errorResult('The query has no searchable words.');
+    const limit = clampLimit(args.limit);
+    const branch = await localBranch();
+    const [local, remote] = await Promise.all([
+      localSearchHits(branch, terms, document, limit),
+      serverActive(config)
+        ? getManager().request('zerochat/rag/search', { query, document, limit }, { signal })
+        : { branches: [], hits: [] }
+    ]);
+    const hits = [...local, ...remote.hits].sort(byFusion).slice(0, limit);
+    return { success: true, text: formatSearch(query, [branch, ...remote.branches], hits) };
   }
 
-  async function buildRagSystemContext(branchIds, options = {}) {
-    if (!branchIds) return '';
-    try {
-      const branches = await resolveBranches(branchIds);
-      const names = branches.map(b => (b.description ? `${b.name} (${b.description})` : b.name)).join(', ');
-
-      const label = branches.length === 1
-        ? `[ACTIVE KNOWLEDGE BASE: ${names}]`
-        : `[ACTIVE KNOWLEDGE BASES: ${names}]`;
-
-      // Expose the language of the documentary connection so the model knows
-      // in what language to formulate queries and what to expect in results.
-      const branchLang = branches[0]?.language || options.branchLanguage || null;
-      const langNote = branchLang
-        ? `\n- Documents are in **${branchLang}**; formulate search queries in that language.`
-        : '';
-
-      return `${label}${langNote}\n- Start with search_knowledge_base using short key terms; use list_documents only if you need the catalog or a search misses a known title.\n- After locating relevant chunks, fetch deeper or adjacent content with read_knowledge_chunk (and inspect relevant ![description](rag-image://docId:imgId) references with read_knowledge_image if you have vision) instead of repeating searches.\n- If the documents do not contain enough evidence, state so directly instead of guessing.`;
-    } catch (err) {
-      console.warn('[ChatRagService] Error building RAG system context:', err);
-      return '';
-    }
+  async function knowledgeDocuments(args, { signal } = {}) {
+    const config = turnConfig();
+    if (!hasActiveKnowledge(config)) return errorResult(NO_BRANCHES);
+    if (config.localRagActive !== true) return serverTool('knowledge_documents', args, signal);
+    const filter = String(args.filter ?? '');
+    const needle = filter.trim().toLowerCase();
+    const [branch, documents, remote] = await Promise.all([
+      localBranch(),
+      getStorage().getDocuments(),
+      serverActive(config)
+        ? getManager().request('zerochat/rag/documents', { filter }, { signal })
+        : { branches: [], documents: [], total: 0 }
+    ]);
+    const local = documents
+      .filter(doc => !needle || doc.title.toLowerCase().includes(needle) || doc.path.toLowerCase().includes(needle))
+      .sort((a, b) => (a.title < b.title ? -1 : a.title > b.title ? 1 : 0))
+      .map(doc => ({ id: doc.id, title: doc.title, chunks: doc.chunkCount, images: doc.imageCount, branch: branch.name, language: branch.language }));
+    const total = local.length + remote.total;
+    const lines = [
+      `[KNOWLEDGE DOCUMENTS: ${total}]`,
+      `Branches: ${[branch, ...remote.branches].map(formatBranch).join(', ')}`,
+      ...[...local, ...remote.documents].slice(0, KNOWLEDGE_LIST_MAX)
+        .map(doc => `- ${doc.title} (document_id: ${doc.id}, chunks: ${doc.chunks}, images: ${doc.images}) [branch: ${doc.branch}, ${doc.language}]`)
+    ];
+    if (total > KNOWLEDGE_LIST_MAX) lines.push(`[... ${total - KNOWLEDGE_LIST_MAX} more documents not shown: pass filter to narrow the list]`);
+    return { success: true, text: lines.join('\n') };
   }
 
-  async function listDocuments(branchIds, rawArgs) {
-    try {
-      const branches = await resolveBranches(branchIds);
-      const args = (typeof rawArgs === 'string')
-        ? { filter: rawArgs }
-        : parseArguments(rawArgs);
-      const filterText = String(args.filter || args.query || '').trim();
-      const filterTokens = filterText ? documentReferenceTokens(filterText) : [];
-
-      const allDocs = [];
-      const sections = [];
-      for (const branch of branches) {
-        const documents = await RagStorage.getDocumentsByBranch(branch.id);
-        const filteredDocs = filterText
-          ? documents.filter(doc => {
-              const normTitle = normalizeDocumentReference(doc.title);
-              const normFilter = normalizeDocumentReference(filterText);
-              if (normFilter && normTitle.includes(normFilter)) return true;
-              const compactTitle = normTitle.replace(/\s+/g, '');
-              const compactFilter = normFilter.replace(/\s+/g, '');
-              if (compactFilter && compactTitle.includes(compactFilter)) return true;
-              if (filterTokens.length > 0) {
-                const titleTokens = new Set(documentReferenceTokens(doc.title));
-                return filterTokens.some(tok => titleTokens.has(tok));
-              }
-              return false;
-            })
-          : documents;
-
-        allDocs.push(...filteredDocs);
-        const filterBadge = filterText ? ` (filtered by "${filterText}")` : '';
-        const lines = [`[DOCUMENTS IN ${branch.name}${filterBadge}]`];
-        for (const document of filteredDocs) {
-          const imgCount = Number.isInteger(document.imageCount) ? document.imageCount : 0;
-          const imgLabel = imgCount === 1 ? '1 image' : `${imgCount} images`;
-          lines.push(`- ${document.title} (documentId: ${document.id}, ${document.chunkCount} chunks, ${imgLabel}, ${document.fileType})`);
-        }
-        if (!filteredDocs.length) {
-          lines.push(filterText
-            ? `No documents matching "${filterText}" were found in this branch.`
-            : 'The branch contains no documents.'
-          );
-        }
-        sections.push(lines.join('\n'));
+  /** Fragmentos de la rama del navegador con sus vecinos, acotados a KNOWLEDGE_READ_MAX_CHARS como knowledge_read. */
+  async function readLocalChunks(branch, document, order, before, after) {
+    const chunks = await getStorage().getChunksByDocument(document.id);
+    const total = chunks.length;
+    const rows = chunks.filter(chunk => chunk.order >= order - before && chunk.order <= order + after);
+    if (!rows.length) return errorResult(`The document has ${total} chunks (0 to ${total - 1}).`);
+    const parts = [];
+    let used = 0;
+    let truncatedAt = null;
+    for (const row of rows) {
+      const text = `--- ${row.id} · ${row.title}${pagesLabel(row.pageStart, row.pageEnd)} ---\n${row.content}`;
+      const separator = parts.length ? KNOWLEDGE_CHUNK_SEPARATOR.length : 0;
+      if (used + separator + text.length > KNOWLEDGE_READ_MAX_CHARS) {
+        const remaining = Math.max(0, KNOWLEDGE_READ_MAX_CHARS - used - separator);
+        if (remaining) parts.push(text.slice(0, remaining));
+        truncatedAt = row.id;
+        break;
       }
-      return {
-        success: true,
-        branchId: branches[0]?.id || '',
-        branchName: branches.map(b => b.name).join(', '),
-        branchIds: branches.map(b => b.id),
-        filter: filterText || null,
-        count: allDocs.length,
-        documents: allDocs,
-        text: sections.join('\n\n')
-      };
-    } catch (error) {
-      return { success: false, error: error.message || String(error) };
+      parts.push(text);
+      used += separator + text.length;
     }
+    let body = parts.join(KNOWLEDGE_CHUNK_SEPARATOR);
+    if (truncatedAt) body += `\n[truncated at ${KNOWLEDGE_READ_MAX_CHARS} characters: read ${truncatedAt} on its own to see the rest]`;
+    const last = rows.at(-1).order;
+    const next = last + 1 < total ? ` · next: ${document.id}:chunk:${last + 1}]` : ']';
+    return { success: true, text: `${body}\n[${document.title} · branch ${branch.name} · chunks ${rows[0].order}-${last} of 0-${total - 1}${next}` };
   }
 
-  function makeSnippet(content, query, maxLength = 850) {
-    if (!content) return '';
-    let text = String(content)
-      .replace(/[^\S\r\n]+/g, ' ')
-      .replace(/\n{3,}/g, '\n\n')
-      .trim();
-
-    if (text.length <= maxLength) return text;
-
-    const term = String(query || '').split(/\s+/).find(word => word.length > 3) || '';
-    const found = term ? text.toLowerCase().indexOf(term.toLowerCase()) : -1;
-
-    let start = 0;
-    if (found > 0) {
-      const idealStart = Math.max(0, found - Math.floor(maxLength * 0.35));
-      const prevNewline = text.lastIndexOf('\n', idealStart);
-      start = (prevNewline >= 0 && idealStart - prevNewline < 80) ? prevNewline + 1 : idealStart;
+  async function knowledgeRead(args, { signal } = {}) {
+    const config = turnConfig();
+    if (!hasActiveKnowledge(config)) return errorResult(NO_BRANCHES);
+    if (config.localRagActive !== true) return serverTool('knowledge_read', args, signal);
+    const chunkId = String(args.chunk_id ?? '').trim();
+    const parsed = chunkId.match(CHUNK_RE);
+    if (!parsed) return errorResult('chunk_id must look like <document_id>:chunk:<n> or be a document_id.');
+    const document = await getStorage().getDocumentById(parsed[1]);
+    if (!document) {
+      return serverActive(config) ? serverTool('knowledge_read', args, signal) : errorResult(`Chunk ${chunkId} is not in the active knowledge branches.`);
     }
-
-    let end = start + maxLength;
-    if (end < text.length) {
-      const nextNewline = text.indexOf('\n', end);
-      if (nextNewline >= 0 && nextNewline - end < 80) {
-        end = nextNewline;
-      }
-    }
-
-    const slice = text.slice(start, end).trim();
-    return `${start > 0 ? '… ' : ''}${slice}${end < text.length ? ' …' : ''}`;
+    return readLocalChunks(await localBranch(), document, Number(parsed[2] || 0), clampNeighbors(args.before), clampNeighbors(args.after));
   }
 
-  async function searchKnowledgeBase(branchIds, rawArgs) {
-    const args = parseArguments(rawArgs);
-    const query = String(args.query || '').trim();
-    if (!query) return { success: false, error: 'The search query is empty.' };
-    try {
-      const branches = await resolveBranches(branchIds);
-      const branchNamesById = new Map(branches.map(b => [b.id, b.name]));
-      const ids = branches.map(b => b.id);
-      const limit = Number(args.limit) > 0 ? Number(args.limit) : 10;
-      const requestedScope = ['auto', 'document', 'corpus'].includes(String(args.scope || '').toLowerCase())
-        ? String(args.scope).toLowerCase()
-        : 'auto';
-      const hint = String(args.documentHint || '').trim();
-      const documentsByBranch = await Promise.all(branches.map(branch => RagStorage.getDocumentsByBranch(branch.id)));
-      const documents = documentsByBranch.flat();
-
-      let selection = { selected: null, candidates: [], confident: false };
-      if (requestedScope !== 'corpus') {
-        if (hint) {
-          selection = selectDocumentCandidate(documents, hint);
-        }
-        if (!selection.selected) {
-          const combinedReference = [hint, query].map(value => String(value || '').trim()).filter(Boolean).join(' ');
-          const combinedSelection = selectDocumentCandidate(documents, combinedReference);
-          if (combinedSelection.selected) {
-            selection = combinedSelection;
-          } else if (!selection.candidates.length) {
-            selection = combinedSelection;
-          }
-        }
-      }
-
-      let appliedScope = 'corpus';
-      let scopeReason = requestedScope === 'corpus'
-        ? 'The query requested cross-document coverage.'
-        : 'No unambiguous document match found; cross-document search applied.';
-      let result;
-      let appliedMaxPerDoc = null;
-      if (selection.selected) {
-        appliedScope = 'document';
-        scopeReason = `Unambiguous match with title "${selection.selected.title}".`;
-        result = await RagIndex.searchDocuments(
-          selection.selected.branchId,
-          [selection.selected.documentId],
-          query,
-          { limit, tolerance: args.tolerance }
-        );
-      } else {
-        let dynamicMaxPerDoc = 2;
-        const explicitMaxPerDoc = Number(args.maxPerDocument);
-        if (Number.isInteger(explicitMaxPerDoc) && explicitMaxPerDoc > 0) {
-          dynamicMaxPerDoc = explicitMaxPerDoc;
-        } else if (requestedScope !== 'corpus') {
-          // Búsqueda auto o document con ambigüedad: si hay pocos documentos o pocos candidatos,
-          // permitir 3 o 4 chunks por documento para no perder tablas contables complementarias (ej: P&L + Cash Flows)
-          if (documents.length <= 2 || (selection.candidates.length > 0 && selection.candidates.length <= 2)) {
-            dynamicMaxPerDoc = 4;
-          } else if (documents.length <= 4) {
-            dynamicMaxPerDoc = 3;
-          }
-        }
-        appliedMaxPerDoc = dynamicMaxPerDoc;
-
-        const corpusOptions = {
-          limit,
-          tolerance: args.tolerance,
-          groupByDocument: true,
-          maxPerDocument: dynamicMaxPerDoc
-        };
-        result = await RagIndex.searchBranches(ids, query, corpusOptions);
-      }
-
-      const matches = result.hits.map(hit => {
-        const bName = branchNamesById.get(hit.branchId) || branches[0].name;
-        return {
-          branchId: hit.branchId || branches[0].id,
-          branchName: bName,
-          documentId: hit.documentId,
-          chunkId: hit.chunkId,
-          documentTitle: hit.documentTitle,
-          sectionTitle: hit.sectionTitle,
-          score: hit.score,
-          snippet: makeSnippet(hit.content, query)
-        };
-      });
-
-      const branchLabel = branches.map(b => b.name).join(', ');
-      const lines = [
-        `[RESULTS IN ${branchLabel} FOR: ${query}]`,
-        `Requested scope: ${requestedScope}`,
-        `Applied scope: ${appliedScope}`,
-        `Reason: ${scopeReason}`
-      ];
-      if (selection.selected) lines.push(`Selected document: ${selection.selected.title} (${selection.selected.documentId})`);
-      if (!selection.selected && selection.candidates.length > 0) {
-        lines.push(`Document candidates: ${selection.candidates.map(candidate => candidate.title).join(', ')} (tip: specify documentHint with the target document to retrieve more depth).`);
-      }
-      for (const match of matches) {
-        const branchBadge = branches.length > 1 ? ` [Branch: ${match.branchName}]` : '';
-        lines.push(`- ${match.documentTitle} · ${match.sectionTitle}${branchBadge} (chunkId: ${match.chunkId}, score: ${match.score.toFixed(3)})`);
-        const indentedSnippet = match.snippet.split('\n').map(line => `  ${line}`).join('\n');
-        lines.push(indentedSnippet);
-      }
-      if (!matches.length) lines.push('No relevant chunks found.');
-
-      return {
-        success: true,
-        branchId: branches[0]?.id || '',
-        branchName: branchLabel,
-        branchIds: ids,
-        query,
-        requestedScope,
-        appliedScope,
-        scopeReason,
-        documentHint: String(args.documentHint || ''),
-        selectedDocument: selection.selected,
-        documentCandidates: selection.candidates,
-        maxChunksPerDocument: appliedScope === 'corpus' ? appliedMaxPerDoc : null,
-        matchesCount: matches.length,
-        totalMatches: result.count,
-        matches,
-        text: lines.join('\n')
-      };
-    } catch (error) {
-      return { success: false, error: error.message || String(error) };
-    }
+  /** Imagen de la rama del navegador con los mismos formatos y tope que la ingesta y knowledge_image. */
+  async function readLocalImage(ref, documentId, imageId) {
+    const image = await getStorage().getDocumentImage(documentId, imageId);
+    if (!image?.dataUrl) return errorResult(`Image ${ref} is not in the active knowledge branches.`);
+    const [header, data = ''] = String(image.dataUrl).split(',', 2);
+    const rawMime = header.startsWith('data:') ? header.slice(5).split(';')[0].trim().toLowerCase() : '';
+    const mimeType = rawMime === 'image/jpg' ? 'image/jpeg' : rawMime;
+    if (!SAFE_IMAGE_MIME_TYPES.has(mimeType)) return errorResult(`Image format '${mimeType || 'unknown'}' is not supported for vision.`);
+    const bytes = dataUrlByteSize(image.dataUrl);
+    if (bytes <= 0) return errorResult('The stored image is empty.');
+    const { MAX_RAG_IMAGE_BYTES } = getIngestion();
+    if (bytes > MAX_RAG_IMAGE_BYTES) return errorResult(`Image exceeds the maximum size of ${MAX_RAG_IMAGE_BYTES} bytes.`);
+    return { success: true, imageRef: ref, label: String(image.label || ''), page: Number.isFinite(image.page) ? image.page : null, mimeType, dataUrl: `data:${mimeType};base64,${data}` };
   }
 
-  async function readKnowledgeChunk(branchIds, rawArgs) {
-    const args = parseArguments(rawArgs);
-    let requestedIds = [];
-    if (Array.isArray(args.chunkIds)) {
-      requestedIds = args.chunkIds.map(id => String(id || '').trim()).filter(Boolean);
-    } else if (typeof args.chunkIds === 'string' && args.chunkIds.trim()) {
-      requestedIds = args.chunkIds.split(/[\s,]+/).map(id => id.trim()).filter(Boolean);
-    } else if (args.chunkId) {
-      if (Array.isArray(args.chunkId)) {
-        requestedIds = args.chunkId.map(id => String(id || '').trim()).filter(Boolean);
-      } else if (typeof args.chunkId === 'string' && args.chunkId.includes(',')) {
-        requestedIds = args.chunkId.split(/[\s,]+/).map(id => id.trim()).filter(Boolean);
-      } else {
-        const single = String(args.chunkId || '').trim();
-        if (single) requestedIds = [single];
-      }
-    }
-
-    if (!requestedIds.length) return { success: false, error: 'chunkId or chunkIds is required.' };
-    const MAX_CHUNKS_PER_CALL = 5;
-    const uniqueIds = Array.from(new Set(requestedIds)).slice(0, MAX_CHUNKS_PER_CALL);
-
-    try {
-      const branches = await resolveBranches(branchIds);
-      const allowedBranchIds = new Set(branches.map(b => b.id));
-      const docCache = new Map();
-
-      const items = [];
-      for (const id of uniqueIds) {
-        const chunk = await RagStorage.getChunkById(id);
-        if (!chunk || !allowedBranchIds.has(chunk.branchId)) continue;
-        let document = docCache.get(chunk.documentId);
-        if (!document) {
-          document = await RagStorage.getDocumentById(chunk.documentId);
-          if (document) docCache.set(chunk.documentId, document);
-        }
-        const totalChunks = Number.isInteger(document?.chunkCount) ? document.chunkCount : 0;
-        const order = Number.isInteger(chunk.order) ? chunk.order : null;
-        const prevChunkId = (order !== null && order > 0) ? `${chunk.documentId}:chunk:${order - 1}` : null;
-        const nextChunkId = (order !== null && totalChunks > 0 && order + 1 < totalChunks) ? `${chunk.documentId}:chunk:${order + 1}` : null;
-
-        items.push({
-          chunkId: chunk.id,
-          documentId: chunk.documentId,
-          branchId: chunk.branchId,
-          documentTitle: document?.title || '',
-          sectionTitle: chunk.title,
-          order,
-          totalChunks,
-          prevChunkId,
-          nextChunkId,
-          documentImageCount: Number.isInteger(document?.imageCount) ? document.imageCount : 0,
-          charCount: chunk.content.length,
-          content: chunk.content,
-          pageStart: chunk.pageStart,
-          pageEnd: chunk.pageEnd
-        });
-      }
-
-      if (!items.length) {
-        return {
-          success: false,
-          error: uniqueIds.length === 1
-            ? `Chunk ${uniqueIds[0]} does not exist in active branches.`
-            : `None of the requested chunks (${uniqueIds.join(', ')}) exist in active branches.`
-        };
-      }
-
-      if (items.length === 1 && uniqueIds.length === 1) {
-        const single = items[0];
-        return {
-          success: true,
-          chunkId: single.chunkId,
-          chunkIds: [single.chunkId],
-          documentId: single.documentId,
-          branchId: single.branchId,
-          documentTitle: single.documentTitle,
-          sectionTitle: single.sectionTitle,
-          order: single.order,
-          totalChunks: single.totalChunks,
-          prevChunkId: single.prevChunkId,
-          nextChunkId: single.nextChunkId,
-          documentImageCount: single.documentImageCount,
-          charCount: single.charCount,
-          content: single.content,
-          pageStart: single.pageStart,
-          pageEnd: single.pageEnd
-        };
-      }
-
-      const formattedSections = items.map((item, idx) => {
-        const meta = [
-          `chunkId: ${item.chunkId}`,
-          `Chunk ${Number.isInteger(item.order) ? item.order + 1 : idx + 1} of ${item.totalChunks || '?'}`,
-          item.pageStart ? `Page: ${item.pageStart}${item.pageEnd && item.pageEnd !== item.pageStart ? `-${item.pageEnd}` : ''}` : null,
-          item.prevChunkId ? `Prev: ${item.prevChunkId}` : null,
-          item.nextChunkId ? `Next: ${item.nextChunkId}` : null
-        ].filter(Boolean).join(' | ');
-        return `### ${item.documentTitle} · ${item.sectionTitle} (${meta})\n\n${item.content}`;
-      });
-
-      return {
-        success: true,
-        chunkId: items[0].chunkId,
-        chunkIds: items.map(it => it.chunkId),
-        count: items.length,
-        items,
-        documentTitle: items[0].documentTitle,
-        sectionTitle: items.map(it => it.sectionTitle).join(', '),
-        charCount: items.reduce((sum, it) => sum + it.charCount, 0),
-        content: formattedSections.join('\n\n---\n\n')
-      };
-    } catch (error) {
-      return { success: false, error: error.message || String(error) };
-    }
+  /** Imagen de una rama del servidor como la devuelve su knowledge_image ({ label, page, mime_type, image_base64 }). */
+  async function readServerImage(ref, args, signal) {
+    const result = await serverTool('knowledge_image', args, signal);
+    if (!result.success) return result;
+    const image = JSON.parse(result.text);
+    if (image.success === false) return errorResult(image.error);
+    return { success: true, imageRef: ref, label: String(image.label || ''), page: image.page ?? null, mimeType: image.mime_type, dataUrl: `data:${image.mime_type};base64,${image.image_base64}` };
   }
 
-  async function readKnowledgeImage(branchIds, rawArgs) {
-    const args = parseArguments(rawArgs);
-    const imageRef = String(args.imageRef || '').trim();
-    const reference = parseRagImageRef(imageRef);
-    if (!reference) return { success: false, error: 'imageRef must be a valid rag-image://docId:imgId reference.' };
-
-    try {
-      const branches = await resolveBranches(branchIds);
-      const document = await RagStorage.getDocumentById(reference.documentId);
-      if (!document || !branches.some(branch => branch.id === document.branchId)) {
-        return { success: false, error: `The requested image does not belong to active branches.` };
-      }
-      const image = await RagStorage.getDocumentImage(reference.documentId, reference.imageId);
-      if (!image?.dataUrl) return { success: false, error: `No usable image exists for ${imageRef}.` };
-
-      const fileParser = getFileParser();
-      const dataUrl = image.isCmyk && fileParser?.convertCmykDataUrlToRgb
-        ? await fileParser.convertCmykDataUrlToRgb(image.dataUrl)
-        : image.dataUrl;
-      return {
-        success: true,
-        imageRef,
-        documentId: document.id,
-        documentTitle: document.title,
-        page: Number.isFinite(image.page) ? image.page : null,
-        label: String(image.label || ''),
-        mimeType: String(image.mimeType || ''),
-        dataUrl
-      };
-    } catch (error) {
-      return { success: false, error: error.message || String(error) };
-    }
+  async function knowledgeImage(args, { signal } = {}) {
+    const config = turnConfig();
+    if (!hasActiveKnowledge(config)) return errorResult(NO_BRANCHES);
+    const ref = String(args.ref ?? '').trim();
+    const parsed = ref.match(IMAGE_RE);
+    if (!parsed) return errorResult('ref must look like rag-image://<document_id>:<image_id>.');
+    // Sin esquema, la referencia no se mostraría en el chat (Utils.sanitizeImageUrl solo admite rag-image://).
+    const canonicalRef = `rag-image://${parsed[1]}:${parsed[2]}`;
+    if (config.localRagActive === true && await getStorage().getDocumentById(parsed[1])) return readLocalImage(canonicalRef, parsed[1], parsed[2]);
+    if (serverActive(config)) return readServerImage(canonicalRef, { ...args, ref: canonicalRef }, signal);
+    return errorResult(`Image ${ref} is not in the active knowledge branches.`);
   }
 
   // Por debajo de este contexto el esquema de herramientas, el protocolo y unos pocos fragmentos
@@ -513,9 +330,7 @@
 
   return {
     RAG_MIN_CONTEXT_TOKENS, getInsufficientRagContextLimit,
-    parseArguments, normalizeBranchIds, resolveBranches,
-    documentReferenceTokens, selectDocumentCandidate,
-    buildRagSystemContext,
-    listDocuments, searchKnowledgeBase, readKnowledgeChunk, readKnowledgeImage
+    hasActiveKnowledge, buildKnowledgeSystemContext, serverKnowledgeContext,
+    knowledgeSearch, knowledgeDocuments, knowledgeRead, knowledgeImage
   };
 });

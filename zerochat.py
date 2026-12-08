@@ -1321,7 +1321,7 @@ def parse_nonneg_int(value, label: str, default: int = 0) -> int:
 
 
 
-SOURCE_BACKEND_VERSION = "11.29.0"
+SOURCE_BACKEND_VERSION = "11.30.0"
 
 
 def _read_source_version(filename: str) -> str | None:
@@ -1876,6 +1876,8 @@ publica (sustituyendo en la misma transacción al documento que reemplaza). Solo
 
 
 RAG_ID_PATTERN = r"[A-Za-z0-9_-]{1,80}"
+# Base del id legible de una rama nueva; el resto hasta 80 queda para el sufijo -<n> que evita colisiones.
+RAG_SLUG_MAX_CHARS = 72
 RAG_IMAGE_ID_PATTERN = r"[A-Za-z0-9_.-]{1,80}"
 RAG_BRANCH_ID_RE = re.compile(rf"^{RAG_ID_PATTERN}$")
 RAG_IMAGE_ID_RE = re.compile(rf"^{RAG_IMAGE_ID_PATTERN}$")
@@ -1887,7 +1889,7 @@ RAG_MAX_TITLE_CHARS = 1024
 RAG_MAX_CHUNK_CHARS = 32000
 RAG_MAX_DOCUMENT_CHUNKS = 20000
 RAG_MAX_DOCUMENT_IMAGES = 200
-# Cuerpo HTTP de una parte de subida y tope de una página de lectura (cabe una imagen de 6 MiB = 8 MiB en base64 + sobre JSON).
+# Cuerpo HTTP de una parte de subida (cabe una imagen de 6 MiB = 8 MiB en base64 + sobre JSON).
 RAG_PART_MAX_BYTES = 9 * 1024 * 1024
 # Un documento que lleva más de esto a medio subir es un resto de una subida interrumpida.
 RAG_UPLOAD_STALE_MS = 60 * 60 * 1000
@@ -1935,11 +1937,8 @@ CREATE TABLE IF NOT EXISTS images (
     record_json TEXT NOT NULL,
     PRIMARY KEY (document_id, id)
 );
-"""
-# Descripciones de imágenes hechas por un modelo con visión. Con IF NOT EXISTS, también las ramas creadas antes las
-# reciben al describir o contar (_rag_descriptions), sin migrar nada. La descripción se copia además en el texto de los
-# fragmentos que referencian la imagen (RAG_IMAGE_DESCRIPTION_LINE), que chunks_au reindexa en FTS.
-_RAG_DESCRIPTIONS_SCHEMA = """
+-- Descripciones de imágenes hechas por un modelo con visión. La descripción se copia además en el texto de los
+-- fragmentos que referencian la imagen (RAG_IMAGE_DESCRIPTION_LINE), que chunks_au reindexa en FTS.
 CREATE TABLE IF NOT EXISTS image_descriptions (
     document_id TEXT NOT NULL,
     image_id TEXT NOT NULL,
@@ -1995,14 +1994,11 @@ def _rag_branch_path(branch_id: str) -> Path:
 
 
 @contextlib.contextmanager
-def _rag_connect(path: Path, create: bool = False):
-    if not create and not path.exists():
+def _rag_connect(path: Path):
+    if not path.exists():
         raise RagNotFoundError("La rama no existe")
     if os.name != "nt":
-        if not path.exists():
-            os.close(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600))
-        else:
-            path.chmod(0o600)
+        path.chmod(0o600)
     conn = sqlite3.connect(str(path), timeout=5.0, isolation_level=None)
     try:
         conn.row_factory = sqlite3.Row
@@ -2014,9 +2010,9 @@ def _rag_connect(path: Path, create: bool = False):
 
 
 @contextlib.contextmanager
-def open_rag_branch(branch_id: str, create: bool = False):
-    """Conexión a la base de una rama existente (o nueva con create=True); se cierra al salir."""
-    with _rag_connect(_rag_branch_path(branch_id), create) as conn:
+def open_rag_branch(branch_id: str):
+    """Conexión a la base de una rama existente; se cierra al salir."""
+    with _rag_connect(_rag_branch_path(branch_id)) as conn:
         yield conn
 
 
@@ -2076,7 +2072,7 @@ def _rag_branch_of(branch_id: str, conn: sqlite3.Connection) -> dict:
     row = conn.execute("SELECT COUNT(*) AS n, COALESCE(SUM(file_size), 0) AS bytes FROM documents WHERE status = 'ready';").fetchone()
     return {
         "id": branch_id,
-        "name": meta.get("name", ""),
+        "name": meta.get("name") or branch_id,
         "description": meta.get("description", ""),
         "language": meta.get("language", "spanish"),
         "createdAt": meta.get("createdAt", 0),
@@ -2108,15 +2104,42 @@ def rag_get_branch(branch_id: str) -> dict | None:
         return None
 
 
+def _rag_slug_id(name: str) -> str:
+    """Id legible del nombre: sin tildes, en minúsculas, con '-' entre palabras y a lo sumo RAG_SLUG_MAX_CHARS
+    (deja sitio al sufijo -<n> dentro de RAG_ID_PATTERN); 'branch' si no queda ningún carácter válido."""
+    folded = "".join(ch for ch in unicodedata.normalize("NFKD", name.lower()) if not unicodedata.combining(ch))
+    return re.sub(r"[^a-z0-9]+", "-", folded).strip("-")[:RAG_SLUG_MAX_CHARS].strip("-") or "branch"
+
+
+def _rag_reserve_branch_id(name: str) -> str:
+    """Reserva <slug>.db (o <slug>-2.db, <slug>-3.db…) creando el fichero en exclusiva: nunca pisa una rama existente,
+    tampoco si dos creaciones con el mismo nombre coinciden."""
+    base = _rag_slug_id(name)
+    rag_dir = get_rag_dir()
+    suffix = 1
+    while True:
+        branch_id = base if suffix == 1 else f"{base}-{suffix}"
+        try:
+            os.close(os.open(rag_dir / f"{branch_id}.db", os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600))
+            return branch_id
+        except FileExistsError:
+            suffix += 1
+
+
 def rag_create_branch(raw: dict) -> dict:
+    """Crea la rama en ~/zerochat/rag/<slug del nombre>.db; si falla al prepararla, no deja el fichero reservado."""
     fields = _rag_branch_fields(raw)
-    branch_id = f"branch_{uuid.uuid4()}"
+    branch_id = _rag_reserve_branch_id(fields["name"])
     now = _rag_now()
-    with open_rag_branch(branch_id, create=True) as conn:
-        conn.executescript(_RAG_SCHEMA + _RAG_DESCRIPTIONS_SCHEMA)
-        with _rag_write(conn):
-            _rag_write_meta(conn, {**fields, "createdAt": now, "updatedAt": now})
-        return _rag_branch_of(branch_id, conn)
+    try:
+        with open_rag_branch(branch_id) as conn:
+            conn.executescript(_RAG_SCHEMA)
+            with _rag_write(conn):
+                _rag_write_meta(conn, {**fields, "createdAt": now, "updatedAt": now})
+            return _rag_branch_of(branch_id, conn)
+    except BaseException:
+        rag_delete_branch(branch_id)
+        raise
 
 
 def rag_update_branch(branch_id: str, raw: dict) -> dict:
@@ -2285,37 +2308,6 @@ def rag_delete_document(branch_id: str, document_id) -> bool:
         return conn.execute("DELETE FROM documents WHERE id = ?;", (document_id,)).rowcount > 0
 
 
-def rag_read_document(branch_id: str, document_id, kind, offset) -> dict:
-    """Página de fragmentos o imágenes de un documento publicado desde `offset`, hasta RAG_PART_MAX_BYTES
-    (al menos un elemento); `nextOffset` es None en la última."""
-    document_id = validate_rag_id(document_id, "documentId")
-    if kind not in ("chunks", "images"):
-        raise ValueError("kind debe ser chunks o images")
-    if isinstance(offset, bool) or not isinstance(offset, int) or offset < 0:
-        raise ValueError("offset debe ser un entero no negativo")
-    with open_rag_branch(branch_id) as conn:
-        if not conn.execute("SELECT 1 FROM documents WHERE id = ? AND status = 'ready';", (document_id,)).fetchone():
-            raise RagNotFoundError("El documento no existe")
-        if kind == "chunks":
-            cursor = conn.execute("SELECT ord, title, content, page_start, page_end FROM chunks WHERE document_id = ?"
-                                  " ORDER BY ord LIMIT -1 OFFSET ?;", (document_id, offset))
-            to_item = lambda row: {"order": row["ord"], "title": row["title"], "content": row["content"],  # noqa: E731
-                                   "pageStart": row["page_start"], "pageEnd": row["page_end"]}
-        else:
-            cursor = conn.execute("SELECT record_json FROM images WHERE document_id = ? ORDER BY ord LIMIT -1 OFFSET ?;",
-                                  (document_id, offset))
-            to_item = lambda row: json.loads(row["record_json"])  # noqa: E731
-        items, size = [], 0
-        for row in cursor:
-            item = to_item(row)
-            item_size = len(json.dumps(item))
-            if items and size + item_size > RAG_PART_MAX_BYTES:
-                return {"items": items, "nextOffset": offset + len(items)}
-            items.append(item)
-            size += item_size
-        return {"items": items, "nextOffset": None}
-
-
 def rag_find_image(document_id, image_id) -> dict | None:
     """Imagen de un documento publicado en cualquier rama (las referencias rag-image:// no nombran la rama), o None."""
     document_id = validate_rag_id(document_id, "documentId")
@@ -2335,11 +2327,6 @@ def rag_find_image(document_id, image_id) -> dict | None:
     return None
 
 
-def _rag_descriptions(conn: sqlite3.Connection) -> None:
-    """Asegura la tabla de descripciones y el disparador que reindexa un fragmento editado (ramas anteriores a ellos)."""
-    conn.executescript(_RAG_DESCRIPTIONS_SCHEMA)
-
-
 def _rag_image_ref(document_id: str, image_id: str) -> str:
     return f"(rag-image://{document_id}:{image_id})"
 
@@ -2347,7 +2334,6 @@ def _rag_image_ref(document_id: str, image_id: str) -> str:
 def rag_image_stats(branch_id: str) -> dict:
     """Imágenes de los documentos publicados de la rama y cuántas tienen descripción, contadas al momento."""
     with open_rag_branch(branch_id) as conn:
-        _rag_descriptions(conn)
         row = conn.execute(
             "SELECT COUNT(*) AS images, COUNT(x.image_id) AS described FROM images i"
             " JOIN documents d ON d.id = i.document_id AND d.status = 'ready'"
@@ -2361,7 +2347,6 @@ def rag_pending_images(branch_id: str, after) -> dict:
     if isinstance(after, bool) or not isinstance(after, int) or after < 0:
         raise ValueError("after debe ser un entero no negativo")
     with open_rag_branch(branch_id) as conn:
-        _rag_descriptions(conn)
         rows = conn.execute(
             "SELECT i.rowid AS cursor, i.document_id, i.id FROM images i"
             " JOIN documents d ON d.id = i.document_id AND d.status = 'ready'"
@@ -2391,7 +2376,6 @@ def rag_image_for_description(branch_id: str, document_id, image_id) -> dict:
     primer fragmento que la referencia (hasta RAG_IMAGE_CONTEXT_CHARS a cada lado) y, si otra imagen idéntica de la
     rama ya está descrita, esa descripción (`known`), para no volver a pedirla al modelo."""
     with open_rag_branch(branch_id) as conn:
-        _rag_descriptions(conn)
         document_id, image_id, record, title, image_hash = _rag_image_row(conn, document_id, image_id)
         ref = _rag_image_ref(document_id, image_id)
         row = conn.execute("SELECT content FROM chunks WHERE document_id = ? AND instr(content, ?) > 0 ORDER BY ord LIMIT 1;",
@@ -2427,7 +2411,6 @@ def rag_describe_image(branch_id: str, document_id, image_id, text, model) -> di
     clean = _rag_description_text(text)
     clean_model = _rag_text(model, "model", RAG_MAX_DESCRIPTION_MODEL_CHARS, required=True)
     with open_rag_branch(branch_id) as conn:
-        _rag_descriptions(conn)
         with _rag_write(conn):
             document_id, image_id, _, _, image_hash = _rag_image_row(conn, document_id, image_id)
             ref = _rag_image_ref(document_id, image_id)
@@ -9277,75 +9260,6 @@ def run_outcome(session: RunSession) -> tuple[int, str | None]:
         return RUN_EXIT_ERROR, session.result["text"]
     return RUN_EXIT_DONE, session.result["text"]
 
-# --- rag.rpc ---
-"""Métodos JSON-RPC zerochat/rag/* con los que el panel RAG gestiona la base de conocimiento del servidor.
-
-Los usa la persona desde la interfaz (no son herramientas del modelo) y la credencial del runner no los alcanza.
-"""
-
-
-
-
-# Agente de las ejecuciones que describen imágenes: así aparecen en el historial de Agentes.
-RAG_DESCRIBE_AGENT = "rag-images"
-
-def _delete_branch(branch_id) -> bool:
-    """Borra la rama y la quita de las ramas activas de todos los proyectos."""
-    deleted = rag_delete_branch(branch_id)
-    remove_project_rag_branch(branch_id)
-    return deleted
-
-
-def _launch_description(params: dict, ctx: SecurityContext) -> dict:
-    """Lanza en el proyecto de la petición una ejecución describeImages de la rama con el perfil elegido (de modelo,
-    no de agente CLI), sus topes de tamaño y la instrucción de cada imagen (prompt), validada como su run-file."""
-    branch = rag_get_branch(params.get("branchId"))
-    if branch is None:
-        raise ValueError("La rama no existe")
-    profile = resolve_general_profile(params.get("profile"))
-    if profile is None or profile_uses_cli(profile["name"]):
-        raise ValueError("profile debe ser un perfil de modelo del servidor")
-    if not get_project_environment(ctx.key)["saved"]:
-        raise ValueError("El proyecto no tiene entorno guardado: guarda sus herramientas y permisos antes de lanzar")
-    fields = {"agent": RAG_DESCRIBE_AGENT, "profile": profile["name"], "describeImages": branch["id"], "prompt": params.get("prompt")}
-    fields.update({key: params[key] for key in RUN_FILE_IMAGE_LIMIT_KEYS if params.get(key) is not None})
-    if not isinstance(fields["prompt"], str):
-        raise ValueError("prompt debe ser un texto")
-    request = parse_run_request(format_run_request(fields).encode("utf-8"))
-    request["conversation_id"] = f"session_{uuid.uuid4()}"
-    launched = launch_run_file(request, Path(ctx.workspace_dir))
-    return {"conversationId": request["conversation_id"], "runId": launched["run_id"]}
-
-
-_RAG_HANDLERS = {
-    "zerochat/rag/branches/list": lambda p: {"branches": rag_list_branches()},
-    "zerochat/rag/branches/get": lambda p: {"branch": rag_get_branch(p.get("branchId"))},
-    "zerochat/rag/branches/create": lambda p: {"branch": rag_create_branch(p.get("branch"))},
-    "zerochat/rag/branches/update": lambda p: {"branch": rag_update_branch(p.get("branchId"), p.get("branch"))},
-    "zerochat/rag/branches/delete": lambda p: {"deleted": _delete_branch(p.get("branchId"))},
-    "zerochat/rag/documents/list": lambda p: {"documents": rag_list_documents(p.get("branchId"))},
-    "zerochat/rag/documents/find": lambda p: {"document": rag_find_document_by_path(p.get("branchId"), p.get("path"))},
-    "zerochat/rag/documents/begin": lambda p: rag_begin_document(p.get("branchId"), p.get("document"), p.get("replaceId")),
-    "zerochat/rag/documents/part": lambda p: rag_append_document(p.get("branchId"), p.get("documentId"), p.get("chunks"), p.get("images")),
-    "zerochat/rag/documents/commit": lambda p: {"document": rag_commit_document(p.get("branchId"), p.get("documentId"))},
-    "zerochat/rag/documents/delete": lambda p: {"deleted": rag_delete_document(p.get("branchId"), p.get("documentId"))},
-    "zerochat/rag/images/get": lambda p: {"image": rag_find_image(p.get("documentId"), p.get("imageId"))},
-    "zerochat/rag/images/stats": lambda p: rag_image_stats(p.get("branchId")),
-    "zerochat/rag/documents/read": lambda p: rag_read_document(p.get("branchId"), p.get("documentId"), p.get("kind"), p.get("offset", 0)),
-}
-_RAG_TABLE = {name: (lambda p, _ctx, h=handler: rpc_result(h(p))) for name, handler in _RAG_HANDLERS.items()}
-_RAG_TABLE["zerochat/rag/images/describe"] = lambda p, ctx: rpc_result(_launch_description(p, ctx))
-
-
-def dispatch_rag(method: str, params: dict, ctx: SecurityContext) -> RpcOutcome:
-    """Atiende zerochat/rag/*: un dato no válido o una rama o documento inexistente es un parámetro no válido."""
-    try:
-        return dispatch_table(_RAG_TABLE, method, params, ctx)
-    except ValueError as exc:
-        return rpc_error(INVALID_PARAMS, str(exc))
-    except (sqlite3.Error, OSError) as exc:
-        return rpc_error(INTERNAL_ERROR, f"Error en la base de conocimiento: {exc}", str(exc))
-
 # --- storage.rpc ---
 """Métodos JSON-RPC de los datos guardados en SQLite: perfiles del servidor, conversaciones y blobs."""
 
@@ -13300,7 +13214,7 @@ _KNOWLEDGE_CHUNK_RE = re.compile(rf"^({RAG_ID_PATTERN})(?:[#:/](?:chunk:?)?(\d{{
 _KNOWLEDGE_IMAGE_RE = re.compile(rf"^(?:rag-image://)?({RAG_ID_PATTERN}):({RAG_IMAGE_ID_PATTERN})$")
 # Alineado con FTS5 unicode61: '_' es separador, no parte del término.
 _KNOWLEDGE_TERM_RE = re.compile(r"[^\W_]+")
-_KNOWLEDGE_STOPWORDS = frozenset({
+KNOWLEDGE_STOPWORDS = frozenset({
     "a", "al", "an", "and", "at", "by", "con", "de", "del", "el", "en", "for", "from",
     "in", "la", "las", "los", "of", "on", "para", "por", "the", "to", "un", "una", "with", "y",
 })
@@ -13313,7 +13227,7 @@ def _fold_diacritics(text: str) -> str:
 def _query_terms(query: str) -> list[str]:
     raw_terms = list(dict.fromkeys(_KNOWLEDGE_TERM_RE.findall(query.lower())))
     if len(raw_terms) > 2:
-        non_stop = [term for term in raw_terms if term not in _KNOWLEDGE_STOPWORDS]
+        non_stop = [term for term in raw_terms if term not in KNOWLEDGE_STOPWORDS]
         if non_stop:
             raw_terms = non_stop
     return raw_terms[:KNOWLEDGE_MAX_QUERY_TERMS]
@@ -13363,16 +13277,30 @@ def _knowledge_pages(start, end) -> str:
     return f" (page {start})" if end in (None, start) else f" (pages {start}-{end})"
 
 
-def knowledge_search(query: str, document: str = "", limit: int = KNOWLEDGE_DEFAULT_RESULTS, ctx: SecurityContext | None = None) -> str:
-    """Busca en el índice FTS5 de las ramas activas y devuelve los mejores fragmentos con su extracto."""
+def _knowledge_limit(raw) -> int:
+    try:
+        return max(1, min(int(raw), KNOWLEDGE_MAX_RESULTS))
+    except (TypeError, ValueError) as exc:
+        raise ValueError("limit must be an integer.") from exc
+
+
+def knowledge_search_hits(query: str, document: str = "", limit: int = KNOWLEDGE_DEFAULT_RESULTS,
+                          ctx: SecurityContext | None = None) -> dict:
+    """Mejores fragmentos FTS5 de las ramas activas, ya mezclados por (términos cubiertos, RRF) y recortados a `limit`.
+    Cada acierto lleva su `rank` dentro de su rama y `matched`, para que el navegador los mezcle con los de su rama
+    local con la misma clave. Sin ramas activas devuelve listas vacías; una consulta sin palabras es ValueError."""
+    if not isinstance(query, str) or not isinstance(document, str):
+        raise ValueError("query and document must be text.")
+    if len(query) > KNOWLEDGE_MAX_QUERY_CHARS:
+        raise ValueError(f"query cannot exceed {KNOWLEDGE_MAX_QUERY_CHARS} characters.")
     branches = active_knowledge_branches(ctx)
     if not branches:
-        return _tool_error(_KNOWLEDGE_NO_BRANCHES)
+        return {"branches": [], "hits": []}
     terms = _query_terms(query)
     if not terms:
-        return _tool_error("The query has no searchable words.")
+        raise ValueError("The query has no searchable words.")
     norm_terms = {_fold_diacritics(term) for term in terms}
-    limit = max(1, min(int(limit), KNOWLEDGE_MAX_RESULTS))
+    limit = _knowledge_limit(limit)
     match = " OR ".join(f'"{term}"' for term in terms)
     doc_filter = document.strip()
     sql = ("SELECT c.id, c.title, c.doc_title, c.document_id, c.page_start, c.page_end, c.content,"
@@ -13395,48 +13323,74 @@ def knowledge_search(query: str, document: str = "", limit: int = KNOWLEDGE_DEFA
                 if not doc_filter and per_document.get(document_id, 0) >= KNOWLEDGE_RESULTS_PER_DOCUMENT:
                     continue
                 per_document[document_id] = per_document.get(document_id, 0) + 1
-                rank = len(branch_hits) + 1
-                matched = _matched_term_count(norm_terms, row["title"], row["doc_title"], row["content"])
-                branch_hits.append((-matched, -1 / (KNOWLEDGE_RRF_K + rank), branch["name"], row))
+                branch_hits.append({
+                    "branch": branch["name"], "rank": len(branch_hits) + 1,
+                    "matched": _matched_term_count(norm_terms, row["title"], row["doc_title"], row["content"]),
+                    "chunkId": row["id"], "documentId": document_id, "title": row["title"], "docTitle": row["doc_title"],
+                    "pageStart": row["page_start"], "pageEnd": row["page_end"], "snippet": " ".join(row["snip"].split()),
+                })
                 if len(branch_hits) == limit:
                     break
         hits.extend(branch_hits)
-    hits.sort(key=lambda hit: (hit[0], hit[1]))
-    selected = hits[:limit]
+    hits.sort(key=lambda hit: (-hit["matched"], -1 / (KNOWLEDGE_RRF_K + hit["rank"])))
+    return {"branches": branches, "hits": hits[:limit]}
+
+
+def knowledge_search(query: str, document: str = "", limit: int = KNOWLEDGE_DEFAULT_RESULTS, ctx: SecurityContext | None = None) -> str:
+    """Busca en el índice FTS5 de las ramas activas y devuelve los mejores fragmentos con su extracto."""
+    try:
+        found = knowledge_search_hits(query, document, limit, ctx)
+    except ValueError as exc:
+        return _tool_error(str(exc))
+    branches, hits = found["branches"], found["hits"]
+    if not branches:
+        return _tool_error(_KNOWLEDGE_NO_BRANCHES)
     names = ", ".join(branch["name"] for branch in branches)
-    lines = [f'[KNOWLEDGE SEARCH "{query.strip()}" in {names}: {len(selected)} result{"" if len(selected) == 1 else "s"}]']
-    for index, (_, _, name, row) in enumerate(selected, 1):
-        branch_note = f" [branch: {name}]" if len(branches) > 1 else ""
-        lines.append(f"{index}. {row['doc_title']} · {row['title']}{_knowledge_pages(row['page_start'], row['page_end'])}{branch_note}")
-        lines.append(f"   chunk_id: {row['id']}")
-        lines.append(f"   {' '.join(row['snip'].split())}")
+    lines = [f'[KNOWLEDGE SEARCH "{query.strip()}" in {names}: {len(hits)} result{"" if len(hits) == 1 else "s"}]']
+    for index, hit in enumerate(hits, 1):
+        branch_note = f" [branch: {hit['branch']}]" if len(branches) > 1 else ""
+        lines.append(f"{index}. {hit['docTitle']} · {hit['title']}{_knowledge_pages(hit['pageStart'], hit['pageEnd'])}{branch_note}")
+        lines.append(f"   chunk_id: {hit['chunkId']}")
+        lines.append(f"   {hit['snippet']}")
     lines.append("Read a full chunk (and its neighbors) with knowledge_read; if nothing fits, try other key terms or knowledge_documents."
-                 if selected else "No matches: try other key terms, the document language, or knowledge_documents.")
+                 if hits else "No matches: try other key terms, the document language, or knowledge_documents.")
     return "\n".join(lines)
 
 
-def knowledge_documents(filter: str = "", ctx: SecurityContext | None = None) -> str:  # noqa: A002 - nombre del argumento del modelo
-    """Catálogo de documentos de las ramas activas, opcionalmente filtrado por título."""
+def knowledge_document_items(filter: str = "", ctx: SecurityContext | None = None) -> dict:  # noqa: A002 - nombre del argumento del modelo
+    """Documentos de las ramas activas (por rama y título), filtrados por título o ruta: los KNOWLEDGE_LIST_MAX
+    primeros en `documents` y el número total en `total`, para que el navegador aplique el mismo tope a la mezcla."""
+    if not isinstance(filter, str):
+        raise ValueError("filter must be text.")
     branches = active_knowledge_branches(ctx)
-    if not branches:
-        return _tool_error(_KNOWLEDGE_NO_BRANCHES)
     needle = filter.strip().lower()
-    entries = []
+    documents = []
     for branch in branches:
         with open_rag_branch(branch["id"]) as conn:
             rows = conn.execute(
                 "SELECT d.id, d.title, d.path, (SELECT COUNT(*) FROM chunks c WHERE c.document_id = d.id) AS chunks,"
                 " (SELECT COUNT(*) FROM images i WHERE i.document_id = d.id) AS images"
                 " FROM documents d WHERE d.status = 'ready' ORDER BY d.title;").fetchall()
-        for row in rows:
-            if needle and needle not in row["title"].lower() and needle not in row["path"].lower():
-                continue
-            entries.append(f"- {row['title']} (document_id: {row['id']}, chunks: {row['chunks']}, images: {row['images']})"
-                           f" [branch: {branch['name']}, {branch['language']}]")
-    branch_line = "Branches: " + ", ".join(format_knowledge_branch(branch) for branch in branches)
-    lines = [f"[KNOWLEDGE DOCUMENTS: {len(entries)}]", branch_line, *entries[:KNOWLEDGE_LIST_MAX]]
-    if len(entries) > KNOWLEDGE_LIST_MAX:
-        lines.append(f"[... {len(entries) - KNOWLEDGE_LIST_MAX} more documents not shown: pass filter to narrow the list]")
+        documents.extend({"id": row["id"], "title": row["title"], "chunks": row["chunks"], "images": row["images"],
+                          "branch": branch["name"], "language": branch["language"]}
+                         for row in rows if not needle or needle in row["title"].lower() or needle in row["path"].lower())
+    return {"branches": branches, "documents": documents[:KNOWLEDGE_LIST_MAX], "total": len(documents)}
+
+
+def knowledge_documents(filter: str = "", ctx: SecurityContext | None = None) -> str:  # noqa: A002 - nombre del argumento del modelo
+    """Catálogo de documentos de las ramas activas, opcionalmente filtrado por título."""
+    try:
+        found = knowledge_document_items(filter, ctx)
+    except ValueError as exc:
+        return _tool_error(str(exc))
+    if not found["branches"]:
+        return _tool_error(_KNOWLEDGE_NO_BRANCHES)
+    branch_line = "Branches: " + ", ".join(format_knowledge_branch(branch) for branch in found["branches"])
+    entries = [f"- {doc['title']} (document_id: {doc['id']}, chunks: {doc['chunks']}, images: {doc['images']})"
+               f" [branch: {doc['branch']}, {doc['language']}]" for doc in found["documents"]]
+    lines = [f"[KNOWLEDGE DOCUMENTS: {found['total']}]", branch_line, *entries]
+    if found["total"] > KNOWLEDGE_LIST_MAX:
+        lines.append(f"[... {found['total'] - KNOWLEDGE_LIST_MAX} more documents not shown: pass filter to narrow the list]")
     return "\n".join(lines)
 
 
@@ -13514,7 +13468,8 @@ def knowledge_image(ref: str, ctx: SecurityContext | None = None) -> str:
             if len(raw) > READ_FILE_IMAGE_MAX_BYTES:
                 return _tool_error(f"Image exceeds the maximum size of {READ_FILE_IMAGE_MAX_BYTES} bytes.")
             label = str(record.get("label") or "")
-            clean_ref = ref.strip()
+            # Siempre con esquema: sin él, el chat no muestra la imagen que el modelo incruste.
+            clean_ref = f"rag-image://{parsed.group(1)}:{parsed.group(2)}"
             return json.dumps({
                 "success": True,
                 "ref": clean_ref,
@@ -13525,6 +13480,78 @@ def knowledge_image(ref: str, ctx: SecurityContext | None = None) -> str:
                 "image_base64": data,
             }, ensure_ascii=False)
     return _tool_error(f"Image {ref} is not in the active knowledge branches.")
+
+# --- rag.rpc ---
+"""Métodos JSON-RPC zerochat/rag/* con los que el panel RAG gestiona la base de conocimiento del servidor.
+
+Los usa la persona desde la interfaz (no son herramientas del modelo) y la credencial del runner no los alcanza.
+"""
+
+
+
+
+# Agente de las ejecuciones que describen imágenes: así aparecen en el historial de Agentes.
+RAG_DESCRIBE_AGENT = "rag-images"
+
+def _delete_branch(branch_id) -> bool:
+    """Borra la rama y la quita de las ramas activas de todos los proyectos."""
+    deleted = rag_delete_branch(branch_id)
+    remove_project_rag_branch(branch_id)
+    return deleted
+
+
+def _launch_description(params: dict, ctx: SecurityContext) -> dict:
+    """Lanza en el proyecto de la petición una ejecución describeImages de la rama con el perfil elegido (de modelo,
+    no de agente CLI), sus topes de tamaño y la instrucción de cada imagen (prompt), validada como su run-file."""
+    branch = rag_get_branch(params.get("branchId"))
+    if branch is None:
+        raise ValueError("La rama no existe")
+    profile = resolve_general_profile(params.get("profile"))
+    if profile is None or profile_uses_cli(profile["name"]):
+        raise ValueError("profile debe ser un perfil de modelo del servidor")
+    if not get_project_environment(ctx.key)["saved"]:
+        raise ValueError("El proyecto no tiene entorno guardado: guarda sus herramientas y permisos antes de lanzar")
+    fields = {"agent": RAG_DESCRIBE_AGENT, "profile": profile["name"], "describeImages": branch["id"], "prompt": params.get("prompt")}
+    fields.update({key: params[key] for key in RUN_FILE_IMAGE_LIMIT_KEYS if params.get(key) is not None})
+    if not isinstance(fields["prompt"], str):
+        raise ValueError("prompt debe ser un texto")
+    request = parse_run_request(format_run_request(fields).encode("utf-8"))
+    request["conversation_id"] = f"session_{uuid.uuid4()}"
+    launched = launch_run_file(request, Path(ctx.workspace_dir))
+    return {"conversationId": request["conversation_id"], "runId": launched["run_id"]}
+
+
+_RAG_HANDLERS = {
+    "zerochat/rag/branches/list": lambda p: {"branches": rag_list_branches()},
+    "zerochat/rag/branches/get": lambda p: {"branch": rag_get_branch(p.get("branchId"))},
+    "zerochat/rag/branches/create": lambda p: {"branch": rag_create_branch(p.get("branch"))},
+    "zerochat/rag/branches/update": lambda p: {"branch": rag_update_branch(p.get("branchId"), p.get("branch"))},
+    "zerochat/rag/branches/delete": lambda p: {"deleted": _delete_branch(p.get("branchId"))},
+    "zerochat/rag/documents/list": lambda p: {"documents": rag_list_documents(p.get("branchId"))},
+    "zerochat/rag/documents/find": lambda p: {"document": rag_find_document_by_path(p.get("branchId"), p.get("path"))},
+    "zerochat/rag/documents/begin": lambda p: rag_begin_document(p.get("branchId"), p.get("document"), p.get("replaceId")),
+    "zerochat/rag/documents/part": lambda p: rag_append_document(p.get("branchId"), p.get("documentId"), p.get("chunks"), p.get("images")),
+    "zerochat/rag/documents/commit": lambda p: {"document": rag_commit_document(p.get("branchId"), p.get("documentId"))},
+    "zerochat/rag/documents/delete": lambda p: {"deleted": rag_delete_document(p.get("branchId"), p.get("documentId"))},
+    "zerochat/rag/images/get": lambda p: {"image": rag_find_image(p.get("documentId"), p.get("imageId"))},
+    "zerochat/rag/images/stats": lambda p: rag_image_stats(p.get("branchId")),
+}
+_RAG_TABLE = {name: (lambda p, _ctx, h=handler: rpc_result(h(p))) for name, handler in _RAG_HANDLERS.items()}
+_RAG_TABLE["zerochat/rag/images/describe"] = lambda p, ctx: rpc_result(_launch_description(p, ctx))
+# Búsqueda y catálogo de las ramas del servidor activas en el proyecto, en datos: el navegador los mezcla con su rama local.
+_RAG_TABLE["zerochat/rag/search"] = lambda p, ctx: rpc_result(knowledge_search_hits(
+    p.get("query"), p.get("document") or "", p.get("limit", KNOWLEDGE_DEFAULT_RESULTS), ctx))
+_RAG_TABLE["zerochat/rag/documents"] = lambda p, ctx: rpc_result(knowledge_document_items(p.get("filter") or "", ctx))
+
+
+def dispatch_rag(method: str, params: dict, ctx: SecurityContext) -> RpcOutcome:
+    """Atiende zerochat/rag/*: un dato no válido o una rama o documento inexistente es un parámetro no válido."""
+    try:
+        return dispatch_table(_RAG_TABLE, method, params, ctx)
+    except ValueError as exc:
+        return rpc_error(INVALID_PARAMS, str(exc))
+    except (sqlite3.Error, OSError) as exc:
+        return rpc_error(INTERNAL_ERROR, f"Error en la base de conocimiento: {exc}", str(exc))
 
 # --- tools.project_files ---
 """Navegador de ficheros del proyecto para la interfaz: lista, lee, descarga, edita y borra sin salir de su carpeta.
@@ -13916,6 +13943,7 @@ LOCAL_TOOLS_DEFINITIONS = [
         "name": "knowledge_search",
         "description": (
             "Search the active knowledge branches (documents the user indexed) by key words, ranked by relevance (BM25). "
+            "Check this first before web search when the question may relate to the user's indexed documents. "
             "Use short key terms in the documents' language; returns snippets with chunk_id for knowledge_read. "
             "Pass document (a document_id or part of its title) to search a single source."
         ),

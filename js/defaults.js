@@ -56,11 +56,10 @@
     enableRawLogs: false, enableContextCache: true,
     apiKeyLocked: false,
     theme: DEFAULT_THEME, language: getBrowserLanguage(), enableDebugMessages: false,
-    activeRagBranchIds: Object.freeze([]),
+    // Rama del navegador activa en el proyecto (selección guardada solo en este navegador).
+    localRagActive: false,
     serverRagBranchIds: Object.freeze([]),
     serverRagBranches: Object.freeze([]),
-    // Base de conocimiento elegida en el panel RAG: 'browser' (IndexedDB) o 'server' (solo con el servidor conectado).
-    ragSource: 'browser',
     mcpServers: Object.freeze([]),
     // Navegador de Playwright del proyecto: lo da el servidor con el entorno del proyecto (null sin él).
     browserConfig: null,
@@ -96,6 +95,25 @@
     portuguese: 'rag_lang_portuguese'
   });
   const RAG_MAX_NAME_CHARS = 200;
+  // Id fijo de la única rama del navegador: el ':' no cabe en los ids de rama del servidor ([A-Za-z0-9_-]), así que
+  // nunca coincide con un <id>.db de ~/zerochat/rag/.
+  const BROWSER_RAG_BRANCH_ID = 'browser:local';
+  // Topes y formato de las herramientas knowledge_*, los de py/tools/knowledge.py (misma comprobación de paridad).
+  const KNOWLEDGE_MAX_QUERY_CHARS = 500;
+  const KNOWLEDGE_MAX_QUERY_TERMS = 32;
+  const KNOWLEDGE_DEFAULT_RESULTS = 8;
+  const KNOWLEDGE_MAX_RESULTS = 20;
+  const KNOWLEDGE_RESULTS_PER_DOCUMENT = 3;
+  const KNOWLEDGE_LIST_MAX = 200;
+  const KNOWLEDGE_READ_MAX_NEIGHBORS = 3;
+  const KNOWLEDGE_READ_MAX_CHARS = 40000;
+  const KNOWLEDGE_CHUNK_SEPARATOR = '\n\n---\n\n';
+  const KNOWLEDGE_RRF_K = 60;
+  // Palabras vacías que se quitan de una consulta de más de dos términos.
+  const KNOWLEDGE_STOPWORDS = Object.freeze([
+    'a', 'al', 'an', 'and', 'at', 'by', 'con', 'de', 'del', 'el', 'en', 'for', 'from',
+    'in', 'la', 'las', 'los', 'of', 'on', 'para', 'por', 'the', 'to', 'un', 'una', 'with', 'y'
+  ]);
   const RAG_MAX_DESCRIPTION_CHARS = 1000;
   // Con el lado menor por debajo de esto suelen ser iconos, viñetas y logos, que no merecen una llamada al modelo: un
   // gráfico o una tabla legibles rara vez miden menos.
@@ -108,6 +126,18 @@
     RAG_LANGUAGE_LABEL_KEYS,
     RAG_MAX_NAME_CHARS,
     RAG_MAX_DESCRIPTION_CHARS,
+    BROWSER_RAG_BRANCH_ID,
+    KNOWLEDGE_MAX_QUERY_CHARS,
+    KNOWLEDGE_MAX_QUERY_TERMS,
+    KNOWLEDGE_DEFAULT_RESULTS,
+    KNOWLEDGE_MAX_RESULTS,
+    KNOWLEDGE_RESULTS_PER_DOCUMENT,
+    KNOWLEDGE_LIST_MAX,
+    KNOWLEDGE_READ_MAX_NEIGHBORS,
+    KNOWLEDGE_READ_MAX_CHARS,
+    KNOWLEDGE_CHUNK_SEPARATOR,
+    KNOWLEDGE_RRF_K,
+    KNOWLEDGE_STOPWORDS,
     DEFAULT_DESCRIBE_MIN_SIDE,
     USER_BROWSERS,
     OWN_SYSTEM_ENGINES,

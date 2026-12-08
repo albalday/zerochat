@@ -330,7 +330,7 @@
   }
 
   /**
-   * Trunca de forma equilibrada una salida multisección (como múltiples fragmentos devueltos por read_knowledge_chunk).
+   * Trunca de forma equilibrada una salida multisección (como múltiples fragmentos devueltos por knowledge_read).
    * En lugar de cortar el 70% central de todo el texto (lo que elimina por completo fragmentos enteros del medio),
    * distribuye el presupuesto proporcionalmente entre las secciones para que cada fragmento conserve su cabecera,
    * contexto y datos numéricos clave. Devuelve null si el reparto no cabe en `maxChars` (muchas secciones cortas:
@@ -363,7 +363,7 @@
 
   /**
    * Trunca de forma segura el contenido de un resultado de herramienta; una salida en secciones `---` (fragmentos de
-   * read_knowledge_chunk) reparte el tope entre ellas para no perder fragmentos enteros si el reparto cabe en el tope.
+   * knowledge_read) reparte el tope entre ellas para no perder fragmentos enteros si el reparto cabe en el tope.
    */
   function truncateToolContent(content, maxChars = DEFAULT_MAX_ACTIVE_TOOL_CHARS, toolName = 'tool') {
     const str = serializeContent(content);
@@ -371,7 +371,7 @@
       return str;
     }
 
-    // Si el contenido contiene múltiples secciones separadas por '---' (típico de read_knowledge_chunk)
+    // Si el contenido contiene múltiples secciones separadas por '---' (típico de knowledge_read)
     if (str.includes('\n\n---\n\n')) {
       const sections = str.split('\n\n---\n\n');
       const balanced = sections.length > 1 ? truncateMultiSectionToolContent(sections, maxChars, toolName) : null;

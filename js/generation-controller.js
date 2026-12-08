@@ -99,15 +99,13 @@
     if (notifyDone) getTabAlert().notifyDone();
   }
 
-  /**
-   * Contexto RAG inicial de las ramas activas del navegador; vacío si no hay, si no se pudo recuperar o si la base en
-   * uso es la del servidor (sus herramientas knowledge_* se describen solas).
-   */
+  /** Contexto RAG inicial de las ramas activas (del navegador y del servidor); vacío si no hay o no se pudo recuperar. */
   async function loadRagSystemContext(elements, config) {
-    if (!getConfig().usesBrowserRag(config)) return '';
+    const RagService = resolveDep('ChatRagService', './rag-service.js');
+    if (!RagService.hasActiveKnowledge(config)) return '';
     getGenerationStatus().setStatus(elements.generationStatus, { phase: 'rag', text: t('generation_status_rag') });
     try {
-      return await resolveDep('ChatRagService', './rag-service.js').buildRagSystemContext(config.activeRagBranchIds, { lang: config.language });
+      return await RagService.buildKnowledgeSystemContext(config);
     } catch (err) {
       console.warn('[GenerationController] Could not load the initial RAG context:', err);
       getDebug().addLog('warning', `[RAG] Could not load the initial context: ${err?.message || String(err)}`);

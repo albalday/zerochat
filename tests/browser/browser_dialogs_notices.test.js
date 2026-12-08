@@ -98,23 +98,6 @@ test('Browser UI - Internal notices queue safely above modals and restore focus'
     assert.deepEqual(await page.evaluate(() => window.promptResults), ['New name', 's3cret', '', null, null]);
     assert.equal(await page.locator('#notice-input').inputValue(), '');
 
-    // Cerrar cualquier modal abierto antes de proceder
-    await page.evaluate(() => {
-      document.querySelectorAll('dialog[open]').forEach(dialog => dialog.close());
-    });
-
-    await page.click('#btn-open-rag');
-    await page.waitForSelector('#rag-modal[open]', { timeout: 5000 });
-    await page.waitForSelector('#rag-import-input', { state: 'attached', timeout: 5000 });
-
-    await page.locator('#rag-import-input').setInputFiles({
-      name: 'invalid.json', mimeType: 'application/json', buffer: Buffer.from('invalid JSON')
-    });
-    await page.waitForFunction(() => document.getElementById('notice-dialog').open);
-    assert.equal(await page.evaluate(() => ChatState.get('ui').notices.length), 1);
-    assert.equal(await page.locator('#notice-dialog').getAttribute('data-type'), 'error');
-    await page.locator('#notice-accept').click();
-    assert.equal(await page.locator('#rag-import-input').inputValue(), '');
     assert.deepEqual(errors, []);
   } finally { await browser.close(); }
 });

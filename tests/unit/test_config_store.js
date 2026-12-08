@@ -45,14 +45,14 @@ test('ChatConfig - arranca sin perfil (conexión Espejo), conserva preferencias 
 
   localStorage.clear();
   initializeWithOffice();
-  ChatConfig.updateRuntime({ theme: 'dark', activeRagBranchIds: ['rag-a', 'rag-b'], enabledTools: { search_web: false } });
+  ChatConfig.updateRuntime({ theme: 'dark', localRagActive: true, enabledTools: { search_web: false } });
   const config = ChatConfig.activateProfile('office');
   assert.equal(config.apiUrl, 'http://office.test/v1');
   assert.equal(config.model, 'qwen-office');
   assert.equal(config.reasoningEffort, 'high');
   assert.equal(config.enableRawLogs, true);
   assert.equal(config.theme, 'dark');
-  assert.deepEqual(config.activeRagBranchIds, ['rag-a', 'rag-b']);
+  assert.equal(config.localRagActive, true);
   assert.deepEqual(config.enabledTools, { search_web: false });
   assert.equal(config.activeProfile.updatedAt, Profiles.get('office').updatedAt);
   assert.equal(config.systemDataPrompt, ChatConfig.DEFAULT_SYSTEM_DATA_PROMPT);
@@ -66,7 +66,7 @@ test('ChatConfig - el límite detectado es volátil y se descarta al activar per
   assert.equal(savedSlim.modelContextLimit, undefined);
   assert.equal(savedSlim.model, undefined);
   assert.equal(savedSlim.systemDataPrompt, undefined);
-  assert.equal(savedSlim.activeRagBranchIds, undefined);
+  assert.equal(savedSlim.localRagActive, undefined);
   assert.equal(savedSlim.enabledTools, undefined);
   assert.deepEqual(Object.keys(savedSlim).sort(), [...ChatConfig.GLOBAL_PREFERENCE_KEYS].sort());
 
@@ -160,19 +160,9 @@ test('ChatConfig - solo el entorno de general se respalda, normalizado, para usa
   });
 });
 
-test('ChatConfig - pruneRagBranchSelections quita una rama inexistente de todos los proyectos y de la activa', () => {
-  ChatConfig.initialize();
-  ChatConfig.setActiveRagBranchIds('/repo/alpha', ['kept', 'gone']);
-  ChatConfig.setActiveRagBranchIds('/repo/beta', ['gone']);
-  ChatConfig.setActiveRagBranchIds('', ['kept', 'gone']);
-  assert.deepEqual(ChatConfig.pruneRagBranchSelections(['kept']).activeRagBranchIds, ['kept']);
-  assert.deepEqual(ChatConfig.applyProjectEnvironment('/repo/alpha', { saved: false }).activeRagBranchIds, ['kept']);
-  assert.deepEqual(ChatConfig.applyProjectEnvironment('/repo/beta', { saved: false }).activeRagBranchIds, []);
-});
-
 test('ChatConfig - applyProjectEnvironment aplica valores del proyecto, preserva cadena vacía y restablece proyectos sin guardar', () => {
   ChatConfig.initialize();
-  ChatConfig.setActiveRagBranchIds('/repo/alpha', [' rag-alpha ', 'rag-alpha']);
+  ChatConfig.setLocalRagActive('/repo/alpha', true);
   const appliedA = ChatConfig.applyProjectEnvironment('/repo/alpha', {
     saved: true,
     systemDataPrompt: '',
@@ -186,7 +176,7 @@ test('ChatConfig - applyProjectEnvironment aplica valores del proyecto, preserva
   assert.deepEqual(appliedA.enabledTools, { search_web: false });
   assert.deepEqual(appliedA.mcpServers, ['memory']);
   assert.equal(appliedA.browserConfig.engine, 'firefox');
-  assert.deepEqual(appliedA.activeRagBranchIds, ['rag-alpha']);
+  assert.equal(appliedA.localRagActive, true);
   assert.deepEqual(appliedA.serverRagBranchIds, ['branch_server']);
 
   // Proyecto nuevo sin entorno guardado en SQLite no hereda ajustes del proyecto anterior.
@@ -195,7 +185,7 @@ test('ChatConfig - applyProjectEnvironment aplica valores del proyecto, preserva
   assert.deepEqual(appliedB.enabledTools, {});
   assert.deepEqual(appliedB.mcpServers, []);
   assert.equal(appliedB.browserConfig, null);
-  assert.deepEqual(appliedB.activeRagBranchIds, []);
+  assert.equal(appliedB.localRagActive, false, 'La rama del navegador se activa por proyecto');
   assert.deepEqual(appliedB.serverRagBranchIds, []);
 
   // Arranque offline sin servidor: usa general (o defaults) y no hereda lo guardado en runtimeConfigV2 del último proyecto.
@@ -205,10 +195,10 @@ test('ChatConfig - applyProjectEnvironment aplica valores del proyecto, preserva
     mcpServers: ['brave'],
     updatedAt: 900
   });
-  ChatConfig.setActiveRagBranchIds('', ['rag-general']);
+  ChatConfig.setLocalRagActive('', true);
   const offlineInit = ChatConfig.initialize();
   assert.equal(offlineInit.systemDataPrompt, 'Solo general');
   assert.deepEqual(offlineInit.mcpServers, ['brave']);
   assert.equal(offlineInit.browserConfig, null);
-  assert.deepEqual(offlineInit.activeRagBranchIds, ['rag-general']);
+  assert.equal(offlineInit.localRagActive, true);
 });

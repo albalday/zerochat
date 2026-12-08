@@ -1,5 +1,5 @@
 /**
- * Base de conocimiento del servidor vista por el panel RAG, la ingesta y el respaldo: la misma interfaz que
+ * Base de conocimiento del servidor vista por el panel RAG y la ingesta: la misma interfaz que
  * js/rag-local-source.js sobre los métodos zerochat/rag/* (una base SQLite por rama en el servidor). Los documentos
  * se suben ya extraídos en partes de hasta el tamaño que indica el servidor al empezar cada subida.
  */
@@ -16,7 +16,7 @@
   const getConfig = () => resolveDep('ChatConfig', './config-store.js');
   const getManager = () => resolveDep('ChatMCP', './mcp.js').manager;
   const clearImages = documentId => resolveDep('ChatMarkdown', './markdown.js').clearRagImagesCache(documentId);
-  // Subir o leer una parte de varios MB puede tardar más que el plazo de una petición normal.
+  // Subir una parte de varios MB puede tardar más que el plazo de una petición normal.
   const TRANSFER_TIMEOUT_MS = 120000;
   // Margen para el sobre JSON-RPC y los campos de la parte, que no cuentan en los elementos.
   const PART_ENVELOPE_BYTES = 64 * 1024;
@@ -27,7 +27,14 @@
   const listBranches = async () => (await request('zerochat/rag/branches/list')).branches;
   const getBranch = async id => (await request('zerochat/rag/branches/get', { branchId: id })).branch;
   const createBranch = async fields => (await request('zerochat/rag/branches/create', { branch: fields })).branch;
-  const updateBranch = async (id, fields) => (await request('zerochat/rag/branches/update', { branchId: id, branch: fields })).branch;
+  /** Guarda nombre, idioma y descripción; si la rama está activa, el contexto del modelo los toma ya en el próximo turno. */
+  async function updateBranch(id, fields) {
+    const { branch } = await request('zerochat/rag/branches/update', { branchId: id, branch: fields });
+    const Config = getConfig();
+    const active = Config.getActive().serverRagBranches;
+    if (active.some(item => item.id === id)) Config.updateRuntime({ serverRagBranches: active.map(item => (item.id === id ? branch : item)) });
+    return branch;
+  }
   async function deleteBranch(id) {
     await request('zerochat/rag/branches/delete', { branchId: id });
     clearImages();
@@ -82,21 +89,6 @@
     return deleted;
   }
 
-  async function readAll(branchId, documentId, kind) {
-    const items = [];
-    let offset = 0;
-    while (offset !== null) {
-      const page = await request('zerochat/rag/documents/read', { branchId, documentId, kind, offset }, { timeoutMs: TRANSFER_TIMEOUT_MS });
-      items.push(...page.items);
-      offset = page.nextOffset;
-    }
-    return items;
-  }
-
-  async function readDocumentContent(branchId, documentId) {
-    return { chunks: await readAll(branchId, documentId, 'chunks'), images: await readAll(branchId, documentId, 'images') };
-  }
-
   // Instrucción de cada imagen en una ejecución describeImages: la descripción va al texto de sus fragmentos, que se
   // buscan por palabras, así que pide lo visible y en el idioma del documento.
   const IMAGE_DESCRIPTION_PROMPT = 'Describe this image from a document so that it can be found by text search. ' +
@@ -141,7 +133,7 @@
 
   return {
     listBranches, getBranch, createBranch, updateBranch, deleteBranch,
-    listDocuments, findDocumentByPath, saveDocument, deleteDocument, readDocumentContent,
+    listDocuments, findDocumentByPath, saveDocument, deleteDocument,
     imageStats, describeImages, activeBranchIds, setActiveBranchIds, pruneSelections
   };
 });

@@ -95,50 +95,28 @@
         };
   }
 
-  /** Ramas RAG activas que este navegador guarda para el proyecto `projectKey` (general si vacío). */
-  function ragBranchesOf(projectKey) {
-    return normalizeUniqueIdList(Storage.loadRagBranchSelections()[projectEnvironmentKey(projectKey)]);
-  }
+  /** Si este navegador tiene activa su rama RAG en el proyecto `projectKey` (general si vacío). */
+  const localRagOf = projectKey => Storage.loadLocalRagSelections()[projectEnvironmentKey(projectKey)] === true;
 
   /**
    * Aplica a la configuración en ejecución el entorno que entrega el servidor para el proyecto activo (y lo
-   * respalda si es general) junto a sus ramas RAG de este navegador; sin entorno guardado, los valores
-   * predeterminados para no arrastrar el proyecto previo.
+   * respalda si es general) junto a la activación de la rama RAG de este navegador; sin entorno guardado, los
+   * valores predeterminados para no arrastrar el proyecto previo.
    */
   function applyProjectEnvironment(projectKey, serverEnv) {
     const source = serverEnv.saved ? backupProjectEnvironment(projectKey, serverEnv) : null;
     const serverRagBranches = serverEnv.saved ? normalizeServerRagBranches(serverEnv.serverRagBranches) : [];
-    return updateRuntime({ ...projectEnvironmentPatch(source), serverRagBranches, activeRagBranchIds: ragBranchesOf(projectKey) });
+    return updateRuntime({ ...projectEnvironmentPatch(source), serverRagBranches, localRagActive: localRagOf(projectKey) });
   }
 
-  /** Guarda en este navegador las ramas RAG activas del proyecto `projectKey`, las aplica y las devuelve. */
-  function setActiveRagBranchIds(projectKey, ids) {
-    const clean = normalizeUniqueIdList(ids);
-    const selections = Storage.loadRagBranchSelections();
+  /** Guarda en este navegador si su rama RAG está activa en el proyecto `projectKey` y lo aplica. */
+  function setLocalRagActive(projectKey, active) {
+    const selections = Storage.loadLocalRagSelections();
     const key = projectEnvironmentKey(projectKey);
-    if (clean.length) selections[key] = clean;
+    if (active) selections[key] = true;
     else delete selections[key];
-    Storage.saveRagBranchSelections(selections);
-    return updateRuntime({ activeRagBranchIds: clean }).activeRagBranchIds;
-  }
-
-  /** Quita de todos los proyectos, y de la configuración en ejecución, las ramas que ya no están en `existingIds`. */
-  function pruneRagBranchSelections(existingIds) {
-    const existing = new Set(existingIds);
-    const keep = ids => normalizeUniqueIdList(ids).filter(id => existing.has(id));
-    const selections = Storage.loadRagBranchSelections();
-    let changed = false;
-    for (const [key, ids] of Object.entries(selections)) {
-      const kept = keep(ids);
-      if (kept.length === (Array.isArray(ids) ? ids.length : -1)) continue;
-      changed = true;
-      if (kept.length) selections[key] = kept;
-      else delete selections[key];
-    }
-    if (changed) Storage.saveRagBranchSelections(selections);
-    const active = getActive().activeRagBranchIds;
-    const kept = keep(active);
-    return kept.length === active.length ? getActive() : updateRuntime({ activeRagBranchIds: kept });
+    Storage.saveLocalRagSelections(selections);
+    return updateRuntime({ localRagActive: active === true }).localRagActive;
   }
 
   function normalize(config = {}) {
@@ -162,10 +140,9 @@
     Object.assign(next, Utils.normalizeConnectionSettings(next));
     next.projectMode = next.projectMode !== false;
     next.subagents = next.subagents === true;
-    next.activeRagBranchIds = normalizeUniqueIdList(next.activeRagBranchIds);
+    next.localRagActive = next.localRagActive === true;
     next.serverRagBranchIds = normalizeUniqueIdList(next.serverRagBranchIds);
     next.serverRagBranches = normalizeServerRagBranches(next.serverRagBranches);
-    next.ragSource = next.ragSource === 'server' ? 'server' : 'browser';
     next.mcpServers = normalizeUniqueIdList(next.mcpServers);
     next.browserConfig = normalizeBrowserConfig(next.browserConfig);
     next.modelReasoningConfig = next.modelReasoningConfig && typeof next.modelReasoningConfig === 'object' ? clone(next.modelReasoningConfig) : null;
@@ -199,8 +176,7 @@
     'useProxy',
     'proxyKey',
     'projectMode',
-    'subagents',
-    'ragSource'
+    'subagents'
   ]);
 
   function pickGlobalPreferences(source) {
@@ -239,7 +215,7 @@
       if (globalPrefs.activeProfile?.id) activeProfile = Profiles.get(globalPrefs.activeProfile.id);
     } catch (_) { /* perfiles no disponibles: se arranca sin perfil activo */ }
     const generalPatch = projectEnvironmentPatch(getGeneralEnvironment());
-    const base = { ...DEFAULTS, ...globalPrefs, ...generalPatch, activeRagBranchIds: ragBranchesOf(''), modelContextLimit: null };
+    const base = { ...DEFAULTS, ...globalPrefs, ...generalPatch, localRagActive: localRagOf(''), modelContextLimit: null };
     return commit(activeProfile ? applyProfile(base, activeProfile) : withoutProfile(base));
   }
 
@@ -306,19 +282,13 @@
     return activateProfile(activeId, { sessionOnly: current.sessionOnly });
   }
 
-  /** La base de conocimiento en uso es la del servidor: elegida en el panel RAG y con el servidor conectado. */
-  const usesServerRag = config => config.ragSource === 'server' && State.get('mcp')?.status === 'connected';
-  /** La base de conocimiento del navegador está activa para el turno (no se usa la del servidor y hay ramas activas). */
-  const usesBrowserRag = config => !usesServerRag(config) && config.activeRagBranchIds.length > 0;
-
   function subscribe(listener) {
     return State.subscribe('config', listener);
   }
 
   return {
     DEFAULT_SYSTEM_DATA_PROMPT, GLOBAL_PREFERENCE_KEYS, normalize,
-    getGeneralEnvironment, backupProjectEnvironment, applyProjectEnvironment, setActiveRagBranchIds, pruneRagBranchSelections,
-    initialize, getActive, updateRuntime, activateProfile, deactivateProfile, refreshActiveProfile, subscribe,
-    usesServerRag, usesBrowserRag
+    getGeneralEnvironment, backupProjectEnvironment, applyProjectEnvironment, setLocalRagActive,
+    initialize, getActive, updateRuntime, activateProfile, deactivateProfile, refreshActiveProfile, subscribe
   };
 }));

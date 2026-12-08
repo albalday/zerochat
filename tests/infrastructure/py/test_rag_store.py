@@ -40,6 +40,20 @@ class RagStoreTest(unittest.TestCase):
         self.assertIsNone(zerochat.rag_get_branch(branch["id"]))
         self.assertEqual(zerochat.rag_list_branches(), [])
 
+    def test_id_legible_del_nombre_sin_colision_y_db_copiado_sin_nombre(self):
+        names = ("Manuales Técnicos", "manuales  técnicos!", "Manuales técnicos", "日本語")
+        ids = [zerochat.rag_create_branch({"name": name})["id"] for name in names]
+        self.assertEqual(ids, ["manuales-tecnicos", "manuales-tecnicos-2", "manuales-tecnicos-3", "branch"])
+        cap = zerochat.RAG_SLUG_MAX_CHARS
+        self.assertEqual(zerochat.rag_create_branch({"name": "a" * cap})["id"], "a" * cap)
+        self.assertEqual(zerochat.rag_create_branch({"name": "a" * (cap + 1)})["id"], "a" * cap + "-2")
+        # Un .db copiado a mano con otro nombre de fichero y sin nombre en meta se lista con el nombre del fichero.
+        copy = zerochat.get_rag_dir() / "copia_a_mano.db"
+        copy.write_bytes((zerochat.get_rag_dir() / "branch.db").read_bytes())
+        with zerochat.open_rag_branch("copia_a_mano") as conn:
+            conn.execute("DELETE FROM meta WHERE key = 'name';")
+        self.assertEqual(zerochat.rag_get_branch("copia_a_mano")["name"], "copia_a_mano")
+
     def test_ids_que_saldrian_de_la_carpeta_se_rechazan(self):
         for bad in ("../x", "a/b", "", "x" * 81, None, "a.db"):
             _, err, _ = rpc("zerochat/rag/branches/delete", {"branchId": bad})
@@ -132,21 +146,6 @@ class RagStoreTest(unittest.TestCase):
         corrupt.write_bytes(b"not sqlite")
         self.assertIsNone(zerochat.rag_get_branch("branch_corrupta"))
 
-    def test_lectura_por_paginas_acotadas(self):
-        branch_id = zerochat.rag_create_branch({"name": "Lectura"})["id"]
-        big = "x" * (zerochat.RAG_MAX_CHUNK_CHARS - 10)
-        count = zerochat.RAG_PART_MAX_BYTES // len(big) + 2
-        upload(branch_id, "doc_big", [chunk(i, big) for i in range(count)])
-        items, offset = [], 0
-        while offset is not None:
-            result, err, _ = rpc("zerochat/rag/documents/read",
-                                 {"branchId": branch_id, "documentId": "doc_big", "kind": "chunks", "offset": offset})
-            self.assertIsNone(err)
-            self.assertLessEqual(sum(len(item["content"]) for item in result["items"]), zerochat.RAG_PART_MAX_BYTES)
-            items.extend(result["items"])
-            offset = result["nextOffset"]
-        self.assertEqual([item["order"] for item in items], list(range(count)))
-
     def test_descripcion_de_imagen_en_fragmentos_fts_y_recuentos(self):
         branch_id = zerochat.rag_create_branch({"name": "Imágenes"})["id"]
         ref = "![Figura](rag-image://doc_a:img_1)"
@@ -154,9 +153,6 @@ class RagStoreTest(unittest.TestCase):
         upload(branch_id, "doc_a", [chunk(0, f"Antes\n{ref}\nDespués"), chunk(1, f"Solape {ref}"), chunk(2, "sin imagen")],
                [{"id": "img_1", **png}, {"id": "img_2", "dataUrl": "data:image/png;base64,BBBB"}])
         upload(branch_id, "doc_b", [chunk(0, "Otro ![x](rag-image://doc_b:img_9)")], [{"id": "img_9", **png}])
-        # Una rama anterior a las descripciones las recibe al describir o contar.
-        with zerochat.open_rag_branch(branch_id) as conn:
-            conn.executescript("DROP TABLE image_descriptions; DROP TRIGGER chunks_au;")
         self.assertEqual(rpc("zerochat/rag/images/stats", {"branchId": branch_id})[0], {"images": 3, "described": 0})
 
         target = zerochat.rag_image_for_description(branch_id, "doc_a", "img_1")

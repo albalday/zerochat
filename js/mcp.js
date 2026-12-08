@@ -354,8 +354,9 @@
         const usesBrowser = (isLocal && getAgentCore().PLAYWRIGHT_LOCAL_TOOLS.has(toolName)) || (external && sourceServer === PLAYWRIGHT_SERVER_ID);
         // check_agents, launch_agent…: el servidor las marca; se encienden con «Subagentes», no en Ajustes.
         const isController = isLocal && rt.metadata?.controller === true;
-        // knowledge_*: el servidor las marca; se ofrecen con ramas de la base del servidor activas en el proyecto.
-        const isKnowledge = isLocal && rt.metadata?.knowledge === true;
+        // knowledge_*: el servidor las marca y no se registran; las nativas del mismo nombre las llaman (o mezclan con la
+        // rama del navegador), así que su dueño en ToolRegistry no cambia al conectar ni al desconectar.
+        if (isLocal && rt.metadata?.knowledge === true) continue;
         const namespacedName = publicToolName(isLocal ? null : sourceServer, toolName);
         if (external && rt.name !== namespacedName) throw new Error('Invalid external MCP public name');
         if (toolInstances.some(tool => tool.name === namespacedName)) throw new Error('Duplicate MCP public name');
@@ -375,10 +376,9 @@
           // Una espera tiene que verse sin desplegarla.
           displayMode: isLocalWait ? 'expanded' : undefined,
           isAvailable: config => (!isLocal || localToolsAvailable())
-            && (!isController || config?.subagents === true)
-            && (!isKnowledge || (getConfig().usesServerRag(config) && config.serverRagBranchIds.length > 0)),
+            && (!isController || config?.subagents === true),
           // Un servicio externo declara en su service.json si la herramienta empieza activada.
-          settings: { showInSettings: !isController && !isKnowledge, defaultEnabled: !external || rt.metadata?.enabledByDefault !== false },
+          settings: { showInSettings: !isController, defaultEnabled: !external || rt.metadata?.enabledByDefault !== false },
           metadata: {
             iconSvg: Icons.get('plug', { size: 14 }),
             mcpServerName: serverName,
@@ -475,21 +475,37 @@
       this.projectSnapshot = data ? { cwd: cwd || '', data } : null;
     }
 
-    /** Aplica y respalda el entorno guardado por el servidor para `cwd` (`general` si vacío). */
+    /**
+     * Aplica y respalda el entorno guardado por el servidor para `cwd` (`general` si vacío). Las ramas RAG activas
+     * cuyo fichero ya no existe (fuera de `serverRagBranches`, p. ej. borradas a mano) salen de la selección del
+     * proyecto sin pedir la lista de ramas; aún sin estado conectado (connect) basta con tener la sesión.
+     */
     applyProjectEnvironment(cwd, env) {
-      if (env && typeof env === 'object') getConfig().applyProjectEnvironment(projectOfDirectory(cwd), env);
+      if (!env || typeof env !== 'object') return;
+      const project = projectOfDirectory(cwd);
+      const { serverRagBranchIds, serverRagBranches } = getConfig().applyProjectEnvironment(project, env);
+      if (!env.saved || !this.client) return;
+      const kept = serverRagBranchIds.filter(id => serverRagBranches.some(branch => branch.id === id));
+      if (kept.length === serverRagBranchIds.length) return;
+      getConfig().updateRuntime({ serverRagBranchIds: kept });
+      this.writeProjectEnvironment(project, { serverRagBranchIds: kept })
+        .catch(error => console.warn('[MCP] Could not persist pruned server RAG branches:', error));
+    }
+
+    /** Guarda en SQLite el entorno del proyecto `project` de la sesión y lo respalda en el navegador. */
+    async writeProjectEnvironment(project, patch) {
+      const Config = getConfig();
+      const res = await this.request('zerochat/project/environment/set', patch);
+      if (Array.isArray(res.projectEnvironment?.serverRagBranches)) {
+        Config.updateRuntime({ serverRagBranches: res.projectEnvironment.serverRagBranches });
+      }
+      return Config.backupProjectEnvironment(project, res.projectEnvironment);
     }
 
     /** Guarda el entorno del proyecto activo en SQLite; sin conexión, en el respaldo local de general. */
     async saveProjectEnvironment(patch) {
+      if (this.isConnected()) return this.writeProjectEnvironment(currentProject(), patch);
       const Config = getConfig();
-      if (this.isConnected()) {
-        const res = await this.request('zerochat/project/environment/set', patch);
-        if (Array.isArray(res.projectEnvironment?.serverRagBranches)) {
-          Config.updateRuntime({ serverRagBranches: res.projectEnvironment.serverRagBranches });
-        }
-        return Config.backupProjectEnvironment(currentProject(), res.projectEnvironment);
-      }
       return Config.backupProjectEnvironment('', { ...Config.getGeneralEnvironment(), ...patch, updatedAt: Date.now() });
     }
 

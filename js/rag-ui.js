@@ -1,6 +1,7 @@
 /**
- * Interfaz del conocimiento (RAG), del navegador o del servidor: diálogo con dos vistas internas (lista de ramas con activación
- * y acciones rápidas, y vista de detalle para editar una rama e indexar sus documentos).
+ * Interfaz del conocimiento (RAG): diálogo con dos vistas internas (lista única de ramas con activación y acciones rápidas,
+ * y vista de detalle para editar una rama e indexar sus documentos). La lista junta la rama fija del navegador y, con el
+ * servidor conectado, las del servidor; en ejecución en el servidor, solo estas, que son las que consulta.
  * Se organiza en tres zonas: modelo (estado y consultas a la base de conocimiento, sin DOM),
  * vista (plantillas y escrituras en el DOM, sin consultas) y controlador (acciones y eventos
  * delegados enlazados una sola vez en initRagUI).
@@ -13,9 +14,8 @@
 
   const { escapeHtml, formatBytes, resolveDep, showTimedStatus } = Utils;
   const { t } = I18n;
-  const { RAG_LANGUAGE_LABEL_KEYS, RAG_MAX_NAME_CHARS, RAG_MAX_DESCRIPTION_CHARS, DEFAULT_DESCRIBE_MIN_SIDE } = Defaults;
+  const { RAG_LANGUAGE_LABEL_KEYS, RAG_MAX_NAME_CHARS, RAG_MAX_DESCRIPTION_CHARS, DEFAULT_DESCRIBE_MIN_SIDE, BROWSER_RAG_BRANCH_ID } = Defaults;
   const ingestion = () => resolveDep('ChatIngestionEngine', './ingestionEngine.js');
-  const backup = () => resolveDep('ChatRagBackup', './rag-backup.js');
   const getConfig = () => resolveDep('ChatConfig', './config-store.js');
   const getState = () => resolveDep('ChatState', './state.js');
   const getDialogs = () => resolveDep('ChatDialogs', './ui-dialogs.js');
@@ -34,7 +34,8 @@
   // Vista activa ('list' | 'detail'), última lista de ramas cargada y rama en el editor.
   let activeView = 'list';
   let cachedBranches = [];
-  let showingServer = false;
+  // Conexión y modo de ejecución con los que se pintó el panel: al cambiar, cambian las ramas visibles.
+  let shownScope = '';
   let editor = { creating: false, id: '', name: '', description: '', language: DEFAULT_LANGUAGE };
   let currentIngestionController = null;
   let renderSeq = 0;
@@ -53,27 +54,55 @@
     return name !== editor.name || description !== editor.description || language !== editor.language;
   }
 
-  const canSaveBranch = fields => Boolean(fields.name) && (editor.creating || hasPendingChanges(fields));
+  const isLocal = branchId => branchId === BROWSER_RAG_BRANCH_ID;
+  // La rama del navegador puede no tener nombre propio: se muestra como «Navegador».
+  const branchName = branch => branch.name || (isLocal(branch.id) ? t('rag_base_browser') : branch.id);
+  // Sin nombre solo puede quedar la rama del navegador; las del servidor lo necesitan para su fichero.
+  const canSaveBranch = fields => (Boolean(fields.name) || isLocal(editor.id)) && (editor.creating || hasPendingChanges(fields));
 
   const isConnected = () => getState().get('mcp')?.status === 'connected';
   let isServerMode = () => false;
+  /** La conversación se ejecuta en el servidor, que solo consulta sus ramas: la del navegador no se muestra. */
+  const inServerMode = () => isServerMode() && isConnected();
+  const scopeKey = () => `${isConnected()}:${inServerMode()}`;
+
+  // Ambas bases tienen la interfaz de js/rag-local-source.js; cada rama pertenece a una por su id.
+  const localSource = () => resolveDep('ChatRagLocalSource', './rag-local-source.js');
+  const serverSource = () => resolveDep('ChatRagServerSource', './rag-server-source.js');
+  const sourceOf = branchId => (isLocal(branchId) ? localSource() : serverSource());
+
+  /** Ramas visibles: la del navegador (salvo en ejecución en el servidor) y las del servidor si está conectado. */
+  async function listBranches() {
+    const [local, server] = await Promise.all([
+      inServerMode() ? [] : localSource().listBranches(),
+      isConnected() ? serverSource().listBranches() : []
+    ]);
+    return [...local, ...server];
+  }
+
+  /** Ramas activas en el modo actual: las que consultará la conversación. */
+  function getActiveBranchIds() {
+    const ids = !inServerMode() && localSource().isActive() ? [BROWSER_RAG_BRANCH_ID] : [];
+    return isConnected() ? [...ids, ...serverSource().activeBranchIds()] : ids;
+  }
 
   /**
-   * El panel gestiona la base del servidor si es la elegida, o si la conversación se ejecuta en el servidor (que solo
-   * consulta esa), y hay conexión; si no, la del navegador. Ambas con la interfaz de js/rag-local-source.js.
+   * Guarda las ramas activas del proyecto, cada una en su base, y devuelve las activas. El servidor va primero: si
+   * rechaza el cambio, la rama del navegador no cambia.
    */
-  const usesServer = () => getConfig().usesServerRag(getConfig().getActive()) || (isServerMode() && isConnected());
-  const source = () => (usesServer()
-    ? resolveDep('ChatRagServerSource', './rag-server-source.js')
-    : resolveDep('ChatRagLocalSource', './rag-local-source.js'));
+  async function setActiveBranchIds(ids) {
+    if (isConnected()) {
+      const serverIds = ids.filter(id => !isLocal(id));
+      if (JSON.stringify(serverIds) !== JSON.stringify(serverSource().activeBranchIds())) await serverSource().setActiveBranchIds(serverIds);
+    }
+    if (!inServerMode()) localSource().setActive(ids.includes(BROWSER_RAG_BRANCH_ID));
+    return getActiveBranchIds();
+  }
 
-  const getActiveBranchIds = () => source().activeBranchIds();
-
-  /** Guarda las ramas activas del proyecto (sin vacíos ni repetidos) y las devuelve. */
-  const setActiveBranchIds = ids => source().setActiveBranchIds(ids);
-
-  /** Descarta de la selección de todos los proyectos las ramas que ya no existen en `branches`. */
-  const pruneSelections = branches => source().pruneSelections(branches.map(branch => branch.id));
+  /** Descarta de la selección del proyecto las ramas del servidor que ya no existen en `branches`. */
+  function pruneSelections(branches) {
+    if (isConnected()) serverSource().pruneSelections(branches.filter(branch => !isLocal(branch.id)).map(branch => branch.id));
+  }
 
   /** Ramas activas tras activar o desactivar una. */
   function toggledBranchIds(branchId) {
@@ -84,7 +113,7 @@
 
   /** Idiomas distintos de las ramas indicadas, reutilizando la lista ya cargada si está disponible. */
   async function getBranchLanguages(branchIds, branches = cachedBranches) {
-    const list = branches.length ? branches : await source().listBranches();
+    const list = branches.length ? branches : await listBranches();
     return [...new Set(list
       .filter(branch => branchIds.includes(branch.id))
       .map(branch => String(branch.language || DEFAULT_LANGUAGE).trim().toLowerCase()))];
@@ -137,9 +166,7 @@
   }
 
   function formatDocumentMetrics(document) {
-    const images = !Number.isInteger(document.imageCount) || document.imageCount < 0
-      ? t('rag_image_count_reload')
-      : t(document.imageCount === 1 ? 'rag_image_count_singular' : 'rag_image_count_plural', { count: document.imageCount });
+    const images = t(document.imageCount === 1 ? 'rag_image_count_singular' : 'rag_image_count_plural', { count: document.imageCount });
     return t('rag_doc_metrics_format', { chunks: document.chunkCount || 0, size: formatBytes(document.fileSize), images });
   }
 
@@ -199,11 +226,10 @@
     else button.title = activeCount === 1 ? t('rag_toolbar_active_single') : t('rag_toolbar_active_multi', { count: activeCount });
   }
 
-  /** Selector de base, solo con el servidor conectado; en ejecución en el servidor, una nota en su lugar. */
-  function paintSourcePicker(connected, serverMode, ragSource) {
-    $('rag-source-group').hidden = !connected || serverMode;
-    $('rag-source-note').hidden = !serverMode;
-    $('rag-source-select').value = ragSource;
+  /** Solo con el servidor conectado se crean ramas (en él); en ejecución en el servidor, una nota de qué se consulta. */
+  function paintListToolbar(connected, serverMode) {
+    $('btn-rag-new-branch').hidden = !connected;
+    $('rag-server-mode-note').hidden = !serverMode;
   }
 
   function paintView(view) {
@@ -212,7 +238,19 @@
     $('rag-detail-view').hidden = view !== 'detail';
   }
 
-  /** Lista principal de ramas con interruptor de activación, métricas y acciones rápidas. */
+  /** Acción rápida de la fila: vaciar la rama del navegador (si tiene documentos) o eliminar una del servidor. */
+  function rowActionMarkup(branch) {
+    const id = escapeHtml(branch.id);
+    if (isLocal(branch.id)) {
+      const clearTitle = escapeHtml(t('rag_clear_branch'));
+      const empty = !(Number(branch.metrics?.documentCount) > 0);
+      return `<button type="button" class="btn-danger-outline rag-row-icon-btn" data-rag-clear="${id}" title="${clearTitle}" aria-label="${clearTitle}"${empty ? ' disabled' : ''}>${Icons.get('trash', { size: 14 })}</button>`;
+    }
+    const deleteTitle = escapeHtml(t('rag_delete_branch'));
+    return `<button type="button" class="btn-danger-outline rag-row-icon-btn" data-rag-delete="${id}" title="${deleteTitle}" aria-label="${deleteTitle}">${Icons.get('trash', { size: 14 })}</button>`;
+  }
+
+  /** Lista principal de ramas con interruptor de activación, base, métricas y acciones rápidas. */
   function paintBranchList(branches, activeIds) {
     const activeCount = branches.filter(branch => activeIds.includes(branch.id)).length;
     $('rag-bulk-actions').hidden = branches.length === 0;
@@ -226,13 +264,13 @@
     }
 
     const openTitle = escapeHtml(t('rag_open_branch_title'));
-    const exportTitle = escapeHtml(t('rag_export_branch'));
-    const deleteTitle = escapeHtml(t('rag_delete_branch'));
 
     list.innerHTML = branches.map(branch => {
       const id = escapeHtml(branch.id);
+      const name = branchName(branch);
       const isActive = activeIds.includes(branch.id);
-      const toggleLabel = escapeHtml(t('rag_branch_toggle_aria', { name: branch.name }));
+      const toggleLabel = escapeHtml(t('rag_branch_toggle_aria', { name }));
+      const base = escapeHtml(t(isLocal(branch.id) ? 'rag_base_browser' : 'rag_base_server'));
       const descHtml = branch.description ? `<span class="toggle-card-desc">${escapeHtml(branch.description)}</span>` : '';
       return `
       <div class="setting-toggle-card rag-branch-card${isActive ? ' active' : ''}" data-branch-id="${id}">
@@ -241,13 +279,12 @@
           <span class="slider"></span>
         </label>
         <button type="button" class="rag-branch-open-btn" data-rag-open="${id}" title="${openTitle}">
-          <strong>${escapeHtml(branch.name)}</strong>
+          <strong>${escapeHtml(name)}</strong>
           ${descHtml}
-          <span class="rag-branch-metrics">${escapeHtml(formatBranchMetrics(branch.metrics))} · <span class="rag-branch-lang-inline">${Icons.get('globe', { size: 12 })} <span>${escapeHtml(formatBranchLanguage(branch.language))}</span></span></span>
+          <span class="rag-branch-metrics">${base} · ${escapeHtml(formatBranchMetrics(branch.metrics))} · <span class="rag-branch-lang-inline">${Icons.get('globe', { size: 12 })} <span>${escapeHtml(formatBranchLanguage(branch.language))}</span></span></span>
         </button>
         <div class="rag-branch-row-actions">
-          <button type="button" class="btn-secondary rag-row-icon-btn" data-rag-export="${id}" title="${exportTitle}" aria-label="${exportTitle}">${Icons.get('download', { size: 14 })}</button>
-          <button type="button" class="btn-danger-outline rag-row-icon-btn" data-rag-delete="${id}" title="${deleteTitle}" aria-label="${deleteTitle}">${Icons.get('trash', { size: 14 })}</button>
+          ${rowActionMarkup(branch)}
           <button type="button" class="btn-secondary rag-row-icon-btn" data-rag-open="${id}" title="${openTitle}" aria-label="${openTitle}">${Icons.get('chevron-right', { size: 14 })}</button>
         </div>
       </div>`;
@@ -320,8 +357,10 @@
 
   function paintEditor(state) {
     $('rag-branch-feedback').hidden = true;
-    $('rag-detail-title').textContent = state.creating ? t('rag_new_branch_title') : state.name;
+    $('rag-detail-title').textContent = state.creating ? t('rag_new_branch_title') : branchName(state);
     $('rag-detail-actions').hidden = state.creating;
+    $('btn-rag-delete-branch').hidden = isLocal(state.id);
+    $('btn-rag-clear-branch').hidden = !isLocal(state.id);
     $('rag-branch-name-input').value = state.name;
     $('rag-branch-desc-input').value = state.description;
     $('rag-branch-lang-select').value = state.language;
@@ -339,18 +378,6 @@
   }
 
   const showBranchFeedback = (message, type) => showTimedStatus($('rag-branch-feedback'), message, type);
-
-  /** Muestra el progreso en el texto del botón y restaura su contenido al terminar. */
-  async function withButtonProgress(button, operation) {
-    const previousHtml = button.innerHTML;
-    button.disabled = true;
-    try {
-      return await operation(text => { button.textContent = text; });
-    } finally {
-      button.disabled = false;
-      button.innerHTML = previousHtml;
-    }
-  }
 
   /** Diálogo de conocimiento con dos vistas internas: lista de ramas y detalle/documentos de una rama. */
   function getRagModalHTML() {
@@ -374,24 +401,12 @@
       <div id="rag-list-view" class="rag-modal-content">
         <div class="rag-list-toolbar">
           <div class="rag-list-toolbar-group">
-            <button type="button" id="btn-rag-new-branch" class="btn-primary">
+            <button type="button" id="btn-rag-new-branch" class="btn-primary" hidden>
               ${Icons.get('plus', { size: 14 })}
               <span data-i18n="rag_btn_new_branch">Nueva rama</span>
             </button>
-            <button type="button" id="btn-rag-import-branch" class="btn-secondary">
-              ${Icons.get('upload', { size: 14 })}
-              <span data-i18n="rag_import_branch">Restaurar</span>
-            </button>
-            <input id="rag-import-input" type="file" accept="application/json,.json,.gz,.json.gz,application/gzip" hidden>
           </div>
-          <div id="rag-source-group" class="rag-list-toolbar-group" hidden>
-            <label for="rag-source-select" data-i18n="rag_source_label" data-i18n-title="rag_source_title" title="">Base</label>
-            <select id="rag-source-select" class="combobox-select-helper" data-i18n-title="rag_source_title" title="">
-              <option value="browser" data-i18n="rag_source_browser">Navegador</option>
-              <option value="server" data-i18n="rag_source_server">Servidor</option>
-            </select>
-          </div>
-          <span id="rag-source-note" class="toggle-card-desc" data-i18n="rag_server_mode_note" hidden></span>
+          <span id="rag-server-mode-note" class="toggle-card-desc" data-i18n="rag_server_mode_note" hidden></span>
           <div id="rag-bulk-actions" class="rag-list-toolbar-group" hidden>
             <button type="button" id="btn-rag-activate-all" class="btn-secondary" data-i18n="rag_activate_all">Activar todas</button>
             <button type="button" id="btn-rag-toggle-master" class="btn-secondary" data-i18n="rag_disable_all">Desactivar todas</button>
@@ -407,13 +422,13 @@
           </button>
           <span id="rag-detail-title" class="rag-detail-title"></span>
           <div id="rag-detail-actions" class="rag-detail-actions" hidden>
-            <button type="button" id="btn-rag-export-branch" class="btn-secondary" data-i18n-title="rag_export_branch" title="Respaldo">
-              ${Icons.get('download', { size: 13 })}
-              <span class="btn-text-responsive" data-i18n="rag_export_branch">Respaldo</span>
-            </button>
             <button type="button" id="btn-rag-delete-branch" class="btn-danger-outline" data-i18n-title="rag_delete_branch" title="Eliminar">
               ${Icons.get('trash', { size: 13 })}
               <span class="btn-text-responsive" data-i18n="rag_delete_branch">Eliminar</span>
+            </button>
+            <button type="button" id="btn-rag-clear-branch" class="btn-danger-outline" data-i18n-title="rag_clear_branch" title="Vaciar" hidden>
+              ${Icons.get('trash', { size: 13 })}
+              <span class="btn-text-responsive" data-i18n="rag_clear_branch">Vaciar</span>
             </button>
           </div>
         </div>
@@ -499,9 +514,9 @@
 
   async function renderListView() {
     const seq = ++renderSeq;
-    showingServer = usesServer();
-    paintSourcePicker(isConnected(), isServerMode(), getConfig().getActive().ragSource);
-    const branches = await source().listBranches();
+    shownScope = scopeKey();
+    paintListToolbar(isConnected(), inServerMode());
+    const branches = await listBranches();
     if (seq !== renderSeq) return;
     cachedBranches = branches;
     pruneSelections(branches);
@@ -519,11 +534,11 @@
   /** Abre la vista de detalle de una rama con sus datos y documentos. */
   async function openBranchDetail(branchId, ingestionResult) {
     const seq = ++renderSeq;
-    const server = usesServer();
+    const source = sourceOf(branchId);
     const [branch, documents, imageStats] = await Promise.all([
-      source().getBranch(branchId),
-      source().listDocuments(branchId),
-      server ? source().imageStats(branchId) : null
+      source.getBranch(branchId),
+      source.listDocuments(branchId),
+      isLocal(branchId) ? null : source.imageStats(branchId)
     ]);
     if (seq !== renderSeq) return;
     if (!branch) {
@@ -548,7 +563,7 @@
 
   async function deleteDocument(branchId, documentId) {
     if (!await getDialogs().confirm(t('rag_delete_doc_confirm'))) return;
-    if (!await source().deleteDocument(branchId, documentId)) return;
+    if (!await sourceOf(branchId).deleteDocument(branchId, documentId)) return;
     await openBranchDetail(branchId);
   }
 
@@ -579,7 +594,7 @@
     const abortController = new AbortController();
     currentIngestionController = abortController;
     try {
-      const result = await ingestion().processDocumentQueue(source(), validFiles, branchId, event => {
+      const result = await ingestion().processDocumentQueue(sourceOf(branchId), validFiles, branchId, event => {
         events.set(event.fileIndex, event);
         paintProgress(event, [...events.values()].slice(-12).reverse(), abortController.signal.aborted);
       }, { signal: abortController.signal, onDuplicateConflict: askDuplicate });
@@ -600,7 +615,7 @@
     }
     button.disabled = true;
     try {
-      await source().describeImages(editor.id, { profile: $('rag-describe-profile').value, ...limits });
+      await serverSource().describeImages(editor.id, { profile: $('rag-describe-profile').value, ...limits });
       showTimedStatus(feedback, t('rag_images_launched'), 'success');
     } catch (error) {
       button.disabled = false;
@@ -615,7 +630,7 @@
 
   async function saveOrUpdateBranch() {
     const fields = readBranchFields();
-    if (!fields.name) {
+    if (!fields.name && !isLocal(editor.id)) {
       showBranchFeedback(t('rag_branch_name_empty'), 'error');
       focusBranchName();
       return;
@@ -624,13 +639,13 @@
     try {
       const creating = editor.creating;
       const branch = creating
-        ? await source().createBranch(fields)
-        : await source().updateBranch(editor.id, fields);
+        ? await serverSource().createBranch(fields)
+        : await sourceOf(editor.id).updateBranch(editor.id, fields);
       paintView('detail');
       loadEditor(branch);
       if (creating) paintWorkspace(branch.id, [], null);
       updateToolbarStatus();
-      showBranchFeedback(t(creating ? 'rag_branch_created' : 'rag_branch_updated', { name: branch.name }), 'success');
+      showBranchFeedback(t(creating ? 'rag_branch_created' : 'rag_branch_updated', { name: branchName(branch) }), 'success');
     } catch (error) {
       showBranchFeedback(getMCP().errorReason(error), 'error');
     } finally {
@@ -640,42 +655,17 @@
 
   async function deleteBranch(branchId) {
     if (!branchId || !await getDialogs().confirm(t('rag_delete_branch_confirm'))) return;
-    await source().deleteBranch(branchId);
+    await serverSource().deleteBranch(branchId);
     await renderListView();
     updateToolbarStatus();
   }
 
-  async function exportBranch(branchId, button) {
-    if (!branchId) return;
-    await withButtonProgress(button, async setText => {
-      setText(t('rag_export_starting'));
-      const { blob, filename } = await backup().exportBranchBlob(source(), branchId, {
-        compress: true,
-        onProgress: ({ current, total, percent }) => setText(t('rag_export_progress', { percent, current, total }))
-      });
-      Utils.downloadFile(blob, filename);
-      setText(t('rag_export_done'));
-      await new Promise(resolve => setTimeout(resolve, 1500));
-    });
-  }
-
-  async function importBranchFile(file) {
-    const branch = await withButtonProgress($('btn-rag-import-branch'), async setText => {
-      setText(t('rag_import_decompressing'));
-      let text;
-      try {
-        text = await backup().readBackupText(file);
-      } catch (error) {
-        if (error.name === 'RangeError' || error.code === 'ERR_STRING_TOO_LONG' || error.code === 'DECOMPRESSED_TOO_LARGE') throw new Error(t('rag_import_too_large'));
-        throw error;
-      }
-      if (!text) throw new Error(t('rag_import_empty'));
-      setText(t('rag_import_starting'));
-      return backup().importBranch(source(), text, ({ current, total, percent }) => setText(t('rag_import_progress', { percent, current, total })));
-    });
-    await renderListView();
-    updateToolbarStatus();
-    await getDialogs().alert(t('notice_branch_restored', { name: branch.name }), { type: 'success' });
+  /** Vacía la rama del navegador y vuelve a pintar la vista en la que se pidió. */
+  async function clearLocalBranch() {
+    if (!await getDialogs().confirm(t('rag_clear_branch_confirm'))) return;
+    await localSource().clearBranch();
+    if (activeView === 'detail') await openBranchDetail(BROWSER_RAG_BRANCH_ID);
+    else await renderListView();
   }
 
   async function refresh() {
@@ -695,30 +685,17 @@
 
   function bindListView() {
     $('btn-rag-new-branch').addEventListener('click', openNewBranchView);
-    $('rag-source-select').addEventListener('change', event => {
-      getConfig().updateRuntime({ ragSource: event.target.value });
-    });
-    const importInput = $('rag-import-input');
-    $('btn-rag-import-branch').addEventListener('click', () => importInput.click());
-    importInput.addEventListener('change', async () => {
-      try {
-        if (importInput.files[0]) await importBranchFile(importInput.files[0]);
-      } catch (error) {
-        await getDialogs().alert(t('notice_import_error', { err: error.message || error }), { type: 'error' });
-      } finally {
-        importInput.value = '';
-      }
-    });
     $('btn-rag-toggle-master').addEventListener('click', async () => {
       try {
         await changeActiveBranches([]);
       } catch (error) {
+        paintBranchList(cachedBranches, getActiveBranchIds());
         await showActionError(error);
       }
     });
     $('btn-rag-activate-all').addEventListener('click', async () => {
       try {
-        const branches = cachedBranches.length ? cachedBranches : await source().listBranches();
+        const branches = cachedBranches.length ? cachedBranches : await listBranches();
         const activeIds = await changeActiveBranches(branches.map(branch => branch.id));
         await activateWithNotices(activeIds, activeIds.length > 0, branches);
       } catch (error) {
@@ -746,14 +723,9 @@
         openBranchDetail(openButton.dataset.ragOpen).catch(showActionError);
         return;
       }
-      const exportButton = event.target.closest('[data-rag-export]');
-      if (exportButton) {
-        exportBranch(exportButton.dataset.ragExport, exportButton)
-          .catch(error => getDialogs().alert(t('notice_export_error', { err: error.message || error }), { type: 'error' }));
-        return;
-      }
       const deleteButton = event.target.closest('[data-rag-delete]');
       if (deleteButton) deleteBranch(deleteButton.dataset.ragDelete).catch(showActionError);
+      if (event.target.closest('[data-rag-clear]')) clearLocalBranch().catch(showActionError);
     });
   }
 
@@ -812,60 +784,54 @@
     }
     $('rag-branch-lang-select').addEventListener('change', syncSaveButton);
     $('btn-rag-delete-branch').addEventListener('click', () => deleteBranch(editor.id).catch(showActionError));
-    $('btn-rag-export-branch').addEventListener('click', () => exportBranch(editor.id, $('btn-rag-export-branch'))
-      .catch(error => getDialogs().alert(t('notice_export_error', { err: error.message || error }), { type: 'error' })));
+    $('btn-rag-clear-branch').addEventListener('click', () => clearLocalBranch().catch(showActionError));
     bindWorkspace();
   }
 
-  /** Sincroniza el panel y el botón de la barra al cambiar de base (modo servidor, conexión o selector). */
-  function syncSource() {
-    const nextServer = usesServer();
-    if (nextServer !== showingServer) {
-      showingServer = nextServer;
+  /**
+   * Sincroniza el panel y el botón de la barra con la conexión y el modo de ejecución: si cambian las ramas visibles,
+   * vuelve a la lista. Las ramas del servidor borradas en disco se podan al aplicar el entorno del proyecto (js/mcp.js).
+   */
+  function syncScope() {
+    const nextScope = scopeKey();
+    if (nextScope !== shownScope) {
+      shownScope = nextScope;
       cachedBranches = [];
       activeView = 'list';
-      if (!$('rag-modal').open && nextServer && getActiveBranchIds().length > 0) {
-        source().listBranches().then(pruneSelections).catch(reportError);
-      }
     }
     refresh().catch(reportError);
   }
 
   /**
    * Conecta el diálogo de conocimiento; el marcado se inserta antes con ensureDialogMarkup.
-   * `serverMode()` dice si la conversación se ejecuta en el servidor, donde el panel muestra la base del servidor.
+   * `serverMode()` dice si la conversación se ejecuta en el servidor, donde el panel solo muestra las ramas del servidor.
    */
   function initRagUI({ serverMode }) {
     isServerMode = serverMode;
-    showingServer = usesServer();
+    shownScope = scopeKey();
     $('btn-open-rag').addEventListener('click', () => openModal().catch(reportError));
     bindListView();
     bindDetailView();
     updateToolbarStatus();
-    source().listBranches().then(pruneSelections).catch(reportError);
     getConfig().subscribe((next, prev) => {
-      if (next?.ragSource !== prev?.ragSource) {
-        syncSource();
-        return;
-      }
-      const selectionChanged = JSON.stringify(next?.activeRagBranchIds) !== JSON.stringify(prev?.activeRagBranchIds)
+      const selectionChanged = next?.localRagActive !== prev?.localRagActive
         || JSON.stringify(next?.serverRagBranchIds) !== JSON.stringify(prev?.serverRagBranchIds);
       if (!selectionChanged) return;
       updateToolbarStatus();
       if ($('rag-modal').open && activeView === 'list') paintBranchList(cachedBranches, getActiveBranchIds());
     });
     getState().subscribe('mcp', (next, prev) => {
-      if (next?.status !== prev?.status) syncSource();
+      if (next?.status !== prev?.status) syncScope();
     });
     getState().subscribe('sessions', (next, prev) => {
-      if (next?.activeId !== prev?.activeId) syncSource();
+      if (next?.activeId !== prev?.activeId) syncScope();
     });
     I18n.onChange(() => refresh().catch(error => console.warn('[RagUI] Could not refresh after a language change:', error)));
   }
 
   return {
     initRagUI,
-    syncSource,
+    syncScope,
     ensureDialogMarkup
   };
 });

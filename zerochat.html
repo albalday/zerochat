@@ -23,7 +23,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content">
   <meta name="theme-color" content="#0d1117">
   <meta name="description" content="ZeroChat - Entorno personal y privado de IA: chat multimodelo y WebLLM en navegador, RAG local, proyectos con herramientas y MCP, ejecución CLI y orquestación de agentes con supervisión humana.">
-  <title>ZeroChat v11.29.1</title>
+  <title>ZeroChat v11.30.0</title>
   <link id="app-favicon" rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%233b82f6' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='4 17 10 11 4 5'%3E%3C/polyline%3E%3Cline x1='12' y1='19' x2='20' y2='19'%3E%3C/line%3E%3C/svg%3E">
   <link rel="manifest" href="manifest.webmanifest">
   <!-- Carga concurrente paralela de hojas de estilo (elimina la cascada bloqueante de @import en móvil) -->
@@ -319,7 +319,7 @@
         <a id="welcome-help-link" class="welcome-status-badge welcome-help-link" href="help/index.html" target="_blank" rel="noopener noreferrer" data-i18n-title="welcome_help_title" data-i18n-href="welcome_help_href" title="Abrir centro de ayuda y documentación online">
           <svg class="ui-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor"><use href="#icon-help-circle"></use></svg>
           <span data-i18n="welcome_help_link">Ayuda y Documentación</span>
-          <span id="welcome-version" class="welcome-version">(v11.29.1)</span>
+          <span id="welcome-version" class="welcome-version">(v11.30.0)</span>
           <svg class="ui-icon" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor"><use href="#icon-external-link"></use></svg>
         </a>
       </div>
@@ -403,7 +403,7 @@
             </div>
 
             <!-- Acceso único al conocimiento local (RAG) -->
-            <button type="button" id="btn-open-rag" class="btn-composer-chip btn-rag-mini" data-i18n-title="btn_rag_title" data-i18n-aria="btn_rag_title" title="Gestionar conocimiento local (RAG)" aria-label="Gestionar conocimiento local (RAG)">
+            <button type="button" id="btn-open-rag" class="btn-composer-chip btn-rag-mini" data-i18n-title="btn_rag_title" data-i18n-aria="btn_rag_title" title="Gestionar conocimiento (RAG)" aria-label="Gestionar conocimiento (RAG)">
               <svg class="ui-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true"><use href="#icon-layers"></use></svg>
             </button>
           </div>
@@ -746,7 +746,6 @@
   <script defer src="js/ingestionEngine.js"></script>
   <script defer src="js/rag-local-source.js"></script>
   <script defer src="js/rag-server-source.js"></script>
-  <script defer src="js/rag-backup.js"></script>
   <script defer src="js/rag-service.js"></script>
   <script defer src="js/rag-ui.js"></script>
   <script defer src="js/ui-dialogs.js"></script>
@@ -769,10 +768,10 @@
   <script defer src="js/tools/builtin/fetch-web-page.tool.js"></script>
   <script defer src="js/tools/builtin/download-image.tool.js"></script>
   <script defer src="js/tools/builtin/render-chart.tool.js"></script>
-  <script defer src="js/tools/builtin/list-documents.tool.js"></script>
-  <script defer src="js/tools/builtin/search-knowledge-base.tool.js"></script>
-  <script defer src="js/tools/builtin/read-knowledge-chunk.tool.js"></script>
-  <script defer src="js/tools/builtin/read-knowledge-image.tool.js"></script>
+  <script defer src="js/tools/builtin/knowledge-search.tool.js"></script>
+  <script defer src="js/tools/builtin/knowledge-documents.tool.js"></script>
+  <script defer src="js/tools/builtin/knowledge-read.tool.js"></script>
+  <script defer src="js/tools/builtin/knowledge-image.tool.js"></script>
   <script defer src="js/tools/builtin/ask-user.tool.js"></script>
   <script defer src="js/tools/builtin/wait.tool.js"></script>
   <script defer src="js/tools/builtin/switch-model.tool.js"></script>

@@ -4,7 +4,7 @@
  * y actualización en segundo plano (Stale-While-Revalidate).
  */
 
-const CACHE_NAME = 'zerochat-v11.29.1';
+const CACHE_NAME = 'zerochat-v11.30.0';
 
 const PRECACHE_ASSETS = [
   './zerochat.html',
@@ -43,7 +43,6 @@ const PRECACHE_ASSETS = [
   './js/ingestionEngine.js',
   './js/rag-local-source.js',
   './js/rag-server-source.js',
-  './js/rag-backup.js',
   './js/rag-service.js',
   './js/rag-ui.js',
   './js/ui-dialogs.js',
@@ -66,10 +65,10 @@ const PRECACHE_ASSETS = [
   './js/tools/builtin/fetch-web-page.tool.js',
   './js/tools/builtin/download-image.tool.js',
   './js/tools/builtin/render-chart.tool.js',
-  './js/tools/builtin/list-documents.tool.js',
-  './js/tools/builtin/search-knowledge-base.tool.js',
-  './js/tools/builtin/read-knowledge-chunk.tool.js',
-  './js/tools/builtin/read-knowledge-image.tool.js',
+  './js/tools/builtin/knowledge-search.tool.js',
+  './js/tools/builtin/knowledge-documents.tool.js',
+  './js/tools/builtin/knowledge-read.tool.js',
+  './js/tools/builtin/knowledge-image.tool.js',
   './js/tools/builtin/ask-user.tool.js',
   './js/tools/builtin/wait.tool.js',
   './js/tools/builtin/switch-model.tool.js',

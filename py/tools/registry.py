@@ -223,6 +223,7 @@ LOCAL_TOOLS_DEFINITIONS = [
         "name": "knowledge_search",
         "description": (
             "Search the active knowledge branches (documents the user indexed) by key words, ranked by relevance (BM25). "
+            "Check this first before web search when the question may relate to the user's indexed documents. "
             "Use short key terms in the documents' language; returns snippets with chunk_id for knowledge_read. "
             "Pass document (a document_id or part of its title) to search a single source."
         ),

@@ -75,11 +75,11 @@ test('ChatEngine - buildEffectiveMessages reenvía la firma del razonamiento, ag
   const messages = buildMessages([
     { role: 'user', content: 'compara' },
     { role: 'assistant', content: null, tool_calls: [
-      { id: 'call_image', type: 'function', function: { name: 'read_knowledge_image', arguments: '{}' } },
+      { id: 'call_image', type: 'function', function: { name: 'knowledge_image', arguments: '{}' } },
       { id: 'call_text', type: 'function', function: { name: 'search_web', arguments: '{}' } },
       { id: 'call_shot', type: 'function', function: { name: 'playwright_browser_take_screenshot', arguments: '{}' } }
     ] },
-    { role: 'tool', tool_call_id: 'call_image', name: 'read_knowledge_image', content: 'Imagen recuperada.', images: [{ dataUrl: 'data:image/png;base64,AA==', imageRef: 'rag-image://doc_1:img_1', documentTitle: 'diagrama.md', page: 2 }] },
+    { role: 'tool', tool_call_id: 'call_image', name: 'knowledge_image', content: 'Imagen recuperada.', images: [{ dataUrl: 'data:image/png;base64,AA==', imageRef: 'rag-image://doc_1:img_1', documentTitle: 'diagrama.md', page: 2 }] },
     { role: 'tool', tool_call_id: 'call_text', name: 'search_web', content: longResult },
     { role: 'tool', tool_call_id: 'call_shot', name: 'playwright_browser_take_screenshot', content: '{}', images: [{ dataUrl: 'data:image/png;base64,BB==', url: 'https://example.com/' }] }
   ], {}, { enableTools: false });
@@ -90,7 +90,7 @@ test('ChatEngine - buildEffectiveMessages reenvía la firma del razonamiento, ag
   assert.deepEqual(tail[4], {
     role: 'user',
     content: [
-      { type: 'text', text: 'Visual evidence returned by read_knowledge_image: rag-image://doc_1:img_1 · diagrama.md · page 2' },
+      { type: 'text', text: 'Visual evidence returned by knowledge_image: rag-image://doc_1:img_1 · diagrama.md · page 2' },
       { type: 'image_url', image_url: { url: 'data:image/png;base64,AA==' } },
       { type: 'text', text: 'Visual evidence returned by playwright_browser_take_screenshot: https://example.com/' },
       { type: 'image_url', image_url: { url: 'data:image/png;base64,BB==' } }
@@ -107,7 +107,7 @@ test('ChatEngine - buildEffectiveMessages inyecta fecha estable, RAG, directorio
   const appConfig = {
     systemDataPrompt: '[Format: Always use standard Markdown and plain text.]',
     language: 'es',
-    activeRagBranchIds: ['branch_123']
+    localRagActive: true
   };
   const messages = buildMessages(history, appConfig, {
     currentRagSystemContext: '[BASE DE CONOCIMIENTO ACTIVA: Manual GA-Z77P-D3]',
@@ -120,19 +120,18 @@ test('ChatEngine - buildEffectiveMessages inyecta fecha estable, RAG, directorio
   assert.ok(messages[0].content.includes('Conversation start date:'));
 
   // En RAG de servidor, buildEffectiveMessages inyecta nombre, idioma y descripción de las ramas activas.
-  const State = require('../../js/state.js');
-  const prevMcp = State.get('mcp');
+  const { manager } = require('../../js/mcp.js');
+  const previousIsConnected = manager.isConnected;
   try {
-    State.set('mcp', { status: 'connected' });
+    manager.isConnected = () => true;
     const serverMessages = buildMessages(history, {
-      ragSource: 'server',
       serverRagBranchIds: ['b1'],
       serverRagBranches: [{ id: 'b1', name: 'Manuales', language: 'english', description: 'Service guides' }]
     }, { enableTools: true });
     assert.ok(serverMessages[0].content.includes('[ACTIVE KNOWLEDGE BASE: Manuales (english — Service guides)]'));
     assert.ok(serverMessages[0].content.includes('knowledge_search'));
   } finally {
-    State.set('mcp', prevMcp);
+    manager.isConnected = previousIsConnected;
   }
   assert.ok(messages[0].content.includes('[Format: Always use standard Markdown and plain text.]'));
   assert.ok(messages[0].content.includes(ChatAgentCore.TOOL_WORKFLOW_INSTRUCTION));
@@ -203,7 +202,7 @@ test('ChatEngine - executeAgentTurnLoop conserva evidencia RAG multimodal, orden
     calls++;
     sentSystem = params.messages.find(message => message.role === 'system')?.content || '';
     if (calls === 1) {
-      const toolCalls = [{ id: 'image_call', type: 'function', function: { name: 'read_knowledge_image', arguments: '{}' } }];
+      const toolCalls = [{ id: 'image_call', type: 'function', function: { name: 'knowledge_image', arguments: '{}' } }];
       return { accumulatedText: 'I will inspect it.', toolCalls, stats: null };
     }
     secondRequestMessages = params.messages;
@@ -214,7 +213,7 @@ test('ChatEngine - executeAgentTurnLoop conserva evidencia RAG multimodal, orden
     const history = [{ role: 'user', content: 'Inspect the diagram.' }];
     const result = await runTurn({
       chatHistory: history,
-      appConfig: { apiUrl: 'http://localhost:1234/v1', apiType: 'openai', model: 'test-model', activeRagBranchIds: ['branch_1'] },
+      appConfig: { apiUrl: 'http://localhost:1234/v1', apiType: 'openai', model: 'test-model', localRagActive: true },
       projectContext: {
         status: 'ready',
         cwd: '/home/u/repo',

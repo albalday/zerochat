@@ -168,13 +168,11 @@ test('Markdown - enlaces e imágenes: conservan URL/consulta, no aplican formato
 
 test('Markdown - resolvedRagImagesCache respeta el tope N/N+1 y clearRagImagesCache invalida por documento o todo', async t => {
   const RagStorage = require('../../js/ragStorage.js');
-  const FileParser = require('../../js/file-parser.js');
   let reads = 0;
   t.mock.method(RagStorage, 'getDocumentImage', async (docId, imgId) => {
     reads += 1;
     return { dataUrl: `data:image/png;base64,${docId}_${imgId}` };
   });
-  t.mock.method(FileParser, 'convertCmykDataUrlToRgb', async url => url);
   Markdown.clearRagImagesCache();
 
   const limit = Markdown.MAX_RESOLVED_RAG_IMAGES_CACHE;

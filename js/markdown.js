@@ -729,12 +729,11 @@
     if (!reference) return null;
     const imageRecord = await findRagImage(reference);
     if (!imageRecord?.dataUrl) return null;
-    const finalUrl = await resolveDep('ChatFileParser', './file-parser.js').convertCmykDataUrlToRgb(imageRecord.dataUrl);
-    resolvedRagImagesCache.set(ref, finalUrl);
+    resolvedRagImagesCache.set(ref, imageRecord.dataUrl);
     while (resolvedRagImagesCache.size > MAX_RESOLVED_RAG_IMAGES_CACHE) {
       resolvedRagImagesCache.delete(resolvedRagImagesCache.keys().next().value);
     }
-    return finalUrl;
+    return imageRecord.dataUrl;
   }
 
   /** Vacía la caché de imágenes RAG resueltas (todas, o solo las de un documento borrado). */

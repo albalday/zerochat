@@ -359,5 +359,5 @@
     return result;
   }
 
-  return { normalizeExtractedText, extractTextFromPlainText, detectSectionHeading, partitionTextIntoChunks, detectFileType, isLikelyText, getArchiveFormat, readGzipText, processDocumentQueue, MAX_DOCUMENT_SIZE, MAX_DECOMPRESSED_TEXT_BYTES, MAX_RAG_IMAGE_BYTES };
+  return { partitionTextIntoChunks, readGzipText, processDocumentQueue, MAX_DOCUMENT_SIZE, MAX_DECOMPRESSED_TEXT_BYTES, MAX_RAG_IMAGE_BYTES };
 });

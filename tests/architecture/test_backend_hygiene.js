@@ -117,6 +117,22 @@ test('Backend Higiene - paridad JS-Python de niveles de razonamiento, contexto d
   assert.deepEqual(parsePySet('RAG_LANGUAGES'), Object.keys(Defaults.RAG_LANGUAGE_LABEL_KEYS).sort());
   assert.equal(parsePyInt('RAG_MAX_NAME_CHARS'), Defaults.RAG_MAX_NAME_CHARS);
   assert.equal(parsePyInt('RAG_MAX_DESCRIPTION_CHARS'), Defaults.RAG_MAX_DESCRIPTION_CHARS);
+
+  // Topes y formato de knowledge_*: el navegador resuelve su rama y mezcla con las del servidor con las mismas cifras.
+  const knowledge = fs.readFileSync(path.join(PY_DIR, 'tools', 'knowledge.py'), 'utf8');
+  const knowledgeNames = Object.keys(Defaults).filter(name => name.startsWith('KNOWLEDGE_'));
+  assert.ok(knowledgeNames.length > 0);
+  for (const name of knowledgeNames) {
+    if (Array.isArray(Defaults[name])) {
+      const set = knowledge.match(new RegExp(`^${name}\\s*=\\s*frozenset\\(\\{([^}]*)\\}\\)`, 'm'));
+      assert.ok(set, `${name} debe existir en tools/knowledge.py`);
+      assert.deepEqual(set[1].split(',').map(item => item.trim().replace(/^"|"$/g, '')).filter(Boolean).sort(), [...Defaults[name]].sort(), name);
+      continue;
+    }
+    const match = knowledge.match(new RegExp(`^${name}\\s*=\\s*(\\d+|"[^"]*")\\s*$`, 'm'));
+    assert.ok(match, `${name} debe existir en tools/knowledge.py`);
+    assert.equal(match[1].startsWith('"') ? JSON.parse(match[1]) : Number(match[1]), Defaults[name], name);
+  }
 });
 
 test('Backend Higiene - paridad entre CLI_PROFILE_SPECS y CLI_ADAPTERS', () => {

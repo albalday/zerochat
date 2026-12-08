@@ -659,10 +659,6 @@
     return { ...output, dataUrl: `data:${output.mimeType};base64,${bytesToBase64(output.bytes)}` };
   }
 
-  /**
-   * Igual que toVisionImage para las imágenes extraídas de un documento (`{ mimeType, dataUrl, label… }`):
-   * devuelve el mismo objeto si no hay que convertirla.
-   */
   /** Bytes de la imagen de un data URL en base64, sin decodificarla. */
   function dataUrlByteSize(dataUrl) {
     const comma = String(dataUrl || '').indexOf(',');
@@ -672,6 +668,10 @@
     return Math.max(0, Math.floor((b64.length * 3) / 4) - padding);
   }
 
+  /**
+   * Igual que toVisionImage para las imágenes extraídas de un documento (`{ mimeType, dataUrl, label… }`):
+   * devuelve el mismo objeto si no hay que convertirla.
+   */
   async function toVisionImageRecord(image) {
     if (!needsJpegForVision(image.mimeType)) return image;
     const binary = atob(image.dataUrl.slice(image.dataUrl.indexOf(',') + 1));

@@ -30,7 +30,7 @@ test('IngestionEngine - genera chunks acotados con solapamiento, títulos y rang
 
 test('IngestionEngine - ingiere cola de texto/logs/gzip y rechaza binarios o ZIP con detalle de error', async () => {
   const zlib = require('node:zlib');
-  const branch = await RagStorage.createBranch('Pruebas');
+  const branch = await RagStorage.getLocalBranch();
   const progress = [];
   const gzipBytes = zlib.gzipSync('2026-09-05T10:00:00Z sshd[123]: Failed password for root from 10.0.0.1');
 
@@ -52,11 +52,11 @@ test('IngestionEngine - ingiere cola de texto/logs/gzip y rechaza binarios o ZIP
   assert.equal(finalProgress.finishedFiles, 7);
   assert.equal(finalProgress.overallPercent, 100);
 
-  const docs = await RagStorage.getDocumentsByBranch(branch.id);
+  const docs = await RagStorage.getDocuments();
   const pyDoc = docs.find(d => d.title === 'main.py');
   assert.match((await RagStorage.getChunksByDocument(pyDoc.id))[0].content, /return "__DOC_ID__"/);
-  assert.equal((await RagIndex.searchBranch(branch.id, 'BGP', { tolerance: 0 })).hits[0].documentTitle, 'uno.md');
-  assert.equal((await RagIndex.searchBranch(branch.id, 'Failed password', { tolerance: 0 })).hits[0].documentTitle, 'auth.log.1.gz');
+  assert.equal((await RagIndex.search('BGP', { tolerance: 0 })).hits[0].documentTitle, 'uno.md');
+  assert.equal((await RagIndex.search('Failed password', { tolerance: 0 })).hits[0].documentTitle, 'auth.log.1.gz');
 });
 
 test('IngestionEngine & FileParser - decodifica CMaps ToUnicode de 1 y 2 bytes sin corromper cadenas ASCII', async () => {
@@ -161,9 +161,9 @@ trailer << /Size 6 /Root 1 0 R >>
   assert.strictEqual(docResult.images[0].mimeType, 'image/jpeg');
   assert.ok(docResult.text.includes('![Diagram') && docResult.text.includes('rag-image://'));
 
-  const branch = await RagStorage.createBranch('test-img-branch');
+  const branch = await RagStorage.getLocalBranch();
   const savedDoc = await RagStorage.saveDocument({
-    branchId: branch.id, title: 'test-img.pdf', fileType: 'pdf', chunks: [{ order: 0, title: 'Frag 1', content: docResult.text }]
+    title: 'test-img.pdf', fileType: 'pdf', chunks: [{ order: 0, title: 'Frag 1', content: docResult.text }]
   }, docResult.images);
   assert.strictEqual((await RagStorage.getDocumentImage(savedDoc.id, 'img_1')).width, 800);
   assert.strictEqual(Markdown.sanitizeImageUrl(`rag-image://${savedDoc.id}:img_1`), `rag-image://${savedDoc.id}:img_1`);
@@ -210,7 +210,7 @@ test('IngestionEngine & FileParser - topes de descompresión: gzip en N/N+1, flu
   await assert.rejects(Ingestion.readGzipText(gzipOf('x'.repeat(65)), 64), error => error.code === 'DECOMPRESSED_TOO_LARGE');
 
   // Imágenes en Markdown: normaliza image/jpg -> image/jpeg y omite imágenes por encima de MAX_RAG_IMAGE_BYTES (6 MiB).
-  const branch = await RagStorage.createBranch('ImgLimits');
+  const branch = await RagStorage.getLocalBranch();
   const LocalSource = require('../../js/rag-local-source.js');
   const exactB64 = Buffer.alloc(Ingestion.MAX_RAG_IMAGE_BYTES, 0x41).toString('base64');
   const overB64 = Buffer.alloc(Ingestion.MAX_RAG_IMAGE_BYTES + 1, 0x42).toString('base64');
@@ -221,9 +221,9 @@ test('IngestionEngine & FileParser - topes de descompresión: gzip en N/N+1, flu
   });
   const res = await Ingestion.processDocumentQueue(LocalSource, [mdFile], branch.id);
   assert.equal(res.processed, 1);
-  const storedImages = await RagStorage.getDocumentImages(res.documents[0].id);
-  assert.equal(storedImages.length, 1);
-  assert.equal(storedImages[0].mimeType, 'image/jpeg');
+  assert.equal(res.documents[0].imageCount, 1);
+  assert.equal((await RagStorage.getDocumentImage(res.documents[0].id, 'img_1'))?.mimeType, 'image/jpeg');
+  assert.equal(await RagStorage.getDocumentImage(res.documents[0].id, 'img_2'), null);
   const storedChunks = await RagStorage.getChunksByDocument(res.documents[0].id);
   assert.match(storedChunks.map(c => c.content).join('\n'), /\[Image omitted: Grande \(exceeds 6 MB limit\)\]/);
 

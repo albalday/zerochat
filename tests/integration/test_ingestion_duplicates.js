@@ -12,7 +12,7 @@ beforeEach(async () => {
 
 test('Ingestion - gestiona duplicados por ruta con ignore, replace, applyToAll y en la misma cola', async () => {
   // 1. Duplicado previo: ignore y replace
-  const branch = await RagStorage.createBranch('Rama1');
+  const branch = await RagStorage.getLocalBranch();
   const first = await IngestionEngine.processDocumentQueue(LocalSource, [toFile({ name: 'guia.txt', content: 'Contenido v1.' })], branch.id);
   assert.equal(first.processed, 1);
 
@@ -29,7 +29,7 @@ test('Ingestion - gestiona duplicados por ruta con ignore, replace, applyToAll y
     }
   );
   assert.deepEqual([ignored.processed, ignored.skipped, ignored.replaced], [0, 1, 0]);
-  let docs = await RagStorage.getDocumentsByBranch(branch.id);
+  let docs = await RagStorage.getDocuments();
   assert.match((await RagStorage.getChunksByDocument(docs[0].id))[0].content, /Contenido v1/);
 
   const replaced = await IngestionEngine.processDocumentQueue(
@@ -40,12 +40,13 @@ test('Ingestion - gestiona duplicados por ruta con ignore, replace, applyToAll y
     { onDuplicateConflict: async () => ({ action: 'replace', applyToAll: false }) }
   );
   assert.deepEqual([replaced.processed, replaced.skipped, replaced.replaced], [0, 0, 1]);
-  docs = await RagStorage.getDocumentsByBranch(branch.id);
+  docs = await RagStorage.getDocuments();
   assert.equal(docs.length, 1);
   assert.match((await RagStorage.getChunksByDocument(docs[0].id))[0].content, /Contenido v2/);
 
   // 2. applyToAll solo pregunta una vez en lote de múltiples duplicados
-  const batchBranch = await RagStorage.createBranch('RamaBatch');
+  await clearRagData();
+  const batchBranch = await RagStorage.getLocalBranch();
   await IngestionEngine.processDocumentQueue(LocalSource, [
     toFile({ name: 'f1.txt', content: 'O1' }),
     toFile({ name: 'f2.txt', content: 'O2' }),
@@ -63,7 +64,8 @@ test('Ingestion - gestiona duplicados por ruta con ignore, replace, applyToAll y
   assert.deepEqual([batchRes.processed, batchRes.skipped, batchRes.replaced], [0, 3, 0]);
 
   // 3. Dos archivos con el mismo nombre dentro de la misma cola
-  const queueBranch = await RagStorage.createBranch('RamaCola');
+  await clearRagData();
+  const queueBranch = await RagStorage.getLocalBranch();
   let queuePrompted = false;
   const queueRes = await IngestionEngine.processDocumentQueue(LocalSource, [
     toFile({ name: 'reporte.txt', content: 'Primero' }),
@@ -73,11 +75,11 @@ test('Ingestion - gestiona duplicados por ruta con ignore, replace, applyToAll y
   });
   assert.equal(queuePrompted, true);
   assert.deepEqual([queueRes.processed, queueRes.skipped], [1, 1]);
-  assert.equal((await RagStorage.getDocumentsByBranch(queueBranch.id)).length, 1);
+  assert.equal((await RagStorage.getDocuments()).length, 1);
 });
 
 test('Ingestion - AbortController detiene la cola y marca cancelados limpiamente', async () => {
-  const branch = await RagStorage.createBranch('RamaCancel');
+  const branch = await RagStorage.getLocalBranch();
   const controller = new AbortController();
 
   const files = [
@@ -98,7 +100,7 @@ test('Ingestion - AbortController detiene la cola y marca cancelados limpiamente
   assert.equal(res.cancelled, 2);
 
   // Solo debe haberse guardado doc1
-  const docs = await RagStorage.getDocumentsByBranch(branch.id);
+  const docs = await RagStorage.getDocuments();
   assert.equal(docs.length, 1);
   assert.equal(docs[0].title, 'doc1.txt');
 

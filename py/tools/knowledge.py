@@ -37,7 +37,7 @@ _KNOWLEDGE_CHUNK_RE = re.compile(rf"^({RAG_ID_PATTERN})(?:[#:/](?:chunk:?)?(\d{{
 _KNOWLEDGE_IMAGE_RE = re.compile(rf"^(?:rag-image://)?({RAG_ID_PATTERN}):({RAG_IMAGE_ID_PATTERN})$")
 # Alineado con FTS5 unicode61: '_' es separador, no parte del término.
 _KNOWLEDGE_TERM_RE = re.compile(r"[^\W_]+")
-_KNOWLEDGE_STOPWORDS = frozenset({
+KNOWLEDGE_STOPWORDS = frozenset({
     "a", "al", "an", "and", "at", "by", "con", "de", "del", "el", "en", "for", "from",
     "in", "la", "las", "los", "of", "on", "para", "por", "the", "to", "un", "una", "with", "y",
 })
@@ -50,7 +50,7 @@ def _fold_diacritics(text: str) -> str:
 def _query_terms(query: str) -> list[str]:
     raw_terms = list(dict.fromkeys(_KNOWLEDGE_TERM_RE.findall(query.lower())))
     if len(raw_terms) > 2:
-        non_stop = [term for term in raw_terms if term not in _KNOWLEDGE_STOPWORDS]
+        non_stop = [term for term in raw_terms if term not in KNOWLEDGE_STOPWORDS]
         if non_stop:
             raw_terms = non_stop
     return raw_terms[:KNOWLEDGE_MAX_QUERY_TERMS]
@@ -100,16 +100,30 @@ def _knowledge_pages(start, end) -> str:
     return f" (page {start})" if end in (None, start) else f" (pages {start}-{end})"
 
 
-def knowledge_search(query: str, document: str = "", limit: int = KNOWLEDGE_DEFAULT_RESULTS, ctx: SecurityContext | None = None) -> str:
-    """Busca en el índice FTS5 de las ramas activas y devuelve los mejores fragmentos con su extracto."""
+def _knowledge_limit(raw) -> int:
+    try:
+        return max(1, min(int(raw), KNOWLEDGE_MAX_RESULTS))
+    except (TypeError, ValueError) as exc:
+        raise ValueError("limit must be an integer.") from exc
+
+
+def knowledge_search_hits(query: str, document: str = "", limit: int = KNOWLEDGE_DEFAULT_RESULTS,
+                          ctx: SecurityContext | None = None) -> dict:
+    """Mejores fragmentos FTS5 de las ramas activas, ya mezclados por (términos cubiertos, RRF) y recortados a `limit`.
+    Cada acierto lleva su `rank` dentro de su rama y `matched`, para que el navegador los mezcle con los de su rama
+    local con la misma clave. Sin ramas activas devuelve listas vacías; una consulta sin palabras es ValueError."""
+    if not isinstance(query, str) or not isinstance(document, str):
+        raise ValueError("query and document must be text.")
+    if len(query) > KNOWLEDGE_MAX_QUERY_CHARS:
+        raise ValueError(f"query cannot exceed {KNOWLEDGE_MAX_QUERY_CHARS} characters.")
     branches = active_knowledge_branches(ctx)
     if not branches:
-        return _tool_error(_KNOWLEDGE_NO_BRANCHES)
+        return {"branches": [], "hits": []}
     terms = _query_terms(query)
     if not terms:
-        return _tool_error("The query has no searchable words.")
+        raise ValueError("The query has no searchable words.")
     norm_terms = {_fold_diacritics(term) for term in terms}
-    limit = max(1, min(int(limit), KNOWLEDGE_MAX_RESULTS))
+    limit = _knowledge_limit(limit)
     match = " OR ".join(f'"{term}"' for term in terms)
     doc_filter = document.strip()
     sql = ("SELECT c.id, c.title, c.doc_title, c.document_id, c.page_start, c.page_end, c.content,"
@@ -132,48 +146,74 @@ def knowledge_search(query: str, document: str = "", limit: int = KNOWLEDGE_DEFA
                 if not doc_filter and per_document.get(document_id, 0) >= KNOWLEDGE_RESULTS_PER_DOCUMENT:
                     continue
                 per_document[document_id] = per_document.get(document_id, 0) + 1
-                rank = len(branch_hits) + 1
-                matched = _matched_term_count(norm_terms, row["title"], row["doc_title"], row["content"])
-                branch_hits.append((-matched, -1 / (KNOWLEDGE_RRF_K + rank), branch["name"], row))
+                branch_hits.append({
+                    "branch": branch["name"], "rank": len(branch_hits) + 1,
+                    "matched": _matched_term_count(norm_terms, row["title"], row["doc_title"], row["content"]),
+                    "chunkId": row["id"], "documentId": document_id, "title": row["title"], "docTitle": row["doc_title"],
+                    "pageStart": row["page_start"], "pageEnd": row["page_end"], "snippet": " ".join(row["snip"].split()),
+                })
                 if len(branch_hits) == limit:
                     break
         hits.extend(branch_hits)
-    hits.sort(key=lambda hit: (hit[0], hit[1]))
-    selected = hits[:limit]
+    hits.sort(key=lambda hit: (-hit["matched"], -1 / (KNOWLEDGE_RRF_K + hit["rank"])))
+    return {"branches": branches, "hits": hits[:limit]}
+
+
+def knowledge_search(query: str, document: str = "", limit: int = KNOWLEDGE_DEFAULT_RESULTS, ctx: SecurityContext | None = None) -> str:
+    """Busca en el índice FTS5 de las ramas activas y devuelve los mejores fragmentos con su extracto."""
+    try:
+        found = knowledge_search_hits(query, document, limit, ctx)
+    except ValueError as exc:
+        return _tool_error(str(exc))
+    branches, hits = found["branches"], found["hits"]
+    if not branches:
+        return _tool_error(_KNOWLEDGE_NO_BRANCHES)
     names = ", ".join(branch["name"] for branch in branches)
-    lines = [f'[KNOWLEDGE SEARCH "{query.strip()}" in {names}: {len(selected)} result{"" if len(selected) == 1 else "s"}]']
-    for index, (_, _, name, row) in enumerate(selected, 1):
-        branch_note = f" [branch: {name}]" if len(branches) > 1 else ""
-        lines.append(f"{index}. {row['doc_title']} · {row['title']}{_knowledge_pages(row['page_start'], row['page_end'])}{branch_note}")
-        lines.append(f"   chunk_id: {row['id']}")
-        lines.append(f"   {' '.join(row['snip'].split())}")
+    lines = [f'[KNOWLEDGE SEARCH "{query.strip()}" in {names}: {len(hits)} result{"" if len(hits) == 1 else "s"}]']
+    for index, hit in enumerate(hits, 1):
+        branch_note = f" [branch: {hit['branch']}]" if len(branches) > 1 else ""
+        lines.append(f"{index}. {hit['docTitle']} · {hit['title']}{_knowledge_pages(hit['pageStart'], hit['pageEnd'])}{branch_note}")
+        lines.append(f"   chunk_id: {hit['chunkId']}")
+        lines.append(f"   {hit['snippet']}")
     lines.append("Read a full chunk (and its neighbors) with knowledge_read; if nothing fits, try other key terms or knowledge_documents."
-                 if selected else "No matches: try other key terms, the document language, or knowledge_documents.")
+                 if hits else "No matches: try other key terms, the document language, or knowledge_documents.")
     return "\n".join(lines)
 
 
-def knowledge_documents(filter: str = "", ctx: SecurityContext | None = None) -> str:  # noqa: A002 - nombre del argumento del modelo
-    """Catálogo de documentos de las ramas activas, opcionalmente filtrado por título."""
+def knowledge_document_items(filter: str = "", ctx: SecurityContext | None = None) -> dict:  # noqa: A002 - nombre del argumento del modelo
+    """Documentos de las ramas activas (por rama y título), filtrados por título o ruta: los KNOWLEDGE_LIST_MAX
+    primeros en `documents` y el número total en `total`, para que el navegador aplique el mismo tope a la mezcla."""
+    if not isinstance(filter, str):
+        raise ValueError("filter must be text.")
     branches = active_knowledge_branches(ctx)
-    if not branches:
-        return _tool_error(_KNOWLEDGE_NO_BRANCHES)
     needle = filter.strip().lower()
-    entries = []
+    documents = []
     for branch in branches:
         with open_rag_branch(branch["id"]) as conn:
             rows = conn.execute(
                 "SELECT d.id, d.title, d.path, (SELECT COUNT(*) FROM chunks c WHERE c.document_id = d.id) AS chunks,"
                 " (SELECT COUNT(*) FROM images i WHERE i.document_id = d.id) AS images"
                 " FROM documents d WHERE d.status = 'ready' ORDER BY d.title;").fetchall()
-        for row in rows:
-            if needle and needle not in row["title"].lower() and needle not in row["path"].lower():
-                continue
-            entries.append(f"- {row['title']} (document_id: {row['id']}, chunks: {row['chunks']}, images: {row['images']})"
-                           f" [branch: {branch['name']}, {branch['language']}]")
-    branch_line = "Branches: " + ", ".join(format_knowledge_branch(branch) for branch in branches)
-    lines = [f"[KNOWLEDGE DOCUMENTS: {len(entries)}]", branch_line, *entries[:KNOWLEDGE_LIST_MAX]]
-    if len(entries) > KNOWLEDGE_LIST_MAX:
-        lines.append(f"[... {len(entries) - KNOWLEDGE_LIST_MAX} more documents not shown: pass filter to narrow the list]")
+        documents.extend({"id": row["id"], "title": row["title"], "chunks": row["chunks"], "images": row["images"],
+                          "branch": branch["name"], "language": branch["language"]}
+                         for row in rows if not needle or needle in row["title"].lower() or needle in row["path"].lower())
+    return {"branches": branches, "documents": documents[:KNOWLEDGE_LIST_MAX], "total": len(documents)}
+
+
+def knowledge_documents(filter: str = "", ctx: SecurityContext | None = None) -> str:  # noqa: A002 - nombre del argumento del modelo
+    """Catálogo de documentos de las ramas activas, opcionalmente filtrado por título."""
+    try:
+        found = knowledge_document_items(filter, ctx)
+    except ValueError as exc:
+        return _tool_error(str(exc))
+    if not found["branches"]:
+        return _tool_error(_KNOWLEDGE_NO_BRANCHES)
+    branch_line = "Branches: " + ", ".join(format_knowledge_branch(branch) for branch in found["branches"])
+    entries = [f"- {doc['title']} (document_id: {doc['id']}, chunks: {doc['chunks']}, images: {doc['images']})"
+               f" [branch: {doc['branch']}, {doc['language']}]" for doc in found["documents"]]
+    lines = [f"[KNOWLEDGE DOCUMENTS: {found['total']}]", branch_line, *entries]
+    if found["total"] > KNOWLEDGE_LIST_MAX:
+        lines.append(f"[... {found['total'] - KNOWLEDGE_LIST_MAX} more documents not shown: pass filter to narrow the list]")
     return "\n".join(lines)
 
 
@@ -251,7 +291,8 @@ def knowledge_image(ref: str, ctx: SecurityContext | None = None) -> str:
             if len(raw) > READ_FILE_IMAGE_MAX_BYTES:
                 return _tool_error(f"Image exceeds the maximum size of {READ_FILE_IMAGE_MAX_BYTES} bytes.")
             label = str(record.get("label") or "")
-            clean_ref = ref.strip()
+            # Siempre con esquema: sin él, el chat no muestra la imagen que el modelo incruste.
+            clean_ref = f"rag-image://{parsed.group(1)}:{parsed.group(2)}"
             return json.dumps({
                 "success": True,
                 "ref": clean_ref,
