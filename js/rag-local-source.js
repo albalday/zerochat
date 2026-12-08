@@ -1,21 +1,21 @@
 /**
  * Base de conocimiento del navegador (IndexedDB) vista por el panel RAG y la ingesta: una sola rama fija
- * (BROWSER_RAG_BRANCH_ID) que siempre existe. Toda base de conocimiento ofrece esta misma interfaz, con cada
- * operación acotada a su rama:
+ * (BROWSER_RAG_BRANCH_ID) que siempre existe. Con js/rag-server-source.js comparte las operaciones de rama y
+ * documentos, cada una acotada a su rama:
  *   listBranches() -> ramas con metrics { documentCount, totalBytes }, getBranch(id), updateBranch(id, fields),
- *   deleteBranch(id), listDocuments(branchId), findDocumentByPath(branchId, path),
- *   saveDocument(branchId, data, images, replaceId), deleteDocument(branchId, documentId), y la selección de ramas
- *   activas del proyecto: activeBranchIds(), setActiveBranchIds(ids), pruneSelections(existingIds).
- * La del navegador no crea ramas y borrar la suya la vacía (conserva su nombre, descripción e idioma).
+ *   listDocuments(branchId), findDocumentByPath(branchId, path), saveDocument(branchId, data, images, replaceId),
+ *   deleteDocument(branchId, documentId).
+ * Propias de esta: clearBranch() la vacía (no se crea ni se borra; conserva nombre, descripción e idioma) e
+ * isActive()/setActive(active) leen y guardan si está activa en el proyecto, solo en este navegador.
  * Las escrituras invalidan aquí el índice Orama y las imágenes en caché de esta base.
  */
 (function (root, factory) {
   if (typeof exports === 'object' && typeof module !== 'undefined') {
-    module.exports = factory(require('./ragStorage.js'), require('./rag-index.js'), require('./utils.js'), require('./i18n.js'), require('./defaults.js'));
+    module.exports = factory(require('./ragStorage.js'), require('./rag-index.js'), require('./utils.js'), require('./defaults.js'));
   } else {
-    root.ChatRagLocalSource = factory(root.ChatRagStorage, root.ChatRagIndex, root.ChatUtils, root.ChatI18n, root.ChatDefaults);
+    root.ChatRagLocalSource = factory(root.ChatRagStorage, root.ChatRagIndex, root.ChatUtils, root.ChatDefaults);
   }
-})(typeof self !== 'undefined' ? self : this, function (RagStorage, RagIndex, Utils, I18n, Defaults) {
+})(typeof self !== 'undefined' ? self : this, function (RagStorage, RagIndex, Utils, Defaults) {
   'use strict';
 
   const { resolveDep } = Utils;
@@ -24,12 +24,11 @@
   const getMCP = () => resolveDep('ChatMCP', './mcp.js');
   const clearImages = documentId => resolveDep('ChatMarkdown', './markdown.js').clearRagImagesCache(documentId);
 
-  /** La rama del navegador con sus métricas; sin nombre propio, se muestra con el de la base («Navegador»). */
+  /** La rama del navegador con sus métricas (sin nombre propio, el panel la llama «Navegador»). */
   async function localBranch() {
     const [branch, documents] = await Promise.all([RagStorage.getLocalBranch(), RagStorage.getDocuments()]);
     return {
       ...branch,
-      name: branch.name || I18n.t('rag_browser_branch_name'),
       metrics: {
         documentCount: documents.length,
         totalBytes: documents.reduce((sum, document) => sum + (Number(document.fileSize) || 0), 0)
@@ -73,19 +72,12 @@
     return true;
   }
 
-  const activeBranchIds = () => (getConfig().getActive().localRagActive ? [BROWSER_RAG_BRANCH_ID] : []);
-
-  async function setActiveBranchIds(ids) {
-    getConfig().setLocalRagActive(getMCP().currentProject(), ids.includes(BROWSER_RAG_BRANCH_ID));
-    return activeBranchIds();
-  }
-
-  // La rama del navegador siempre existe: no hay selecciones que podar.
-  const pruneSelections = () => {};
+  const isActive = () => getConfig().getActive().localRagActive;
+  const setActive = active => getConfig().setLocalRagActive(getMCP().currentProject(), active);
 
   return {
-    listBranches, getBranch, updateBranch, deleteBranch: clearBranch,
+    listBranches, getBranch, updateBranch, clearBranch,
     listDocuments, findDocumentByPath, saveDocument, deleteDocument,
-    activeBranchIds, setActiveBranchIds, pruneSelections
+    isActive, setActive
   };
 });

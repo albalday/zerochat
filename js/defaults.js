@@ -60,8 +60,6 @@
     localRagActive: false,
     serverRagBranchIds: Object.freeze([]),
     serverRagBranches: Object.freeze([]),
-    // Base de conocimiento elegida en el panel RAG: 'browser' (IndexedDB) o 'server' (solo con el servidor conectado).
-    ragSource: 'browser',
     mcpServers: Object.freeze([]),
     // Navegador de Playwright del proyecto: lo da el servidor con el entorno del proyecto (null sin él).
     browserConfig: null,

@@ -412,11 +412,13 @@ test('Browser UI - un perfil agy-cli se lista siempre, sin conexión no se puede
     assert.equal(await page.locator('#reasoning-intensity').isHidden(), false);
     assert.equal(await page.locator('#chk-subagents').evaluate(el => el.closest('.settings-section-card').hidden), false);
     await page.click('#btn-close-reasoning');
-    // En modo servidor el panel de conocimiento muestra la base del servidor, sin selector y con una nota.
+    // En modo servidor el panel de conocimiento solo muestra las ramas del servidor (aquí ninguna), con una nota.
+    await page.evaluate(() => { window.ChatRagServerSource.listBranches = async () => []; });
     await page.click('#btn-open-rag');
     await page.waitForFunction(() => document.getElementById('rag-modal').open);
-    assert.equal(await page.locator('#rag-source-note').isVisible(), true);
-    assert.equal(await page.locator('#rag-source-group').isHidden(), true);
+    assert.equal(await page.locator('#rag-server-mode-note').isVisible(), true);
+    await page.locator('#rag-active-branch-list .rag-empty-state').waitFor();
+    assert.equal(await page.locator('[data-branch-id="browser:local"]').count(), 0);
     await page.click('#btn-close-rag');
     // Con él activo no se puede salir del modo servidor: el conmutador se bloquea y dice por qué.
     await page.click('#active-profile-trigger');

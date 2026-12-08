@@ -332,7 +332,7 @@
   function applySessionServerMode(conversation) {
     if (!conversation || ConversationService.isAgentConversation(conversation)) return;
     UIProfiles.setServerMode(ServerRun.isServerConversation(conversation) && ServerRun.isAvailable());
-    RagUI.syncSource();
+    RagUI.syncScope();
   }
 
   async function applySessionProfileAndReasoning(conversation) {
@@ -363,7 +363,7 @@
     if (!ServerRun.isAvailable()) {
       if (UIProfiles.isServerMode()) UIProfiles.setServerMode(false);
       else UIProfiles.syncActiveProfileTrigger();
-      RagUI.syncSource();
+      RagUI.syncScope();
       return;
     }
     const activeId = getCurrentSessionId();
@@ -371,7 +371,7 @@
     if (session) applySessionServerMode(session);
     else {
       UIProfiles.syncActiveProfileTrigger();
-      RagUI.syncSource();
+      RagUI.syncScope();
     }
   }
 
@@ -817,7 +817,7 @@
       resetTelemetryDisplay,
       updateUIFromConfig,
       onServerModeChanged: active => {
-        RagUI.syncSource();
+        RagUI.syncScope();
         persistActiveSessionSettings({
           serverRun: active,
           profileId: getActiveProfileId(),
