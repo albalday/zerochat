@@ -55,7 +55,7 @@
     if (!Object.prototype.hasOwnProperty.call(RAG_LANGUAGE_LABEL_KEYS, language)) {
       throw new ValidationError(`Unsupported branch language: ${language}.`);
     }
-    return { id: BROWSER_RAG_BRANCH_ID, name, description, language, createdAt: Number(input.createdAt) || 0, updatedAt: Number(input.updatedAt) || 0 };
+    return { id: BROWSER_RAG_BRANCH_ID, name, description, language };
   }
 
   function validateChunk(chunk, index, document) {
@@ -69,7 +69,6 @@
       order,
       title: String(chunk.title || `Chunk ${order + 1}`).trim(),
       content: String(chunk.content),
-      charCount: String(chunk.content).length,
       pageStart: Number.isFinite(chunk.pageStart) ? chunk.pageStart : null,
       pageEnd: Number.isFinite(chunk.pageEnd) ? chunk.pageEnd : null,
       createdAt: Number(chunk.createdAt) || document.createdAt
@@ -106,8 +105,7 @@
   }
 
   async function updateLocalBranch(updates = {}) {
-    const next = validateBranch({ ...(await getLocalBranch()), ...updates, updatedAt: Date.now() });
-    next.createdAt = next.createdAt || next.updatedAt;
+    const next = validateBranch({ ...(await getLocalBranch()), ...updates });
     try {
       const db = await openDatabase();
       const tx = db.transaction(STORES.ragBranches, 'readwrite');
@@ -154,7 +152,6 @@
     } catch (error) {
       throw writeError(replaceId ? 'document replacement' : 'document save', error);
     }
-    await updateLocalBranch();
     return document;
   }
 
@@ -171,16 +168,11 @@
     return (await getDocuments()).find(doc => doc.path === cleanPath) || null;
   }
 
-  async function getDocumentImages(documentId) {
-    if (!documentId) return [];
-    const record = await readStore(STORES.ragImages, store => requestResult(store.get(String(documentId))));
-    return record?.images || [];
-  }
-
   async function getDocumentImage(documentId, imageId) {
+    if (!documentId) return null;
     const cleanId = String(imageId || '').trim();
-    const images = await getDocumentImages(documentId);
-    return images.find(img => img.id === cleanId) || null;
+    const record = await readStore(STORES.ragImages, store => requestResult(store.get(String(documentId))));
+    return record?.images.find(img => img.id === cleanId) || null;
   }
 
   async function getDocuments() {
@@ -204,24 +196,6 @@
     return chunks.sort((a, b) => a.order - b.order);
   }
 
-  /** Formas que usa el modelo para citar un fragmento: doc:chunk:N, doc#N, doc/N o doc:N. */
-  function parseChunkAlias(id) {
-    const match = id.match(/^([a-zA-Z0-9_-]+)[#:/](?:chunk:?)?(\d+)$/i);
-    return match ? { docId: match[1], order: Number.parseInt(match[2], 10) } : null;
-  }
-
-  /** Busca un fragmento por su id, un alias o el id del documento (su primer fragmento). */
-  async function getChunkById(id) {
-    if (!id) return null;
-    const cleanId = String(id).trim();
-    const exact = await readStore(STORES.ragChunks, store => requestResult(store.get(cleanId)));
-    if (exact) return exact;
-    const alias = parseChunkAlias(cleanId);
-    const docChunks = await getChunksByDocument(alias ? alias.docId : cleanId);
-    if (!alias) return docChunks[0] || null;
-    return docChunks.find(chunk => chunk.order === alias.order) || docChunks[alias.order] || null;
-  }
-
   async function deleteDocument(id) {
     if (!(await getDocumentById(id))) return false;
     const db = await openDatabase();
@@ -234,7 +208,6 @@
   return {
     getLocalBranch, updateLocalBranch, clearDocuments,
     saveDocument, replaceDocument, findDocumentByPath, getDocuments, getDocumentById,
-    getChunks, getChunksByDocument, getChunkById, deleteDocument,
-    getDocumentImages, getDocumentImage
+    getChunks, getChunksByDocument, deleteDocument, getDocumentImage
   };
 });

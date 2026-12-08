@@ -75,11 +75,11 @@ test('ChatEngine - buildEffectiveMessages reenvía la firma del razonamiento, ag
   const messages = buildMessages([
     { role: 'user', content: 'compara' },
     { role: 'assistant', content: null, tool_calls: [
-      { id: 'call_image', type: 'function', function: { name: 'read_knowledge_image', arguments: '{}' } },
+      { id: 'call_image', type: 'function', function: { name: 'knowledge_image', arguments: '{}' } },
       { id: 'call_text', type: 'function', function: { name: 'search_web', arguments: '{}' } },
       { id: 'call_shot', type: 'function', function: { name: 'playwright_browser_take_screenshot', arguments: '{}' } }
     ] },
-    { role: 'tool', tool_call_id: 'call_image', name: 'read_knowledge_image', content: 'Imagen recuperada.', images: [{ dataUrl: 'data:image/png;base64,AA==', imageRef: 'rag-image://doc_1:img_1', documentTitle: 'diagrama.md', page: 2 }] },
+    { role: 'tool', tool_call_id: 'call_image', name: 'knowledge_image', content: 'Imagen recuperada.', images: [{ dataUrl: 'data:image/png;base64,AA==', imageRef: 'rag-image://doc_1:img_1', documentTitle: 'diagrama.md', page: 2 }] },
     { role: 'tool', tool_call_id: 'call_text', name: 'search_web', content: longResult },
     { role: 'tool', tool_call_id: 'call_shot', name: 'playwright_browser_take_screenshot', content: '{}', images: [{ dataUrl: 'data:image/png;base64,BB==', url: 'https://example.com/' }] }
   ], {}, { enableTools: false });
@@ -90,7 +90,7 @@ test('ChatEngine - buildEffectiveMessages reenvía la firma del razonamiento, ag
   assert.deepEqual(tail[4], {
     role: 'user',
     content: [
-      { type: 'text', text: 'Visual evidence returned by read_knowledge_image: rag-image://doc_1:img_1 · diagrama.md · page 2' },
+      { type: 'text', text: 'Visual evidence returned by knowledge_image: rag-image://doc_1:img_1 · diagrama.md · page 2' },
       { type: 'image_url', image_url: { url: 'data:image/png;base64,AA==' } },
       { type: 'text', text: 'Visual evidence returned by playwright_browser_take_screenshot: https://example.com/' },
       { type: 'image_url', image_url: { url: 'data:image/png;base64,BB==' } }
@@ -202,7 +202,7 @@ test('ChatEngine - executeAgentTurnLoop conserva evidencia RAG multimodal, orden
     calls++;
     sentSystem = params.messages.find(message => message.role === 'system')?.content || '';
     if (calls === 1) {
-      const toolCalls = [{ id: 'image_call', type: 'function', function: { name: 'read_knowledge_image', arguments: '{}' } }];
+      const toolCalls = [{ id: 'image_call', type: 'function', function: { name: 'knowledge_image', arguments: '{}' } }];
       return { accumulatedText: 'I will inspect it.', toolCalls, stats: null };
     }
     secondRequestMessages = params.messages;

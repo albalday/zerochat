@@ -123,6 +123,12 @@ test('Backend Higiene - paridad JS-Python de niveles de razonamiento, contexto d
   const knowledgeNames = Object.keys(Defaults).filter(name => name.startsWith('KNOWLEDGE_'));
   assert.ok(knowledgeNames.length > 0);
   for (const name of knowledgeNames) {
+    if (Array.isArray(Defaults[name])) {
+      const set = knowledge.match(new RegExp(`^${name}\\s*=\\s*frozenset\\(\\{([^}]*)\\}\\)`, 'm'));
+      assert.ok(set, `${name} debe existir en tools/knowledge.py`);
+      assert.deepEqual(set[1].split(',').map(item => item.trim().replace(/^"|"$/g, '')).filter(Boolean).sort(), [...Defaults[name]].sort(), name);
+      continue;
+    }
     const match = knowledge.match(new RegExp(`^${name}\\s*=\\s*(\\d+|"[^"]*")\\s*$`, 'm'));
     assert.ok(match, `${name} debe existir en tools/knowledge.py`);
     assert.equal(match[1].startsWith('"') ? JSON.parse(match[1]) : Number(match[1]), Defaults[name], name);

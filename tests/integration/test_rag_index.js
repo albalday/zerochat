@@ -29,6 +29,9 @@ test('RagIndex - indexa con Orama y reconstruye el índice al invalidarlo', asyn
 });
 
 test('RagIndex - evita falsos positivos en tokens cortos (3M no coincide con TM) y prioriza boost de título', async () => {
+  const RagService = require('../../js/rag-service.js');
+  const Config = require('../../js/config-store.js');
+  Config.updateRuntime({ localRagActive: true });
   await RagStorage.saveDocument({
     title: 'ADOBE_2018_10K.pdf',
     chunks: [
@@ -47,10 +50,13 @@ test('RagIndex - evita falsos positivos en tokens cortos (3M no coincide con TM)
   assert.equal(res3M.count, 1);
   assert.equal(res3M.hits[0].documentTitle, '3M_2018_10K.pdf');
 
-  // 2. Query compleja con nombre de archivo, comillas y operadores booleanos
-  const resComplex = await RagIndex.search('3M_2018_10K.pdf "Cash Flows" "Capital expenditures" OR "Purchases"');
-  assert.ok(resComplex.count >= 1);
-  assert.equal(resComplex.hits[0].documentTitle, '3M_2018_10K.pdf');
+  // 2. Query compleja con nombre de archivo, comillas y operadores booleanos, preparada por knowledge_search
+  try {
+    const complex = await RagService.knowledgeSearch({ query: '3M_2018_10K.pdf "Cash Flows" "Capital expenditures" OR "Purchases"' });
+    assert.match(complex.text.split('\n')[1], /^1\. 3M_2018_10K\.pdf · Cash Flows/);
+  } finally {
+    Config.updateRuntime({ localRagActive: false });
+  }
 });
 
 test('RagIndex - construye un índice perezoso limitado a un documento', async () => {

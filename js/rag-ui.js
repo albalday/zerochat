@@ -166,9 +166,7 @@
   }
 
   function formatDocumentMetrics(document) {
-    const images = !Number.isInteger(document.imageCount) || document.imageCount < 0
-      ? t('rag_image_count_reload')
-      : t(document.imageCount === 1 ? 'rag_image_count_singular' : 'rag_image_count_plural', { count: document.imageCount });
+    const images = t(document.imageCount === 1 ? 'rag_image_count_singular' : 'rag_image_count_plural', { count: document.imageCount });
     return t('rag_doc_metrics_format', { chunks: document.chunkCount || 0, size: formatBytes(document.fileSize), images });
   }
 

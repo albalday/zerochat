@@ -221,9 +221,9 @@ test('IngestionEngine & FileParser - topes de descompresión: gzip en N/N+1, flu
   });
   const res = await Ingestion.processDocumentQueue(LocalSource, [mdFile], branch.id);
   assert.equal(res.processed, 1);
-  const storedImages = await RagStorage.getDocumentImages(res.documents[0].id);
-  assert.equal(storedImages.length, 1);
-  assert.equal(storedImages[0].mimeType, 'image/jpeg');
+  assert.equal(res.documents[0].imageCount, 1);
+  assert.equal((await RagStorage.getDocumentImage(res.documents[0].id, 'img_1'))?.mimeType, 'image/jpeg');
+  assert.equal(await RagStorage.getDocumentImage(res.documents[0].id, 'img_2'), null);
   const storedChunks = await RagStorage.getChunksByDocument(res.documents[0].id);
   assert.match(storedChunks.map(c => c.content).join('\n'), /\[Image omitted: Grande \(exceeds 6 MB limit\)\]/);
 

@@ -6,7 +6,7 @@ const { clearRagData } = require('../helpers/rag-data.js');
 
 beforeEach(clearRagData);
 
-test('RagStorage - una sola rama del navegador: guarda, consulta por alias, vacía conservando sus datos y valida entradas', async () => {
+test('RagStorage - una sola rama del navegador: guarda, borra, vacía conservando sus datos y valida entradas', async () => {
   const empty = await RagStorage.getLocalBranch();
   assert.deepEqual([empty.id, empty.name, empty.language], [BROWSER_RAG_BRANCH_ID, '', 'spanish'], 'Existe siempre, sin crearla');
   await RagStorage.updateLocalBranch({ name: 'n'.repeat(RAG_MAX_NAME_CHARS), language: 'english' });
@@ -35,13 +35,8 @@ test('RagStorage - una sola rama del navegador: guarda, consulta por alias, vac�
   assert.equal((await RagStorage.getChunks()).length, 3);
   assert.equal((await RagStorage.findDocumentByPath('manual.pdf')).id, document.id);
 
-  // Alias comunes de getChunkById: canónico, docId#idx y documentId directo.
-  assert.equal((await RagStorage.getChunkById(`${document.id}:chunk:0`)).content, 'Instalación del procesador LGA1155.');
-  assert.equal((await RagStorage.getChunkById(`${document.id}#1`)).content, 'Configuración de memoria DDR3.');
-  assert.equal((await RagStorage.getChunkById(document.id)).content, 'Instalación del procesador LGA1155.');
-
   assert.equal(await RagStorage.deleteDocument(second.id), true);
-  assert.equal(await RagStorage.getChunkById(`${second.id}:chunk:0`), null);
+  assert.deepEqual(await RagStorage.getChunksByDocument(second.id), []);
   await RagStorage.clearDocuments();
   assert.deepEqual([(await RagStorage.getDocuments()).length, (await RagStorage.getChunks()).length], [0, 0]);
   const kept = await RagStorage.getLocalBranch();

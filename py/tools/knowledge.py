@@ -37,7 +37,7 @@ _KNOWLEDGE_CHUNK_RE = re.compile(rf"^({RAG_ID_PATTERN})(?:[#:/](?:chunk:?)?(\d{{
 _KNOWLEDGE_IMAGE_RE = re.compile(rf"^(?:rag-image://)?({RAG_ID_PATTERN}):({RAG_IMAGE_ID_PATTERN})$")
 # Alineado con FTS5 unicode61: '_' es separador, no parte del término.
 _KNOWLEDGE_TERM_RE = re.compile(r"[^\W_]+")
-_KNOWLEDGE_STOPWORDS = frozenset({
+KNOWLEDGE_STOPWORDS = frozenset({
     "a", "al", "an", "and", "at", "by", "con", "de", "del", "el", "en", "for", "from",
     "in", "la", "las", "los", "of", "on", "para", "por", "the", "to", "un", "una", "with", "y",
 })
@@ -50,7 +50,7 @@ def _fold_diacritics(text: str) -> str:
 def _query_terms(query: str) -> list[str]:
     raw_terms = list(dict.fromkeys(_KNOWLEDGE_TERM_RE.findall(query.lower())))
     if len(raw_terms) > 2:
-        non_stop = [term for term in raw_terms if term not in _KNOWLEDGE_STOPWORDS]
+        non_stop = [term for term in raw_terms if term not in KNOWLEDGE_STOPWORDS]
         if non_stop:
             raw_terms = non_stop
     return raw_terms[:KNOWLEDGE_MAX_QUERY_TERMS]

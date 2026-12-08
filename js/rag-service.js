@@ -14,14 +14,13 @@
 })(typeof self !== 'undefined' ? self : this, function (Utils, Defaults) {
   'use strict';
 
-  const { resolveDep, SAFE_IMAGE_MIME_TYPES } = Utils;
+  const { resolveDep, dataUrlByteSize, SAFE_IMAGE_MIME_TYPES } = Utils;
   const {
     KNOWLEDGE_MAX_QUERY_CHARS, KNOWLEDGE_MAX_QUERY_TERMS, KNOWLEDGE_DEFAULT_RESULTS, KNOWLEDGE_MAX_RESULTS, KNOWLEDGE_RESULTS_PER_DOCUMENT,
-    KNOWLEDGE_LIST_MAX, KNOWLEDGE_READ_MAX_NEIGHBORS, KNOWLEDGE_READ_MAX_CHARS, KNOWLEDGE_CHUNK_SEPARATOR, KNOWLEDGE_RRF_K
+    KNOWLEDGE_LIST_MAX, KNOWLEDGE_READ_MAX_NEIGHBORS, KNOWLEDGE_READ_MAX_CHARS, KNOWLEDGE_CHUNK_SEPARATOR, KNOWLEDGE_RRF_K, KNOWLEDGE_STOPWORDS
   } = Defaults;
   const getConfig = () => resolveDep('ChatConfig', './config-store.js');
   const getManager = () => resolveDep('ChatMCP', './mcp.js').manager;
-  const getFileParser = () => resolveDep('ChatFileParser', './file-parser.js');
   const getIngestion = () => resolveDep('ChatIngestionEngine', './ingestionEngine.js');
   // La rama del navegador se carga al usarla: el runner de Node, que solo consulta el servidor, no tiene IndexedDB ni Orama.
   const getStorage = () => resolveDep('ChatRagStorage', './ragStorage.js');
@@ -33,10 +32,7 @@
   const IMAGE_RE = new RegExp(`^(?:rag-image://)?(${ID_PATTERN}):([A-Za-z0-9_.-]{1,80})$`);
   // Como el tokenizador unicode61 de FTS5: letras y dígitos; '_' separa términos.
   const TERM_RE = /[\p{L}\p{N}\p{M}]+/gu;
-  const STOPWORDS = new Set([
-    'a', 'al', 'an', 'and', 'at', 'by', 'con', 'de', 'del', 'el', 'en', 'for', 'from',
-    'in', 'la', 'las', 'los', 'of', 'on', 'para', 'por', 'the', 'to', 'un', 'una', 'with', 'y'
-  ]);
+  const STOPWORDS = new Set(KNOWLEDGE_STOPWORDS);
   // Extracto de un acierto de la rama del navegador, del tamaño aproximado del snippet de FTS5.
   const SNIPPET_MAX_CHARS = 320;
 
@@ -151,7 +147,6 @@
       result = await getIndex().search(terms.join(' '), { limit, groupByDocument: true, maxPerDocument: KNOWLEDGE_RESULTS_PER_DOCUMENT });
     }
     const normTerms = new Set(terms.map(foldDiacritics));
-    const chunks = await Promise.all(result.hits.map(hit => getStorage().getChunkById(hit.chunkId)));
     return result.hits.map((hit, index) => ({
       branch: branch.name,
       rank: index + 1,
@@ -160,8 +155,8 @@
       documentId: hit.documentId,
       title: hit.sectionTitle,
       docTitle: hit.documentTitle,
-      pageStart: chunks[index]?.pageStart ?? null,
-      pageEnd: chunks[index]?.pageEnd ?? null,
+      pageStart: hit.pageStart,
+      pageEnd: hit.pageEnd,
       snippet: snippet(hit.content, terms)
     }));
   }
@@ -290,12 +285,11 @@
   async function readLocalImage(ref, documentId, imageId) {
     const image = await getStorage().getDocumentImage(documentId, imageId);
     if (!image?.dataUrl) return errorResult(`Image ${ref} is not in the active knowledge branches.`);
-    const dataUrl = image.isCmyk ? await getFileParser().convertCmykDataUrlToRgb(image.dataUrl) : image.dataUrl;
-    const [header, data = ''] = String(dataUrl).split(',', 2);
+    const [header, data = ''] = String(image.dataUrl).split(',', 2);
     const rawMime = header.startsWith('data:') ? header.slice(5).split(';')[0].trim().toLowerCase() : '';
     const mimeType = rawMime === 'image/jpg' ? 'image/jpeg' : rawMime;
     if (!SAFE_IMAGE_MIME_TYPES.has(mimeType)) return errorResult(`Image format '${mimeType || 'unknown'}' is not supported for vision.`);
-    const bytes = Math.floor(data.length * 3 / 4) - (data.endsWith('==') ? 2 : data.endsWith('=') ? 1 : 0);
+    const bytes = dataUrlByteSize(image.dataUrl);
     if (bytes <= 0) return errorResult('The stored image is empty.');
     const { MAX_RAG_IMAGE_BYTES } = getIngestion();
     if (bytes > MAX_RAG_IMAGE_BYTES) return errorResult(`Image exceeds the maximum size of ${MAX_RAG_IMAGE_BYTES} bytes.`);

@@ -151,8 +151,8 @@ test('ContextManager - buildOptimizedContext preserva pares atómicos, poda tool
   const activeRag = ChatContextManager.buildOptimizedContext([
     { role: 'system', content: 'Eres un analista.' },
     { role: 'user', content: 'Dame el EBITDA de Walmart.' },
-    { role: 'assistant', content: null, tool_calls: [{ id: 'call_read', function: { name: 'read_knowledge_chunk', arguments: '{"chunkIds":["c1"]}' } }] },
-    { role: 'tool', tool_call_id: 'call_read', name: 'read_knowledge_chunk', content: tableContent }
+    { role: 'assistant', content: null, tool_calls: [{ id: 'call_read', function: { name: 'knowledge_read', arguments: '{"chunkIds":["c1"]}' } }] },
+    { role: 'tool', tool_call_id: 'call_read', name: 'knowledge_read', content: tableContent }
   ], { model: 'configured-model', totalContextLimit: 150000 });
   const ragTool = activeRag.messages.find(m => m.role === 'tool');
   assert.ok(!ragTool.content.includes('Truncated by ChatContextManager'));
@@ -572,7 +572,7 @@ test('ContextManager - truncateToolContent preserva todos los fragmentos en sali
   const multiChunkOutput = [chunk1, chunk2, chunk3, chunk4].join('\n\n---\n\n');
   const maxBudget = 10000;
 
-  const truncated = ChatContextManager.truncateToolContent(multiChunkOutput, maxBudget, 'read_knowledge_chunk');
+  const truncated = ChatContextManager.truncateToolContent(multiChunkOutput, maxBudget, 'knowledge_read');
 
   // 1. Debe respetar el presupuesto máximo
   assert.ok(truncated.length <= maxBudget, `Debe respetar el límite de caracteres (actual: ${truncated.length})`);

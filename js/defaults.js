@@ -109,6 +109,11 @@
   const KNOWLEDGE_READ_MAX_CHARS = 40000;
   const KNOWLEDGE_CHUNK_SEPARATOR = '\n\n---\n\n';
   const KNOWLEDGE_RRF_K = 60;
+  // Palabras vacías que se quitan de una consulta de más de dos términos.
+  const KNOWLEDGE_STOPWORDS = Object.freeze([
+    'a', 'al', 'an', 'and', 'at', 'by', 'con', 'de', 'del', 'el', 'en', 'for', 'from',
+    'in', 'la', 'las', 'los', 'of', 'on', 'para', 'por', 'the', 'to', 'un', 'una', 'with', 'y'
+  ]);
   const RAG_MAX_DESCRIPTION_CHARS = 1000;
   // Con el lado menor por debajo de esto suelen ser iconos, viñetas y logos, que no merecen una llamada al modelo: un
   // gráfico o una tabla legibles rara vez miden menos.
@@ -132,6 +137,7 @@
     KNOWLEDGE_READ_MAX_CHARS,
     KNOWLEDGE_CHUNK_SEPARATOR,
     KNOWLEDGE_RRF_K,
+    KNOWLEDGE_STOPWORDS,
     DEFAULT_DESCRIBE_MIN_SIDE,
     USER_BROWSERS,
     OWN_SYSTEM_ENGINES,

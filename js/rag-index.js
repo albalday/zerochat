@@ -49,7 +49,10 @@
           sectionTitle: chunk.title || '',
           content: chunk.content || '',
           fileType: document.fileType || '',
-          order: chunk.order || 0
+          order: chunk.order || 0,
+          // Fuera del esquema: no se indexan, pero vuelven en cada acierto sin releer el fragmento.
+          pageStart: chunk.pageStart ?? null,
+          pageEnd: chunk.pageEnd ?? null
         };
       });
       await Orama.insertMultiple(db, records, 250);
@@ -95,44 +98,15 @@
     }
   }
 
-  const COMMON_STOPWORDS = new Set([
-    'of', 'the', 'in', 'and', 'to', 'for', 'with', 'on', 'at', 'from', 'by', 'an', 'a',
-    'de', 'la', 'el', 'los', 'las', 'en', 'y', 'del', 'al', 'por', 'con', 'para'
-  ]);
-
-  function prepareSearchQuery(rawQuery) {
-    if (!rawQuery) return { cleanedTerm: '', tolerance: 0 };
-    // 1. Eliminar extensiones de archivo que solo añaden ruido (.pdf, .txt, etc.)
-    let cleaned = String(rawQuery).replace(/\.(?:pdf|txt|md|csv|json)\b/gi, ' ');
-    // 2. Eliminar operadores booleanos aislados en mayúsculas
-    cleaned = cleaned.replace(/\b(?:OR|AND|NOT)\b/g, ' ');
-    // 3. Normalizar guiones y barras bajas a espacios para que "3M_2018_10K" se busque como términos individuales
-    cleaned = cleaned.replace(/[_\-]+/g, ' ');
-    // 4. Limpiar comillas, corchetes y caracteres conflictivos para el tokenizador
-    cleaned = cleaned.replace(/["'()[\]{}#*:;]/g, ' ');
-    cleaned = cleaned.replace(/\s+/g, ' ').trim();
-
-    // 5. Filtrar palabras vacías (stopwords) comunes cuando hay múltiples términos
-    const tokens = cleaned.split(/\s+/).filter(Boolean);
-    const nonStopTokens = tokens.filter(t => !COMMON_STOPWORDS.has(t.toLowerCase()));
-    const effectiveTokens = (tokens.length > 2 && nonStopTokens.length > 0) ? nonStopTokens : tokens;
-    const finalTerm = effectiveTokens.join(' ');
-
-    // 6. Tolerancia inteligente:
-    // Si contiene tokens cortos (<= 3 caracteres como "3M", "AMD", "Q1", "SEC"), usar tolerance 0
-    // para evitar falsos positivos por distancia Levenshtein (ej. "3M" <-> "TM" o "PM")
-    const hasShortToken = effectiveTokens.some(t => t.length > 0 && t.length <= 3);
-    const tolerance = hasShortToken ? 0 : 1;
-
-    return { cleanedTerm: finalTerm || String(rawQuery).trim(), tolerance };
-  }
-
+  /**
+   * Busca `term`: los términos ya preparados por js/rag-service.js (partidos como FTS5, sin palabras vacías y con el
+   * tope de términos). Con algún término corto (≤ 3 caracteres: «3M», «AMD», «Q1») no hay tolerancia difusa, para
+   * que «3M» no coincida con «TM» por distancia de Levenshtein.
+   */
   async function searchIndex(db, term, options = {}) {
-    const rawQuery = String(term || '').trim();
-    if (!rawQuery) return { count: 0, elapsed: null, hits: [] };
-    const { cleanedTerm, tolerance: autoTolerance } = prepareSearchQuery(rawQuery);
+    const cleanedTerm = String(term || '').trim();
     if (!cleanedTerm) return { count: 0, elapsed: null, hits: [] };
-
+    const autoTolerance = cleanedTerm.split(/\s+/).some(token => token.length <= 3) ? 0 : 1;
     const tolerance = Number.isInteger(options.tolerance) ? options.tolerance : autoTolerance;
     const limit = Number(options.limit) > 0 ? Number(options.limit) : 10;
 
@@ -181,7 +155,9 @@
         documentTitle: hit.document.rawTitle || hit.document.documentTitle,
         sectionTitle: hit.document.sectionTitle,
         content: hit.document.content,
-        order: hit.document.order
+        order: hit.document.order,
+        pageStart: hit.document.pageStart ?? null,
+        pageEnd: hit.document.pageEnd ?? null
       }))
     };
   }

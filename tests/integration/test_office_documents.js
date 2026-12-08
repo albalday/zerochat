@@ -42,8 +42,8 @@ test('Ingesta RAG: los documentos ofimáticos se indexan con sus imágenes antes
   assert.equal(byTitle['ventas.ods'].fileType, 'ods');
   for (const document of documents) assert.equal(document.imageCount, 1, document.title);
 
-  const textImages = await RagStorage.getDocumentImages(byTitle['informe.odt'].id);
-  assert.equal(textImages[0].mimeType, 'image/png');
+  const textImage = await RagStorage.getDocumentImage(byTitle['informe.odt'].id, 'img_1');
+  assert.equal(textImage?.mimeType, 'image/png');
   const textChunks = await RagStorage.getChunksByDocument(byTitle['informe.odt'].id);
   assert.ok(textChunks.some(chunk => chunk.content.includes(`rag-image://${byTitle['informe.odt'].id}:img_1`)));
 
