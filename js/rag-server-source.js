@@ -27,7 +27,14 @@
   const listBranches = async () => (await request('zerochat/rag/branches/list')).branches;
   const getBranch = async id => (await request('zerochat/rag/branches/get', { branchId: id })).branch;
   const createBranch = async fields => (await request('zerochat/rag/branches/create', { branch: fields })).branch;
-  const updateBranch = async (id, fields) => (await request('zerochat/rag/branches/update', { branchId: id, branch: fields })).branch;
+  /** Guarda nombre, idioma y descripción; si la rama está activa, el contexto del modelo los toma ya en el próximo turno. */
+  async function updateBranch(id, fields) {
+    const { branch } = await request('zerochat/rag/branches/update', { branchId: id, branch: fields });
+    const Config = getConfig();
+    const active = Config.getActive().serverRagBranches;
+    if (active.some(item => item.id === id)) Config.updateRuntime({ serverRagBranches: active.map(item => (item.id === id ? branch : item)) });
+    return branch;
+  }
   async function deleteBranch(id) {
     await request('zerochat/rag/branches/delete', { branchId: id });
     clearImages();

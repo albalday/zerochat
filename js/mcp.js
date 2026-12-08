@@ -475,21 +475,37 @@
       this.projectSnapshot = data ? { cwd: cwd || '', data } : null;
     }
 
-    /** Aplica y respalda el entorno guardado por el servidor para `cwd` (`general` si vacío). */
+    /**
+     * Aplica y respalda el entorno guardado por el servidor para `cwd` (`general` si vacío). Las ramas RAG activas
+     * cuyo fichero ya no existe (fuera de `serverRagBranches`, p. ej. borradas a mano) salen de la selección del
+     * proyecto sin pedir la lista de ramas; aún sin estado conectado (connect) basta con tener la sesión.
+     */
     applyProjectEnvironment(cwd, env) {
-      if (env && typeof env === 'object') getConfig().applyProjectEnvironment(projectOfDirectory(cwd), env);
+      if (!env || typeof env !== 'object') return;
+      const project = projectOfDirectory(cwd);
+      const { serverRagBranchIds, serverRagBranches } = getConfig().applyProjectEnvironment(project, env);
+      if (!env.saved || !this.client) return;
+      const kept = serverRagBranchIds.filter(id => serverRagBranches.some(branch => branch.id === id));
+      if (kept.length === serverRagBranchIds.length) return;
+      getConfig().updateRuntime({ serverRagBranchIds: kept });
+      this.writeProjectEnvironment(project, { serverRagBranchIds: kept })
+        .catch(error => console.warn('[MCP] Could not persist pruned server RAG branches:', error));
+    }
+
+    /** Guarda en SQLite el entorno del proyecto `project` de la sesión y lo respalda en el navegador. */
+    async writeProjectEnvironment(project, patch) {
+      const Config = getConfig();
+      const res = await this.request('zerochat/project/environment/set', patch);
+      if (Array.isArray(res.projectEnvironment?.serverRagBranches)) {
+        Config.updateRuntime({ serverRagBranches: res.projectEnvironment.serverRagBranches });
+      }
+      return Config.backupProjectEnvironment(project, res.projectEnvironment);
     }
 
     /** Guarda el entorno del proyecto activo en SQLite; sin conexión, en el respaldo local de general. */
     async saveProjectEnvironment(patch) {
+      if (this.isConnected()) return this.writeProjectEnvironment(currentProject(), patch);
       const Config = getConfig();
-      if (this.isConnected()) {
-        const res = await this.request('zerochat/project/environment/set', patch);
-        if (Array.isArray(res.projectEnvironment?.serverRagBranches)) {
-          Config.updateRuntime({ serverRagBranches: res.projectEnvironment.serverRagBranches });
-        }
-        return Config.backupProjectEnvironment(currentProject(), res.projectEnvironment);
-      }
       return Config.backupProjectEnvironment('', { ...Config.getGeneralEnvironment(), ...patch, updatedAt: Date.now() });
     }
 

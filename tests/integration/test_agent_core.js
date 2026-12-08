@@ -158,7 +158,10 @@ test('AgentCore - las definiciones y la guía del prompt siguen los interruptore
   assert.deepEqual(knowledgeOffered(ConfigStore.normalize({ localRagActive: true })), knowledgeNames);
   const { manager } = require('../../js/mcp.js');
   const previousIsConnected = manager.isConnected;
-  const serverOnly = ConfigStore.normalize({ serverRagBranchIds: ['manuales'] });
+  const serverOnly = ConfigStore.normalize({
+    serverRagBranchIds: ['manuales'],
+    serverRagBranches: [{ id: 'manuales', name: 'Manuales', language: 'spanish', description: '' }]
+  });
   try {
     manager.isConnected = () => true;
     assert.deepEqual(knowledgeOffered(serverOnly), knowledgeNames);

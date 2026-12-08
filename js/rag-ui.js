@@ -86,13 +86,16 @@
     return isConnected() ? [...ids, ...serverSource().activeBranchIds()] : ids;
   }
 
-  /** Guarda las ramas activas del proyecto, cada una en su base, y devuelve las activas. */
+  /**
+   * Guarda las ramas activas del proyecto, cada una en su base, y devuelve las activas. El servidor va primero: si
+   * rechaza el cambio, la rama del navegador no cambia.
+   */
   async function setActiveBranchIds(ids) {
-    if (!inServerMode()) localSource().setActive(ids.includes(BROWSER_RAG_BRANCH_ID));
     if (isConnected()) {
       const serverIds = ids.filter(id => !isLocal(id));
       if (JSON.stringify(serverIds) !== JSON.stringify(serverSource().activeBranchIds())) await serverSource().setActiveBranchIds(serverIds);
     }
+    if (!inServerMode()) localSource().setActive(ids.includes(BROWSER_RAG_BRANCH_ID));
     return getActiveBranchIds();
   }
 
@@ -688,6 +691,7 @@
       try {
         await changeActiveBranches([]);
       } catch (error) {
+        paintBranchList(cachedBranches, getActiveBranchIds());
         await showActionError(error);
       }
     });
@@ -788,7 +792,7 @@
 
   /**
    * Sincroniza el panel y el botón de la barra con la conexión y el modo de ejecución: si cambian las ramas visibles,
-   * vuelve a la lista y descarta de la selección las ramas del servidor que ya no existen.
+   * vuelve a la lista. Las ramas del servidor borradas en disco se podan al aplicar el entorno del proyecto (js/mcp.js).
    */
   function syncScope() {
     const nextScope = scopeKey();
@@ -796,9 +800,6 @@
       shownScope = nextScope;
       cachedBranches = [];
       activeView = 'list';
-      if (!$('rag-modal').open && isConnected() && serverSource().activeBranchIds().length > 0) {
-        listBranches().then(pruneSelections).catch(reportError);
-      }
     }
     refresh().catch(reportError);
   }

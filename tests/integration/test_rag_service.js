@@ -7,7 +7,7 @@ const MCP = require('../../js/mcp.js');
 const Defaults = require('../../js/defaults.js');
 const { clearRagData } = require('../helpers/rag-data.js');
 
-const { KNOWLEDGE_LIST_MAX, KNOWLEDGE_READ_MAX_CHARS, KNOWLEDGE_CHUNK_SEPARATOR, KNOWLEDGE_RESULTS_PER_DOCUMENT } = Defaults;
+const { KNOWLEDGE_MAX_QUERY_CHARS, KNOWLEDGE_LIST_MAX,KNOWLEDGE_READ_MAX_CHARS, KNOWLEDGE_CHUNK_SEPARATOR, KNOWLEDGE_RESULTS_PER_DOCUMENT } = Defaults;
 const SERVER_BRANCH = { id: 'manuales', name: 'Manuales', language: 'english', description: 'Service guides' };
 
 /**
@@ -68,6 +68,9 @@ test('RagService - sin ramas activas no hay herramientas ni contexto; sin conexi
   assert.equal(RagService.hasActiveKnowledge(Config.getActive()), false, 'Ramas del servidor sin conexión no cuentan');
   assert.equal(RagService.serverKnowledgeContext(Config.getActive()), '');
   serveKnowledge();
+  Config.updateRuntime({ serverRagBranches: [] });
+  assert.equal(RagService.hasActiveKnowledge(Config.getActive()), false, 'Una rama activa sin fichero en disco no cuenta');
+  activateServer();
   assert.equal(RagService.hasActiveKnowledge(Config.getActive()), true);
   assert.match(RagService.serverKnowledgeContext(Config.getActive()), /^\[ACTIVE KNOWLEDGE BASE: Manuales \(english — Service guides\)\]/);
   Config.updateRuntime({ localRagActive: true });
@@ -80,6 +83,9 @@ test('RagService - solo la rama del navegador: busca con tope por documento, fil
   const alpha = await saveText('alpha.md', ['turbina eólica uno', 'turbina dos', 'turbina tres', 'turbina cuatro']);
   await saveText('beta.md', ['turbina beta']);
   assert.match((await RagService.knowledgeSearch({ query: ' , ' })).error, /no searchable words/);
+  assert.equal((await RagService.knowledgeSearch({ query: 'turbina'.padEnd(KNOWLEDGE_MAX_QUERY_CHARS) })).success, true);
+  assert.match((await RagService.knowledgeSearch({ query: 'turbina'.padEnd(KNOWLEDGE_MAX_QUERY_CHARS + 1) })).error,
+    new RegExp(`cannot exceed ${KNOWLEDGE_MAX_QUERY_CHARS} characters`));
 
   const search = await RagService.knowledgeSearch({ query: 'turbina', limit: 20 });
   assert.match(search.text, /^\[KNOWLEDGE SEARCH "turbina" in Browser: \d+ results\]/);
@@ -123,7 +129,7 @@ test('RagService - imagen del navegador como evidencia visual con los formatos d
     { id: 'img_1', page: 2, label: 'Diagrama', dataUrl: 'data:image/jpg;base64,AAAA' },
     { id: 'img_svg', label: 'Svg', dataUrl: 'data:image/svg+xml;base64,PHN2Zz4=' }
   ]);
-  const image = await RagService.knowledgeImage({ ref: `rag-image://${document.id}:img_1` });
+  const image = await RagService.knowledgeImage({ ref: `${document.id}:img_1` });
   assert.deepEqual(image, { success: true, imageRef: `rag-image://${document.id}:img_1`, label: 'Diagrama', page: 2, mimeType: 'image/jpeg', dataUrl: 'data:image/jpeg;base64,AAAA' });
   assert.match((await RagService.knowledgeImage({ ref: `rag-image://${document.id}:img_svg` })).error, /not supported for vision/);
   assert.match((await RagService.knowledgeImage({ ref: 'imagen.png' })).error, /ref must look like/);

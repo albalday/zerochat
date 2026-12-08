@@ -16,7 +16,7 @@
 
   const { resolveDep, SAFE_IMAGE_MIME_TYPES } = Utils;
   const {
-    KNOWLEDGE_MAX_QUERY_TERMS, KNOWLEDGE_DEFAULT_RESULTS, KNOWLEDGE_MAX_RESULTS, KNOWLEDGE_RESULTS_PER_DOCUMENT,
+    KNOWLEDGE_MAX_QUERY_CHARS, KNOWLEDGE_MAX_QUERY_TERMS, KNOWLEDGE_DEFAULT_RESULTS, KNOWLEDGE_MAX_RESULTS, KNOWLEDGE_RESULTS_PER_DOCUMENT,
     KNOWLEDGE_LIST_MAX, KNOWLEDGE_READ_MAX_NEIGHBORS, KNOWLEDGE_READ_MAX_CHARS, KNOWLEDGE_CHUNK_SEPARATOR, KNOWLEDGE_RRF_K
   } = Defaults;
   const getConfig = () => resolveDep('ChatConfig', './config-store.js');
@@ -44,7 +44,8 @@
   // Ramas activas
   // ==========================================================================
 
-  const serverActive = config => config.serverRagBranchIds.length > 0 && getManager().isConnected();
+  // serverRagBranches solo trae las ramas activas que existen en disco: una borrada a mano no ofrece las herramientas.
+  const serverActive = config => config.serverRagBranches.length > 0 && getManager().isConnected();
 
   /** Hay alguna rama de conocimiento activa para el turno: la del navegador o alguna del servidor conectado. */
   const hasActiveKnowledge = config => config.localRagActive === true || serverActive(config);
@@ -199,6 +200,7 @@
     if (!hasActiveKnowledge(config)) return errorResult(NO_BRANCHES);
     if (config.localRagActive !== true) return serverTool('knowledge_search', args, signal);
     const query = String(args.query ?? '');
+    if (query.length > KNOWLEDGE_MAX_QUERY_CHARS) return errorResult(`query cannot exceed ${KNOWLEDGE_MAX_QUERY_CHARS} characters.`);
     const document = String(args.document ?? '').trim();
     const terms = queryTerms(query);
     if (!terms.length) return errorResult('The query has no searchable words.');
@@ -315,8 +317,10 @@
     const ref = String(args.ref ?? '').trim();
     const parsed = ref.match(IMAGE_RE);
     if (!parsed) return errorResult('ref must look like rag-image://<document_id>:<image_id>.');
-    if (config.localRagActive === true && await getStorage().getDocumentById(parsed[1])) return readLocalImage(ref, parsed[1], parsed[2]);
-    if (serverActive(config)) return readServerImage(ref, args, signal);
+    // Sin esquema, la referencia no se mostraría en el chat (Utils.sanitizeImageUrl solo admite rag-image://).
+    const canonicalRef = `rag-image://${parsed[1]}:${parsed[2]}`;
+    if (config.localRagActive === true && await getStorage().getDocumentById(parsed[1])) return readLocalImage(canonicalRef, parsed[1], parsed[2]);
+    if (serverActive(config)) return readServerImage(canonicalRef, { ...args, ref: canonicalRef }, signal);
     return errorResult(`Image ${ref} is not in the active knowledge branches.`);
   }
 

@@ -13291,6 +13291,8 @@ def knowledge_search_hits(query: str, document: str = "", limit: int = KNOWLEDGE
     local con la misma clave. Sin ramas activas devuelve listas vacías; una consulta sin palabras es ValueError."""
     if not isinstance(query, str) or not isinstance(document, str):
         raise ValueError("query and document must be text.")
+    if len(query) > KNOWLEDGE_MAX_QUERY_CHARS:
+        raise ValueError(f"query cannot exceed {KNOWLEDGE_MAX_QUERY_CHARS} characters.")
     branches = active_knowledge_branches(ctx)
     if not branches:
         return {"branches": [], "hits": []}
@@ -13466,7 +13468,8 @@ def knowledge_image(ref: str, ctx: SecurityContext | None = None) -> str:
             if len(raw) > READ_FILE_IMAGE_MAX_BYTES:
                 return _tool_error(f"Image exceeds the maximum size of {READ_FILE_IMAGE_MAX_BYTES} bytes.")
             label = str(record.get("label") or "")
-            clean_ref = ref.strip()
+            # Siempre con esquema: sin él, el chat no muestra la imagen que el modelo incruste.
+            clean_ref = f"rag-image://{parsed.group(1)}:{parsed.group(2)}"
             return json.dumps({
                 "success": True,
                 "ref": clean_ref,
