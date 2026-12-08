@@ -34,7 +34,7 @@ RAG_MAX_TITLE_CHARS = 1024
 RAG_MAX_CHUNK_CHARS = 32000
 RAG_MAX_DOCUMENT_CHUNKS = 20000
 RAG_MAX_DOCUMENT_IMAGES = 200
-# Cuerpo HTTP de una parte de subida y tope de una página de lectura (cabe una imagen de 6 MiB = 8 MiB en base64 + sobre JSON).
+# Cuerpo HTTP de una parte de subida (cabe una imagen de 6 MiB = 8 MiB en base64 + sobre JSON).
 RAG_PART_MAX_BYTES = 9 * 1024 * 1024
 # Un documento que lleva más de esto a medio subir es un resto de una subida interrumpida.
 RAG_UPLOAD_STALE_MS = 60 * 60 * 1000
@@ -454,37 +454,6 @@ def rag_delete_document(branch_id: str, document_id) -> bool:
     document_id = validate_rag_id(document_id, "documentId")
     with open_rag_branch(branch_id) as conn, _rag_write(conn):
         return conn.execute("DELETE FROM documents WHERE id = ?;", (document_id,)).rowcount > 0
-
-
-def rag_read_document(branch_id: str, document_id, kind, offset) -> dict:
-    """Página de fragmentos o imágenes de un documento publicado desde `offset`, hasta RAG_PART_MAX_BYTES
-    (al menos un elemento); `nextOffset` es None en la última."""
-    document_id = validate_rag_id(document_id, "documentId")
-    if kind not in ("chunks", "images"):
-        raise ValueError("kind debe ser chunks o images")
-    if isinstance(offset, bool) or not isinstance(offset, int) or offset < 0:
-        raise ValueError("offset debe ser un entero no negativo")
-    with open_rag_branch(branch_id) as conn:
-        if not conn.execute("SELECT 1 FROM documents WHERE id = ? AND status = 'ready';", (document_id,)).fetchone():
-            raise RagNotFoundError("El documento no existe")
-        if kind == "chunks":
-            cursor = conn.execute("SELECT ord, title, content, page_start, page_end FROM chunks WHERE document_id = ?"
-                                  " ORDER BY ord LIMIT -1 OFFSET ?;", (document_id, offset))
-            to_item = lambda row: {"order": row["ord"], "title": row["title"], "content": row["content"],  # noqa: E731
-                                   "pageStart": row["page_start"], "pageEnd": row["page_end"]}
-        else:
-            cursor = conn.execute("SELECT record_json FROM images WHERE document_id = ? ORDER BY ord LIMIT -1 OFFSET ?;",
-                                  (document_id, offset))
-            to_item = lambda row: json.loads(row["record_json"])  # noqa: E731
-        items, size = [], 0
-        for row in cursor:
-            item = to_item(row)
-            item_size = len(json.dumps(item))
-            if items and size + item_size > RAG_PART_MAX_BYTES:
-                return {"items": items, "nextOffset": offset + len(items)}
-            items.append(item)
-            size += item_size
-        return {"items": items, "nextOffset": None}
 
 
 def rag_find_image(document_id, image_id) -> dict | None:

@@ -15,7 +15,6 @@
   const { t } = I18n;
   const { RAG_LANGUAGE_LABEL_KEYS, RAG_MAX_NAME_CHARS, RAG_MAX_DESCRIPTION_CHARS, DEFAULT_DESCRIBE_MIN_SIDE } = Defaults;
   const ingestion = () => resolveDep('ChatIngestionEngine', './ingestionEngine.js');
-  const backup = () => resolveDep('ChatRagBackup', './rag-backup.js');
   const getConfig = () => resolveDep('ChatConfig', './config-store.js');
   const getState = () => resolveDep('ChatState', './state.js');
   const getDialogs = () => resolveDep('ChatDialogs', './ui-dialogs.js');
@@ -226,7 +225,6 @@
     }
 
     const openTitle = escapeHtml(t('rag_open_branch_title'));
-    const exportTitle = escapeHtml(t('rag_export_branch'));
     const deleteTitle = escapeHtml(t('rag_delete_branch'));
 
     list.innerHTML = branches.map(branch => {
@@ -246,7 +244,6 @@
           <span class="rag-branch-metrics">${escapeHtml(formatBranchMetrics(branch.metrics))} · <span class="rag-branch-lang-inline">${Icons.get('globe', { size: 12 })} <span>${escapeHtml(formatBranchLanguage(branch.language))}</span></span></span>
         </button>
         <div class="rag-branch-row-actions">
-          <button type="button" class="btn-secondary rag-row-icon-btn" data-rag-export="${id}" title="${exportTitle}" aria-label="${exportTitle}">${Icons.get('download', { size: 14 })}</button>
           <button type="button" class="btn-danger-outline rag-row-icon-btn" data-rag-delete="${id}" title="${deleteTitle}" aria-label="${deleteTitle}">${Icons.get('trash', { size: 14 })}</button>
           <button type="button" class="btn-secondary rag-row-icon-btn" data-rag-open="${id}" title="${openTitle}" aria-label="${openTitle}">${Icons.get('chevron-right', { size: 14 })}</button>
         </div>
@@ -340,18 +337,6 @@
 
   const showBranchFeedback = (message, type) => showTimedStatus($('rag-branch-feedback'), message, type);
 
-  /** Muestra el progreso en el texto del botón y restaura su contenido al terminar. */
-  async function withButtonProgress(button, operation) {
-    const previousHtml = button.innerHTML;
-    button.disabled = true;
-    try {
-      return await operation(text => { button.textContent = text; });
-    } finally {
-      button.disabled = false;
-      button.innerHTML = previousHtml;
-    }
-  }
-
   /** Diálogo de conocimiento con dos vistas internas: lista de ramas y detalle/documentos de una rama. */
   function getRagModalHTML() {
     return `<div class="modal-header settings-section-header">
@@ -378,11 +363,6 @@
               ${Icons.get('plus', { size: 14 })}
               <span data-i18n="rag_btn_new_branch">Nueva rama</span>
             </button>
-            <button type="button" id="btn-rag-import-branch" class="btn-secondary">
-              ${Icons.get('upload', { size: 14 })}
-              <span data-i18n="rag_import_branch">Restaurar</span>
-            </button>
-            <input id="rag-import-input" type="file" accept="application/json,.json,.gz,.json.gz,application/gzip" hidden>
           </div>
           <div id="rag-source-group" class="rag-list-toolbar-group" hidden>
             <label for="rag-source-select" data-i18n="rag_source_label" data-i18n-title="rag_source_title" title="">Base</label>
@@ -407,10 +387,6 @@
           </button>
           <span id="rag-detail-title" class="rag-detail-title"></span>
           <div id="rag-detail-actions" class="rag-detail-actions" hidden>
-            <button type="button" id="btn-rag-export-branch" class="btn-secondary" data-i18n-title="rag_export_branch" title="Respaldo">
-              ${Icons.get('download', { size: 13 })}
-              <span class="btn-text-responsive" data-i18n="rag_export_branch">Respaldo</span>
-            </button>
             <button type="button" id="btn-rag-delete-branch" class="btn-danger-outline" data-i18n-title="rag_delete_branch" title="Eliminar">
               ${Icons.get('trash', { size: 13 })}
               <span class="btn-text-responsive" data-i18n="rag_delete_branch">Eliminar</span>
@@ -645,39 +621,6 @@
     updateToolbarStatus();
   }
 
-  async function exportBranch(branchId, button) {
-    if (!branchId) return;
-    await withButtonProgress(button, async setText => {
-      setText(t('rag_export_starting'));
-      const { blob, filename } = await backup().exportBranchBlob(source(), branchId, {
-        compress: true,
-        onProgress: ({ current, total, percent }) => setText(t('rag_export_progress', { percent, current, total }))
-      });
-      Utils.downloadFile(blob, filename);
-      setText(t('rag_export_done'));
-      await new Promise(resolve => setTimeout(resolve, 1500));
-    });
-  }
-
-  async function importBranchFile(file) {
-    const branch = await withButtonProgress($('btn-rag-import-branch'), async setText => {
-      setText(t('rag_import_decompressing'));
-      let text;
-      try {
-        text = await backup().readBackupText(file);
-      } catch (error) {
-        if (error.name === 'RangeError' || error.code === 'ERR_STRING_TOO_LONG' || error.code === 'DECOMPRESSED_TOO_LARGE') throw new Error(t('rag_import_too_large'));
-        throw error;
-      }
-      if (!text) throw new Error(t('rag_import_empty'));
-      setText(t('rag_import_starting'));
-      return backup().importBranch(source(), text, ({ current, total, percent }) => setText(t('rag_import_progress', { percent, current, total })));
-    });
-    await renderListView();
-    updateToolbarStatus();
-    await getDialogs().alert(t('notice_branch_restored', { name: branch.name }), { type: 'success' });
-  }
-
   async function refresh() {
     if ($('rag-modal').open) {
       if (activeView === 'detail' && !editor.creating && editor.id) await openBranchDetail(editor.id);
@@ -697,17 +640,6 @@
     $('btn-rag-new-branch').addEventListener('click', openNewBranchView);
     $('rag-source-select').addEventListener('change', event => {
       getConfig().updateRuntime({ ragSource: event.target.value });
-    });
-    const importInput = $('rag-import-input');
-    $('btn-rag-import-branch').addEventListener('click', () => importInput.click());
-    importInput.addEventListener('change', async () => {
-      try {
-        if (importInput.files[0]) await importBranchFile(importInput.files[0]);
-      } catch (error) {
-        await getDialogs().alert(t('notice_import_error', { err: error.message || error }), { type: 'error' });
-      } finally {
-        importInput.value = '';
-      }
     });
     $('btn-rag-toggle-master').addEventListener('click', async () => {
       try {
@@ -744,12 +676,6 @@
       const openButton = event.target.closest('[data-rag-open]');
       if (openButton) {
         openBranchDetail(openButton.dataset.ragOpen).catch(showActionError);
-        return;
-      }
-      const exportButton = event.target.closest('[data-rag-export]');
-      if (exportButton) {
-        exportBranch(exportButton.dataset.ragExport, exportButton)
-          .catch(error => getDialogs().alert(t('notice_export_error', { err: error.message || error }), { type: 'error' }));
         return;
       }
       const deleteButton = event.target.closest('[data-rag-delete]');
@@ -812,8 +738,6 @@
     }
     $('rag-branch-lang-select').addEventListener('change', syncSaveButton);
     $('btn-rag-delete-branch').addEventListener('click', () => deleteBranch(editor.id).catch(showActionError));
-    $('btn-rag-export-branch').addEventListener('click', () => exportBranch(editor.id, $('btn-rag-export-branch'))
-      .catch(error => getDialogs().alert(t('notice_export_error', { err: error.message || error }), { type: 'error' })));
     bindWorkspace();
   }
 

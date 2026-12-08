@@ -1,11 +1,10 @@
 /**
- * Base de conocimiento del navegador (IndexedDB) vista por el panel RAG, la ingesta y el respaldo. Toda base
+ * Base de conocimiento del navegador (IndexedDB) vista por el panel RAG y la ingesta. Toda base
  * de conocimiento ofrece esta misma interfaz, con cada operación acotada a su rama:
  *   listBranches() -> ramas con metrics { documentCount, totalBytes }, getBranch(id), createBranch(fields),
  *   updateBranch(id, fields), deleteBranch(id), listDocuments(branchId), findDocumentByPath(branchId, path),
- *   saveDocument(branchId, data, images, replaceId), deleteDocument(branchId, documentId),
- *   readDocumentContent(branchId, documentId) -> { chunks, images }, y la selección de ramas activas del
- *   proyecto: activeBranchIds(), setActiveBranchIds(ids), pruneSelections(existingIds).
+ *   saveDocument(branchId, data, images, replaceId), deleteDocument(branchId, documentId), y la selección de
+ *   ramas activas del proyecto: activeBranchIds(), setActiveBranchIds(ids), pruneSelections(existingIds).
  * Las escrituras invalidan aquí el índice Orama y las imágenes en caché de esta base.
  */
 (function (root, factory) {
@@ -75,20 +74,13 @@
     return true;
   }
 
-  async function readDocumentContent(branchId, documentId) {
-    const document = await RagStorage.getDocumentById(documentId);
-    if (!document || document.branchId !== branchId) throw new Error(`Document ${documentId} does not exist in branch ${branchId}.`);
-    const [chunks, images] = await Promise.all([RagStorage.getChunksByDocument(documentId), RagStorage.getDocumentImages(documentId)]);
-    return { chunks, images };
-  }
-
   const activeBranchIds = () => getConfig().getActive().activeRagBranchIds;
   const setActiveBranchIds = ids => getConfig().setActiveRagBranchIds(getMCP().currentProject(), ids);
   const pruneSelections = existingIds => getConfig().pruneRagBranchSelections(existingIds);
 
   return {
     listBranches, getBranch, createBranch, updateBranch, deleteBranch,
-    listDocuments, findDocumentByPath, saveDocument, deleteDocument, readDocumentContent,
+    listDocuments, findDocumentByPath, saveDocument, deleteDocument,
     activeBranchIds, setActiveBranchIds, pruneSelections
   };
 });

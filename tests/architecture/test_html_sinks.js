@@ -16,7 +16,7 @@ const HTML_SINK = /\.(?:innerHTML|outerHTML)\s*\+?=(?!=)(?!\s*''\s*;)|insertAdja
 const REVIEWED_USES = {
   'js/command-card.js': 2,
   'js/debug.js': 5,
-  'js/rag-ui.js': 6,
+  'js/rag-ui.js': 5,
   'js/sandbox.js': 1,
   'js/tool-cards.js': 18,
   'js/tools/builtin/ask-user.tool.js': 2,

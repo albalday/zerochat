@@ -43,7 +43,6 @@ const PRECACHE_ASSETS = [
   './js/ingestionEngine.js',
   './js/rag-local-source.js',
   './js/rag-server-source.js',
-  './js/rag-backup.js',
   './js/rag-service.js',
   './js/rag-ui.js',
   './js/ui-dialogs.js',

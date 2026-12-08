@@ -146,21 +146,6 @@ class RagStoreTest(unittest.TestCase):
         corrupt.write_bytes(b"not sqlite")
         self.assertIsNone(zerochat.rag_get_branch("branch_corrupta"))
 
-    def test_lectura_por_paginas_acotadas(self):
-        branch_id = zerochat.rag_create_branch({"name": "Lectura"})["id"]
-        big = "x" * (zerochat.RAG_MAX_CHUNK_CHARS - 10)
-        count = zerochat.RAG_PART_MAX_BYTES // len(big) + 2
-        upload(branch_id, "doc_big", [chunk(i, big) for i in range(count)])
-        items, offset = [], 0
-        while offset is not None:
-            result, err, _ = rpc("zerochat/rag/documents/read",
-                                 {"branchId": branch_id, "documentId": "doc_big", "kind": "chunks", "offset": offset})
-            self.assertIsNone(err)
-            self.assertLessEqual(sum(len(item["content"]) for item in result["items"]), zerochat.RAG_PART_MAX_BYTES)
-            items.extend(result["items"])
-            offset = result["nextOffset"]
-        self.assertEqual([item["order"] for item in items], list(range(count)))
-
     def test_descripcion_de_imagen_en_fragmentos_fts_y_recuentos(self):
         branch_id = zerochat.rag_create_branch({"name": "Imágenes"})["id"]
         ref = "![Figura](rag-image://doc_a:img_1)"

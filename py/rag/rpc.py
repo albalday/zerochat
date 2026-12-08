@@ -23,7 +23,6 @@ from rag.store import (
     rag_image_stats,
     rag_list_branches,
     rag_list_documents,
-    rag_read_document,
     rag_update_branch,
 )
 from run_mode.run_file import RUN_FILE_IMAGE_LIMIT_KEYS, format_run_request, parse_run_request
@@ -78,7 +77,6 @@ _RAG_HANDLERS = {
     "zerochat/rag/documents/delete": lambda p: {"deleted": rag_delete_document(p.get("branchId"), p.get("documentId"))},
     "zerochat/rag/images/get": lambda p: {"image": rag_find_image(p.get("documentId"), p.get("imageId"))},
     "zerochat/rag/images/stats": lambda p: rag_image_stats(p.get("branchId")),
-    "zerochat/rag/documents/read": lambda p: rag_read_document(p.get("branchId"), p.get("documentId"), p.get("kind"), p.get("offset", 0)),
 }
 _RAG_TABLE = {name: (lambda p, _ctx, h=handler: rpc_result(h(p))) for name, handler in _RAG_HANDLERS.items()}
 _RAG_TABLE["zerochat/rag/images/describe"] = lambda p, ctx: rpc_result(_launch_description(p, ctx))
