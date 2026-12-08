@@ -139,6 +139,13 @@
     const RenderChartTool = require('./tools/builtin/render-chart.tool.js');
     globalThis.ChatBuiltinRenderChartTool = RenderChartTool;
 
+    // knowledge_*: el runner solo tiene ramas del servidor, que consultan por tools/call.
+    globalThis.ChatRagService = require('./rag-service.js');
+    globalThis.ChatBuiltinKnowledgeSearchTool = require('./tools/builtin/knowledge-search.tool.js');
+    globalThis.ChatBuiltinKnowledgeDocumentsTool = require('./tools/builtin/knowledge-documents.tool.js');
+    globalThis.ChatBuiltinKnowledgeReadTool = require('./tools/builtin/knowledge-read.tool.js');
+    globalThis.ChatBuiltinKnowledgeImageTool = require('./tools/builtin/knowledge-image.tool.js');
+
     const disabledTools = [
       // Esperar sin nadie delante no tiene sentido: es una espera optimista del chat abierto.
       { globalName: 'ChatBuiltinWaitTool', name: 'wait' }

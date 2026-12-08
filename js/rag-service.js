@@ -7,11 +7,11 @@
  */
 (function (root, factory) {
   if (typeof exports === 'object' && typeof module !== 'undefined') {
-    module.exports = factory(require('./ragStorage.js'), require('./rag-index.js'), require('./utils.js'), require('./defaults.js'));
+    module.exports = factory(require('./utils.js'), require('./defaults.js'));
   } else {
-    root.ChatRagService = factory(root.ChatRagStorage, root.ChatRagIndex, root.ChatUtils, root.ChatDefaults);
+    root.ChatRagService = factory(root.ChatUtils, root.ChatDefaults);
   }
-})(typeof self !== 'undefined' ? self : this, function (RagStorage, RagIndex, Utils, Defaults) {
+})(typeof self !== 'undefined' ? self : this, function (Utils, Defaults) {
   'use strict';
 
   const { resolveDep, SAFE_IMAGE_MIME_TYPES } = Utils;
@@ -23,6 +23,9 @@
   const getManager = () => resolveDep('ChatMCP', './mcp.js').manager;
   const getFileParser = () => resolveDep('ChatFileParser', './file-parser.js');
   const getIngestion = () => resolveDep('ChatIngestionEngine', './ingestionEngine.js');
+  // La rama del navegador se carga al usarla: el runner de Node, que solo consulta el servidor, no tiene IndexedDB ni Orama.
+  const getStorage = () => resolveDep('ChatRagStorage', './ragStorage.js');
+  const getIndex = () => resolveDep('ChatRagIndex', './rag-index.js');
 
   const NO_BRANCHES = 'No knowledge branches are active for this project. Ask the user to activate one in the RAG panel.';
   const ID_PATTERN = '[A-Za-z0-9_-]{1,80}';
@@ -48,7 +51,7 @@
 
   /** La rama del navegador para el modelo: sin nombre propio, «Browser». */
   async function localBranch() {
-    const branch = await RagStorage.getLocalBranch();
+    const branch = await getStorage().getLocalBranch();
     return { id: branch.id, name: branch.name || 'Browser', language: branch.language, description: branch.description };
   }
 
@@ -132,7 +135,7 @@
   /** Documentos de la rama del navegador que nombra `document` (id exacto, o parte del título o la ruta). */
   async function matchingDocumentIds(document) {
     const needle = document.toLowerCase();
-    return (await RagStorage.getDocuments())
+    return (await getStorage().getDocuments())
       .filter(doc => doc.id === document || doc.title.toLowerCase().includes(needle) || doc.path.toLowerCase().includes(needle))
       .map(doc => doc.id);
   }
@@ -142,12 +145,12 @@
     let result;
     if (document) {
       const ids = await matchingDocumentIds(document);
-      result = ids.length ? await RagIndex.searchDocuments(ids, terms.join(' '), { limit }) : { hits: [] };
+      result = ids.length ? await getIndex().searchDocuments(ids, terms.join(' '), { limit }) : { hits: [] };
     } else {
-      result = await RagIndex.search(terms.join(' '), { limit, groupByDocument: true, maxPerDocument: KNOWLEDGE_RESULTS_PER_DOCUMENT });
+      result = await getIndex().search(terms.join(' '), { limit, groupByDocument: true, maxPerDocument: KNOWLEDGE_RESULTS_PER_DOCUMENT });
     }
     const normTerms = new Set(terms.map(foldDiacritics));
-    const chunks = await Promise.all(result.hits.map(hit => RagStorage.getChunkById(hit.chunkId)));
+    const chunks = await Promise.all(result.hits.map(hit => getStorage().getChunkById(hit.chunkId)));
     return result.hits.map((hit, index) => ({
       branch: branch.name,
       rank: index + 1,
@@ -219,7 +222,7 @@
     const needle = filter.trim().toLowerCase();
     const [branch, documents, remote] = await Promise.all([
       localBranch(),
-      RagStorage.getDocuments(),
+      getStorage().getDocuments(),
       serverActive(config)
         ? getManager().request('zerochat/rag/documents', { filter }, { signal })
         : { branches: [], documents: [], total: 0 }
@@ -241,7 +244,7 @@
 
   /** Fragmentos de la rama del navegador con sus vecinos, acotados a KNOWLEDGE_READ_MAX_CHARS como knowledge_read. */
   async function readLocalChunks(branch, document, order, before, after) {
-    const chunks = await RagStorage.getChunksByDocument(document.id);
+    const chunks = await getStorage().getChunksByDocument(document.id);
     const total = chunks.length;
     const rows = chunks.filter(chunk => chunk.order >= order - before && chunk.order <= order + after);
     if (!rows.length) return errorResult(`The document has ${total} chunks (0 to ${total - 1}).`);
@@ -274,7 +277,7 @@
     const chunkId = String(args.chunk_id ?? '').trim();
     const parsed = chunkId.match(CHUNK_RE);
     if (!parsed) return errorResult('chunk_id must look like <document_id>:chunk:<n> or be a document_id.');
-    const document = await RagStorage.getDocumentById(parsed[1]);
+    const document = await getStorage().getDocumentById(parsed[1]);
     if (!document) {
       return serverActive(config) ? serverTool('knowledge_read', args, signal) : errorResult(`Chunk ${chunkId} is not in the active knowledge branches.`);
     }
@@ -283,7 +286,7 @@
 
   /** Imagen de la rama del navegador con los mismos formatos y tope que la ingesta y knowledge_image. */
   async function readLocalImage(ref, documentId, imageId) {
-    const image = await RagStorage.getDocumentImage(documentId, imageId);
+    const image = await getStorage().getDocumentImage(documentId, imageId);
     if (!image?.dataUrl) return errorResult(`Image ${ref} is not in the active knowledge branches.`);
     const dataUrl = image.isCmyk ? await getFileParser().convertCmykDataUrlToRgb(image.dataUrl) : image.dataUrl;
     const [header, data = ''] = String(dataUrl).split(',', 2);
@@ -312,7 +315,7 @@
     const ref = String(args.ref ?? '').trim();
     const parsed = ref.match(IMAGE_RE);
     if (!parsed) return errorResult('ref must look like rag-image://<document_id>:<image_id>.');
-    if (config.localRagActive === true && await RagStorage.getDocumentById(parsed[1])) return readLocalImage(ref, parsed[1], parsed[2]);
+    if (config.localRagActive === true && await getStorage().getDocumentById(parsed[1])) return readLocalImage(ref, parsed[1], parsed[2]);
     if (serverActive(config)) return readServerImage(ref, args, signal);
     return errorResult(`Image ${ref} is not in the active knowledge branches.`);
   }
