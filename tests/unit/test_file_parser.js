@@ -72,3 +72,134 @@ test('FileParser.findPdfStreamBounds - usa /Length directo y recorta EOL solo co
     assert.equal(text.substring(dataStart, dataEnd), expected, name);
   }
 });
+
+function buildAes256Pdf({ revision = 6, userPassword = '', literalEncryptStrings = false, pageInObjStm = false, pageText = 'Quarterly revenue 2026' } = {}) {
+  const crypto = require('node:crypto');
+  const zlib = require('node:zlib');
+
+  function r6Hash(password, salt) {
+    const algos = ['sha256', 'sha384', 'sha512'];
+    let k = crypto.createHash('sha256').update(Buffer.concat([password, salt])).digest();
+    let round = 0;
+    let lastByte = 0;
+    while (round < 64 || lastByte > round - 32) {
+      const unit = Buffer.concat([password, k]);
+      const repeated = Buffer.concat(Array.from({ length: 64 }, () => unit));
+      const cipher = crypto.createCipheriv('aes-128-cbc', k.subarray(0, 16), k.subarray(16, 32));
+      cipher.setAutoPadding(false);
+      const e = Buffer.concat([cipher.update(repeated), cipher.final()]);
+      let sumMod3 = 0;
+      for (let i = 0; i < 16; i++) sumMod3 = (sumMod3 + e[i]) % 3;
+      k = crypto.createHash(algos[sumMod3]).update(e).digest();
+      lastByte = e[e.length - 1];
+      round++;
+    }
+    return k.subarray(0, 32);
+  }
+
+  function formatPdfBytes(buf, asLiteral) {
+    if (!asLiteral) return `<${buf.toString('hex')}>`;
+    let out = '(';
+    for (const b of buf) {
+      if (b === 0x5C) out += '\\\\';
+      else if (b === 0x28) out += '\\(';
+      else if (b === 0x29) out += '\\)';
+      else if (b === 0x0A) out += '\\n';
+      else if (b === 0x0D) out += '\\r';
+      else out += String.fromCharCode(b);
+    }
+    return out + ')';
+  }
+
+  function encryptStream(fileKey, plain, ivSeed) {
+    const iv = Buffer.alloc(16, ivSeed);
+    const cipher = crypto.createCipheriv('aes-256-cbc', fileKey, iv);
+    return Buffer.concat([iv, cipher.update(plain), cipher.final()]);
+  }
+
+  const passwordBuf = Buffer.from(userPassword, 'utf8');
+  const fileKey = Buffer.from('0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef', 'hex');
+  // Incluye bytes especiales (0x0A, 0x0D, 0x28, 0x29, 0x5C) en la sal para probar escapes literales.
+  const valSalt = Buffer.from([0x0A, 0x0D, 0x28, 0x29, 0x5C, 0x41, 0x42, 0x43]);
+  const keySalt = Buffer.from([0x5C, 0x28, 0x29, 0x0A, 0x0D, 0x44, 0x45, 0x46]);
+
+  const uHash = revision === 6
+    ? r6Hash(passwordBuf, valSalt)
+    : crypto.createHash('sha256').update(Buffer.concat([passwordBuf, valSalt])).digest();
+  const ueKey = revision === 6
+    ? r6Hash(passwordBuf, keySalt)
+    : crypto.createHash('sha256').update(Buffer.concat([passwordBuf, keySalt])).digest();
+  const uEntry = Buffer.concat([uHash, valSalt, keySalt]);
+
+  const ueCipher = crypto.createCipheriv('aes-256-cbc', ueKey, Buffer.alloc(16, 0));
+  ueCipher.setAutoPadding(false);
+  const ueEntry = Buffer.concat([ueCipher.update(fileKey), ueCipher.final()]);
+
+  const contentPlain = zlib.deflateSync(Buffer.from(`BT /F1 12 Tf (${pageText}) Tj ET`, 'latin1'));
+  const contentEnc = encryptStream(fileKey, contentPlain, 0x11);
+
+  const chunks = [Buffer.from('%PDF-1.7\n', 'latin1')];
+  const pushText = (s) => chunks.push(Buffer.from(s, 'latin1'));
+  const pushStreamObj = (num, dict, streamBytes) => {
+    pushText(`${num} 0 obj\n<< ${dict} /Length ${streamBytes.length} >>\nstream\n`);
+    chunks.push(streamBytes);
+    pushText('\nendstream\nendobj\n');
+  };
+
+  pushText('1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n');
+  pushText('2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n');
+  if (pageInObjStm) {
+    const pageDict = '<< /Type /Page /Parent 2 0 R /Contents 4 0 R >>';
+    const header = '3 0 ';
+    const objStmPlain = zlib.deflateSync(Buffer.from(header + pageDict, 'latin1'));
+    const objStmEnc = encryptStream(fileKey, objStmPlain, 0x22);
+    pushStreamObj(6, `/Type /ObjStm /N 1 /First ${header.length} /Filter /FlateDecode`, objStmEnc);
+  } else {
+    pushText('3 0 obj\n<< /Type /Page /Parent 2 0 R /Contents 4 0 R >>\nendobj\n');
+  }
+  pushStreamObj(4, '/Filter /FlateDecode', contentEnc);
+  pushText(
+    `5 0 obj\n<< /Filter /Standard /V 5 /R ${revision} /Length 256 ` +
+    `/CF << /StdCF << /AuthEvent /DocOpen /CFM /AESV3 /Length 32 >> >> ` +
+    `/StmF /StdCF /StrF /StdCF /P -3904 ` +
+    `/U ${formatPdfBytes(uEntry, literalEncryptStrings)} ` +
+    `/UE ${formatPdfBytes(ueEntry, literalEncryptStrings)} >>\nendobj\n`
+  );
+  pushText('trailer\n<< /Root 1 0 R /Encrypt 5 0 R >>\n%%EOF\n');
+
+  const full = Buffer.concat(chunks);
+  return full.buffer.slice(full.byteOffset, full.byteOffset + full.byteLength);
+}
+
+test('FileParser - descifra PDFs AES-256 sin contraseña de apertura (V5/R6 con ObjStm y literales, V5/R5) y rechaza los que tienen contraseña', async () => {
+  const r6Buf = buildAes256Pdf({
+    revision: 6,
+    userPassword: '',
+    literalEncryptStrings: true,
+    pageInObjStm: true,
+    pageText: 'Quarterly revenue 2026'
+  });
+  const r6Text = await FileParser.extractTextFromPdf(r6Buf);
+  assert.match(r6Text, /Quarterly revenue 2026/);
+
+  const r5Buf = buildAes256Pdf({
+    revision: 5,
+    userPassword: '',
+    literalEncryptStrings: false,
+    pageInObjStm: false,
+    pageText: 'Legacy R5 report'
+  });
+  const r5Text = await FileParser.extractTextFromPdf(r5Buf);
+  assert.match(r5Text, /Legacy R5 report/);
+
+  const lockedBuf = buildAes256Pdf({
+    revision: 6,
+    userPassword: 'open-password',
+    literalEncryptStrings: true,
+    pageInObjStm: true,
+    pageText: 'Secret text'
+  });
+  const lockedText = await FileParser.extractTextFromPdf(lockedBuf);
+  assert.doesNotMatch(lockedText, /Secret text/);
+  assert.match(lockedText, /no selectable text could be extracted/i);
+});

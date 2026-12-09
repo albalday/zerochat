@@ -192,8 +192,9 @@
             const rawBytes = bytes.subarray(dataStart, dataEnd);
             const generation = Number(body?.match(/^\s*\d+\s+(\d+)\s+obj/)?.[1] || 0);
             const streamBytes = security?.encrypted
-              ? decryptPdfObjectBytes(rawBytes, security, Number(objNum), generation)
+              ? await decryptPdfObjectBytes(rawBytes, security, Number(objNum), generation)
               : rawBytes;
+            if (!streamBytes) continue;
             const decomp = await decompressDeflateData(streamBytes);
             const toParse = decomp ? new TextDecoder('latin1').decode(decomp) : (streamBytes ? new TextDecoder('latin1').decode(streamBytes) : '');
             if (toParse && (toParse.includes('beginbfchar') || toParse.includes('beginbfrange'))) {
@@ -719,19 +720,174 @@
     return true;
   }
 
-  function createPdfSecurityContext(allObjects, fullText) {
+  function extractPdfDictBytes(dictBody, keyName) {
+    const source = String(dictBody || '');
+    const keyRegex = new RegExp(`\\/${keyName}(?=[\\s<(/])`, 'g');
+    const match = keyRegex.exec(source);
+    if (!match) return null;
+    let index = match.index + match[0].length;
+    while (index < source.length && /\s/.test(source[index])) index++;
+    if (index >= source.length) return null;
+
+    if (source[index] === '<' && source[index + 1] !== '<') {
+      const end = source.indexOf('>', index + 1);
+      if (end === -1) return null;
+      return hexToBytes(source.slice(index + 1, end));
+    }
+    if (source[index] !== '(') return null;
+
+    const bytes = [];
+    let depth = 1;
+    index++;
+    while (index < source.length && depth > 0) {
+      const ch = source[index];
+      if (ch === '\\') {
+        index++;
+        if (index >= source.length) break;
+        const next = source[index];
+        if (next === '\r') {
+          if (source[index + 1] === '\n') index++;
+        } else if (next === '\n') {
+          // Continuación de línea en cadena literal PDF.
+        } else if (next >= '0' && next <= '7') {
+          let oct = next;
+          if (source[index + 1] >= '0' && source[index + 1] <= '7') {
+            oct += source[++index];
+            if (source[index + 1] >= '0' && source[index + 1] <= '7') oct += source[++index];
+          }
+          bytes.push(parseInt(oct, 8) & 0xFF);
+        } else if (next === 'n') bytes.push(0x0A);
+        else if (next === 'r') bytes.push(0x0D);
+        else if (next === 't') bytes.push(0x09);
+        else if (next === 'b') bytes.push(0x08);
+        else if (next === 'f') bytes.push(0x0C);
+        else bytes.push(next.charCodeAt(0) & 0xFF);
+      } else if (ch === '(') {
+        depth++;
+        bytes.push(0x28);
+      } else if (ch === ')') {
+        depth--;
+        if (depth > 0) bytes.push(0x29);
+      } else if (ch === '\r') {
+        if (source[index + 1] === '\n') index++;
+        bytes.push(0x0A);
+      } else {
+        bytes.push(ch.charCodeAt(0) & 0xFF);
+      }
+      index++;
+    }
+    return depth === 0 ? new Uint8Array(bytes) : null;
+  }
+
+  /** Algoritmo 2.B de ISO 32000-2 (§7.6.4.3.4) para derivar hashes R6 con WebCrypto. */
+  async function computePdfR6Hash(subtle, passwordBytes, saltBytes) {
+    const HASH_ALGORITHMS = ['SHA-256', 'SHA-384', 'SHA-512'];
+    let key = new Uint8Array(await subtle.digest('SHA-256', concatByteArrays(passwordBytes, saltBytes)));
+    let round = 0;
+    let lastByte = 0;
+
+    while (round < 64 || lastByte > round - 32) {
+      const unit = concatByteArrays(passwordBytes, key);
+      const repeated = new Uint8Array(unit.length * 64);
+      for (let i = 0; i < 64; i++) repeated.set(unit, i * unit.length);
+
+      const aesKey = await subtle.importKey('raw', key.subarray(0, 16), { name: 'AES-CBC' }, false, ['encrypt']);
+      const encrypted = new Uint8Array(await subtle.encrypt(
+        { name: 'AES-CBC', iv: key.subarray(16, 32) },
+        aesKey,
+        repeated
+      ));
+      // WebCrypto añade un bloque PKCS#7 de 16 bytes; el algoritmo 2.B usa AES-128-CBC sin padding.
+      const e = encrypted.subarray(0, repeated.length);
+
+      let sumMod3 = 0;
+      for (let i = 0; i < 16; i++) sumMod3 = (sumMod3 + e[i]) % 3;
+      key = new Uint8Array(await subtle.digest(HASH_ALGORITHMS[sumMod3], e));
+      lastByte = e[e.length - 1];
+      round++;
+    }
+    return key.subarray(0, 32);
+  }
+
+  async function decryptAes256CbcNoPadding(subtle, keyBytes, ciphertext) {
+    if (ciphertext.length === 0 || ciphertext.length % 16 !== 0) return null;
+    const key = await subtle.importKey('raw', keyBytes, { name: 'AES-CBC' }, false, ['encrypt', 'decrypt']);
+    // Añadimos un bloque de padding PKCS#7 válido (16 bytes de 0x10) cifrado con el último bloque como IV.
+    const lastBlock = ciphertext.subarray(ciphertext.length - 16);
+    const padBlock = new Uint8Array(await subtle.encrypt(
+      { name: 'AES-CBC', iv: lastBlock },
+      key,
+      new Uint8Array(0)
+    ));
+    const decrypted = await subtle.decrypt(
+      { name: 'AES-CBC', iv: new Uint8Array(16) },
+      key,
+      concatByteArrays(ciphertext, padBlock)
+    );
+    return new Uint8Array(decrypted);
+  }
+
+  async function createPdfSecurityContext(allObjects, fullText, bytes = null, objOffsets = null) {
     const encryptRef = String(fullText || '').match(/\/Encrypt\s+(\d+)\s+(\d+)\s+R/i);
     if (!encryptRef) return null;
-    const encryptionBody = allObjects.get(encryptRef[1]);
-    if (!encryptionBody) return { encrypted: true, supported: false };
+    const rawBody = allObjects.get(encryptRef[1]);
+    if (!rawBody) return { encrypted: true, supported: false };
+    // TextDecoder('latin1') usa windows-1252 y altera 0x80-0x9F; leemos los bytes crudos para literales binarios.
+    const encryptOffset = objOffsets?.get(encryptRef[1]);
+    const encryptionBody = (bytes && encryptOffset !== undefined)
+      ? Array.from(bytes.subarray(encryptOffset, encryptOffset + rawBody.length), b => String.fromCharCode(b)).join('')
+      : rawBody;
     const filter = encryptionBody.match(/\/Filter\s*\/([A-Za-z0-9]+)/)?.[1] || '';
     const version = Number(encryptionBody.match(/\/V\s+(\d+)/)?.[1] || 0);
     const revision = Number(encryptionBody.match(/\/R\s+(\d+)/)?.[1] || 0);
-    const ownerKey = hexToBytes(encryptionBody.match(/\/O\s*<([0-9A-Fa-f\s]+)>/)?.[1]);
-    const userKey = hexToBytes(encryptionBody.match(/\/U\s*<([0-9A-Fa-f\s]+)>/)?.[1]);
+    if (filter !== 'Standard') return { encrypted: true, supported: false };
+
+    if (version === 5 && (revision === 5 || revision === 6)) {
+      const subtle = globalThis.crypto?.subtle;
+      const userKey = extractPdfDictBytes(encryptionBody, 'U');
+      const userEncryptedKey = extractPdfDictBytes(encryptionBody, 'UE');
+      if (!subtle || !userKey || userKey.length < 48 || !userEncryptedKey || userEncryptedKey.length !== 32) {
+        return { encrypted: true, supported: false };
+      }
+      const stmFilter = encryptionBody.match(/\/StmF\s*\/([A-Za-z0-9]+)/)?.[1] || '';
+      const cfm = encryptionBody.match(/\/CFM\s*\/([A-Za-z0-9]+)/)?.[1] || '';
+      if (cfm && cfm !== 'AESV3' && cfm !== 'None') return { encrypted: true, supported: false };
+      const encryptStreams = stmFilter !== 'Identity' && cfm !== 'None';
+
+      const emptyPassword = new Uint8Array(0);
+      const validationSalt = userKey.subarray(32, 40);
+      const keySalt = userKey.subarray(40, 48);
+      try {
+        const expectedHash = revision === 6
+          ? await computePdfR6Hash(subtle, emptyPassword, validationSalt)
+          : new Uint8Array(await subtle.digest('SHA-256', validationSalt));
+        if (!bytesEqual(expectedHash, userKey, 32)) {
+          return { encrypted: true, supported: false };
+        }
+        const ueKey = revision === 6
+          ? await computePdfR6Hash(subtle, emptyPassword, keySalt)
+          : new Uint8Array(await subtle.digest('SHA-256', keySalt));
+        const fileKey = await decryptAes256CbcNoPadding(subtle, ueKey, userEncryptedKey);
+        if (!fileKey || fileKey.length !== 32) return { encrypted: true, supported: false };
+        const aesKey = await subtle.importKey('raw', fileKey, { name: 'AES-CBC' }, false, ['decrypt']);
+        return {
+          encrypted: true,
+          supported: true,
+          algorithm: 'aes-256',
+          encryptStreams,
+          fileKey,
+          aesKey
+        };
+      } catch (e) {
+        return { encrypted: true, supported: false };
+      }
+    }
+
+    const ownerKey = extractPdfDictBytes(encryptionBody, 'O');
+    const userKey = extractPdfDictBytes(encryptionBody, 'U');
     const fileId = hexToBytes(String(fullText || '').match(/\/ID\s*\[\s*<([0-9A-Fa-f\s]+)>/)?.[1]);
     const permissions = Number(encryptionBody.match(/\/P\s+(-?\d+)/)?.[1]);
-    if (filter !== 'Standard' || ![1, 2].includes(version) || ![2, 3].includes(revision) || !ownerKey || !userKey || !fileId || !Number.isFinite(permissions)) {
+    if (![1, 2].includes(version) || ![2, 3].includes(revision) || !ownerKey || !userKey || !fileId || !Number.isFinite(permissions)) {
       return { encrypted: true, supported: false };
     }
 
@@ -755,11 +911,23 @@
       }
     }
     const valid = bytesEqual(expectedUserKey, userKey, revision === 2 ? 32 : 16);
-    return { encrypted: true, supported: valid, fileKey };
+    return { encrypted: true, supported: valid, algorithm: 'rc4', encryptStreams: true, fileKey };
   }
 
-  function decryptPdfObjectBytes(input, security, objectNumber, generationNumber = 0) {
-    if (!security?.supported || !security.fileKey) return null;
+  async function decryptPdfObjectBytes(input, security, objectNumber, generationNumber = 0) {
+    if (!security?.supported || !security.fileKey || !input) return null;
+    if (security.encryptStreams === false) return input;
+    if (security.algorithm === 'aes-256') {
+      const subtle = globalThis.crypto?.subtle;
+      if (!subtle || !security.aesKey || input.length < 32 || input.length % 16 !== 0) return null;
+      try {
+        const iv = input.subarray(0, 16);
+        const decrypted = await subtle.decrypt({ name: 'AES-CBC', iv }, security.aesKey, input.subarray(16));
+        return new Uint8Array(decrypted);
+      } catch (e) {
+        return null;
+      }
+    }
     const suffix = new Uint8Array([
       objectNumber & 0xFF, (objectNumber >>> 8) & 0xFF, (objectNumber >>> 16) & 0xFF,
       generationNumber & 0xFF, (generationNumber >>> 8) & 0xFF
@@ -770,7 +938,7 @@
   }
 
   /** Imágenes del PDF por número de objeto, hasta el tope de imágenes de Office; `omitted` cuenta las que pasan de él. */
-  function extractImagesFromPdfObjects(allObjects, objOffsets, bytes, security = null) {
+  async function extractImagesFromPdfObjects(allObjects, objOffsets, bytes, security = null) {
     const imagesByObjNum = new Map();
     const maxImages = getOfficeParser().MAX_IMAGES;
     let imgCounter = 1;
@@ -799,7 +967,7 @@
 
       const generation = Number(body.match(/^\s*\d+\s+(\d+)\s+obj/)?.[1] || 0);
       const imageBytes = security?.encrypted
-        ? decryptPdfObjectBytes(rawBytes, security, Number(num), generation)
+        ? await decryptPdfObjectBytes(rawBytes, security, Number(num), generation)
         : rawBytes;
       if (!imageBytes || imageBytes.length < 50) continue;
 
@@ -859,7 +1027,10 @@
       }
     }
 
-    // 2. Descomprimir todos los flujos de objetos comprimidos (/Type /ObjStm) antes de extraer CMaps
+    // 2. Contexto de seguridad (el diccionario /Encrypt nunca puede estar en un /ObjStm)
+    const security = await createPdfSecurityContext(allObjects, fullText, bytes, objOffsets);
+
+    // 3. Descomprimir todos los flujos de objetos comprimidos (/Type /ObjStm) antes de extraer CMaps
     for (const [num, body] of Array.from(allObjects.entries())) {
       if (body.includes('/Type/ObjStm') || body.includes('/Type /ObjStm')) {
         const sIdx = body.indexOf('stream');
@@ -870,7 +1041,12 @@
           const offset = objOffsets.get(num) || 0;
           const rawStream = bytes.subarray(offset + dStart, offset + rEnd);
           try {
-            const decomp = await decompressDeflateData(rawStream);
+            const generation = Number(body.match(/^\s*\d+\s+(\d+)\s+obj/)?.[1] || 0);
+            const streamBytes = security?.encrypted
+              ? await decryptPdfObjectBytes(rawStream, security, Number(num), generation)
+              : rawStream;
+            if (!streamBytes) continue;
+            const decomp = await decompressDeflateData(streamBytes);
             if (decomp) {
               const decStr = decoder.decode(decomp);
               const nMatch = body.match(/\/N\s+(\d+)/);
@@ -891,12 +1067,9 @@
       }
     }
 
-    // 3. Extracción de contexto de seguridad y CMaps / ToUnicode
-    const security = createPdfSecurityContext(allObjects, fullText);
+    // 3b. Extracción de CMaps / ToUnicode e imágenes XObject (/Subtype /Image)
     const cmap = await parseCMaps(allObjects, fullText, bytes, objOffsets, security);
-
-    // 3b. Extracción de imágenes XObject (/Subtype /Image)
-    const { imagesByObjNum, omitted: omittedImages } = extractImagesFromPdfObjects(allObjects, objOffsets, bytes, security);
+    const { imagesByObjNum, omitted: omittedImages } = await extractImagesFromPdfObjects(allObjects, objOffsets, bytes, security);
     const assignedImages = new Set();
     const allExtractedImages = [];
 
@@ -975,8 +1148,9 @@
               let streamString = '';
               const generation = Number(cBody.match(/^\s*\d+\s+(\d+)\s+obj/)?.[1] || 0);
               const streamBytes = security?.encrypted
-                ? decryptPdfObjectBytes(rawBytes, security, Number(cNum), generation)
+                ? await decryptPdfObjectBytes(rawBytes, security, Number(cNum), generation)
                 : rawBytes;
+              if (!streamBytes) continue;
               const decompressed = await decompressDeflateData(streamBytes);
               if (decompressed) {
                 streamString = decoder.decode(decompressed);
@@ -1095,9 +1269,9 @@
               const objNum = objNumMatch ? Number(objNumMatch[1]) : 0;
               const generation = objNumMatch ? Number(objNumMatch[2]) : 0;
               const streamBytes = (security?.encrypted && objNum)
-                ? decryptPdfObjectBytes(rawStreamBytes, security, objNum, generation)
+                ? await decryptPdfObjectBytes(rawStreamBytes, security, objNum, generation)
                 : rawStreamBytes;
-              if (isFlate) {
+              if (streamBytes && isFlate) {
                 try {
                   const decompressed = await decompressDeflateData(streamBytes);
                   if (decompressed) streamString = decoder.decode(decompressed);
@@ -1105,7 +1279,7 @@
                   if (e.code !== 'PDF_STREAM_TOO_LARGE') throw e;
                   currentPageItems.push(STREAM_OMITTED_NOTICE);
                 }
-              } else if (!isDCT) {
+              } else if (streamBytes && !isDCT) {
                 streamString = decoder.decode(streamBytes);
               }
 
