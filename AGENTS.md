@@ -2,6 +2,7 @@
 
 Estas normas definen el nivel mínimo de calidad para cualquier cambio en ZeroChat.
 Se aplican tanto al desarrollo humano como a los agentes de generación de código.
+Las respuestas al usuario se escriben en castellano; los mensajes de commit, en inglés.
 
 
 ## Project memory
@@ -66,6 +67,7 @@ El código nuevo debe:
 - gestionar errores de forma explícita y validar entradas externas y de configuración;
 - no añadir código especulativo (ramas, opciones, parámetros o dependencias sin consumidor en la tarea actual) ni de compatibilidad hacia atrás (alias, migraciones, formatos antiguos) salvo petición expresa;
 - eliminar todo lo que quede huérfano tras una retirada (funciones, estilos CSS, claves i18n, pruebas);
+- mejorar en silencio los flujos que hoy funcionan: sin avisos ni errores nuevos para el usuario; solo se rechaza o se marca como fallido cuando no queda nada aprovechable (un documento sin nada indexable no se indexa), reutilizando el error que ya exista;
 - no añadir a producción código que solo usan las pruebas (parámetros, inyecciones, guardas para objetos falsos o para Node en código de navegador); cómo se prueba sin él, en [`tests/README.md`](./tests/README.md#qué-merece-una-prueba).
 
 
@@ -96,7 +98,8 @@ Antes de considerar terminado un cambio:
 
 ## 5. Git y versiones
 
-- Todo desarrollo se hace en `dev`, con Conventional Commits (`feat:`, `fix:`, `refactor:`, `docs:`, `test:`, `chore:`).
+- Todo desarrollo se hace en `dev`, con Conventional Commits (`feat:`, `fix:`, `refactor:`, `docs:`, `test:`, `chore:`). Los commits son locales en `dev`: no se hace `push` sin petición expresa.
+- Antes de cambiar de rama o promover, comprobar con `git ls-tree <rama> -- <fichero>` que ningún fichero ignorado de la copia local (notas del usuario como `todo.txt`, que nunca se tocan) está versionado en la otra rama; si lo está, salvarlo antes y restaurarlo después.
 - Las versiones cambian solo con `npm run bump <patch | minor | major>`, nunca a mano: `patch` sube la interfaz web; `minor`/`major` también el backend y PyPI. No se ejecuta en cada commit, solo al consolidar para pasar a `master` (release PyPI en [`py/README.md`](./py/README.md#8-distribución-y-publicación-en-pypi)).
 - Se promueve a `master` solo desde `dev`, tras `npm run bump` con versión superior a la de `master` y con todos los niveles de §4 en verde.
 - **Excepción:** los cambios exclusivos de `help/`, `docs/`, `.zerochat/` y `AGENTS.md` no necesitan bump ni la suite completa y pueden sincronizarse directamente con `master`.

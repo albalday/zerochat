@@ -1,38 +1,6 @@
 # Plan
 
-<!-- Hitos M1 a M90 archivados en .zerochat/archive/ -->
-
-## M91 Adjuntos en el MCP de correo: closed 2026-11-25
-
-## M92 Acciones durante un turno en marcha: closed 2026-11-25
-
-## M93 Correcciones del navegador de agentes: closed 2026-11-25
-
-## M94 Consolidación de la memoria privada de los agentes tras la compactación del 2026-11-25: closed 2026-11-26
-
-## M95 Auditoría 10.48.1: closed 2026-11-26
-
-## M96 Esquema único de agentes (.md), controlador y subagentes: closed 2026-11-26
-
-## M97 Arreglos pequeños agentes: closed 2026-11-29
-
-## M98 Auditoría 10.51.0: closed 2026-11-28
-
-## M99 Validación 10.50.0..HEAD: closed 2026-11-28
-
-## M100 Ajustes de 11.0.0: closed 2026-12-01
-
-## M101 Mejoras en agentes: closed 2026-12-01
-
-## M102 Panel de proyecto y subagentes con agentes externos: closed 2026-12-01
-
-## M103 Perfiles de agentes CLI (agy-cli): agentes externos como perfiles: closed 2026-12-05
-
-## M104 Simplificación de uso y código: closed 2026-12-05
-
-## M105 Simplificación del panel RAG: closed 2026-12-06
-
-## M106 Simplificación estructural (auditoría 11.21): closed 2026-12-06
+<!-- Hitos M1 a M106 archivados en .zerochat/archive/ -->
 
 ## M107 Edición y borrado en el navegador de ficheros: closed 2026-12-06
 
@@ -53,6 +21,7 @@ Done when: npm run test:unit, test:infrastructure, test:architecture, test:integ
 - [ ] M110-T6 Reject chunk titles that are only numbers or have fewer than four letters
 - [ ] M110-T7 Image descriptions transcribe all visible text of text-heavy images such as scanned pages, with RAG_MAX_IMAGE_DESCRIPTION_CHARS sized for a page
 - [x] M110-T10 Remove the memory (knowledge graph) MCP service from the catalog and from this computer (2026-12-09)
+- [ ] M110-T11 Verify the system login (zerochat/login, PAM) with the real password from the tablet over the SSH tunnel
 
 ## M111 Mejorar sistema de agentes
 Goal: Que los agentes desatendidos avisen fuera de la pestaña solo cuando hay algo que decir, con un enlace que abre su conversación, que no gasten llamadas al modelo cuando no hay novedades, que no se desboquen en tokens, que reutilicen skills y las preferencias del usuario y que vigilen web, correo y WhatsApp de forma periódica.
@@ -68,3 +37,7 @@ Done when: un agente con notify avisa por ntfy/webhook o por correo con el enlac
 - [ ] M111-T9 Preference memory: bounded Markdown file of user preferences in ~/zerochat/memory injected through turnContext into chats and agents, updated by the model only with user approval
 - [ ] M111-T10 Periodic checks of web pages, mail and WhatsApp: run-file templates with precheck and notify (WhatsApp through a managed MCP service)
 
+## M112 Consolidación de la memoria privada de los agentes tras la compactación del 2026-12-09
+Goal: que cada agente que trabaja en este repositorio traiga a .zerochat/ lo que solo guarda en su memoria privada.
+Done when: el usuario confirma que todos los agentes que usa lo han hecho.
+- [ ] M112-T1 Cada agente que lea esta tarea revisa su memoria privada de este proyecto frente al código y a .zerochat/, propone al usuario las tareas, decisiones y normas aún vigentes y no registradas (nunca secretos ni datos personales), las escribe una vez aprobadas y pregunta al usuario antes de marcar la tarea como hecha, porque otros agentes pueden faltar todavía

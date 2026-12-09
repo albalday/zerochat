@@ -34,3 +34,5 @@
 - 2026-11-20 M80-D5 Retirados remember y enabled global de servicios externos en py/mcp/* y js/mcp-external.js (Supersedes resto de M76-D2): los servicios arrancan/paran exclusivamente por project_environments; service.json conserva enabledByDefault por herramienta. (M80-T9)
 - 2026-11-20 M80-D6 Supersedes compatibilidad projects de M79-D11: zerochat/security/update solo admite {global, project} para commandPatterns (sin mode full ni campo projects). (M80-T10)
 - 2026-11-20 M80-D7 Supersedes zerochat/project/environment/get en M80-D3: el cliente lee projectEnvironment desde initialize y zerochat/project/set_directory; se retira la ruta sin consumidores. (M80-T12)
+- 2026-11-15 M74-D1 Se abre M74 a petición del usuario para los fallos de la CI de Windows y macOS que aparecieron al publicar la 10.19.0 (los commits de M73 no habían pasado por la CI); M72 sigue abierto y se retoma después (M74)
+- 2026-11-16 M74-D4 M74 cerrado a petición del usuario y archivado en .zerochat/archive/M74.md, con la 10.20.0 en master y PyPI y la CI en verde en las tres plataformas; se vuelve a M72, donde se apunta como M72-T7 la reutilización de la caché del runner por versión (M74)
