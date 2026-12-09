@@ -1321,7 +1321,7 @@ def parse_nonneg_int(value, label: str, default: int = 0) -> int:
 
 
 
-SOURCE_BACKEND_VERSION = "11.32.0"
+SOURCE_BACKEND_VERSION = "11.33.0"
 
 
 def _read_source_version(filename: str) -> str | None:
@@ -3780,7 +3780,9 @@ def _looks_like_path(text: str) -> bool:
         return True
     if COMMAND_SHELL == "powershell":
         return text.startswith(("/", "\\")) or bool(_WINDOWS_DRIVE_PATH.match(text))
-    return text.startswith("/")
+    # Una ruta absoluta cuya carpeta de primer nivel no existe no es una ruta, sino un script o patrón ('/re/p' de
+    # sed, awk o grep): leerla no alcanza nada y crearla en / exige ser root.
+    return text.startswith("/") and Path(*Path(text).parts[:2]).exists()
 
 
 def _is_system_executable(path: str) -> bool:

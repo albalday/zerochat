@@ -44,4 +44,5 @@
 Goal: Pasar todos los niveles de pruebas de AGENTS.md §4 y el lint de punta a punta y arreglar los fallos que aparezcan, en el código o en las propias pruebas.
 Done when: npm run test:unit, test:infrastructure, test:architecture, test:integration, test:browser y npm run lint pasan en verde en dev, sin pruebas desactivadas ni saltadas para lograrlo.
 - [x] M110-T1 Add RWX on the system temp folder to the default directory rules of every project (2026-12-09)
+- [x] M110-T2 Do not treat an absolute path whose top-level folder does not exist as a command path (sed/awk/grep scripts such as '/re/p') (2026-12-09)
 
