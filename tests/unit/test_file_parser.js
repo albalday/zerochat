@@ -203,3 +203,55 @@ test('FileParser - descifra PDFs AES-256 sin contraseña de apertura (V5/R6 con 
   assert.doesNotMatch(lockedText, /Secret text/);
   assert.match(lockedText, /no selectable text could be extracted/i);
 });
+
+test('FileParser - extrae texto de Form XObjects (incluidos anidados) y corta ciclos Do', async () => {
+  const zlib = require('node:zlib');
+  const buildPdf = (objects) => {
+    const chunks = [Buffer.from('%PDF-1.7\n', 'latin1')];
+    for (const obj of objects) {
+      if (obj.stream) {
+        chunks.push(Buffer.from(`${obj.num} 0 obj\n<< ${obj.dict} /Length ${obj.stream.length} >>\nstream\n`, 'latin1'));
+        chunks.push(obj.stream);
+        chunks.push(Buffer.from('\nendstream\nendobj\n', 'latin1'));
+      } else {
+        chunks.push(Buffer.from(`${obj.num} 0 obj\n${obj.body}\nendobj\n`, 'latin1'));
+      }
+    }
+    chunks.push(Buffer.from('trailer\n<< /Root 1 0 R >>\n%%EOF\n', 'latin1'));
+    const full = Buffer.concat(chunks);
+    return full.buffer.slice(full.byteOffset, full.byteOffset + full.byteLength);
+  };
+
+  // Página 1 normal + Página 2 importada como Form XObject (PDFlib+PDI) con Form anidado
+  // y /Font << ... >> antes de /XObject << ... >> dentro de /Resources.
+  const formPdf = buildPdf([
+    { num: 1, body: '<< /Type /Catalog /Pages 2 0 R >>' },
+    { num: 2, body: '<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>' },
+    { num: 3, body: '<< /Type /Page /Parent 2 0 R /Contents 5 0 R >>' },
+    { num: 4, body: '<< /Type /Page /Parent 2 0 R /Resources << /Font << /F1 9 0 R >> /XObject << /Fm0 7 0 R >> >> /Contents 6 0 R >>' },
+    { num: 5, dict: '/Filter /FlateDecode', stream: zlib.deflateSync(Buffer.from('BT /F1 12 Tf (Direct page one) Tj ET', 'latin1')) },
+    { num: 6, dict: '/Filter /FlateDecode', stream: zlib.deflateSync(Buffer.from('q 1 0 0 1 0 0 cm /Fm0 Do Q', 'latin1')) },
+    { num: 7, dict: '/Type /XObject /Subtype /Form /Resources << /XObject << /FmInner 8 0 R >> >> /Filter /FlateDecode',
+      stream: zlib.deflateSync(Buffer.from('BT /F1 12 Tf (Imported form header) Tj ET\n/FmInner Do\nBT /F1 12 Tf (Imported form footer) Tj ET', 'latin1')) },
+    { num: 8, dict: '/Type /XObject /Subtype /Form /Filter /FlateDecode',
+      stream: zlib.deflateSync(Buffer.from('BT /F1 12 Tf (Nested inner table) Tj ET', 'latin1')) },
+    { num: 9, body: '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>' }
+  ]);
+
+  const extracted = await FileParser.extractTextFromPdf(formPdf);
+  assert.match(extracted, /--- Page 1 ---\nDirect page one/);
+  assert.match(extracted, /--- Page 2 ---[\s\S]*Imported form header[\s\S]*Nested inner table[\s\S]*Imported form footer/);
+
+  // Ciclo Form A -> Form B -> Form A: debe terminar sin bucle y extraer ambos textos.
+  const cyclicPdf = buildPdf([
+    { num: 1, body: '<< /Type /Catalog /Pages 2 0 R >>' },
+    { num: 2, body: '<< /Type /Pages /Kids [3 0 R] /Count 1 >>' },
+    { num: 3, body: '<< /Type /Page /Parent 2 0 R /Resources << /XObject << /Fa 5 0 R /Fb 6 0 R >> >> /Contents 4 0 R >>' },
+    { num: 4, dict: '', stream: Buffer.from('/Fa Do', 'latin1') },
+    { num: 5, dict: '/Type /XObject /Subtype /Form', stream: Buffer.from('BT (Alpha) Tj ET /Fb Do', 'latin1') },
+    { num: 6, dict: '/Type /XObject /Subtype /Form', stream: Buffer.from('BT (Beta) Tj ET /Fa Do', 'latin1') }
+  ]);
+
+  const cyclicText = await FileParser.extractTextFromPdf(cyclicPdf);
+  assert.match(cyclicText, /Alpha[\s\S]*Beta/);
+});

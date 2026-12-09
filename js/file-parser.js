@@ -1005,6 +1005,63 @@
     return { imagesByObjNum, omitted };
   }
 
+  function extractBalancedPdfDict(text, startIdx) {
+    if (!text || startIdx < 0 || text.slice(startIdx, startIdx + 2) !== '<<') return '';
+    let depth = 0;
+    let inLiteral = false;
+    let literalDepth = 0;
+    for (let i = startIdx; i < text.length - 1; i++) {
+      const ch = text[i];
+      if (inLiteral) {
+        if (ch === '\\') { i++; continue; }
+        if (ch === '(') literalDepth++;
+        else if (ch === ')') {
+          literalDepth--;
+          if (literalDepth <= 0) inLiteral = false;
+        }
+        continue;
+      }
+      if (ch === '(') { inLiteral = true; literalDepth = 1; continue; }
+      if (ch === '<' && text[i + 1] === '<') { depth++; i++; continue; }
+      if (ch === '>' && text[i + 1] === '>') {
+        depth--;
+        i++;
+        if (depth === 0) return text.slice(startIdx + 2, i - 1);
+      }
+    }
+    return '';
+  }
+
+  function extractPdfSubDict(body, keyName, allObjects) {
+    if (!body) return '';
+    const match = body.match(new RegExp(`\\/${keyName}\\s*(?:(<<)|(\\d+)\\s+\\d+\\s+R)`));
+    if (!match) return '';
+    if (match[1]) {
+      const dictStart = match.index + match[0].length - 2;
+      return extractBalancedPdfDict(body, dictStart);
+    }
+    const target = allObjects.get(match[2]) || '';
+    const nestedStart = target.indexOf('<<');
+    return nestedStart !== -1 ? extractBalancedPdfDict(target, nestedStart) : target;
+  }
+
+  function extractXObjectDict(body, allObjects) {
+    const resources = extractPdfSubDict(body, 'Resources', allObjects);
+    if (!resources) return '';
+    return extractPdfSubDict(resources, 'XObject', allObjects);
+  }
+
+  function parseXObjectMap(xobjDict) {
+    const map = new Map();
+    if (!xobjDict) return map;
+    const regex = /\/([^\s/<>\[\]()]+)\s+(\d+)\s+\d+\s+R/g;
+    let match;
+    while ((match = regex.exec(xobjDict)) !== null) {
+      map.set(match[1], match[2]);
+    }
+    return map;
+  }
+
   /** Extrae texto y objetos de imagen de un PDF de forma interna. */
   async function extractPdfInternal(arrayBuffer) {
     const bytes = new Uint8Array(arrayBuffer);
@@ -1112,6 +1169,75 @@
     let pages = [];
     let pageNum = 1;
 
+    async function decodePdfObjectStream(objNum) {
+      const objBody = allObjects.get(String(objNum));
+      if (!objBody) return '';
+      const streamIdx = objBody.indexOf('stream');
+      const endStreamIdx = objBody.indexOf('endstream', streamIdx);
+      if (streamIdx === -1 || endStreamIdx === -1) return '';
+
+      const { dataStart, dataEnd: rawEnd } = findPdfStreamBounds(objBody, streamIdx, endStreamIdx);
+      const offset = objOffsets.get(String(objNum));
+      const rawBytes = offset !== undefined
+        ? bytes.subarray(offset + dataStart, offset + rawEnd)
+        : new Uint8Array(Array.from(objBody.substring(dataStart, rawEnd), ch => ch.charCodeAt(0)));
+
+      const generation = Number(objBody.match(/^\s*\d+\s+(\d+)\s+obj/)?.[1] || 0);
+      const streamBytes = security?.encrypted
+        ? await decryptPdfObjectBytes(rawBytes, security, Number(objNum), generation)
+        : rawBytes;
+      if (!streamBytes) return '';
+      const decompressed = await decompressDeflateData(streamBytes);
+      return decoder.decode(decompressed || streamBytes);
+    }
+
+    const MAX_PDF_FORM_DEPTH = 16;
+    const MAX_PDF_FORM_CALLS_PER_PAGE = 256;
+
+    async function collectStreamText(streamString, xobjMap, pageItems, formRefBodies, state, depth = 0) {
+      if (!streamString) return;
+      const doRegex = /\/([^\s/<>\[\]()]+)\s+Do\b/g;
+      let lastIndex = 0;
+      let match;
+
+      while ((match = doRegex.exec(streamString)) !== null) {
+        const formObjNum = xobjMap.get(match[1]);
+        if (!formObjNum) continue;
+        const formBody = allObjects.get(String(formObjNum));
+        if (!formBody || !/\/Subtype\s*\/Form\b/i.test(formBody)) continue;
+
+        const before = streamString.slice(lastIndex, match.index);
+        if (before) {
+          const parsedBefore = parsePdfStreamText(before, cmap);
+          if (parsedBefore && parsedBefore.length > 0) pageItems.push(parsedBefore);
+        }
+        lastIndex = match.index + match[0].length;
+
+        if (depth >= MAX_PDF_FORM_DEPTH || state.activeForms.has(formObjNum) || state.formCalls >= MAX_PDF_FORM_CALLS_PER_PAGE) {
+          continue;
+        }
+        state.formCalls++;
+        state.activeForms.add(formObjNum);
+        try {
+          const formXobjDict = extractXObjectDict(formBody, allObjects);
+          formRefBodies.push(formBody, formXobjDict);
+          const formStream = await decodePdfObjectStream(formObjNum);
+          const nestedMap = formXobjDict ? parseXObjectMap(formXobjDict) : xobjMap;
+          await collectStreamText(formStream, nestedMap, pageItems, formRefBodies, state, depth + 1);
+        } catch (e) {
+          if (e.code === 'PDF_STREAM_TOO_LARGE') pageItems.push(STREAM_OMITTED_NOTICE);
+        } finally {
+          state.activeForms.delete(formObjNum);
+        }
+      }
+
+      const tail = streamString.slice(lastIndex);
+      if (tail) {
+        const parsedTail = parsePdfStreamText(tail, cmap);
+        if (parsedTail && parsedTail.length > 0) pageItems.push(parsedTail);
+      }
+    }
+
     // A. Extracción secuencial basada en el Page Tree
     if (pagesList.length > 0) {
       for (const pageObjNum of pagesList) {
@@ -1128,76 +1254,44 @@
           }
         }
 
+        // Detectar recursos /XObject directos e indirectos de la página (con respaldo en /Parent si se heredan)
+        let xobjDict = extractXObjectDict(body, allObjects);
+        if (!xobjDict) {
+          let parentMatch = body.match(/\/Parent\s+(\d+)\s+\d+\s+R/);
+          const seenParents = new Set([String(pageObjNum)]);
+          while (parentMatch && !xobjDict && !seenParents.has(parentMatch[1])) {
+            seenParents.add(parentMatch[1]);
+            const parentBody = allObjects.get(parentMatch[1]) || '';
+            xobjDict = extractXObjectDict(parentBody, allObjects);
+            parentMatch = parentBody.match(/\/Parent\s+(\d+)\s+\d+\s+R/);
+          }
+        }
+        const pageXobjMap = parseXObjectMap(xobjDict);
+        const formRefBodies = [];
+        const formState = { activeForms: new Set(), formCalls: 0 };
+
         let pageItems = [];
 
-        // Extraer contenido de streams de texto de la página
+        // Extraer contenido de streams de texto de la página y Form XObjects invocados con Do
         for (const cNum of contentObjs) {
-          const cBody = allObjects.get(String(cNum));
-          if (!cBody) continue;
-          const streamIdx = cBody.indexOf('stream');
-          const endStreamIdx = cBody.indexOf('endstream', streamIdx);
-          if (streamIdx !== -1 && endStreamIdx !== -1) {
-            const { dataStart, dataEnd: rawEnd } = findPdfStreamBounds(cBody, streamIdx, endStreamIdx);
-
-            const offset = objOffsets.get(String(cNum));
-            const rawBytes = offset !== undefined
-              ? bytes.subarray(offset + dataStart, offset + rawEnd)
-              : new Uint8Array(Array.from(cBody.substring(dataStart, rawEnd), ch => ch.charCodeAt(0)));
-
-            try {
-              let streamString = '';
-              const generation = Number(cBody.match(/^\s*\d+\s+(\d+)\s+obj/)?.[1] || 0);
-              const streamBytes = security?.encrypted
-                ? await decryptPdfObjectBytes(rawBytes, security, Number(cNum), generation)
-                : rawBytes;
-              if (!streamBytes) continue;
-              const decompressed = await decompressDeflateData(streamBytes);
-              if (decompressed) {
-                streamString = decoder.decode(decompressed);
-              } else {
-                streamString = decoder.decode(streamBytes);
-              }
-
-              if (streamString) {
-                const parsed = parsePdfStreamText(streamString, cmap);
-                if (parsed && parsed.length > 0) {
-                  pageItems.push(parsed);
-                }
-              }
-            } catch (e) {
-              // Flujo de página dañado: se omite y se sigue con el resto; uno que pasa del tope deja el aviso.
-              if (e.code === 'PDF_STREAM_TOO_LARGE') pageItems.push(STREAM_OMITTED_NOTICE);
+          try {
+            const streamString = await decodePdfObjectStream(cNum);
+            if (streamString) {
+              await collectStreamText(streamString, pageXobjMap, pageItems, formRefBodies, formState, 0);
             }
+          } catch (e) {
+            // Flujo de página dañado: se omite y se sigue con el resto; uno que pasa del tope deja el aviso.
+            if (e.code === 'PDF_STREAM_TOO_LARGE') pageItems.push(STREAM_OMITTED_NOTICE);
           }
         }
 
-        // Detectar recursos /XObject directos e indirectos de la página
-        const resMatch = body.match(/\/Resources\s*(?:<<([\s\S]*?)>>|(\d+)\s+\d+\s+R)/);
-        let xobjDict = '';
-        if (resMatch) {
-          if (resMatch[1]) {
-            const xMatch = resMatch[1].match(/\/XObject\s*(?:<<([\s\S]*?)>>|(\d+)\s+\d+\s+R)/);
-            if (xMatch) {
-              if (xMatch[1]) xobjDict = xMatch[1];
-              else if (xMatch[2]) xobjDict = allObjects.get(xMatch[2]) || '';
-            }
-          } else if (resMatch[2]) {
-            const resBody = allObjects.get(resMatch[2]) || '';
-            const subXobjMatch = resBody.match(/\/XObject\s*(?:<<([\s\S]*?)>>|(\d+)\s+\d+\s+R)/);
-            if (subXobjMatch) {
-              if (subXobjMatch[1]) xobjDict = subXobjMatch[1];
-              else if (subXobjMatch[2]) xobjDict = allObjects.get(subXobjMatch[2]) || '';
-            }
-          }
-        }
-
-        // Asociar imágenes de esta página
+        // Asociar imágenes de esta página (incluidas las referenciadas dentro de sus Form XObjects)
         const pageImages = [];
         let combinedRefs = null;
         for (const [imgObjNum, imgData] of imagesByObjNum.entries()) {
           if (assignedImages.has(imgObjNum)) continue;
           if (combinedRefs === null) {
-            combinedRefs = body + ' ' + xobjDict;
+            combinedRefs = body + ' ' + xobjDict + ' ' + formRefBodies.join(' ');
             for (const cNum of contentObjs) {
               const cBody = allObjects.get(String(cNum));
               if (cBody) combinedRefs += ' ' + cBody;
