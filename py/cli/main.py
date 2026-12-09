@@ -84,7 +84,6 @@ from storage.db import (
     get_conversation,
     get_conversation_launch,
     get_general_profile_with_key,
-    get_project_environment,
     list_general_profiles,
     mark_conversation_server_run,
 )
@@ -541,20 +540,6 @@ def _apply_conversation_project(parser: ZeroChatArgumentParser, session: RunSess
         set_default_project_dir(get_no_project_dir())
 
 
-def require_saved_environment():
-    """--run-file solo se ejecuta en un proyecto con entorno guardado: sus herramientas, servicios MCP y permisos
-    salen siempre de él, nunca del fichero, así que sin él la ejecución usaría valores que nadie ha decidido."""
-    ctx = project_context()
-    try:
-        saved = get_project_environment(ctx.key)["saved"]
-    except RuntimeError as exc:
-        run_error(str(exc))
-        sys.exit(RUN_EXIT_SETUP)
-    if not saved:
-        run_error(f"El proyecto {ctx.workspace_dir} no tiene entorno guardado: guarda sus herramientas y permisos en la interfaz antes de usarlo con --run-file.")
-        sys.exit(RUN_EXIT_SETUP)
-
-
 def _prepare_run_environment(parser: ZeroChatArgumentParser, args, session: RunSession | None):
     _apply_conversation_project(parser, session)
     if session:
@@ -562,7 +547,6 @@ def _prepare_run_environment(parser: ZeroChatArgumentParser, args, session: RunS
     if session and session.browser_session:
         set_active_browser_session(project_context().key, session.browser_session)
     if args.run_file is not None:
-        require_saved_environment()
         if session and session.conversation_id:
             mark_conversation_server_run(session.conversation_id, used_profile_id(session))
         if session:
@@ -588,7 +572,7 @@ def main():
         else:
             _run(parser, args, session)
     except SystemExit:
-        # Salir antes de lanzar el runner (entorno sin guardar, sin Node, puerto ocupado...) no deja fila en runs.
+        # Salir antes de lanzar el runner (sin Node, puerto ocupado...) no deja fila en runs.
         discard_unstarted_run(session)
         raise
 

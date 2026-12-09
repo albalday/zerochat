@@ -80,7 +80,7 @@ Write today's report.</code></pre>
           With <code>project</code> they act on another project when the controller's rules grant <code>R:</code> (check/stop), <code>RX:</code> (launch) or <code>RW:</code> (prune).
         </li>
         <li id="skills"><strong>Reusable agents and the equivalent to <em>skills</em>:</strong> <code>--run-file</code> covers both common uses of a <em>skill</em> without adding a separate concept. As an <strong>isolated capability across projects</strong>, keep a <code>.md</code> with header and manual in its own project (with its environment, browser and secrets), grant <code>RX:</code> to the controller and call <code>launch_agent(project=…, run_file=…, prompt=…)</code>. As a <strong>procedure inside the same agent</strong>, keep the <code>.md</code> in the project or an <code>R:</code> folder and reference it so the model reads it with <code>read_file</code>.</li>
-        <li><strong>Security:</strong> the file never carries tools, MCP services or permissions; they always come from the project's saved environment in Settings (missing environment exits with code <code>3</code>).</li>
+        <li><strong>Security:</strong> the file never carries tools, MCP services or permissions; they always come from the project's environment saved in Settings (the defaults if none, as in the interface).</li>
       </ul>
       <p><code>--prompt</code>, <code>--conversation</code> and <code>--run-file</code> are not combined with <code>--no-browser</code> or <code>--keep-server</code>, because the run executes in Node.js and ends when it returns the result.</p>
     </div>
@@ -105,7 +105,7 @@ Write today's report.</code></pre>
           <tr><td><code>0</code></td><td>Finished: the answer is on standard output.</td></tr>
           <tr><td><code>1</code></td><td>Generation error, unknown profile, unavailable profile MCP service, an interface dialog asking the user for something, or a requested export that could not be written (in that last case the answer is still printed).</td></tr>
           <tr><td><code>2</code></td><td>The runner closed without returning a result.</td></tr>
-          <tr><td><code>3</code></td><td>Startup failure: port in use, Node.js unavailable or, with <code>--run-file</code>, a folder without a saved environment.</td></tr>
+          <tr><td><code>3</code></td><td>Startup failure: port in use, or Node.js unavailable.</td></tr>
           <tr><td><code>4</code></td><td>Invalid arguments (also outside <code>--prompt</code>).</td></tr>
           <tr><td><code>5</code></td><td>Paused waiting for the user: the <code>ask_user</code> question or the tool awaiting approval is on standard output.</td></tr>
           <tr><td><code>6</code></td><td><code>--run-file</code> limit reached (<code>maxSteps</code> or <code>timeout</code>): the status is <code>limit</code> with the reason, the closed steps are saved and the conversation can be continued. When the timeout expires the runner is stopped and only the step in progress is lost.</td></tr>
@@ -135,7 +135,7 @@ Write today's report.</code></pre>
       <p>Before scheduling a run, check that the machine has everything it uses:</p>
       <ul>
         <li><strong>ZeroChat and Node.js:</strong> the local server installed and Node.js 22.13 or later on <code>PATH</code> (no graphical browser required).</li>
-        <li><strong>Saved profile and environment:</strong> the profile named by <code>--profile</code> (or <code>local</code>) saved on the local server, with any local model server (LM Studio, Ollama, llama.cpp…) running or a <code>fallbackProfile</code> configured; for <code>--run-file</code>, also the project environment saved in Settings.</li>
+        <li><strong>Saved profile:</strong> the profile named by <code>--profile</code> (or <code>local</code>) saved on the local server, with any local model server (LM Studio, Ollama, llama.cpp…) running or a <code>fallbackProfile</code> configured.</li>
         <li><strong>MCP services:</strong> the ones used by the run must exist in <code>~/zerochat/services</code>, with their dependencies installed, their keys saved in <strong>Settings → MCP</strong> (never written in <code>service.json</code>) and their commands (<code>node</code>, <code>npx</code>, <code>uvx</code>…) in the job's <code>PATH</code>. Those that ask for OAuth authorization must have completed it before in a windowed session.</li>
         <li><strong>Model browser and project secrets:</strong> the project’s browser (Playwright, started and set up in its card in Settings › MCP, and <code>browserSession</code> if using persistent sessions: see <a href="browser-action.html">model browser</a>), and form credentials saved in <strong>Settings › Permissions › Project secrets</strong>.</li>
         <li><strong>Permissions:</strong> by default, unattended runs follow the <code>RWX:&lt;working directory&gt;/**</code> rule (while honoring permanent denials); as explained above, this is not isolation. To grant access to additional folders or full maintenance access (<code>RWX:/**</code>) to a specific project, add it in <strong>Settings › Permissions › Allowed directories</strong> while in that project.</li>

@@ -11,7 +11,7 @@ from storage.db import _validate_conversation_id, validate_agent_id, validate_pr
 
 
 # Petición de --run-file: lo que quien lanza la ejecución fija en ella. Nunca lleva permisos, herramientas ni servicios
-# MCP, que salen siempre del entorno guardado del proyecto, así que no puede ampliarlos.
+# MCP, que salen siempre del entorno del proyecto (el guardado o el predeterminado), así que no puede ampliarlos.
 # fallbackProfile: el perfil de respaldo (de modelo o CLI), con el que se repite el turno si el del principal (profile)
 # no llegó al modelo (RUN_ERROR_MODEL_UNAVAILABLE).
 RUN_FILE_TEXT_KEYS = ("conversation_id", "prompt", "profile", "fallbackProfile", "agent")
