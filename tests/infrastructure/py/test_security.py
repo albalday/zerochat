@@ -339,7 +339,9 @@ class PolicyEvaluationTest(ControllerTestCase):
         # URLs, código inline y variables dinámicas no provocan falsos positivos de ruta (fail-open)
         for command in ("git clone https://github.com/org/repo tmp/repo", "curl http://127.0.0.1:8000/api",
                         "awk '{print $1}' datos.csv", "python3 -c \"print(1 / 2)\"",
-                        "git show HEAD@{1}", "grep -E 'price: $5' a.txt"):
+                        "git show HEAD@{1}", "grep -E 'price: $5' a.txt",
+                        # Scripts y patrones que empiezan por / sin carpeta de primer nivel existente
+                        "sed -n '/## 8\\. Uso/,/^## 9/p' a.md | head -40", "awk '/^ERROR/' app.log", "grep -n '/api/v1' a.js"):
             self.assertTrue(self.evaluate("run_command", {"command": command}).allowed, command)
         # Los patrones de comando ('git *', '*') nunca desactivan el control de rutas
         set_patterns(self.controller, "git *", "*")
