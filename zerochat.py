@@ -8243,13 +8243,18 @@ NODE_REQUIRED_MESSAGE = f"{NODE_REQUIRED_VERSION} o superior"
 NODE_REQUIRED_TOOL_ERROR = f"{NODE_REQUIRED_VERSION} or later is required on the server"
 
 
-_NODE_EXECUTABLE_CACHE: list[str] = []
+# Desde Node.js 25 el modelo de permisos también cierra la red: sin --allow-net, fetch falla con ERR_ACCESS_DENIED.
+# Las versiones anteriores no conocen el flag y no arrancan si se les pasa.
+NODE_NET_PERMISSION_MAJOR = 25
+
+# (ejecutable, versión mayor) del Node.js válido encontrado.
+_NODE_EXECUTABLE_CACHE: list[tuple[str, int]] = []
 
 
 def find_node_executable() -> str | None:
     """Localiza un ejecutable de Node.js en PATH y comprueba su versión mínima (cachea solo si es válido)."""
     if _NODE_EXECUTABLE_CACHE:
-        return _NODE_EXECUTABLE_CACHE[0]
+        return _NODE_EXECUTABLE_CACHE[0][0]
     executable = shutil.which("node")
     if not executable:
         return None
@@ -8260,10 +8265,18 @@ def find_node_executable() -> str | None:
         match = re.search(r"v?(\d+)\.(\d+)\.", res.stdout.strip())
         if not match or (int(match.group(1)), int(match.group(2))) < NODE_MINIMUM_VERSION:
             return None
-        _NODE_EXECUTABLE_CACHE.append(executable)
+        _NODE_EXECUTABLE_CACHE.append((executable, int(match.group(1))))
         return executable
     except (OSError, subprocess.SubprocessError):
         return None
+
+
+def node_allow_net_args() -> list[str]:
+    """Flags para dar red a un proceso con --permission: ['--allow-net'] en Node.js 25+, nada en las anteriores
+    (que no restringen la red). Llamar tras find_node_executable."""
+    if _NODE_EXECUTABLE_CACHE and _NODE_EXECUTABLE_CACHE[0][1] >= NODE_NET_PERMISSION_MAJOR:
+        return ["--allow-net"]
+    return []
 
 # --- run_mode.state ---
 """Estado de la ejecución desatendida: la sesión de --prompt o --conversation, su persistencia en SQLite, el arranque en segundo plano, sus códigos de salida y sus métodos zerochat/run/*."""
@@ -11902,7 +11915,8 @@ def launch_node_runner(url: str) -> tuple[subprocess.Popen, IO[bytes]] | None:
     cache_dir = cache_file.parent
     # En desarrollo los módulos cambian sin subir la versión: se descargan siempre.
     cache_policy = RUNNER_CACHE_ALWAYS_DOWNLOAD if get_dev_root() is not None else RUNNER_CACHE_BY_VERSION
-    cmd = [node, "--permission", f"--allow-fs-read={cache_dir}", f"--allow-fs-write={cache_dir}",
+    # El cargador descarga los módulos y el runner habla con los proveedores: necesita red.
+    cmd = [node, "--permission", *node_allow_net_args(), f"--allow-fs-read={cache_dir}", f"--allow-fs-write={cache_dir}",
            "-e", RUNNER_LOADER_SCRIPT, str(cache_file), cache_policy]
     env = {**os.environ, RUNNER_URL_ENV: url}
     try:

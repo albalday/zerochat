@@ -77,7 +77,7 @@ class RunnerLoaderTest(unittest.TestCase):
 
     def run_loader(self, policy=None):
         node = zerochat.find_node_executable()
-        cmd = [node, "--permission", f"--allow-fs-read={self.cache_dir}", f"--allow-fs-write={self.cache_dir}",
+        cmd = [node, "--permission", *zerochat.node_allow_net_args(), f"--allow-fs-read={self.cache_dir}", f"--allow-fs-write={self.cache_dir}",
                "-e", zerochat.RUNNER_LOADER_SCRIPT, str(self.cache_dir / "modules.json"),
                policy or zerochat.RUNNER_CACHE_BY_VERSION]
         env = {**os.environ, zerochat.RUNNER_URL_ENV: self.url}
