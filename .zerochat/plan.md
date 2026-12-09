@@ -22,6 +22,7 @@ Done when: npm run test:unit, test:infrastructure, test:architecture, test:integ
 - [ ] M110-T7 Image descriptions transcribe all visible text of text-heavy images such as scanned pages, with RAG_MAX_IMAGE_DESCRIPTION_CHARS sized for a page
 - [x] M110-T10 Remove the memory (knowledge graph) MCP service from the catalog and from this computer (2026-12-09)
 - [ ] M110-T11 Verify the system login (zerochat/login, PAM) with the real password from the tablet over the SSH tunnel
+- [x] M110-T12 Comparison help: CLI subscriptions without API key and resuming server runs from any device (2026-12-09)
 
 ## M111 Mejorar sistema de agentes
 Goal: Que los agentes desatendidos avisen fuera de la pestaña solo cuando hay algo que decir, con un enlace que abre su conversación, que no gasten llamadas al modelo cuando no hay novedades, que no se desboquen en tokens, que reutilicen skills y las preferencias del usuario y que vigilen web, correo y WhatsApp de forma periódica.

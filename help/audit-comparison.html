@@ -68,7 +68,7 @@
           </tr>
           <tr>
             <td><strong>Orquestación y supervisión humana (HITL)</strong></td>
-            <td>Controladores (<code>launch_agent</code>, <code>check_agents</code>, <code>stop_agent</code>, <code>prune_agents</code>) + pestaña <strong>Agentes</strong> de solo lectura con pausas limpias <code>needs_input</code> desde PC o Android.</td>
+            <td>Controladores (<code>launch_agent</code>, <code>check_agents</code>, <code>stop_agent</code>, <code>prune_agents</code>) + pestaña <strong>Agentes</strong> de solo lectura con pausas limpias <code>needs_input</code> desde PC o Android. Con <strong>Ejecución en segundo plano</strong> el turno sigue en el servidor: lo dejas en un navegador y lo retomas en otro o en el móvil para ver el avance o contestar su pausa, como al volver a una sesión de <code>tmux</code>.</td>
             <td>Subagentes muy maduros dentro de Claude Code; supervisión orientada a terminal o IDE.</td>
             <td>Agentes en la nube (Deep Research / Operator / Codex) con poca transparencia de bajo nivel y sin control local de permisos por proyecto.</td>
           </tr>
@@ -92,7 +92,7 @@
           </tr>
           <tr>
             <td><strong>Coste y dependencia</strong></td>
-            <td>Software gratuito (MIT). Pagas solo por las APIs que uses (o 0 € con modelos locales).</td>
+            <td>Software gratuito (MIT). Pagas solo por las APIs que uses (o 0 € con modelos locales), o usas la suscripción que ya tienes (Google AI Pro, ChatGPT, Claude o Copilot) a través de su CLI (agy, Codex, Claude Code, Copilot), <a href="profiles.html">sin clave de API</a>.</td>
             <td>Suscripción mensual o pago por API de Anthropic; fuerte acoplamiento a un único proveedor.</td>
             <td>Plan gratuito generoso y suscripciones cerradas; acoplamiento total al ecosistema OpenAI.</td>
           </tr>
@@ -106,7 +106,7 @@
     <div class="card">
       <h2>3. Cuándo gana cada opción</h2>
       <ul>
-        <li><strong>Elige ZeroChat</strong> si valoras la soberanía total sobre tus datos y automatizaciones, quieres combinar modelos locales gratuitos con modelos remotos (incluso cambiando de modelo en el mismo turno o usando <code>fallbackProfile</code>), necesitas programar agentes periódicos en tu propia máquina (correo, navegador con sesión iniciada, ficheros locales) y quieres supervisar todo desde una sola interfaz ligera sin depender de un proveedor.</li>
+        <li><strong>Elige ZeroChat</strong> si valoras la soberanía total sobre tus datos y automatizaciones, quieres combinar modelos locales gratuitos con modelos remotos (incluso cambiando de modelo en el mismo turno o usando <code>fallbackProfile</code>), quieres llevar a tus propios agentes la suscripción que ya pagas (p. ej. Gemini mediante agy) sin una API aparte, necesitas programar agentes periódicos en tu propia máquina (correo, navegador con sesión iniciada, ficheros locales) y quieres supervisar todo desde una sola interfaz ligera sin depender de un proveedor.</li>
         <li><strong>Elige Claude (Desktop / Claude Code)</strong> si tu prioridad es la máxima capacidad de desarrollo de software lista para usar, el sandbox nativo del sistema operativo en terminal y no te importa depender exclusivamente de los modelos y suscripción de Anthropic.</li>
         <li><strong>Elige ChatGPT</strong> si buscas la experiencia de consumo más sencilla y completa sin configuración técnica: uso intensivo desde iPhone/iPad, conversaciones por voz en tiempo real, generación de imágenes/vídeo o recordatorios periódicos en la nube sin mantener un ordenador encendido en casa.</li>
       </ul>
