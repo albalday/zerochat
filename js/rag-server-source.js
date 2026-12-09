@@ -92,10 +92,11 @@
   // Instrucción de cada imagen en una ejecución describeImages: la descripción va al texto de sus fragmentos, que se
   // buscan por palabras, así que pide lo visible y en el idioma del documento.
   const IMAGE_DESCRIPTION_PROMPT = 'Describe this image from a document so that it can be found by text search. ' +
-    'In 2-4 sentences, say what kind of image it is (chart, table, diagram, photo, logo...) and what it shows, and ' +
-    'transcribe its key visible text: titles, labels, axis names and figures. Use the surrounding text only to identify ' +
-    'what the image refers to; do not invent data that is not visible. Write in the language of the document text, as ' +
-    'one plain paragraph without preamble.';
+    'If the image is dense with text (such as a scanned page, table, form or screenshot), transcribe all visible text, ' +
+    'headings, labels and figures in reading order without summarizing. Otherwise, in 2-4 sentences, say what kind of ' +
+    'image it is (chart, diagram, photo, logo...) and what it shows, including its visible titles, labels, axis names ' +
+    'and figures. Use the surrounding text only to identify what the image refers to; do not invent data that is not ' +
+    'visible. Write in the language of the document text, as plain text without preamble.';
 
   /** Imágenes de la rama y cuántas tienen descripción, contadas al momento por el servidor. */
   const imageStats = branchId => request('zerochat/rag/images/stats', { branchId });

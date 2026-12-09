@@ -1956,8 +1956,9 @@ CREATE TRIGGER IF NOT EXISTS chunks_au AFTER UPDATE OF content ON chunks BEGIN
     INSERT INTO chunks_fts(rowid, title, doc_title, content) VALUES (new.rowid, new.title, new.doc_title, new.content);
 END;
 """
-# Una descripción más larga (un modelo que se extiende) se recorta por palabra y acaba en RAG_TRUNCATION_MARK.
-RAG_MAX_IMAGE_DESCRIPTION_CHARS = 2000
+# Una descripción más larga (un modelo que se extiende) se recorta por palabra y acaba en RAG_TRUNCATION_MARK;
+# dimensionado para transcribir una página completa escaneada o una tabla densa.
+RAG_MAX_IMAGE_DESCRIPTION_CHARS = 8000
 RAG_TRUNCATION_MARK = "…"
 RAG_MAX_DESCRIPTION_MODEL_CHARS = 200
 # Texto del fragmento alrededor de la referencia que acompaña a la imagen al describirla, a cada lado.
