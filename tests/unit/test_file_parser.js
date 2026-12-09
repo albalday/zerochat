@@ -23,6 +23,10 @@ test('FileParser - desofusca desplazamiento de glifos (+3), compacta glifos espa
   assert.doesNotMatch(normalized, /C a s h/);
   assert.match(normalized, /CASH FLOW/);
   assert.match(normalized, /CAPITAL EXPENDITURES/);
+
+  // Solo se juntan letras y cifras aisladas, nunca el final o el inicio de una palabra.
+  const prose = 'Revenue grew with A Significant margin in 2019 - 2020';
+  assert.equal(FileParser.decodePdfShiftedText(prose), prose);
 });
 
 test('FileParser - compacta páginas PDF que contienen un glifo por línea', () => {

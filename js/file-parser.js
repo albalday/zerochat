@@ -514,9 +514,14 @@
     return str;
   }
 
+  /**
+   * Junta glifos sueltos ("C a s h" → "CASH", "1 , 5 0 0" → "1,500"). Solo
+   * une letras y cifras aisladas: los bordes impiden pegar la última letra de
+   * una palabra a las siguientes ("with A Significant" no es "witHASignificant").
+   */
   function collapseSpacedLettersAndNumbers(text) {
     if (!text || text.length < 3) return text;
-    let out = text.replace(/((?:[A-Za-z]\s+){2,}[A-Za-z])/g, (match) => {
+    let out = text.replace(/(?<![\p{L}\p{N}])(?:[A-Za-z]\s+){2,}[A-Za-z](?![\p{L}\p{N}])/gu, (match) => {
       const parts = match.split(/\s{2,}/);
       return parts.map(p => {
         const joined = p.replace(/\s+/g, '');
@@ -524,7 +529,7 @@
       }).join(' ');
     });
 
-    out = out.replace(/((?:[\d.,\-+()\/]\s+){2,}[\d.,\-+()\/])/g, (match) => {
+    out = out.replace(/(?<![\p{L}\p{N}])(?:[\d.,\-+()\/]\s+){2,}[\d.,\-+()\/](?![\p{L}\p{N}])/gu, (match) => {
       return match.replace(/\s+/g, '');
     });
 

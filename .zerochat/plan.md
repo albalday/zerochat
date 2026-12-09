@@ -13,7 +13,7 @@ Goal: Pasar todos los niveles de pruebas de AGENTS.md §4 y el lint de punta a p
 Done when: npm run test:unit, test:infrastructure, test:architecture, test:integration, test:browser y npm run lint pasan en verde en dev, sin pruebas desactivadas ni saltadas para lograrlo.
 - [x] M110-T1 Add RWX on the system temp folder to the default directory rules of every project (2026-12-09)
 - [x] M110-T2 Do not treat an absolute path whose top-level folder does not exist as a command path (sed/awk/grep scripts such as '/re/p') (2026-12-09)
-- [ ] M110-T3 Join only standalone spaced letters and digits in PDF text (collapseSpacedLettersAndNumbers glued words such as witHASignificant)
+- [x] M110-T3 Join only standalone spaced letters and digits in PDF text (collapseSpacedLettersAndNumbers glued words such as witHASignificant) (2026-12-09)
 - [ ] M110-T4 Recover shifted PDF text with any constant offset detected by common words of several languages, replacing KNOWN_PDF_ANCHORS
 - [ ] M110-T8 Decrypt AES-256 PDFs without an open password (V5/R6 via WebCrypto) in the PDF parser
 - [ ] M110-T9 Extract PDF text drawn inside Form XObjects (pages imported as forms, PDFlib+PDI)
