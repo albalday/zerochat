@@ -14,7 +14,7 @@ Done when: npm run test:unit, test:infrastructure, test:architecture, test:integ
 - [x] M110-T1 Add RWX on the system temp folder to the default directory rules of every project (2026-12-09)
 - [x] M110-T2 Do not treat an absolute path whose top-level folder does not exist as a command path (sed/awk/grep scripts such as '/re/p') (2026-12-09)
 - [x] M110-T3 Join only standalone spaced letters and digits in PDF text (collapseSpacedLettersAndNumbers glued words such as witHASignificant) (2026-12-09)
-- [ ] M110-T4 Recover shifted PDF text with any constant offset detected by common words of several languages, replacing KNOWN_PDF_ANCHORS
+- [x] M110-T4 Recover shifted PDF text with any constant offset detected by common words of several languages, replacing KNOWN_PDF_ANCHORS (dropped: PDFs whose fonts lack a glyph-to-letter map are a small minority (23 of 368 in FinanceBench, only some pages); their text stays as extracted)
 - [ ] M110-T8 Decrypt AES-256 PDFs without an open password (V5/R6 via WebCrypto) in the PDF parser
 - [ ] M110-T9 Extract PDF text drawn inside Form XObjects (pages imported as forms, PDFlib+PDI)
 - [ ] M110-T5 Do not index a document with no text and no images (the PDF extraction notice counts as no text)
