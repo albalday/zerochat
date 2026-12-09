@@ -1411,6 +1411,10 @@ class ServerRunsInfrastructureTest(unittest.TestCase):
         self.assertIsNone(found("v22.12.9"))
         self.assertEqual(found("v22.13.0"), "/usr/bin/node")
         self.assertEqual(found("v24.0.0"), "/usr/bin/node")
+        # Node.js 25 cierra la red bajo --permission; las anteriores rechazan el flag.
+        self.assertEqual(zerochat.node_allow_net_args(), [])
+        found("v25.0.0")
+        self.assertEqual(zerochat.node_allow_net_args(), ["--allow-net"])
 
         # Un fallo o ausencia inicial (None) no se cachea; un resultado válido sí.
         zerochat._NODE_EXECUTABLE_CACHE.clear()
@@ -1475,13 +1479,14 @@ class ServerRunsInfrastructureTest(unittest.TestCase):
         for dev_root, policy in ((None, zerochat.RUNNER_CACHE_BY_VERSION), (Path("/repo"), zerochat.RUNNER_CACHE_ALWAYS_DOWNLOAD)):
             with self.subTest(policy=policy), mock.patch.object(zerochat, "get_dev_root", return_value=dev_root), \
                     mock.patch.object(zerochat, "find_node_executable", return_value="/usr/bin/node"), \
+                    mock.patch.object(zerochat, "node_allow_net_args", return_value=["--allow-net"]), \
                     mock.patch("subprocess.Popen", return_value=mock.Mock()) as popen:
                 _proc, stderr_log = zerochat.launch_node_runner(url)
                 self.addCleanup(stderr_log.close)
                 self.assertIs(popen.call_args.kwargs["stderr"], stderr_log)
                 # Del disco solo toca su caché; la URL con el runner_token viaja por entorno, nunca en argv.
                 self.assertEqual(popen.call_args.args[0], [
-                    "/usr/bin/node", "--permission", f"--allow-fs-read={cache_dir}", f"--allow-fs-write={cache_dir}",
+                    "/usr/bin/node", "--permission", "--allow-net", f"--allow-fs-read={cache_dir}", f"--allow-fs-write={cache_dir}",
                     "-e", zerochat.RUNNER_LOADER_SCRIPT, str(cache_dir / "modules.json"), policy,
                 ])
                 self.assertNotIn(url, popen.call_args.args[0])

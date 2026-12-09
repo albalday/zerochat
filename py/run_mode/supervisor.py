@@ -21,7 +21,7 @@ from run_mode.runner_loader import (
     RUNNER_LOADER_SCRIPT,
     RUNNER_URL_ENV,
 )
-from run_mode.run_profiles import NODE_REQUIRED_MESSAGE, find_node_executable, profile_uses_cli
+from run_mode.run_profiles import NODE_REQUIRED_MESSAGE, find_node_executable, node_allow_net_args, profile_uses_cli
 from run_mode.state import RunSession, run_error, take_fallback, write_run_state
 from server.state import (
     _SERVER_SHUTTING_DOWN,
@@ -146,7 +146,8 @@ def launch_node_runner(url: str) -> tuple[subprocess.Popen, IO[bytes]] | None:
     cache_dir = cache_file.parent
     # En desarrollo los módulos cambian sin subir la versión: se descargan siempre.
     cache_policy = RUNNER_CACHE_ALWAYS_DOWNLOAD if get_dev_root() is not None else RUNNER_CACHE_BY_VERSION
-    cmd = [node, "--permission", f"--allow-fs-read={cache_dir}", f"--allow-fs-write={cache_dir}",
+    # El cargador descarga los módulos y el runner habla con los proveedores: necesita red.
+    cmd = [node, "--permission", *node_allow_net_args(), f"--allow-fs-read={cache_dir}", f"--allow-fs-write={cache_dir}",
            "-e", RUNNER_LOADER_SCRIPT, str(cache_file), cache_policy]
     env = {**os.environ, RUNNER_URL_ENV: url}
     try:
