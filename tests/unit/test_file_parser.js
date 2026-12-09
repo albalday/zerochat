@@ -2,31 +2,11 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const FileParser = require('../../js/file-parser.js');
 
-test('FileParser - desofusca desplazamiento de glifos (+3), compacta glifos espaciados y preserva texto normal', () => {
-  assert.equal(FileParser.decodePdfShiftedText('O L T X L G L W \\'), 'LIQUIDITY');
-  assert.equal(FileParser.decodePdfShiftedText('F R D O P L Q H G'), 'COAL MINED');
-  assert.equal(FileParser.decodePdfShiftedText('O L T X L G L W \\   4 / 5 6 7 1 8 3'), 'LIQUIDITY 1,234.50');
-  assert.equal(FileParser.decodePdfShiftedText('F R D O P L Q H G   : ; < 1 5'), 'COAL MINED 789.2');
-
-  const shiftedTable = ['O L T X L G L W \\   4 / 5 6 7 1 8 3', 'F D V K   D Q G   F D V K   H T X L Y D O H Q W V   8 9 1 0', '4 / 8 3 3 1 3 3'].join('\n');
-  const decoded = FileParser.decodePdfShiftedText(shiftedTable);
-  assert.match(decoded, /LIQUIDITY 1,234\.50/);
-  assert.match(decoded, /CASH/);
-  assert.match(decoded, /1,500\.00/);
-
-  const spanish = 'El presente informe anual corresponde al ejercicio 2023. La empresa aumentó sus ventas.';
-  const english = 'The quick brown fox jumps over the lazy dog. Revenue was positive in Q3.';
-  assert.equal(FileParser.decodePdfShiftedText(spanish), spanish);
-  assert.equal(FileParser.decodePdfShiftedText(english), english);
-
-  const normalized = FileParser.decodePdfShiftedText('C a s h F l o w\nC a p i t a l E x p e n d i t u r e s');
-  assert.doesNotMatch(normalized, /C a s h/);
-  assert.match(normalized, /CASH FLOW/);
-  assert.match(normalized, /CAPITAL EXPENDITURES/);
-
+test('FileParser - compacta glifos espaciados línea a línea y preserva el texto normal', () => {
+  assert.equal(FileParser.collapseSpacedGlyphs('C a s h\nC a p i t a l   E x p e n d i t u r e s\n1 , 5 0 0'), 'CASH\nCAPITAL EXPENDITURES\n1,500');
   // Solo se juntan letras y cifras aisladas, nunca el final o el inicio de una palabra.
-  const prose = 'Revenue grew with A Significant margin in 2019 - 2020';
-  assert.equal(FileParser.decodePdfShiftedText(prose), prose);
+  const prose = 'Revenue grew with A Significant margin in 2019 - 2020\nThe report of the company shows that the results for the year are in line with the plan.';
+  assert.equal(FileParser.collapseSpacedGlyphs(prose), prose);
 });
 
 test('FileParser - compacta páginas PDF que contienen un glifo por línea', () => {

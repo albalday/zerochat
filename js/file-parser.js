@@ -459,59 +459,7 @@
       i++;
     }
 
-    const res = out.join('').replace(/[ \t]+/g, ' ').replace(/\n\s*\n+/g, '\n\n').trim();
-    return decodePdfShiftedText(res);
-  }
-
-  const KNOWN_PDF_ANCHORS = new Set([
-    // English
-    'LIQUIDITY', 'COAL', 'MINED', 'ASSET', 'ASSETS', 'LIABILITY', 'LIABILITIES',
-    'EQUITY', 'REVENUE', 'REVENUES', 'PROFIT', 'PROFITS', 'INCOME', 'EXPENSE', 'EXPENSES',
-    'CASH', 'FLOW', 'FLOWS', 'BALANCE', 'SHEET', 'TOTAL', 'MARGIN', 'MARGINS',
-    'DIVIDEND', 'DIVIDENDS', 'EARNING', 'EARNINGS', 'SHARE', 'SHARES', 'DEBT',
-    'SALES', 'COST', 'COSTS', 'OPERATING', 'FINANCIAL', 'REPORT', 'REPORTS',
-    'TAX', 'TAXES', 'NET', 'GROSS', 'CAPITAL', 'EXPENDITURE', 'EXPENDITURES', 'INTEREST', 'PERIOD', 'QUARTER',
-    'ANNUAL', 'CURRENT', 'INVESTMENT', 'INVESTMENTS', 'DEPRECIATION', 'AMORTIZATION',
-    'PRODUCTION', 'TONNES', 'TONS', 'PRICE', 'PRICES', 'VOLUME', 'SEGMENT', 'RESULTS',
-    'AUDIT', 'AUDITED', 'COMPANY', 'CORPORATION', 'GROUP', 'CONSOLIDATED', 'MILLION', 'THOUSAND',
-    // Spanish
-    'LIQUIDEZ', 'ACTIVO', 'ACTIVOS', 'PASIVO', 'PASIVOS', 'PATRIMONIO', 'NETO',
-    'INGRESO', 'INGRESOS', 'GASTO', 'GASTOS', 'BENEFICIO', 'BENEFICIOS',
-    'RESULTADO', 'RESULTADOS', 'BALANCE', 'TOTAL', 'MARGEN', 'MARGENES',
-    'DIVIDENDO', 'DIVIDENDOS', 'CUENTA', 'CUENTAS', 'PERIODO', 'PERIODOS',
-    'EJERCICIO', 'EJERCICIOS', 'VENTA', 'VENTAS', 'COSTE', 'COSTES',
-    'FINANCIERO', 'FINANCIEROS', 'FINANCIERA', 'FINANCIERAS', 'INFORME', 'INFORMES',
-    'IMPUESTO', 'IMPUESTOS', 'EXPLOTACION', 'CONSOLIDADO', 'CONSOLIDADA',
-    'AUDITORIA', 'MEMORIA', 'CAPITAL', 'INTERES', 'INTERESES', 'INVERSION',
-    'INVERSIONES', 'DEPRECIACION', 'AMORTIZACION', 'PRODUCCION', 'TONELADAS',
-    'PRECIO', 'PRECIOS', 'VOLUMEN', 'EMPRESA', 'SOCIEDAD', 'GRUPO', 'MILLONES', 'MILES'
-  ]);
-
-  function unshiftAsciiString(str, offset = 3) {
-    if (!str) return '';
-    let res = '';
-    for (let i = 0; i < str.length; i++) {
-      const code = str.charCodeAt(i);
-      if (code >= 33 && code <= 126) {
-        const unshifted = code - offset;
-        res += (unshifted >= 32 && unshifted <= 126) ? String.fromCharCode(unshifted) : str.charAt(i);
-      } else {
-        res += str.charAt(i);
-      }
-    }
-    return res;
-  }
-
-  function splitKnownConcatenatedWords(str) {
-    for (const kw of KNOWN_PDF_ANCHORS) {
-      if (str.startsWith(kw) && str.length > kw.length) {
-        const rest = str.slice(kw.length);
-        if (KNOWN_PDF_ANCHORS.has(rest)) {
-          return `${kw} ${rest}`;
-        }
-      }
-    }
-    return str;
+    return out.join('').replace(/[ \t]+/g, ' ').replace(/\n\s*\n+/g, '\n\n').trim();
   }
 
   /**
@@ -523,10 +471,7 @@
     if (!text || text.length < 3) return text;
     let out = text.replace(/(?<![\p{L}\p{N}])(?:[A-Za-z]\s+){2,}[A-Za-z](?![\p{L}\p{N}])/gu, (match) => {
       const parts = match.split(/\s{2,}/);
-      return parts.map(p => {
-        const joined = p.replace(/\s+/g, '');
-        return splitKnownConcatenatedWords(joined.toUpperCase());
-      }).join(' ');
+      return parts.map(p => p.replace(/\s+/g, '').toUpperCase()).join(' ');
     });
 
     out = out.replace(/(?<![\p{L}\p{N}])(?:[\d.,\-+()\/]\s+){2,}[\d.,\-+()\/](?![\p{L}\p{N}])/gu, (match) => {
@@ -570,50 +515,9 @@
     }).join('');
   }
 
-  function decodePdfShiftedText(text, offset = 3) {
-    if (!text || typeof text !== 'string' || text.length < 3) return text;
-    const lines = text.split(/\r?\n/);
-    let anyDecoded = false;
-    let anySpacingNormalized = false;
-    let tableContextActive = false;
-
-    const decodedLines = lines.map(line => {
-      const trimmed = line.trim();
-      if (!trimmed) {
-        tableContextActive = false;
-        return line;
-      }
-
-      // Mantener la ruta original para fuentes con desplazamiento +3. En los
-      // PDF normales, además, compactamos glifos separados para que una línea
-      // como "C a s h F l o w" sea indexable.
-      const candidate = unshiftAsciiString(trimmed, offset);
-      const collapsed = collapseSpacedLettersAndNumbers(candidate);
-      const rawCollapsed = collapseSpacedLettersAndNumbers(trimmed);
-      if (rawCollapsed !== trimmed) anySpacingNormalized = true;
-
-      const candidateUpper = collapsed.toUpperCase();
-      const tokens = candidateUpper.split(/[^A-Z]+/);
-      let keywordHits = 0;
-      for (const tok of tokens) {
-        if (tok.length >= 3 && KNOWN_PDF_ANCHORS.has(tok)) {
-          keywordHits++;
-        }
-      }
-
-      const hasBackslashGlitch = /\b[A-Za-z0-9\s]{2,}\\[\s\d]*/.test(trimmed) || /\\(?:\s+|$)/.test(trimmed);
-      const hasShiftedNumberFormat = /[0-9:<;]\s*[\/1]\s*[0-9:<;]/.test(trimmed);
-
-      if (keywordHits > 0 || hasBackslashGlitch || (tableContextActive && hasShiftedNumberFormat)) {
-        anyDecoded = true;
-        tableContextActive = true;
-        return collapsed.replace(/[ \t]+/g, ' ').trim();
-      }
-
-      return rawCollapsed;
-    });
-
-    return (anyDecoded || anySpacingNormalized) ? decodedLines.join('\n') : text;
+  /** Junta los glifos espaciados de cada línea (collapseSpacedLettersAndNumbers), sin unir líneas distintas. */
+  function collapseSpacedGlyphs(text) {
+    return text.split('\n').map(collapseSpacedLettersAndNumbers).join('\n');
   }
 
   /** Un flujo de PDF que descomprimido pasa del tope: se omite sin seguir descomprimiéndolo. */
@@ -1249,7 +1153,7 @@
 
     if (finalCleanText) {
       finalCleanText = collapseVerticallySplitGlyphs(finalCleanText);
-      finalCleanText = decodePdfShiftedText(finalCleanText);
+      finalCleanText = collapseSpacedGlyphs(finalCleanText);
     }
 
     if (!finalCleanText) {
@@ -1545,7 +1449,7 @@
     extractTextFromPdf,
     parsePdfDocument,
     convertCmykDataUrlToRgb,
-    decodePdfShiftedText,
+    collapseSpacedGlyphs,
     collapseVerticallySplitGlyphs,
     parsePdfStreamText,
     findPdfStreamBounds
