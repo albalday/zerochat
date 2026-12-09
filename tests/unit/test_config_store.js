@@ -146,14 +146,14 @@ test('ChatConfig - solo el entorno de general se respalda, normalizado, para usa
   ChatConfig.backupProjectEnvironment('', {
     systemDataPrompt: '  General prompt  ',
     enabledTools: { search_web: false, bad: 'nope' },
-    mcpServers: [' memory ', 'memory', 'brave'],
+    mcpServers: [' mail ', 'mail', 'brave'],
     browserConfig: ['no es un objeto'],
     updatedAt: 100
   });
   assert.deepEqual(ChatConfig.getGeneralEnvironment(), {
     systemDataPrompt: 'General prompt',
     enabledTools: { search_web: false },
-    mcpServers: ['memory', 'brave'],
+    mcpServers: ['mail', 'brave'],
     browserConfig: null,
     serverRagBranchIds: [],
     updatedAt: 100
@@ -167,14 +167,14 @@ test('ChatConfig - applyProjectEnvironment aplica valores del proyecto, preserva
     saved: true,
     systemDataPrompt: '',
     enabledTools: { search_web: false },
-    mcpServers: ['memory'],
+    mcpServers: ['mail'],
     browserConfig: { mode: 'own', engine: 'firefox', userBrowser: 'chrome', headless: false, userAgentMode: 'auto', userAgent: '' },
     serverRagBranchIds: ['branch_server'],
     updatedAt: 500
   });
   assert.equal(appliedA.systemDataPrompt, '');
   assert.deepEqual(appliedA.enabledTools, { search_web: false });
-  assert.deepEqual(appliedA.mcpServers, ['memory']);
+  assert.deepEqual(appliedA.mcpServers, ['mail']);
   assert.equal(appliedA.browserConfig.engine, 'firefox');
   assert.equal(appliedA.localRagActive, true);
   assert.deepEqual(appliedA.serverRagBranchIds, ['branch_server']);

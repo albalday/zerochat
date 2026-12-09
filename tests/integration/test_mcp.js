@@ -855,7 +855,7 @@ test('MCP - applyLiveState publica el estado vivo del servidor y solo escribe lo
     // Los servicios externos: solo se escriben si cambia lo que informa el servidor, y sus
     // herramientas se vuelven a registrar solo si cambian los que están en marcha.
     const refresh = t.mock.method(manager, 'refreshExternalTools', async () => {});
-    const servers = [{ id: 'memory', status: 'running', toolCount: 3 }, { id: 'ejemplo', status: 'stopped', toolCount: 0 }];
+    const servers = [{ id: 'mail', status: 'running', toolCount: 3 }, { id: 'ejemplo', status: 'stopped', toolCount: 0 }];
     assert.equal(await manager.applyLiveState({ servers }), true);
     assert.deepEqual(ChatState.get('mcp').externalServers, servers);
     assert.deepEqual(refresh.mock.calls.map(call => call.arguments[0]), [true]);
@@ -1054,14 +1054,14 @@ test('MCP - setProjectDirectory aplica projectEnvironment guardado y concilia ar
       saved: true,
       systemDataPrompt: 'Instrucciones proyecto A',
       enabledTools: { search_web: false },
-      mcpServers: ['memory', 'playwright'],
+      mcpServers: ['mail', 'playwright'],
       updatedAt: 100
     },
     '/proj/b': { saved: false, systemDataPrompt: null, enabledTools: {}, mcpServers: [], updatedAt: 0 }
   };
-  const serverStates = { memory: 'stopped', playwright: 'stopped' };
+  const serverStates = { mail: 'stopped', playwright: 'stopped' };
   const listServers = () => [
-    { id: 'memory', status: serverStates.memory, displayName: { es: 'Memoria' } },
+    { id: 'mail', status: serverStates.mail, displayName: { es: 'Correo' } },
     { id: 'playwright', status: serverStates.playwright, displayName: { es: 'Playwright' } }
   ];
   const previousClient = manager.client;
@@ -1099,14 +1099,14 @@ test('MCP - setProjectDirectory aplica projectEnvironment guardado y concilia ar
   await manager.setProjectDirectory('/proj/a');
   assert.equal(ChatConfig.getActive().systemDataPrompt, 'Instrucciones proyecto A');
   assert.equal(ChatConfig.getActive().enabledTools.search_web, false);
-  assert.deepEqual(ChatConfig.getActive().mcpServers, ['memory', 'playwright']);
-  assert.deepEqual(envEvents, ['start:memory', 'start:playwright']);
+  assert.deepEqual(ChatConfig.getActive().mcpServers, ['mail', 'playwright']);
+  assert.deepEqual(envEvents, ['start:mail', 'start:playwright']);
 
   envEvents.length = 0;
   await manager.setProjectDirectory('/proj/b');
   assert.equal(ChatConfig.getActive().systemDataPrompt, ChatConfig.DEFAULT_SYSTEM_DATA_PROMPT);
   assert.deepEqual(ChatConfig.getActive().mcpServers, []);
-  assert.deepEqual(envEvents, ['stop:memory', 'stop:playwright']);
+  assert.deepEqual(envEvents, ['stop:mail', 'stop:playwright']);
 });
 
 test('MCP - servicios lazy registran herramientas cacheadas sin arrancarse en reconcileProjectServers', async (t) => {
@@ -1116,7 +1116,7 @@ test('MCP - servicios lazy registran herramientas cacheadas sin arrancarse en re
   const started = [];
   const servers = [
     { id: 'brave', status: 'stopped', lazy: true, toolCount: 0 },
-    { id: 'memory', status: 'stopped', toolCount: 0 }
+    { id: 'mail', status: 'stopped', toolCount: 0 }
   ];
   const externalTools = [
     {
@@ -1130,7 +1130,7 @@ test('MCP - servicios lazy registran herramientas cacheadas sin arrancarse en re
     async request(method, params) {
       if (method === 'zerochat/external/servers/start') {
         started.push(params.serverId);
-        servers[1] = { id: 'memory', status: 'running', toolCount: 0 };
+        servers[1] = { id: 'mail', status: 'running', toolCount: 0 };
         return { servers: [...servers], externalTools };
       }
       return {};
@@ -1151,8 +1151,8 @@ test('MCP - servicios lazy registran herramientas cacheadas sin arrancarse en re
   assert.ok(AgentCore.registry.getTool('brave_brave_web_search'));
   assert.deepEqual(ChatState.get('mcp').externalTools.map(tool => tool.name), ['brave_brave_web_search']);
 
-  await manager.reconcileProjectServers({ mcpServers: ['brave', 'memory'] });
-  assert.deepEqual(started, ['memory']);
+  await manager.reconcileProjectServers({ mcpServers: ['brave', 'mail'] });
+  assert.deepEqual(started, ['mail']);
 });
 
 test('MCP - mantiene el proyecto de la pestaña tras desconectar y reconectar al mismo servidor, pero no al cambiar de servidor', async (t) => {

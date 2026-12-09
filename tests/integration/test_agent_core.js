@@ -180,7 +180,7 @@ test('AgentCore - las definiciones y la guía del prompt siguen los interruptore
   assert.deepEqual(browserTools(['playwright']), ['browser_fill_secret', 'browser_session', 'playwright_browser_click']);
   assert.deepEqual(browserTools(['playwright'], { browser_fill_secret: false }), ['browser_session', 'playwright_browser_click'],
     'enabledTools puede quitar herramientas concretas de Playwright sin apagar el navegador');
-  assert.deepEqual(browserTools(['memory']), []);
+  assert.deepEqual(browserTools(['mail']), []);
 
   // enabledTools también desactiva herramientas sin interruptor en Ajustes (p. ej. RAG o del controlador).
   const ragOff = registry.getActiveDefinitions(ConfigStore.normalize({ localRagActive: true, enabledTools: { knowledge_documents: false } })).map(d => d.function.name);

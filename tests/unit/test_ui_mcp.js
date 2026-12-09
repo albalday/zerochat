@@ -46,14 +46,14 @@ function useDialogs(t, confirmResult, alerts = []) {
 
 test('ChatUIMcp - concilia servicios del proyecto en silencio, detiene los sobrantes y avisa solo si alguno falla', async t => {
   const servers = [
-    { id: 'memory', status: 'stopped', displayName: { es: 'Memoria', en: 'Memory' } },
+    { id: 'mail', status: 'stopped', displayName: { es: 'Correo', en: 'Mail' } },
     { id: 'composio', status: 'stopped', displayName: { es: 'Composio' } },
     { id: 'playwright', status: 'stopped', displayName: { es: 'Playwright' } },
     { id: 'running', status: 'running' },
     { id: 'obsolete', status: 'running' }
   ];
   setup(t, { status: 'connected', externalServers: servers });
-  ChatConfig.updateRuntime({ mcpServers: ['memory', 'composio', 'running', 'playwright'] });
+  ChatConfig.updateRuntime({ mcpServers: ['mail', 'composio', 'running', 'playwright'] });
   const started = [];
   const stopped = [];
   const alerts = [];
@@ -67,36 +67,36 @@ test('ChatUIMcp - concilia servicios del proyecto en silencio, detiene los sobra
     stopped.push(id);
   });
 
-  assert.deepEqual(await ChatUIMcp.reconcileProjectServices(servers), ['memory', 'playwright']);
+  assert.deepEqual(await ChatUIMcp.reconcileProjectServices(servers), ['mail', 'playwright']);
   assert.equal(confirms.length, 0);
   assert.deepEqual(stopped, ['obsolete']);
-  assert.deepEqual(started, ['memory', 'composio', 'playwright']);
+  assert.deepEqual(started, ['mail', 'composio', 'playwright']);
   assert.equal(alerts.length, 1);
   assert.equal(alerts[0].options.type, 'error');
   assert.match(alerts[0].message, /Composio/);
-  assert.doesNotMatch(alerts[0].message, /Memoria/);
+  assert.doesNotMatch(alerts[0].message, /Correo/);
 
   // Al cambiar a un proyecto sin Playwright, lo detiene y arranca solo los del proyecto nuevo.
   alerts.length = 0;
   started.length = 0;
   stopped.length = 0;
   const switched = [
-    { id: 'memory', status: 'stopped', displayName: { es: 'Memoria' } },
+    { id: 'mail', status: 'stopped', displayName: { es: 'Correo' } },
     { id: 'playwright', status: 'running', displayName: { es: 'Playwright' } }
   ];
   setup(t, { status: 'connected', externalServers: switched });
-  ChatConfig.updateRuntime({ mcpServers: ['memory'] });
-  assert.deepEqual(await ChatUIMcp.reconcileProjectServices(switched), ['memory']);
+  ChatConfig.updateRuntime({ mcpServers: ['mail'] });
+  assert.deepEqual(await ChatUIMcp.reconcileProjectServices(switched), ['mail']);
   assert.deepEqual(stopped, ['playwright']);
-  assert.deepEqual(started, ['memory']);
+  assert.deepEqual(started, ['mail']);
   assert.equal(alerts.length, 0);
 
   // No vuelve a arrancar uno que ya pasó a activo en el estado vivo antes de llegar su turno.
   started.length = 0;
   stopped.length = 0;
-  setup(t, { status: 'connected', externalServers: [{ id: 'memory', status: 'running' }] });
-  ChatConfig.updateRuntime({ mcpServers: ['memory'] });
-  await ChatUIMcp.reconcileProjectServices([{ id: 'memory', status: 'stopped' }]);
+  setup(t, { status: 'connected', externalServers: [{ id: 'mail', status: 'running' }] });
+  ChatConfig.updateRuntime({ mcpServers: ['mail'] });
+  await ChatUIMcp.reconcileProjectServices([{ id: 'mail', status: 'stopped' }]);
   assert.deepEqual(started, []);
   assert.deepEqual(stopped, []);
 });

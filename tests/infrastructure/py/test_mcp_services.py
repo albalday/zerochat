@@ -300,7 +300,7 @@ class ServiceCatalogTest(unittest.TestCase):
         self.publish({"demo": ("1.0.0", {"README.md": "demo 1"}), "other": ("1.0.0", {"README.md": "other 1"})})
         self.assertEqual(self.manager.refresh_catalog(self.base), ["demo", "other"])
         self.assertEqual(self.installed("demo", "service.json"), service_definition("demo", "1.0.0"))
-        data = {"demo/memory.jsonl": "data", "demo/.installed.json": "marker", "demo/node_modules/pkg/index.js": "pkg",
+        data = {"demo/data.jsonl": "data", "demo/.installed.json": "marker", "demo/node_modules/pkg/index.js": "pkg",
                 "custom/service.json": '{"id":"custom"}'}
         for path, text in data.items():
             (self.root / path).parent.mkdir(parents=True, exist_ok=True)

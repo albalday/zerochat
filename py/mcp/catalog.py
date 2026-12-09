@@ -3,8 +3,8 @@
 El catálogo, generado por scripts/build-managed-services.mjs, da por servicio su versión y la huella sha256 de cada
 fichero. Se descarga de la carpeta de la interfaz (GitHub Pages en producción, este servidor en desarrollo), como el
 runner de Node: actualizar un servicio no exige publicar zerochat en PyPI. Solo se copian los servicios cuya versión
-instalada difiere, y de ellos solo los ficheros del catálogo: node_modules, .installed.json y los datos del servicio
-(como memory.jsonl) se conservan, y los servicios del usuario no se tocan.
+instalada difiere, y de ellos solo los ficheros del catálogo: node_modules, .installed.json y los datos del servicio se
+conservan, y los servicios del usuario no se tocan. Un servicio retirado del catálogo no se borra de las instalaciones.
 """
 
 from __future__ import annotations

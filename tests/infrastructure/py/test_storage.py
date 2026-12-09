@@ -631,7 +631,7 @@ class StorageEngineTest(unittest.TestCase):
         res_a, err, _ = zerochat.dispatch_local("zerochat/project/environment/set", {
             "systemDataPrompt": "  Usa Python 3.  ",
             "enabledTools": {"search_web": False, "run_command": True},
-            "mcpServers": [" memory ", "memory", "brave"],
+            "mcpServers": [" mail ", "mail", "brave"],
             "browserConfig": {"mode": "user", "userBrowser": "msedge"},
         }, ctx_a)
         self.assertIsNone(err)
@@ -639,14 +639,14 @@ class StorageEngineTest(unittest.TestCase):
         self.assertTrue(env_a["saved"])
         self.assertEqual(env_a["systemDataPrompt"], "Usa Python 3.")
         self.assertEqual(env_a["enabledTools"], {"search_web": False, "run_command": True})
-        self.assertEqual(env_a["mcpServers"], ["memory", "brave"])
+        self.assertEqual(env_a["mcpServers"], ["mail", "brave"])
         self.assertEqual(env_a["browserConfig"], {**zerochat.BROWSER_CONFIG_DEFAULTS, "mode": "user", "userBrowser": "msedge"})
 
         # Actualizar solo browserConfig conserva systemDataPrompt, enabledTools y mcpServers de A.
         updated_a, err, _ = zerochat.dispatch_local("zerochat/project/environment/set", {"browserConfig": {"engine": "firefox"}}, ctx_a)
         self.assertIsNone(err)
         self.assertEqual(updated_a["projectEnvironment"]["systemDataPrompt"], "Usa Python 3.")
-        self.assertEqual(updated_a["projectEnvironment"]["mcpServers"], ["memory", "brave"])
+        self.assertEqual(updated_a["projectEnvironment"]["mcpServers"], ["mail", "brave"])
         self.assertEqual(updated_a["projectEnvironment"]["browserConfig"]["engine"], "firefox")
 
         # general usa su propia fila (get_no_project_dir) sin mezclarse con A ni B.
@@ -663,7 +663,7 @@ class StorageEngineTest(unittest.TestCase):
         switched_a, err, _ = zerochat.dispatch_local("zerochat/project/set_directory", {"path": str(project_a)}, ctx_b)
         self.assertIsNone(err)
         self.assertEqual(switched_a["projectEnvironment"]["browserConfig"]["engine"], "firefox")
-        self.assertEqual(switched_a["projectEnvironment"]["mcpServers"], ["memory", "brave"])
+        self.assertEqual(switched_a["projectEnvironment"]["mcpServers"], ["mail", "brave"])
 
         # Topes en el borde exacto N / N+1 y rechazo de entradas inválidas.
         max_prompt = "x" * zerochat.MAX_PROJECT_PROMPT_LENGTH

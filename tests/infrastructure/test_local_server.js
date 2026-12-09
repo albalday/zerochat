@@ -221,9 +221,9 @@ describe('Servidor local zerochat.py', () => {
         assert.equal((await rpc('zerochat/heartbeat', {}, { headers: header(dir) })).result.cwd, dir);
       }
       // Elegir carpeta solo la valida para la pestaña y devuelve sus políticas y entorno: sin cabecera sigue el proyecto por defecto
-      const setEnv = await rpc('zerochat/project/environment/set', { systemDataPrompt: 'Regla B', browserConfig: { engine: 'firefox' }, mcpServers: ['memory'] }, { headers: header(projects[1]) });
+      const setEnv = await rpc('zerochat/project/environment/set', { systemDataPrompt: 'Regla B', browserConfig: { engine: 'firefox' }, mcpServers: ['mail'] }, { headers: header(projects[1]) });
       assert.equal(setEnv.result.projectEnvironment.browserConfig.engine, 'firefox');
-      assert.deepEqual(setEnv.result.projectEnvironment.mcpServers, ['memory']);
+      assert.deepEqual(setEnv.result.projectEnvironment.mcpServers, ['mail']);
       const chosen = await rpc('zerochat/project/set_directory', { path: projects[1] }, { headers: header(projects[0]) });
       assert.equal(chosen.result.cwd, projects[1]);
       assert.equal(chosen.result.policies.directoryRules[0], `RWX:${projects[1]}/**`);
@@ -270,7 +270,7 @@ describe('Servidor local zerochat.py', () => {
   test('los servicios MCP integrados se publican en el latido y se arrancan, usan y detienen uno a uno', async () => {
     const listedServers = (await heartbeat()).servers;
     const serverIds = listedServers.map(server => server.id);
-    for (const id of ['ejemplo', 'composio', 'playwright', 'memory']) assert.ok(serverIds.includes(id), `${id} debe estar provisto`);
+    for (const id of ['ejemplo', 'composio', 'playwright', 'mail']) assert.ok(serverIds.includes(id), `${id} debe estar provisto`);
     const exampleServer = listedServers.find(server => server.id === 'ejemplo');
     assert.equal(exampleServer?.status, 'stopped');
     assert.deepEqual(exampleServer?.help?.url, { es: 'help/mcp.html#crear-mcp-con-agente', en: 'help/en/mcp.html#crear-mcp-con-agente' });

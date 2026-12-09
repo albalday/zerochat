@@ -223,9 +223,9 @@ for (const outcome of ['later', 'reload', 'none', 'offline']) {
         const source = fs.readFileSync(path.resolve(__dirname, '../../js/app.js'), 'utf8');
         await route.fulfill({ contentType: 'application/javascript', body: `
           window.ChatMCP.manager.connect = async () => {
-            window.ChatConfig.updateRuntime({ mcpServers: ['memory'] });
+            window.ChatConfig.updateRuntime({ mcpServers: ['mail'] });
             window.ChatState.set('mcp', { status: 'connected', externalServers: [
-              { id: 'memory', status: 'stopped' }
+              { id: 'mail', status: 'stopped' }
             ] });
             return { success: true };
           };
@@ -265,7 +265,7 @@ for (const outcome of ['later', 'reload', 'none', 'offline']) {
       const expected = outcome === 'reload' ? ['check', 'update', 'activate:zerochat-skip-waiting', 'check', 'mcp'] :
         outcome === 'later' ? ['check', 'update', 'mcp'] : ['check', 'mcp'];
       assert.deepEqual(await page.evaluate(() => window.__startupEvents), expected);
-      assert.equal(await page.evaluate(() => window.__mcpStartedId), 'memory');
+      assert.equal(await page.evaluate(() => window.__mcpStartedId), 'mail');
       assert.deepEqual(errors, []);
     } finally {
       await browser.close();

@@ -16,12 +16,12 @@
       }
     },
     "ejemplo": {
-      "version": "1.0.4",
+      "version": "1.0.5",
       "files": {
         "ejemplo_mcp_server.py": "9f9be071bdf75e2b858c2316f467ea6f83c559369ed7c17a75d67c2d656b443b",
         "installer.json.example": "701acdf0cef210077bbba5e574a05683951e3f4bc34a8d5d429e5b7aeb55fd97",
-        "README.md": "0b84046f775a7addebc1594ecc5b852e725495e1c92c41113db77e3435372ee4",
-        "service.json": "35e5a56e853f4e5055f781e2530ba3e2c61c35f945709bfe4e02a28960d616cf"
+        "README.md": "821bf4cddca49a83c2787d73ebe3bb93ff1135ed0edc3882d1a5649f688c2827",
+        "service.json": "f4396dec011631163a9775bf07f49ffd879ff3df1998ec16d6e97d5f04ac2187"
       }
     },
     "mail": {
@@ -30,13 +30,6 @@
         "mail_mcp_server.py": "104874f10436b3059f182b557ba4fa59a29225f0c38ce36a6d08caa43666a30b",
         "README.md": "0b0962d3c6ba7667a573495b112f25390fea833f498ea889c744dde90142435c",
         "service.json": "e1db8f9fb1a14b8800335dcea4854e3fe60e128908f279c5a7b080f4ed7b47f7"
-      }
-    },
-    "memory": {
-      "version": "1.0.0",
-      "files": {
-        "installer.json": "e5861363916df405e4f0d357c5c1e77ac48a547143582ef5cf749f49250cd9c1",
-        "service.json": "c9fc651d46423d6610170a0bf8d02751f52da9c17e6a5d86b6e1650df8162e8b"
       }
     },
     "playwright": {
