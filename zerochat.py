@@ -1321,7 +1321,7 @@ def parse_nonneg_int(value, label: str, default: int = 0) -> int:
 
 
 
-SOURCE_BACKEND_VERSION = "11.31.0"
+SOURCE_BACKEND_VERSION = "11.32.0"
 
 
 def _read_source_version(filename: str) -> str | None:
@@ -7882,7 +7882,7 @@ def _permission_reply(params: dict, on_permission: PermissionHandler | None) -> 
 
 
 # Petición de --run-file: lo que quien lanza la ejecución fija en ella. Nunca lleva permisos, herramientas ni servicios
-# MCP, que salen siempre del entorno guardado del proyecto, así que no puede ampliarlos.
+# MCP, que salen siempre del entorno del proyecto (el guardado o el predeterminado), así que no puede ampliarlos.
 # fallbackProfile: el perfil de respaldo (de modelo o CLI), con el que se repite el turno si el del principal (profile)
 # no llegó al modelo (RUN_ERROR_MODEL_UNAVAILABLE).
 RUN_FILE_TEXT_KEYS = ("conversation_id", "prompt", "profile", "fallbackProfile", "agent")
@@ -8411,7 +8411,7 @@ def write_run_state(session: RunSession) -> None:
 
 
 def discard_unstarted_run(session: RunSession | None) -> None:
-    """Una ejecución que sale antes de lanzar su runner (proyecto sin entorno guardado, sin Node, sin puerto...) no deja
+    """Una ejecución que sale antes de lanzar su runner (sin Node, sin puerto...) no deja
     fila en runs: borra la suya (la de su run_id; la de otra ejecución de la conversación no se toca)."""
     if session is None or session.runner_started or not session.state_conversation_id:
         return
@@ -10624,6 +10624,9 @@ def job_details(job: CommandJob) -> dict:
 
 
 
+# Temporal del sistema (canónico: /tmp, o el de cada usuario en macOS y Windows): entra en las reglas por defecto.
+SYSTEM_TEMP_DIR = Path(tempfile.gettempdir()).resolve()
+
 CHALLENGE_TTL_MS = 600_000
 MAX_POLICY_ENTRIES = 500
 # Proyectos con sesión en memoria: al pasar del tope se olvida la del usado hace más tiempo sin comandos en marcha.
@@ -10745,7 +10748,7 @@ class AccessController:
     def _effective_state(self, context: SecurityContext) -> dict:
         """Una sola lectura del estado permanente combinada con la capa de sesión del proyecto."""
         global_state, project_state = self._read_permanent_state(context)
-        default_rule = self.get_default_directory_rule(context)
+        default_rules = self.get_default_directory_rules(context)
         with self._lock:
             session = self._session(context)
             if session.directory_rules is not None:
@@ -10753,7 +10756,7 @@ class AccessController:
             elif project_state["directoryRules"] is not None:
                 dir_rules = list(project_state["directoryRules"])
             else:
-                dir_rules = [default_rule]
+                dir_rules = default_rules
             return {
                 "allowAll": session.allow_all if session.allow_all is not None else project_state["allowAll"],
                 "directoryRules": dir_rules,
@@ -10874,22 +10877,22 @@ class AccessController:
             added_rules=self._validate_directory_rules(state["addDirectoryRules"]) if "addDirectoryRules" in state else [],
             command_patterns=self._validate_command_patterns_patch(state["commandPatterns"]) if "commandPatterns" in state else None,
         )
-        default_rule = self.get_default_directory_rule(context)
+        default_rules = self.get_default_directory_rules(context)
 
         def mutator(global_state: dict, project_state: dict) -> None:
-            self._apply_state_patch(global_state, project_state, default_rule, patch)
+            self._apply_state_patch(global_state, project_state, default_rules, patch)
         self._update_permanent(context, mutator)
         self._forget_session_overrides(context.key, patch)
         return self.export_state(context)
 
-    def _apply_state_patch(self, global_state: dict, project_state: dict, default_rule: str, patch: PolicyPatch):
+    def _apply_state_patch(self, global_state: dict, project_state: dict, default_rules: list[str], patch: PolicyPatch):
         """Aplica sobre el estado guardado los apartados del parche que vienen (None es «no cambiar»)."""
         if patch.allow_all is not None:
             project_state["allowAll"] = patch.allow_all
         if patch.directory_rules is not None:
-            project_state["directoryRules"] = None if patch.directory_rules == [default_rule] else patch.directory_rules
+            project_state["directoryRules"] = None if patch.directory_rules == default_rules else patch.directory_rules
         if patch.added_rules:
-            base_rules = project_state["directoryRules"] if project_state["directoryRules"] is not None else [default_rule]
+            base_rules = project_state["directoryRules"] if project_state["directoryRules"] is not None else default_rules
             project_state["directoryRules"] = self._append_rules(base_rules, patch.added_rules)
         if patch.tools is not None:
             global_state["tools"] = self._apply_entry_patch(global_state.get("tools"), patch.tools)
@@ -10962,9 +10965,15 @@ class AccessController:
         return patterns
 
     @staticmethod
-    def get_default_directory_rule(context: SecurityContext) -> str:
-        base = normalize_directory_path(str(context.workspace_dir))
-        return f"RWX:{base}" if base == "/" else f"RWX:{base}/**"
+    def get_default_directory_rules(context: SecurityContext) -> list[str]:
+        """Reglas de un proyecto sin directoryRules guardadas: RWX sobre su carpeta y sobre el temporal del sistema."""
+        rules = []
+        for folder in (context.workspace_dir, SYSTEM_TEMP_DIR):
+            base = normalize_directory_path(str(folder))
+            rule = f"RWX:{base}" if base == "/" else f"RWX:{base}/**"
+            if rule not in rules:
+                rules.append(rule)
+        return rules
 
     @staticmethod
     def _resolve_rule_pattern(pattern: str, workspace_dir: Path | None = None) -> str:
@@ -11178,7 +11187,7 @@ class AccessController:
         def mutator(global_state: dict, project_state: dict) -> None:
             self._store_decision(global_state, project_state, decision, pattern, tool, server_name, server_id)
             if rules:
-                base_rules = project_state["directoryRules"] if project_state["directoryRules"] is not None else [self.get_default_directory_rule(context)]
+                base_rules = project_state["directoryRules"] if project_state["directoryRules"] is not None else self.get_default_directory_rules(context)
                 project_state["directoryRules"] = self._append_rules(base_rules, rules)
         self._update_permanent(context, mutator)
         self._drop_superseded_session_entries(decision, pattern, tool, server_id, project, rules)
@@ -11942,8 +11951,8 @@ conversación del servidor de la interfaz, que solo las ofrece al modelo con «S
 check_agents lee conversaciones y ejecuciones de SQLite filtrando estrictamente por un proyecto (el de la ejecución o,
 con project, otro sobre el que sus reglas de directorio den lectura) y por tener agente: nunca chats humanos (sin agent)
 ni la conversación del propio controlador, y con wait_seconds espera sin sondeo a que cambien. launch_agent lanza un
-run-file (o un agente en línea) de ese proyecto separado del controlador, con el entorno guardado y los permisos del
-proyecto en que se ejecuta (con project, X sobre esa carpeta además de R sobre el run-file), y nunca el de otro
+run-file (o un agente en línea) de ese proyecto separado del controlador, con el entorno (el guardado o, si no hay,
+el predeterminado, como en la interfaz) y los permisos del proyecto en que se ejecuta (con project, X sobre esa carpeta además de R sobre el run-file), y nunca el de otro
 controlador: no hay anidamiento. stop_agent detiene una conversación en marcha que este controlador lanzó en esta
 ejecución. prune_agents borra, solo bajo petición, las conversaciones antiguas de los agentes (nunca hay limpieza
 automática).
@@ -12428,8 +12437,7 @@ def launch_agent(run_file: str | None = None, prompt: str | None = None, project
     """Lanza un agente separado de este controlador y devuelve su conversation_id y run_id: el de su run-file
     `run_file` (ruta dentro del proyecto) o, sin él, el que se da en línea (agent, system_prompt y prompt, con profile,
     fallback_profile, reasoning, max_steps, timeout, conversation_id y browser_session opcionales).
-    Con prompt sustituye el del fichero; con project, el agente se lanza en esa carpeta, con su entorno guardado y sus
-    permisos."""
+    Con prompt sustituye el del fichero; con project, el agente se lanza en esa carpeta, con su entorno y sus permisos."""
     fields = {key: value for key, value in (("agent", agent), ("system_prompt", system_prompt), ("profile", profile),
               ("fallback_profile", fallback_profile), ("reasoning", reasoning), ("max_steps", max_steps),
               ("timeout", timeout), ("conversation_id", conversation_id), ("browser_session", browser_session))
@@ -12513,8 +12521,6 @@ def _apply_stored_launch(request: dict, conv_id: str, inline_keys: set[str], exp
 def _launch(request: dict, prompt: str | None, target: SecurityContext, own_id: str, state: ControllerState,
             *, inline_keys: set[str] | None = None, explicit_reasoning: bool = False) -> str:
     agent = _apply_prompt(request, prompt)
-    if not get_project_environment(target.key)["saved"]:
-        raise ValueError(f"The project {target.workspace_dir} has no saved environment: save its tools and permissions in the UI first.")
     conv_id = request.get("conversation_id")
     conv = _target_conversation(conv_id, agent, target, own_id)
     if "prompt" not in request and conv is None:
@@ -13523,8 +13529,6 @@ def _launch_description(params: dict, ctx: SecurityContext) -> dict:
     profile = resolve_general_profile(params.get("profile"))
     if profile is None or profile_uses_cli(profile["name"]):
         raise ValueError("profile debe ser un perfil de modelo del servidor")
-    if not get_project_environment(ctx.key)["saved"]:
-        raise ValueError("El proyecto no tiene entorno guardado: guarda sus herramientas y permisos antes de lanzar")
     fields = {"agent": RAG_DESCRIBE_AGENT, "profile": profile["name"], "describeImages": branch["id"], "prompt": params.get("prompt")}
     fields.update({key: params[key] for key in RUN_FILE_IMAGE_LIMIT_KEYS if params.get(key) is not None})
     if not isinstance(fields["prompt"], str):
@@ -14082,7 +14086,7 @@ LAUNCH_AGENT_DEFINITION = {
         "Start an agent as a separate run that keeps going on its own after your turn ends, and return its conversation_id and "
         "run_id: either from its run-file (run_file, for example agents/report.md, which must set an agent) or given "
         "inline without a file (agent, system_prompt with its manual, prompt, and optionally profile, fallback_profile, reasoning, "
-        "max_steps, timeout, conversation_id and browser_session). It runs with the saved environment and permissions of its project and "
+        "max_steps, timeout, conversation_id and browser_session). It runs with the tools and permissions of its project and "
         "is never a controller; the answer also gives runs (running and max at a time on the machine). In the task, ask the agent to "
         "end with its result or the exact path of the output file you assign it (its own, never one another agent writes). "
         "With run_file, prompt replaces the run-file's task; give project to launch an agent of "
@@ -18195,20 +18199,6 @@ def _apply_conversation_project(parser: ZeroChatArgumentParser, session: RunSess
         set_default_project_dir(get_no_project_dir())
 
 
-def require_saved_environment():
-    """--run-file solo se ejecuta en un proyecto con entorno guardado: sus herramientas, servicios MCP y permisos
-    salen siempre de él, nunca del fichero, así que sin él la ejecución usaría valores que nadie ha decidido."""
-    ctx = project_context()
-    try:
-        saved = get_project_environment(ctx.key)["saved"]
-    except RuntimeError as exc:
-        run_error(str(exc))
-        sys.exit(RUN_EXIT_SETUP)
-    if not saved:
-        run_error(f"El proyecto {ctx.workspace_dir} no tiene entorno guardado: guarda sus herramientas y permisos en la interfaz antes de usarlo con --run-file.")
-        sys.exit(RUN_EXIT_SETUP)
-
-
 def _prepare_run_environment(parser: ZeroChatArgumentParser, args, session: RunSession | None):
     _apply_conversation_project(parser, session)
     if session:
@@ -18216,7 +18206,6 @@ def _prepare_run_environment(parser: ZeroChatArgumentParser, args, session: RunS
     if session and session.browser_session:
         set_active_browser_session(project_context().key, session.browser_session)
     if args.run_file is not None:
-        require_saved_environment()
         if session and session.conversation_id:
             mark_conversation_server_run(session.conversation_id, used_profile_id(session))
         if session:
@@ -18242,7 +18231,7 @@ def main():
         else:
             _run(parser, args, session)
     except SystemExit:
-        # Salir antes de lanzar el runner (entorno sin guardar, sin Node, puerto ocupado...) no deja fila en runs.
+        # Salir antes de lanzar el runner (sin Node, puerto ocupado...) no deja fila en runs.
         discard_unstarted_run(session)
         raise
 

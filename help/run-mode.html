@@ -80,7 +80,7 @@ Redacta el informe de hoy.</code></pre>
           Con <code>project</code> actúan en otro proyecto si las reglas del controlador conceden <code>R:</code> (consultar/detener), <code>RX:</code> (lanzar) o <code>RW:</code> (limpiar).
         </li>
         <li id="skills"><strong>Agentes reutilizables y equivalente a <em>skills</em>:</strong> <code>--run-file</code> cubre los dos usos habituales de una <em>skill</em> sin añadir otro concepto. Como <strong>capacidad aislada entre proyectos</strong>, guarda un <code>.md</code> con cabecera y manual en su propio proyecto (con su entorno, navegador y secretos), concede <code>RX:</code> al controlador y lánzalo con <code>launch_agent(project=…, run_file=…, prompt=…)</code>. Como <strong>procedimiento dentro del mismo agente</strong>, guarda el <code>.md</code> en el proyecto o en una carpeta con <code>R:</code> y referéncialo para que el modelo lo lea con <code>read_file</code>.</li>
-        <li><strong>Seguridad:</strong> el fichero nunca lleva herramientas, servicios MCP ni permisos; salen siempre del entorno guardado del proyecto en Ajustes (si la carpeta no tiene entorno guardado, termina con código <code>3</code>).</li>
+        <li><strong>Seguridad:</strong> el fichero nunca lleva herramientas, servicios MCP ni permisos; salen siempre del entorno del proyecto guardado en Ajustes (si no tiene, los predeterminados, como en la interfaz).</li>
       </ul>
       <p><code>--prompt</code>, <code>--conversation</code> y <code>--run-file</code> no se combinan con <code>--no-browser</code> ni con <code>--keep-server</code>, porque la ejecución corre en Node.js y termina al devolver el resultado.</p>
     </div>
@@ -105,7 +105,7 @@ Redacta el informe de hoy.</code></pre>
           <tr><td><code>0</code></td><td>Terminada: la respuesta está en la salida estándar.</td></tr>
           <tr><td><code>1</code></td><td>Error de generación, perfil inexistente, servicio MCP del perfil no disponible, diálogo de la interfaz que pide algo al usuario o exportación pedida que no se pudo escribir (en este último caso la respuesta sí sale).</td></tr>
           <tr><td><code>2</code></td><td>El runner se cerró sin devolver resultado.</td></tr>
-          <tr><td><code>3</code></td><td>Fallo de arranque: puerto ocupado, Node.js no disponible o, con <code>--run-file</code>, carpeta sin entorno guardado.</td></tr>
+          <tr><td><code>3</code></td><td>Fallo de arranque: puerto ocupado, o Node.js no disponible.</td></tr>
           <tr><td><code>4</code></td><td>Argumentos no válidos (también fuera de <code>--prompt</code>).</td></tr>
           <tr><td><code>5</code></td><td>Pausada a la espera del usuario: la pregunta de <code>ask_user</code> o la herramienta por aprobar están en la salida estándar.</td></tr>
           <tr><td><code>6</code></td><td>Límite de <code>--run-file</code> alcanzado (<code>maxSteps</code> o <code>timeout</code>): el estado queda en <code>limit</code> con el motivo, los pasos cerrados están grabados y la conversación se puede continuar. Al vencer el plazo se detiene el runner y se pierde solo el paso en curso.</td></tr>
@@ -135,10 +135,10 @@ Redacta el informe de hoy.</code></pre>
       <p>Antes de programar una ejecución, comprueba que el equipo tiene todo lo que usa:</p>
       <ul>
         <li><strong>ZeroChat y Node.js:</strong> el servidor local instalado y Node.js 22.13 o superior en el <code>PATH</code> (no necesita navegador gráfico).</li>
-        <li><strong>Perfil y entorno guardados:</strong> el perfil que nombra <code>--profile</code> (o <code>local</code>) guardado en el servidor local, con su servidor de modelos en marcha si es local (LM Studio, Ollama, llama.cpp…) o un <code>fallbackProfile</code> configurado; con <code>--run-file</code>, además el entorno del proyecto guardado en Ajustes.</li>
+        <li><strong>Perfil guardado:</strong> el perfil que nombra <code>--profile</code> (o <code>local</code>) guardado en el servidor local, con su servidor de modelos en marcha si es local (LM Studio, Ollama, llama.cpp…) o un <code>fallbackProfile</code> configurado.</li>
         <li><strong>Servicios MCP:</strong> los que use la ejecución deben existir en <code>~/zerochat/services</code>, con sus dependencias instaladas, sus claves guardadas en <strong>Ajustes → MCP</strong> (nunca escritas en <code>service.json</code>) y sus comandos (<code>node</code>, <code>npx</code>, <code>uvx</code>…) en el <code>PATH</code> de la tarea. Los que piden autorización OAuth necesitan haberla completado antes en una sesión con ventana.</li>
         <li><strong>Navegador y secretos del proyecto:</strong> el navegador del proyecto (Playwright, iniciado y configurado en su tarjeta de Ajustes › MCP, y, si usa sesión persistente, <code>browserSession</code>: ver <a href="browser-action.html">navegador del modelo</a>), y las credenciales de formularios guardadas en <strong>Ajustes › Permisos › Secretos del proyecto</strong>.</li>
-        <li><strong>Permisos:</strong> por defecto, las ejecuciones desatendidas siguen la regla <code>RWX:&lt;directorio de trabajo&gt;/**</code> (respetando lo denegado de forma permanente); como se explica arriba, no es un aislamiento. Para dar acceso a otras carpetas o acceso completo de mantenimiento (<code>RWX:/**</code>) a un proyecto concreto, añádelo en <strong>Ajustes › Permisos › Directorios permitidos</strong> dentro de ese proyecto.</li>
+        <li><strong>Permisos:</strong> por defecto, las ejecuciones desatendidas siguen las reglas <code>RWX:&lt;directorio de trabajo&gt;/**</code> y <code>RWX:&lt;temporal del sistema&gt;/**</code> (respetando lo denegado de forma permanente); como se explica arriba, no es un aislamiento. Para dar acceso a otras carpetas o acceso completo de mantenimiento (<code>RWX:/**</code>) a un proyecto concreto, añádelo en <strong>Ajustes › Permisos › Directorios permitidos</strong> dentro de ese proyecto.</li>
         <li><strong>Directorio de trabajo:</strong> la orden se lanza desde el directorio sobre el que trabaja la tarea.</li>
       </ul>
     </div>

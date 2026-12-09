@@ -373,9 +373,8 @@ class ServerRunsInfrastructureTest(unittest.TestCase):
         zerochat.save_general_profile({"name": "Agy", "settings": {"apiType": "agy-cli", "apiUrl": "agy-cli://local"}})
         launch = lambda params: zerochat.dispatch_local("zerochat/rag/images/describe", {"branchId": branch_id, "profile": "qwen",
                                                                                         "prompt": "Describe", **params}, CTX)
-        for params in ({"branchId": "branch_no"}, {"profile": "Agy"}, {"profile": "nadie"}, {}):
-            self.assertEqual(launch(params)[1]["code"], -32602, params)  # {}: el proyecto aún no tiene entorno guardado
-        zerochat.save_project_environment(CTX.key, {"systemDataPrompt": "Prompt"})
+        for params in ({"branchId": "branch_no"}, {"profile": "Agy"}, {"profile": "nadie"}):
+            self.assertEqual(launch(params)[1]["code"], -32602, params)
         self.assertEqual(launch({"maxImageBytes": zerochat.RAG_PART_MAX_BYTES + 1})[1]["code"], -32602)
         with mock.patch.object(zerochat, "launch_run_file", return_value={"run_id": "run_1", "pid": 1}) as launched:
             result, err, _ = launch({"minImageSide": 64})
@@ -567,12 +566,7 @@ class ServerRunsInfrastructureTest(unittest.TestCase):
 
         # El systemDataPrompt sustituye al guardado en lo que recibe la interfaz, sin escribirlo en SQLite.
         ctx = use_project(self, folder)
-        with self.assertRaises(SystemExit) as cm, mock.patch("sys.stderr", io.StringIO()) as stderr:
-            zerochat.require_saved_environment()
-        self.assertEqual(cm.exception.code, zerochat.RUN_EXIT_SETUP)
-        self.assertIn("no tiene entorno guardado", stderr.getvalue())
         zerochat.save_project_environment(ctx.key, {"systemDataPrompt": "Prompt del proyecto"})
-        zerochat.require_saved_environment()
         zerochat.RUN_SESSION = zerochat.RunSession("Hola", system_data_prompt="Eres el agente de informes.")
         initialized, err, _ = zerochat.dispatch_local("initialize", {}, ctx)
         self.assertIsNone(err)
@@ -1052,9 +1046,6 @@ class ServerRunsInfrastructureTest(unittest.TestCase):
         self.assertIsNotNone(zerochat.validate_local_tool_arguments("launch_agent", {"controller": True}), "En línea no hay controller")
 
         with mock.patch.object(zerochat, "launch_run_file", side_effect=fake_launch):
-            # Sin entorno guardado no lanza (el hijo saldría con código 3).
-            self.assertIn("no saved environment", launch(run_file="agents/diario.md")["error"])
-            zerochat.save_project_environment(ctx.key, {"systemDataPrompt": "Prompt"})
             for invalid, reason in (({"run_file": " "}, "run_file must be"), ({"run_file": "../fuera.md"}, "inside the project"),
                                     ({"run_file": "agents/nada.md"}, "Could not read"), ({"run_file": "agents/anonimo.md"}, "must set an agent"),
                                     # Sin anidamiento: ni el run-file ni la conversación de otro controlador.
@@ -1114,19 +1105,19 @@ class ServerRunsInfrastructureTest(unittest.TestCase):
                         "pid_start": zerochat._process_start_token(os.getpid())})
             self.assertIn("already running", launch(run_file="agents/fijo.md")["error"])
 
-            # Otro proyecto: consultar pide R sobre su carpeta, lanzar RX (RW para borrar) y su propio entorno guardado.
+            # Otro proyecto: consultar pide R sobre su carpeta y lanzar RX (RW para borrar), aunque no tenga entorno guardado.
             self.assertIn("do not give R access", check(project=str(other))["error"])
-            default_rule = zerochat.AccessController.get_default_directory_rule(ctx)
-            zerochat.ACCESS_CONTROLLER.import_state({"directoryRules": [default_rule, f"R:{other}/**"]}, ctx)
+            default_rules = zerochat.AccessController.get_default_directory_rules(ctx)
+            zerochat.ACCESS_CONTROLLER.import_state({"directoryRules": [*default_rules, f"R:{other}/**"]}, ctx)
             self.assertIn("do not give X access", launch(run_file="agents/diario.md", project=str(other))["error"])
-            zerochat.ACCESS_CONTROLLER.import_state({"directoryRules": [default_rule, f"X:{other}/**"]}, ctx)
+            zerochat.ACCESS_CONTROLLER.import_state({"directoryRules": [*default_rules, f"X:{other}/**"]}, ctx)
             self.assertIn("do not give R access", launch(run_file="agents/diario.md", project=str(other))["error"])
-            # En línea no se lee ningún fichero: basta X, y lo que falta es el entorno guardado de esa carpeta.
-            self.assertIn("no saved environment", launch(agent="informes.diario", prompt="Hola", project=str(other))["error"])
-            zerochat.ACCESS_CONTROLLER.import_state({"directoryRules": [default_rule, f"RX:{other}/**"]}, ctx)
-            self.assertIn("no saved environment", launch(run_file="agents/diario.md", project=str(other))["error"])
+            # En línea no se lee ningún fichero: basta X.
             other_key = zerochat.SecurityContext(workspace_dir=other).key
-            zerochat.save_project_environment(other_key, {"systemDataPrompt": "Otro"})
+            inline = launch(agent="informes.diario", prompt="Hola", project=str(other))
+            self.assertEqual(inline.get("project"), other_key, inline)
+            zerochat.ACCESS_CONTROLLER.import_state({"directoryRules": [*default_rules, f"RX:{other}/**"]}, ctx)
+            self.assertFalse(zerochat.get_project_environment(other_key)["saved"])
             result = launch(run_file="agents/diario.md", project=str(other))
             self.assertEqual((result.get("project"), launched[-1][1], launched[-1][0]["prompt"]), (other_key, other, "Haz el informe"), result)
 
@@ -1135,8 +1126,9 @@ class ServerRunsInfrastructureTest(unittest.TestCase):
                                    [{"id": "u", "role": "user", "content": "Empieza"}])
         zerochat.save_conversation({"id": "mia", "title": "mia", "updatedAt": 1000, "project": ctx.key, "agent": "informes.diario"},
                                    [{"id": "u", "role": "user", "content": "Empieza"}])
-        # El listado de cada proyecto da la más reciente del agente: la que este controlador acaba de lanzar en él.
-        self.assertEqual([item["conversation_id"] for item in check(project=str(other))["agents"]], [result["conversation_id"]])
+        # El listado de cada proyecto da las que este controlador acaba de lanzar en él.
+        self.assertEqual({item["conversation_id"] for item in check(project=str(other))["agents"]},
+                         {result["conversation_id"], inline["conversation_id"]})
         self.assertEqual((check(project=str(other), conversation_id="suya")["success"], check(conversation_id="suya")["success"]), (True, False))
         self.assertEqual((check(conversation_id="mia")["success"], check(project=str(other), conversation_id="mia")["success"]), (True, False))
         self.assertIn("do not give RW access", json.loads(zerochat.prune_agents(keep=0, project=str(other), ctx=ctx))["error"])
@@ -1227,12 +1219,12 @@ class ServerRunsInfrastructureTest(unittest.TestCase):
         self.addCleanup(shutil.rmtree, folder, True)
         run_file = folder / "agente.md"
         run_file.write_text(run_md({"agent": "informes.diario", "conversation_id": "session_sin_entorno", "prompt": "Hola", "profile": "remoto"}))
-        # Una conversación nueva en la carpeta general, que no tiene entorno guardado: sale con código 3 sin dejar fila.
-        with mock.patch.object(sys, "argv", ["zerochat", "--run-file", str(run_file)]), mock.patch("sys.stderr", io.StringIO()) as stderr, \
+        # Una conversación nueva cuyo runner de Node no arranca: sale con código 3 sin dejar fila.
+        with mock.patch.object(sys, "argv", ["zerochat", "--run-file", str(run_file)]), mock.patch("sys.stderr", io.StringIO()), \
+                mock.patch.object(zerochat, "launch_node_runner", return_value=None), \
                 mock.patch.dict(os.environ, {"ZEROCHAT_RUN_ID": ""}), self.assertRaises(SystemExit) as cm:
             zerochat.main()
         self.assertEqual(cm.exception.code, zerochat.RUN_EXIT_SETUP)
-        self.assertIn("no tiene entorno guardado", stderr.getvalue())
         self.assertIsNone(zerochat.get_run_state("session_sin_entorno"))
 
         # Solo borra la suya: la fila de otra ejecución de la conversación se conserva, y una con runner lanzado también.

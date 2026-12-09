@@ -169,7 +169,7 @@ def write_run_state(session: RunSession) -> None:
 
 
 def discard_unstarted_run(session: RunSession | None) -> None:
-    """Una ejecución que sale antes de lanzar su runner (proyecto sin entorno guardado, sin Node, sin puerto...) no deja
+    """Una ejecución que sale antes de lanzar su runner (sin Node, sin puerto...) no deja
     fila en runs: borra la suya (la de su run_id; la de otra ejecución de la conversación no se toca)."""
     if session is None or session.runner_started or not session.state_conversation_id:
         return

@@ -6,6 +6,7 @@ import dataclasses
 import os
 import re
 import secrets
+import tempfile
 import threading
 import time
 import typing
@@ -49,6 +50,9 @@ from security.rules import (
 )
 from storage.db import get_security_policy_data, update_security_policy_data
 from tools.jobs import JOBS
+
+# Temporal del sistema (canónico: /tmp, o el de cada usuario en macOS y Windows): entra en las reglas por defecto.
+SYSTEM_TEMP_DIR = Path(tempfile.gettempdir()).resolve()
 
 CHALLENGE_TTL_MS = 600_000
 MAX_POLICY_ENTRIES = 500
@@ -171,7 +175,7 @@ class AccessController:
     def _effective_state(self, context: SecurityContext) -> dict:
         """Una sola lectura del estado permanente combinada con la capa de sesión del proyecto."""
         global_state, project_state = self._read_permanent_state(context)
-        default_rule = self.get_default_directory_rule(context)
+        default_rules = self.get_default_directory_rules(context)
         with self._lock:
             session = self._session(context)
             if session.directory_rules is not None:
@@ -179,7 +183,7 @@ class AccessController:
             elif project_state["directoryRules"] is not None:
                 dir_rules = list(project_state["directoryRules"])
             else:
-                dir_rules = [default_rule]
+                dir_rules = default_rules
             return {
                 "allowAll": session.allow_all if session.allow_all is not None else project_state["allowAll"],
                 "directoryRules": dir_rules,
@@ -300,22 +304,22 @@ class AccessController:
             added_rules=self._validate_directory_rules(state["addDirectoryRules"]) if "addDirectoryRules" in state else [],
             command_patterns=self._validate_command_patterns_patch(state["commandPatterns"]) if "commandPatterns" in state else None,
         )
-        default_rule = self.get_default_directory_rule(context)
+        default_rules = self.get_default_directory_rules(context)
 
         def mutator(global_state: dict, project_state: dict) -> None:
-            self._apply_state_patch(global_state, project_state, default_rule, patch)
+            self._apply_state_patch(global_state, project_state, default_rules, patch)
         self._update_permanent(context, mutator)
         self._forget_session_overrides(context.key, patch)
         return self.export_state(context)
 
-    def _apply_state_patch(self, global_state: dict, project_state: dict, default_rule: str, patch: PolicyPatch):
+    def _apply_state_patch(self, global_state: dict, project_state: dict, default_rules: list[str], patch: PolicyPatch):
         """Aplica sobre el estado guardado los apartados del parche que vienen (None es «no cambiar»)."""
         if patch.allow_all is not None:
             project_state["allowAll"] = patch.allow_all
         if patch.directory_rules is not None:
-            project_state["directoryRules"] = None if patch.directory_rules == [default_rule] else patch.directory_rules
+            project_state["directoryRules"] = None if patch.directory_rules == default_rules else patch.directory_rules
         if patch.added_rules:
-            base_rules = project_state["directoryRules"] if project_state["directoryRules"] is not None else [default_rule]
+            base_rules = project_state["directoryRules"] if project_state["directoryRules"] is not None else default_rules
             project_state["directoryRules"] = self._append_rules(base_rules, patch.added_rules)
         if patch.tools is not None:
             global_state["tools"] = self._apply_entry_patch(global_state.get("tools"), patch.tools)
@@ -388,9 +392,15 @@ class AccessController:
         return patterns
 
     @staticmethod
-    def get_default_directory_rule(context: SecurityContext) -> str:
-        base = normalize_directory_path(str(context.workspace_dir))
-        return f"RWX:{base}" if base == "/" else f"RWX:{base}/**"
+    def get_default_directory_rules(context: SecurityContext) -> list[str]:
+        """Reglas de un proyecto sin directoryRules guardadas: RWX sobre su carpeta y sobre el temporal del sistema."""
+        rules = []
+        for folder in (context.workspace_dir, SYSTEM_TEMP_DIR):
+            base = normalize_directory_path(str(folder))
+            rule = f"RWX:{base}" if base == "/" else f"RWX:{base}/**"
+            if rule not in rules:
+                rules.append(rule)
+        return rules
 
     @staticmethod
     def _resolve_rule_pattern(pattern: str, workspace_dir: Path | None = None) -> str:
@@ -604,7 +614,7 @@ class AccessController:
         def mutator(global_state: dict, project_state: dict) -> None:
             self._store_decision(global_state, project_state, decision, pattern, tool, server_name, server_id)
             if rules:
-                base_rules = project_state["directoryRules"] if project_state["directoryRules"] is not None else [self.get_default_directory_rule(context)]
+                base_rules = project_state["directoryRules"] if project_state["directoryRules"] is not None else self.get_default_directory_rules(context)
                 project_state["directoryRules"] = self._append_rules(base_rules, rules)
         self._update_permanent(context, mutator)
         self._drop_superseded_session_entries(decision, pattern, tool, server_id, project, rules)

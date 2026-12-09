@@ -5,8 +5,8 @@ conversación del servidor de la interfaz, que solo las ofrece al modelo con «S
 check_agents lee conversaciones y ejecuciones de SQLite filtrando estrictamente por un proyecto (el de la ejecución o,
 con project, otro sobre el que sus reglas de directorio den lectura) y por tener agente: nunca chats humanos (sin agent)
 ni la conversación del propio controlador, y con wait_seconds espera sin sondeo a que cambien. launch_agent lanza un
-run-file (o un agente en línea) de ese proyecto separado del controlador, con el entorno guardado y los permisos del
-proyecto en que se ejecuta (con project, X sobre esa carpeta además de R sobre el run-file), y nunca el de otro
+run-file (o un agente en línea) de ese proyecto separado del controlador, con el entorno (el guardado o, si no hay,
+el predeterminado, como en la interfaz) y los permisos del proyecto en que se ejecuta (con project, X sobre esa carpeta además de R sobre el run-file), y nunca el de otro
 controlador: no hay anidamiento. stop_agent detiene una conversación en marcha que este controlador lanzó en esta
 ejecución. prune_agents borra, solo bajo petición, las conversaciones antiguas de los agentes (nunca hay limpieza
 automática).
@@ -60,7 +60,6 @@ from storage.db import (
     delete_run_state,
     get_conversation,
     get_conversation_launch,
-    get_project_environment,
     get_run_state,
     list_conversations,
     upsert_run_state,
@@ -543,8 +542,7 @@ def launch_agent(run_file: str | None = None, prompt: str | None = None, project
     """Lanza un agente separado de este controlador y devuelve su conversation_id y run_id: el de su run-file
     `run_file` (ruta dentro del proyecto) o, sin él, el que se da en línea (agent, system_prompt y prompt, con profile,
     fallback_profile, reasoning, max_steps, timeout, conversation_id y browser_session opcionales).
-    Con prompt sustituye el del fichero; con project, el agente se lanza en esa carpeta, con su entorno guardado y sus
-    permisos."""
+    Con prompt sustituye el del fichero; con project, el agente se lanza en esa carpeta, con su entorno y sus permisos."""
     fields = {key: value for key, value in (("agent", agent), ("system_prompt", system_prompt), ("profile", profile),
               ("fallback_profile", fallback_profile), ("reasoning", reasoning), ("max_steps", max_steps),
               ("timeout", timeout), ("conversation_id", conversation_id), ("browser_session", browser_session))
@@ -628,8 +626,6 @@ def _apply_stored_launch(request: dict, conv_id: str, inline_keys: set[str], exp
 def _launch(request: dict, prompt: str | None, target: SecurityContext, own_id: str, state: ControllerState,
             *, inline_keys: set[str] | None = None, explicit_reasoning: bool = False) -> str:
     agent = _apply_prompt(request, prompt)
-    if not get_project_environment(target.key)["saved"]:
-        raise ValueError(f"The project {target.workspace_dir} has no saved environment: save its tools and permissions in the UI first.")
     conv_id = request.get("conversation_id")
     conv = _target_conversation(conv_id, agent, target, own_id)
     if "prompt" not in request and conv is None:

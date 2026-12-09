@@ -29,7 +29,7 @@ from run_mode.run_file import RUN_FILE_IMAGE_LIMIT_KEYS, format_run_request, par
 from run_mode.run_profiles import profile_uses_cli, resolve_general_profile
 from run_mode.state import launch_run_file
 from security.context import SecurityContext
-from storage.db import get_project_environment, remove_project_rag_branch
+from storage.db import remove_project_rag_branch
 from tools.knowledge import KNOWLEDGE_DEFAULT_RESULTS, knowledge_document_items, knowledge_search_hits
 
 # Agente de las ejecuciones que describen imágenes: así aparecen en el historial de Agentes.
@@ -51,8 +51,6 @@ def _launch_description(params: dict, ctx: SecurityContext) -> dict:
     profile = resolve_general_profile(params.get("profile"))
     if profile is None or profile_uses_cli(profile["name"]):
         raise ValueError("profile debe ser un perfil de modelo del servidor")
-    if not get_project_environment(ctx.key)["saved"]:
-        raise ValueError("El proyecto no tiene entorno guardado: guarda sus herramientas y permisos antes de lanzar")
     fields = {"agent": RAG_DESCRIBE_AGENT, "profile": profile["name"], "describeImages": branch["id"], "prompt": params.get("prompt")}
     fields.update({key: params[key] for key in RUN_FILE_IMAGE_LIMIT_KEYS if params.get(key) is not None})
     if not isinstance(fields["prompt"], str):
