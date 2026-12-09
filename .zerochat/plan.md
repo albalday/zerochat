@@ -18,7 +18,7 @@ Done when: npm run test:unit, test:infrastructure, test:architecture, test:integ
 - [x] M110-T8 Decrypt AES-256 PDFs without an open password (V5/R6 via WebCrypto) in the PDF parser (2026-12-09)
 - [x] M110-T9 Extract PDF text drawn inside Form XObjects (pages imported as forms, PDFlib+PDI) (2026-12-09)
 - [x] M110-T5 Do not index a document with no text and no images (the PDF extraction notice counts as no text) (2026-12-09)
-- [ ] M110-T6 Reject chunk titles that are only numbers or have fewer than four letters
+- [x] M110-T6 Reject chunk titles that are only numbers or have fewer than four letters (2026-12-09)
 - [ ] M110-T7 Image descriptions transcribe all visible text of text-heavy images such as scanned pages, with RAG_MAX_IMAGE_DESCRIPTION_CHARS sized for a page
 - [x] M110-T10 Remove the memory (knowledge graph) MCP service from the catalog and from this computer (2026-12-09)
 - [ ] M110-T11 Verify the system login (zerochat/login, PAM) with the real password from the tablet over the SSH tunnel

@@ -168,13 +168,18 @@
   function detectSectionHeading(line) {
     const value = String(line || '').trim();
     if (!value || value.length > 140) return '';
+    let candidate = '';
     const markdown = value.match(/^#{1,6}\s+(.+)$/);
-    if (markdown) return markdown[1].trim();
-    const numbered = value.match(/^(?:\d+(?:\.\d+)*|[IVXLCDM]+)[.)]?\s+(.+)$/i);
-    if (numbered) return numbered[1].trim();
-    if (/^(?:cap[ií]tulo|chapter|secci[oó]n|section|anexo|appendix)\s+[\w.-]+/i.test(value)) return value;
-    if (value.length <= 80 && /^[A-ZÁÉÍÓÚÜÑ0-9][^.!?]*$/.test(value) && value.split(/\s+/).length <= 12) return value;
-    return '';
+    if (markdown) candidate = markdown[1].trim();
+    else {
+      const numbered = value.match(/^(?:\d+(?:\.\d+)*|[IVXLCDM]+)[.)]?\s+(.+)$/i);
+      if (numbered) candidate = numbered[1].trim();
+      else if (/^(?:cap[ií]tulo|chapter|secci[oó]n|section|anexo|appendix)\s+[\w.-]+/i.test(value)) candidate = value;
+      else if (value.length <= 80 && /^[A-ZÁÉÍÓÚÜÑ0-9][^.!?]*$/.test(value) && value.split(/\s+/).length <= 12) candidate = value;
+    }
+    if (!candidate) return '';
+    const letters = candidate.match(/\p{L}/gu);
+    return letters && letters.length >= 4 ? candidate : '';
   }
 
   function findPageRange(content) {

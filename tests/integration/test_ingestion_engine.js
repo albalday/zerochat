@@ -26,6 +26,12 @@ test('IngestionEngine - genera chunks acotados con solapamiento, títulos y rang
   );
   assert.equal(paged[0].pageStart, 2);
   assert.ok(paged.some(chunk => chunk.pageEnd === 3));
+
+  // Títulos con solo números o menos de 4 letras se descartan; 4 letras ya sirven.
+  const junkTitles = Ingestion.partitionTextIntoChunks('2024 2023\n1,500\n# 42\nUSD\n1. Q1\nCash\nDetalle del balance.');
+  assert.equal(junkTitles[0].title, 'Cash');
+  const onlyJunk = Ingestion.partitionTextIntoChunks('2024\nUSD\n# 123\nTexto con punto final.');
+  assert.equal(onlyJunk[0].title, 'Chunk 1');
 });
 
 test('IngestionEngine - ingiere cola de texto/logs/gzip y rechaza binarios o ZIP con detalle de error', async () => {
