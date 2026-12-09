@@ -1107,16 +1107,16 @@ class ServerRunsInfrastructureTest(unittest.TestCase):
 
             # Otro proyecto: consultar pide R sobre su carpeta y lanzar RX (RW para borrar), aunque no tenga entorno guardado.
             self.assertIn("do not give R access", check(project=str(other))["error"])
-            default_rule = zerochat.AccessController.get_default_directory_rule(ctx)
-            zerochat.ACCESS_CONTROLLER.import_state({"directoryRules": [default_rule, f"R:{other}/**"]}, ctx)
+            default_rules = zerochat.AccessController.get_default_directory_rules(ctx)
+            zerochat.ACCESS_CONTROLLER.import_state({"directoryRules": [*default_rules, f"R:{other}/**"]}, ctx)
             self.assertIn("do not give X access", launch(run_file="agents/diario.md", project=str(other))["error"])
-            zerochat.ACCESS_CONTROLLER.import_state({"directoryRules": [default_rule, f"X:{other}/**"]}, ctx)
+            zerochat.ACCESS_CONTROLLER.import_state({"directoryRules": [*default_rules, f"X:{other}/**"]}, ctx)
             self.assertIn("do not give R access", launch(run_file="agents/diario.md", project=str(other))["error"])
             # En línea no se lee ningún fichero: basta X.
             other_key = zerochat.SecurityContext(workspace_dir=other).key
             inline = launch(agent="informes.diario", prompt="Hola", project=str(other))
             self.assertEqual(inline.get("project"), other_key, inline)
-            zerochat.ACCESS_CONTROLLER.import_state({"directoryRules": [default_rule, f"RX:{other}/**"]}, ctx)
+            zerochat.ACCESS_CONTROLLER.import_state({"directoryRules": [*default_rules, f"RX:{other}/**"]}, ctx)
             self.assertFalse(zerochat.get_project_environment(other_key)["saved"])
             result = launch(run_file="agents/diario.md", project=str(other))
             self.assertEqual((result.get("project"), launched[-1][1], launched[-1][0]["prompt"]), (other_key, other, "Haz el informe"), result)

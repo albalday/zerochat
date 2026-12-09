@@ -34,6 +34,9 @@ def load_zerochat(name: str):
 _PROCESS_DATA_DIR = tempfile.TemporaryDirectory(prefix="zerochat-py-tests-")
 os.environ["ZEROCHAT_DATA_DIR"] = _PROCESS_DATA_DIR.name
 zerochat = load_zerochat("zerochat")
+# Las reglas por defecto dan RWX sobre el temporal del sistema, donde las pruebas crean sus proyectos y las
+# carpetas «de fuera»: el proceso usa como temporal del sistema una carpeta propia, para que sigan estando fuera.
+zerochat.SYSTEM_TEMP_DIR = (Path(_PROCESS_DATA_DIR.name) / "system-tmp").resolve()
 
 
 def http_post(rpc: dict, headers: dict, client_address=("127.0.0.1", 50000)) -> SimpleNamespace:

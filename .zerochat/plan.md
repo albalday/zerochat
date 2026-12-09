@@ -43,3 +43,5 @@
 ## M110 Tests y arreglos de pruebas completas
 Goal: Pasar todos los niveles de pruebas de AGENTS.md §4 y el lint de punta a punta y arreglar los fallos que aparezcan, en el código o en las propias pruebas.
 Done when: npm run test:unit, test:infrastructure, test:architecture, test:integration, test:browser y npm run lint pasan en verde en dev, sin pruebas desactivadas ni saltadas para lograrlo.
+- [x] M110-T1 Add RWX on the system temp folder to the default directory rules of every project (2026-12-09)
+
