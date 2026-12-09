@@ -525,6 +525,7 @@
   const streamTooLarge = () => Object.assign(new Error('PDF stream exceeds the decompression limit'), { code: 'PDF_STREAM_TOO_LARGE' });
   const maxStreamBytes = () => resolveDep('ChatIngestionEngine', './ingestionEngine.js').MAX_DECOMPRESSED_TEXT_BYTES;
   const STREAM_OMITTED_NOTICE = '[... A compressed PDF stream exceeds the 50 MB limit once decompressed and was skipped ...]';
+  const PDF_NO_TEXT_NOTICE = '[Attached PDF document: no selectable text could be extracted. The PDF may contain only scanned images or be password protected.]';
 
   /** Lee lo descomprimido hasta `maxBytes`; si pasa, cancela y lanza PDF_STREAM_TOO_LARGE. */
   async function readDecompressed(readable, maxBytes) {
@@ -1425,14 +1426,13 @@
     }
 
     if (!finalCleanText) {
-      const extractionWarning = '[Attached PDF document: no selectable text could be extracted. The PDF may contain only scanned images or be password protected.]';
       if (allExtractedImages.length > 0) {
         const imageReferences = allExtractedImages
           .map(image => `![${image.label || `Extracted image (page ${image.page || 1})`}](rag-image://__DOC_ID__:${image.id})`)
           .join('\n\n');
-        finalCleanText = `--- Page 1 ---\n${extractionWarning}\n\n[${allExtractedImages.length} embedded image(s) recovered from the PDF.]\n\n${imageReferences}`;
+        finalCleanText = `--- Page 1 ---\n${PDF_NO_TEXT_NOTICE}\n\n[${allExtractedImages.length} embedded image(s) recovered from the PDF.]\n\n${imageReferences}`;
       } else {
-        finalCleanText = extractionWarning;
+        finalCleanText = PDF_NO_TEXT_NOTICE;
       }
     }
 
@@ -1720,6 +1720,7 @@
     collapseSpacedGlyphs,
     collapseVerticallySplitGlyphs,
     parsePdfStreamText,
-    findPdfStreamBounds
+    findPdfStreamBounds,
+    PDF_NO_TEXT_NOTICE
   };
 });

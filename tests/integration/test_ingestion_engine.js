@@ -265,3 +265,31 @@ test('IngestionEngine & FileParser - topes de descompresión: gzip en N/N+1, flu
   assert.equal(fortyOne.images.length, 40);
   assert.match(fortyOne.text, /\[Image omitted: 1 more image\(s\), over the limit of 40 per document\.\]/);
 });
+
+test('IngestionEngine - no indexa un PDF sin texto ni imágenes, pero sí uno escaneado con imagen', async () => {
+  const LocalSource = require('../../js/rag-local-source.js');
+  const branch = await RagStorage.getLocalBranch();
+  const emptyPdf = toFile({
+    name: 'vacio.pdf',
+    type: 'application/pdf',
+    content: Buffer.from('%PDF-1.4\n1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\n2 0 obj << /Type /Pages /Kids [] /Count 0 >> endobj\ntrailer << /Root 1 0 R >>\n%%EOF', 'latin1')
+  });
+  const png = Buffer.concat([Buffer.from([0x89, 0x50, 0x4E, 0x47]), Buffer.alloc(60)]);
+  const scannedPdf = toFile({
+    name: 'escaneado.pdf',
+    type: 'application/pdf',
+    content: Buffer.concat([
+      Buffer.from('%PDF-1.4\n4 0 obj << /Type /XObject /Subtype /Image /Width 200 /Height 200 /Length ' + png.length + ' >>\nstream\n', 'latin1'),
+      png,
+      Buffer.from('\nendstream\nendobj\ntrailer << >>\n%%EOF', 'latin1')
+    ])
+  });
+
+  const res = await Ingestion.processDocumentQueue(LocalSource, [emptyPdf, scannedPdf], branch.id);
+  assert.equal(res.failed, 1);
+  assert.equal(res.errors[0].fileName, 'vacio.pdf');
+  assert.equal(res.errors[0].error, 'The file contains no extractable text.');
+  assert.equal(res.processed, 1);
+  assert.equal(res.documents[0].title, 'escaneado.pdf');
+  assert.equal(res.documents[0].imageCount, 1);
+});

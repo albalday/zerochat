@@ -17,7 +17,7 @@ Done when: npm run test:unit, test:infrastructure, test:architecture, test:integ
 - [x] M110-T4 Recover shifted PDF text with any constant offset detected by common words of several languages, replacing KNOWN_PDF_ANCHORS (dropped: PDFs whose fonts lack a glyph-to-letter map are a small minority (23 of 368 in FinanceBench, only some pages); their text stays as extracted)
 - [x] M110-T8 Decrypt AES-256 PDFs without an open password (V5/R6 via WebCrypto) in the PDF parser (2026-12-09)
 - [x] M110-T9 Extract PDF text drawn inside Form XObjects (pages imported as forms, PDFlib+PDI) (2026-12-09)
-- [ ] M110-T5 Do not index a document with no text and no images (the PDF extraction notice counts as no text)
+- [x] M110-T5 Do not index a document with no text and no images (the PDF extraction notice counts as no text) (2026-12-09)
 - [ ] M110-T6 Reject chunk titles that are only numbers or have fewer than four letters
 - [ ] M110-T7 Image descriptions transcribe all visible text of text-heavy images such as scanned pages, with RAG_MAX_IMAGE_DESCRIPTION_CHARS sized for a page
 - [x] M110-T10 Remove the memory (knowledge graph) MCP service from the catalog and from this computer (2026-12-09)

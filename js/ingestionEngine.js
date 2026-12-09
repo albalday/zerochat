@@ -124,8 +124,14 @@
       return { text: normalizeExtractedText(rawText), images: [] };
     }
     if (fileType === 'pdf') {
-      const parsed = await getFileParser().parsePdfDocument(await file.arrayBuffer());
-      return prepareRagImages(normalizeExtractedText(parsed.text), parsed.images || []);
+      const FileParser = getFileParser();
+      const parsed = await FileParser.parsePdfDocument(await file.arrayBuffer());
+      const prepared = await prepareRagImages(normalizeExtractedText(parsed.text), parsed.images || []);
+      const notice = FileParser.PDF_NO_TEXT_NOTICE;
+      const hasRealText = Boolean(prepared.text) && prepared.text !== notice
+        && !prepared.text.startsWith(`--- Page 1 ---\n${notice}`);
+      if (!hasRealText && prepared.images.length === 0) return { text: '', images: [] };
+      return prepared;
     }
 
     if (fileType === 'md') {
