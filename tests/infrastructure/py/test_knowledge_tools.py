@@ -100,6 +100,14 @@ class KnowledgeToolsTest(unittest.TestCase):
         self.assertEqual([(hit["chunkId"], hit["matched"]) for hit in result["hits"]], [("doc_contrato:chunk:0", 2)],
                          "Un término cubierto por prefijo cuenta como acertado")
 
+        # Un año de 4 cifras pegado a letras se busca por partes; con 3 cifras, o sin letras, el término sigue entero.
+        year_branch = new_branch("Años", {"doc_fiscal": ["ingresos del ejercicio fiscal 2018"], "doc_trimestre": ["ventas 2024 q1"],
+                                          "doc_codigo": ["modelo fy201"]})
+        self.activate(year_branch)
+        self.assertIn("doc_fiscal:chunk:0", self.call("knowledge_search", query="FY2018"))
+        self.assertIn("doc_trimestre:chunk:0", self.call("knowledge_search", query="2024Q1"))
+        self.assertIn("doc_codigo:chunk:0", self.call("knowledge_search", query="FY201"), "Con 3 cifras no se parte")
+
         # Tope KNOWLEDGE_MAX_QUERY_TERMS en N y N+1.
         cap_terms = zerochat.KNOWLEDGE_MAX_QUERY_TERMS
         term_branch = new_branch("TopesTerminos", {

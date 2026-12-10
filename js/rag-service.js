@@ -17,7 +17,8 @@
   const { resolveDep, dataUrlByteSize, SAFE_IMAGE_MIME_TYPES } = Utils;
   const {
     KNOWLEDGE_MAX_QUERY_CHARS, KNOWLEDGE_MAX_QUERY_TERMS, KNOWLEDGE_DEFAULT_RESULTS, KNOWLEDGE_MAX_RESULTS, KNOWLEDGE_RESULTS_PER_DOCUMENT,
-    KNOWLEDGE_LIST_MAX, KNOWLEDGE_READ_MAX_NEIGHBORS, KNOWLEDGE_READ_MAX_CHARS, KNOWLEDGE_CHUNK_SEPARATOR, KNOWLEDGE_RRF_K, KNOWLEDGE_STOPWORDS
+    KNOWLEDGE_LIST_MAX, KNOWLEDGE_READ_MAX_NEIGHBORS, KNOWLEDGE_READ_MAX_CHARS, KNOWLEDGE_CHUNK_SEPARATOR, KNOWLEDGE_RRF_K, KNOWLEDGE_STOPWORDS,
+    KNOWLEDGE_YEAR_TERM_PATTERN
   } = Defaults;
   const getConfig = () => resolveDep('ChatConfig', './config-store.js');
   const getManager = () => resolveDep('ChatMCP', './mcp.js').manager;
@@ -33,6 +34,7 @@
   // Como el tokenizador unicode61 de FTS5: letras y dígitos; '_' separa términos.
   const TERM_RE = /[\p{L}\p{N}\p{M}]+/gu;
   const STOPWORDS = new Set(KNOWLEDGE_STOPWORDS);
+  const YEAR_TERM_RE = new RegExp(KNOWLEDGE_YEAR_TERM_PATTERN);
   // Extracto de un acierto de la rama del navegador, del tamaño aproximado del snippet de FTS5.
   const SNIPPET_MAX_CHARS = 320;
 
@@ -100,7 +102,10 @@
   const foldDiacritics = text => String(text).toLowerCase().normalize('NFKD').replace(/\p{M}/gu, '');
 
   function queryTerms(query) {
-    let terms = [...new Set(String(query).toLowerCase().match(TERM_RE) || [])];
+    let terms = [...new Set((String(query).toLowerCase().match(TERM_RE) || []).flatMap(term => {
+      const year = term.match(YEAR_TERM_RE);
+      return year ? year.slice(1).filter(Boolean) : [term];
+    }))];
     if (terms.length > 2) {
       const meaningful = terms.filter(term => !STOPWORDS.has(term));
       if (meaningful.length) terms = meaningful;

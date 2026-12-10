@@ -82,6 +82,7 @@ test('RagService - sin ramas activas no hay herramientas ni contexto; sin conexi
 test('RagService - solo la rama del navegador: busca con tope por documento, filtra por documento y lista con su formato', async () => {
   const alpha = await saveText('alpha.md', ['turbina eólica uno', 'turbina dos', 'turbina tres', 'turbina cuatro']);
   await saveText('beta.md', ['turbina beta']);
+  const fiscal = await saveText('fiscal.md', ['ingresos del ejercicio 2018']);
   assert.match((await RagService.knowledgeSearch({ query: ' , ' })).error, /no searchable words/);
   assert.equal((await RagService.knowledgeSearch({ query: 'turbina'.padEnd(KNOWLEDGE_MAX_QUERY_CHARS) })).success, true);
   assert.match((await RagService.knowledgeSearch({ query: 'turbina'.padEnd(KNOWLEDGE_MAX_QUERY_CHARS + 1) })).error,
@@ -94,6 +95,10 @@ test('RagService - solo la rama del navegador: busca con tope por documento, fil
   const only = await RagService.knowledgeSearch({ query: 'eolica turbina', document: 'ALPHA' });
   assert.equal(only.text.match(/chunk_id: /g).length, 4, 'Con un documento no hay tope por documento');
   assert.match(only.text.split('\n')[1], /^1\. alpha\.md · S0$/, 'Más términos cubiertos van primero, sin tildes');
+
+  // Como en el servidor: «FY2018» se busca como «2018»; con 3 cifras el término sigue entero.
+  assert.match((await RagService.knowledgeSearch({ query: 'FY2018' })).text, new RegExp(`chunk_id: ${fiscal.id}:`));
+  assert.match((await RagService.knowledgeSearch({ query: 'FY201' })).text, /: 0 results\]/);
 
   const listing = await RagService.knowledgeDocuments({ filter: 'beta' });
   assert.equal(listing.text, '[KNOWLEDGE DOCUMENTS: 1]\nBranches: Browser (spanish)\n'

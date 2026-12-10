@@ -30,5 +30,6 @@ Done when: un agente con notify avisa por ntfy/webhook o por correo con el enlac
 - [ ] M111-T15 Evaluate automatic language detection of documents uploaded to a RAG branch (vs the branch language set by hand): measure retrieval gain on mixed-language branches and decide whether to implement it or record why not
 - [x] M111-T16 Evaluate knowledge_search column weights on the fin branch with the questions answered well in past chats (SQLite), and apply the best to server bm25 and browser Orama boosts (2026-12-10)
 - [x] M111-T17 Server knowledge_search: prefix match (term*) for query terms of 4+ letters to catch plurals and derived forms (2026-12-10)
+- [x] M111-T18 Query term preparation for knowledge_search (server and browser): split a 4-digit year glued to letters (FY2018, 2024Q1), measured on the fin branch (2026-12-10)
 
 ## M112 Consolidación de la memoria privada de los agentes tras la compactación del 2026-12-09: closed 2026-12-09

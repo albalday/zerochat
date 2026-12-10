@@ -109,6 +109,8 @@
   const KNOWLEDGE_READ_MAX_CHARS = 40000;
   const KNOWLEDGE_CHUNK_SEPARATOR = '\n\n---\n\n';
   const KNOWLEDGE_RRF_K = 60;
+  // Un año pegado a letras se busca por partes, como en py/tools/knowledge.py: «FY2018» → «2018», «2024Q1» → «2024 q1».
+  const KNOWLEDGE_YEAR_TERM_PATTERN = '^[a-z]+([0-9]{4})$|^([0-9]{4})([a-z]+[0-9]?)$';
   // Palabras vacías que se quitan de una consulta de más de dos términos.
   const KNOWLEDGE_STOPWORDS = Object.freeze([
     'a', 'al', 'an', 'and', 'at', 'by', 'con', 'de', 'del', 'el', 'en', 'for', 'from',
@@ -138,6 +140,7 @@
     KNOWLEDGE_CHUNK_SEPARATOR,
     KNOWLEDGE_RRF_K,
     KNOWLEDGE_STOPWORDS,
+    KNOWLEDGE_YEAR_TERM_PATTERN,
     DEFAULT_DESCRIBE_MIN_SIDE,
     USER_BROWSERS,
     OWN_SYSTEM_ENGINES,
