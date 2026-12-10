@@ -181,3 +181,20 @@ test('ChatToolSecurity - authorizeChallenge y setCommandPatterns adoptan políti
   assert.deepEqual(patClient.calls.at(-1).params, { commandPatterns: { global: ['git status *'], project: ['npm test *'] } });
   assert.deepEqual(patManager.getCommandPatterns(), { global: ['git status *'], project: ['npm test *'], session: ['make *'] });
 });
+
+test('ChatToolSecurity - snapshot solo entrega la capa de sesión: lo guardado lo lee la ejecución en servidor', () => {
+  const manager = new ChatToolSecurity.ToolSecurityManager();
+  manager.applyPolicies({
+    allowAll: true,
+    directoryRules: ['RWX:/repo/**'],
+    tools: { read_file: { policy: 'allow', scope: 'permanent' }, tool_s: { policy: 'allow', scope: 'session' } },
+    servers: { srv_p: { policy: 'allow', scope: 'permanent' }, srv_s: { policy: 'allow', scope: 'session' } },
+    commandPatterns: { global: ['git *'], project: ['npm test'], session: ['ls'] }
+  });
+  // Una copia de directoryRules o allowAll taparía en la ejecución lo que se apruebe después en la tarjeta.
+  assert.deepEqual(manager.snapshot(), {
+    tools: { tool_s: { policy: 'allow', scope: 'session' } },
+    servers: { srv_s: { policy: 'allow', scope: 'session' } },
+    commandPatterns: { session: ['ls'] }
+  });
+});

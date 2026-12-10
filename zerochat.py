@@ -11576,7 +11576,8 @@ def live_state(ctx: SecurityContext, focus_conversation_id: str | None = None, l
     marcha con su última línea de salida, para mostrarlos y avisar antes de cerrar si se detendrían; exit_on_close; playwright, si
     se puede navegar aunque se haya instalado o quitado durante la sesión; servers, los servicios
     MCP externos aunque otra pestaña los cambie o su proceso muera; runs, lista ligera de ejecuciones
-    en segundo plano; focus_run, estado detallado de la ejecución enfocada por el usuario; y server_logs
+    en segundo plano; focus_run, estado detallado de la ejecución enfocada por el usuario; policies, los permisos del
+    proyecto, también los que aprueba una ejecución en servidor en su propio proceso; y server_logs
     (avisos y errores nuevos del servidor cuando se indica log_seq).
     """
     runs, focus_run = list_server_runs(focus_conversation_id)
@@ -11592,6 +11593,7 @@ def live_state(ctx: SecurityContext, focus_conversation_id: str | None = None, l
         "focus_run": focus_run,
         "conversations_rev": conversations_revision(),
         "server_log_seq": latest_server_log_seq(),
+        "policies": ACCESS_CONTROLLER.export_state(ctx),
     }
     state["rev"] = _live_state_rev(state)
     if log_seq is not None:

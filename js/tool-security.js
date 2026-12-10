@@ -83,9 +83,17 @@
       return policies;
     }
 
-    /** Copia del estado para enviarla a una ejecución en servidor. */
+    /**
+     * Capa de sesión para una ejecución en servidor: lo guardado (allowAll, reglas de directorio, entradas y patrones
+     * permanentes) lo lee la ejecución de SQLite, para que esta copia no tape lo que se apruebe después.
+     */
     snapshot() {
-      return structuredClone(this.policies);
+      const sessionEntries = map => Object.fromEntries(Object.entries(map).filter(([, entry]) => entry?.scope === 'session'));
+      return structuredClone({
+        tools: sessionEntries(this.policies.tools),
+        servers: sessionEntries(this.policies.servers),
+        commandPatterns: { session: this.policies.commandPatterns.session }
+      });
     }
 
     _client(action) {

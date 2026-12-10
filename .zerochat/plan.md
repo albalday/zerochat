@@ -26,7 +26,7 @@ Done when: un agente con notify avisa por ntfy/webhook o por correo con el enlac
 - [ ] M111-T11 Per-backend session cookies so logging into a remote backend keeps the local (Termux) session
 - [ ] M111-T12 Map tool over datasets: apply a prompt template to each item of a project file (CSV/JSONL/lines/folder) with one isolated model request per item, bounded concurrency, results written to an output file and only a summary returned to the context
 - [ ] M111-T13 Provider Batch API variant of the map tool (OpenAI/Anthropic batches) for large non-urgent jobs, with job status polling and fallback to direct requests
-- [ ] M111-T14 Verify that accepted directory-rule offers on the authorization card (allow_always with directoryRule) are really persisted in the permissions and honoured on the next call, in chat and in agent runs; fix if not
+- [x] M111-T14 Verify that accepted directory-rule offers on the authorization card (allow_always with directoryRule) are really persisted in the permissions and honoured on the next call, in chat and in agent runs; fix if not (2026-12-10)
 - [ ] M111-T15 Evaluate automatic language detection of documents uploaded to a RAG branch (vs the branch language set by hand): measure retrieval gain on mixed-language branches and decide whether to implement it or record why not
 - [ ] M111-T16 Align server knowledge_search bm25 column weights with the browser Orama boosts (document title above section title)
 - [ ] M111-T17 Server knowledge_search: prefix match (term*) for query terms of 4+ letters to catch plurals and derived forms
