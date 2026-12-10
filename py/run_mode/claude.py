@@ -16,6 +16,7 @@ from run_mode.acp import (
     ACP_CANCEL_GRACE_SECONDS,
     ACP_REQUEST_TIMEOUT_SECONDS,
     ACP_STEP_OUTPUT_MAX,
+    format_mcp_step_name,
     AcpClient,
     AcpError,
     AcpTurn,
@@ -29,7 +30,7 @@ from run_mode.acp import (
     safe_permission,
     start_turn_cancel_watch,
 )
-from run_mode.acp_tools import format_mcp_step_name, mcp_servers_map
+from run_mode.acp_tools import mcp_servers_map
 from storage.db import CLAUDE_EXECUTABLE
 
 # Herramientas nativas que se ofrecen: las de trabajo en el proyecto; fuera quedan las que esperan a una persona

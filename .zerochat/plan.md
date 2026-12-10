@@ -32,5 +32,6 @@ Done when: un agente con notify avisa por ntfy/webhook o por correo con el enlac
 - [x] M111-T17 Server knowledge_search: prefix match (term*) for query terms of 4+ letters to catch plurals and derived forms (2026-12-10)
 - [x] M111-T18 Query term preparation for knowledge_search (server and browser): split a 4-digit year glued to letters (FY2018, 2024Q1), measured on the fin branch (2026-12-10)
 - [x] M111-T19 Connection panel: larger status heading at the top and a Disconnect button that stops reconnection (2026-12-10)
+- [x] M111-T20 agy 1.5.28 MCP calls (call_mcp_tool with ServerName/ToolName/Arguments) normalized to mcp_<server>_<tool> so render_chart is saved and ZeroChat tools skip the shell-command permission path (2026-12-10)
 
 ## M112 Consolidación de la memoria privada de los agentes tras la compactación del 2026-12-09: closed 2026-12-09

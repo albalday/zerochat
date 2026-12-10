@@ -14,6 +14,8 @@ from core.limits import RUN_USAGE_MAX
 from core.version import SOURCE_BACKEND_VERSION
 from run_mode.acp import (
     ACP_STEP_OUTPUT_MAX,
+    ACP_TOOLS_SERVER,
+    format_mcp_step_name,
     AcpClient,
     AcpError,
     AcpTurn,
@@ -27,7 +29,7 @@ from run_mode.acp import (
     safe_permission,
     start_turn_cancel_watch,
 )
-from run_mode.acp_tools import ACP_TOOLS_SERVER, format_mcp_step_name, mcp_servers_map
+from run_mode.acp_tools import mcp_servers_map
 from storage.db import CODEX_EXECUTABLE
 
 CODEX_SANDBOX_MODE = "workspace-write"

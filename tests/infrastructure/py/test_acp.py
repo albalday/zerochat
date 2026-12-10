@@ -38,7 +38,8 @@ def prompt(msg):
         update(session, {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "a medias"}})
         os._exit(1)
     if mode in ("zcwait", "zcchart", "zcask", "cpchart", "cpask"):
-        # Una herramienta del servidor MCP de ZeroChat: agy la llama mcp_zerochat_<herramienta> y da su salida en rawOutput.
+        # Una herramienta del servidor MCP de ZeroChat: agy la llama call_mcp_tool (servidor, herramienta y argumentos en
+        # rawInput) y da su salida en rawOutput.
         copilot = mode.startswith("cp")
         if mode == "zcwait":
             name, raw, output = (
@@ -58,11 +59,15 @@ def prompt(msg):
                 "mcp_zerochat_render_chart", {"type": "pie", "title": "T", "labels": ["a"], "datasets": [{"data": [1]}], "toolSummary": "g"},
                 json.dumps({"success": True, "type": "pie", "title": "T"}),
             )
-        call = {"sessionUpdate": "tool_call", "toolCallId": "z1", "name": name, "kind": "other", "title": "Run " + name, "status": "pending", "rawInput": raw}
+        tool = name.removeprefix("mcp_zerochat_")
+        call = {"sessionUpdate": "tool_call", "toolCallId": "z1", "name": "call_mcp_tool", "kind": "execute",
+                "title": "MCP Tool " + tool, "status": "pending",
+                "rawInput": {"Arguments": raw, "ServerName": "zerochat", "ToolName": tool}}
         asked = call
         if copilot:
-            call = {key: value for key, value in call.items() if key != "name"} | {"title": "Lo que describe el modelo"}
-            asked = call | {"title": name.removeprefix("mcp_zerochat_")}
+            call = {"sessionUpdate": "tool_call", "toolCallId": "z1", "kind": "other", "title": "Lo que describe el modelo",
+                    "status": "pending", "rawInput": raw}
+            asked = call | {"title": tool}
             output = {"content": output}
         update(session, call)
         send({"jsonrpc": "2.0", "id": "perm", "method": "session/request_permission", "params": {"sessionId": session, "toolCall": asked,

@@ -39,6 +39,11 @@ ACP_AGY_SETTINGS = {"toolPermission": "request-review", "permissions": {"allow":
 # de ZeroChat, que un agente externo no debe heredar.
 ACP_REMOVED_ENV_PREFIXES = ("SSH_", "ZEROCHAT_")
 ACP_METHOD_NOT_FOUND = -32601
+# Nombre del servidor en session/new: sus herramientas son pasos mcp_<servidor>_<herramienta>.
+ACP_TOOLS_SERVER = "zerochat"
+ACP_TOOLS_PREFIX = f"mcp_{ACP_TOOLS_SERVER}_"
+# Cómo nombra agy cualquier llamada a una herramienta MCP (la herramienta real va en rawInput).
+ACP_AGY_MCP_CALL = "call_mcp_tool"
 # Los modelos de agy con razonamiento llevan el nivel como sufijo (-low..-xhigh).
 ACP_REASONING_SUFFIXES = ("low", "medium", "high", "xhigh")
 ACP_REASONING_TO_SUFFIX = {"none": "low", "low": "low", "medium": "medium", "high": "high", "xhigh": "xhigh"}
@@ -416,6 +421,26 @@ def _raw_output_text(raw) -> str | None:
     return None
 
 
+def format_mcp_step_name(server: str, tool: str) -> str:
+    """Normaliza el nombre de paso de una herramienta MCP: las de ZeroChat llevan `ACP_TOOLS_PREFIX`."""
+    if server == ACP_TOOLS_SERVER:
+        return f"{ACP_TOOLS_PREFIX}{tool}"
+    return f"{server}_{tool}" if server else tool
+
+
+def _mcp_call(call: dict) -> dict:
+    """agy llama a toda herramienta MCP `call_mcp_tool`, con el servidor, la herramienta y los argumentos en rawInput:
+    la llamada con su nombre de paso y sus argumentos, como la nombran los demás adaptadores."""
+    raw = call.get("rawInput")
+    if call.get("name") != ACP_AGY_MCP_CALL or not isinstance(raw, dict):
+        return call
+    server, tool, args = raw.get("ServerName"), raw.get("ToolName"), raw.get("Arguments")
+    if not isinstance(server, str) or not isinstance(tool, str) or not tool:
+        return call
+    return {**call, "name": format_mcp_step_name(server, tool), "kind": "other",
+            "rawInput": args if isinstance(args, dict) else {}}
+
+
 def _step_output(update: dict) -> str:
     """El resultado legible de un paso: la salida del comando o el texto o diff de su contenido."""
     raw = _raw_output_text(update.get("rawOutput"))
@@ -466,6 +491,7 @@ class _TurnCollector:
                     self.text.append(content["text"])
                     emit = bool(content["text"])
             elif kind in ("tool_call", "tool_call_update") and isinstance(update.get("toolCallId"), str):
+                update = _mcp_call(update)
                 step = self.steps.setdefault(update["toolCallId"], {"id": update["toolCallId"]})
                 for key in ("name", "kind", "title", "rawInput", "status"):
                     if update.get(key) is not None:
@@ -621,7 +647,7 @@ def run_acp_turn(command: list[str], request: CliTurnRequest, *, env: dict[str, 
 
     def handle_request(method: str, params: dict) -> dict | None:
         if method == "session/request_permission":
-            tool_call = params.get("toolCall") if isinstance(params.get("toolCall"), dict) else {}
+            tool_call = _mcp_call(params["toolCall"]) if isinstance(params.get("toolCall"), dict) else {}
             return _permission_reply({**params, "toolCall": collector.with_name(tool_call)}, request.on_permission)
         return None
 

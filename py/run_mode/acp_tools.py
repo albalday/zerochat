@@ -21,7 +21,7 @@ from pathlib import Path
 from browser.config import PLAYWRIGHT_SERVER_ID, set_active_browser_session, set_browser_project
 from core.environment import get_data_dir
 from mcp.manager import GLOBAL_MCP_MANAGER, project_mcp_servers
-from run_mode.acp import ACP_METHOD_NOT_FOUND
+from run_mode.acp import ACP_METHOD_NOT_FOUND, ACP_TOOLS_PREFIX, ACP_TOOLS_SERVER
 from run_mode.state import RunSession, current_run_session, set_run_session
 from security.context import project_context, set_default_project_dir
 from server.tool_calls import apply_run_security, call_tool
@@ -31,9 +31,6 @@ from tools.knowledge import KNOWLEDGE_TOOLS, active_knowledge_branches, format_k
 from tools.registry import CONTROLLER_TOOL_DEFINITIONS, LOCAL_TOOLS_DEFINITIONS
 
 ACP_TOOLS_ENV = "ZEROCHAT_ACP_TOOLS"
-# Nombre del servidor en session/new: agy llama a sus herramientas mcp_<servidor>_<herramienta>.
-ACP_TOOLS_SERVER = "zerochat"
-ACP_TOOLS_PREFIX = f"mcp_{ACP_TOOLS_SERVER}_"
 CHART_TOOL = "render_chart"
 CHART_TYPES = ("bar", "line", "pie", "doughnut")
 ASK_USER_TOOL = "ask_user"
@@ -122,13 +119,6 @@ def mcp_servers_map(mcp_servers: list[dict] | None) -> dict[str, dict]:
             entry["env"] = env_map
         servers[name] = entry
     return servers
-
-
-def format_mcp_step_name(server: str, tool: str) -> str:
-    """Normaliza el nombre de paso de una herramienta MCP: las de ZeroChat llevan `ACP_TOOLS_PREFIX`."""
-    if server == ACP_TOOLS_SERVER:
-        return f"{ACP_TOOLS_PREFIX}{tool}"
-    return f"{server}_{tool}" if server else tool
 
 
 def _parse_marker(output, key: str) -> dict | None:

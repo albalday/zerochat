@@ -19,6 +19,8 @@ from pathlib import Path
 from core.environment import get_data_dir
 from run_mode.acp import (
     ACP_PROTOCOL_VERSION,
+    ACP_TOOLS_SERVER,
+    format_mcp_step_name,
     AcpClient,
     AcpError,
     AcpTurn,
@@ -27,7 +29,6 @@ from run_mode.acp import (
     resolve_cli_effort,
     run_acp_turn,
 )
-from run_mode.acp_tools import ACP_TOOLS_SERVER, format_mcp_step_name
 from storage.db import COPILOT_EXECUTABLE
 
 # Carpeta propia de Copilot bajo los datos de ZeroChat (su COPILOT_HOME): sesiones reanudables y nada del usuario.
