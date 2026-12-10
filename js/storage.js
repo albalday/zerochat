@@ -1,7 +1,7 @@
 /**
  * Almacenamiento de ZeroChat (ChatStorage):
  * - Preferencias y documentos ligeros en localStorage, con el prefijo propio de la aplicación.
- * - Sesión efímera del backend local en una cookie.
+ * - Sesión efímera de cada backend en su propia cookie.
  * - Conversaciones y mensajes en IndexedDB (ZeroChatDB), en el orden de la conversación.
  */
 (function (root, factory) {
@@ -17,7 +17,7 @@
   const { STORES, openDatabase, requestResult, transactionDone, deleteByIndex, getAllByIndex } = Database;
 
   const STORAGE_PREFIX = 'zerochat_';
-  const BACKEND_SESSION_COOKIE = 'zerochat_backend_session_v1';
+  const BACKEND_SESSION_COOKIE_PREFIX = 'zerochat_backend_session_v2_';
   const BACKEND_SESSION_MAX_AGE_SECONDS = 26 * 60 * 60;
   // Campos opcionales de un mensaje que se guardan cuando están presentes.
   const OPTIONAL_MESSAGE_FIELDS = ['tool_calls', 'tool_call_id', 'name', 'stats', 'contextDateAnchor', 'images', 'commandNotes', '_isSummaryBlock', '_compressedMetadata'];
@@ -86,28 +86,51 @@
   // Con file:// no hay cookies: el backend local solo existe cuando la página se sirve por HTTP.
   const cookiesAvailable = () => typeof document !== 'undefined' && location.protocol !== 'file:';
 
-  function writeBackendSessionCookie(value, maxAgeSeconds) {
+  // Una cookie por backend, con nombre derivado de su URL: identificarse en uno no pisa el token de otro.
+  const backendSessionCookieName = url => `${BACKEND_SESSION_COOKIE_PREFIX}${encodeURIComponent(url)}`;
+
+  function writeCookie(name, value, maxAgeSeconds) {
     const secure = location.protocol === 'https:' ? ';Secure' : '';
-    document.cookie = `${BACKEND_SESSION_COOKIE}=${encodeURIComponent(value)};Max-Age=${maxAgeSeconds};Path=/;SameSite=Strict${secure}`;
+    document.cookie = `${name}=${encodeURIComponent(value)};Max-Age=${maxAgeSeconds};Path=/;SameSite=Strict${secure}`;
+  }
+
+  /** Cookies de sesión de backend de esta página: `[nombre, valor sin decodificar]`. */
+  function backendSessionCookies() {
+    return document.cookie.split(';').map(part => part.trim())
+      .filter(part => part.startsWith(BACKEND_SESSION_COOKIE_PREFIX))
+      .map(part => [part.slice(0, part.indexOf('=')), part.slice(part.indexOf('=') + 1)]);
+  }
+
+  /** Sesiones guardadas válidas, cada una con el instante en que se guardó (`savedAt`). */
+  function readBackendSessions() {
+    if (!cookiesAvailable()) return [];
+    return backendSessionCookies().flatMap(([name, value]) => {
+      try {
+        const stored = JSON.parse(decodeURIComponent(value));
+        const session = normalizeBackendSession(stored);
+        // El nombre ata la cookie a su URL: un valor con otra URL no se adopta.
+        if (!session || name !== backendSessionCookieName(session.url)) return [];
+        return [{ ...session, savedAt: Number.isFinite(stored.savedAt) ? stored.savedAt : 0 }];
+      } catch (_) {
+        return [];
+      }
+    });
   }
 
   function setBackendSession(session, maxAgeSeconds = BACKEND_SESSION_MAX_AGE_SECONDS) {
     const normalized = normalizeBackendSession(session);
     if (!normalized || !Number.isInteger(maxAgeSeconds) || maxAgeSeconds < 1 || !cookiesAvailable()) return false;
-    writeBackendSessionCookie(JSON.stringify(normalized), maxAgeSeconds);
-    return getBackendSession() !== null;
+    writeCookie(backendSessionCookieName(normalized.url), JSON.stringify({ ...normalized, savedAt: Date.now() }), maxAgeSeconds);
+    return getBackendSession(normalized.url) !== null;
   }
 
-  function getBackendSession() {
-    if (!cookiesAvailable()) return null;
-    const prefix = `${BACKEND_SESSION_COOKIE}=`;
-    const cookie = document.cookie.split(';').map(part => part.trim()).find(part => part.startsWith(prefix));
-    if (!cookie) return null;
-    try {
-      return normalizeBackendSession(JSON.parse(decodeURIComponent(cookie.slice(prefix.length))));
-    } catch (_) {
-      return null;
-    }
+  /** Sesión guardada del backend `url` o, sin `url`, la última que se guardó; null si no hay. */
+  function getBackendSession(url) {
+    const sessions = readBackendSessions();
+    const session = url === undefined
+      ? sessions.reduce((latest, item) => (!latest || item.savedAt > latest.savedAt ? item : latest), null)
+      : sessions.find(item => item.url === normalizeBackendUrl(url));
+    return session ? { token: session.token, url: session.url } : null;
   }
 
   function loadRuntimeConfigV2() {
@@ -182,7 +205,9 @@
   const RESET_OPERATIONS = [
     ['localStorage', () => removeOwnedStorageKeys(localStorage)],
     ['sessionStorage', () => removeOwnedStorageKeys(sessionStorage)],
-    ['Cookies', () => { if (cookiesAvailable()) writeBackendSessionCookie('', 0); }],
+    ['Cookies', () => {
+      if (cookiesAvailable()) backendSessionCookies().forEach(([name]) => writeCookie(name, '', 0));
+    }],
     ['ZeroChat IndexedDB', () => Database.deleteOriginDatabases()],
     ['Cache Storage', async () => {
       if (typeof caches === 'undefined') return;

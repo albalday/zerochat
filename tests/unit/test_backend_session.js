@@ -39,33 +39,39 @@ test('BackendSession.sessionConnection usa la sesión guardada y la clave del pr
   assert.deepEqual(BackendSession.connectionTarget({ ...remote, useProxy: false }, LOCAL), { url: 'https://casa.example.org', proxyKey: null });
 });
 
-test('BackendSession.connectConfigured solo recarga sesiones cuando la conexión tiene éxito', async () => {
+test('BackendSession.connectConfigured usa el token guardado de su destino y solo recarga sesiones si conecta', async () => {
   let loadCalls = 0;
   let connectResult = { success: false, status: 401 };
+  const connects = [];
+  const saved = { 'http://127.0.0.1:6388': { token: 'local-tok', url: 'http://127.0.0.1:6388' } };
   const prev = {
     ChatStorage: global.ChatStorage,
     ChatConfig: global.ChatConfig,
     ChatDefaults: global.ChatDefaults,
     ChatMCP: global.ChatMCP
   };
-  global.ChatStorage = { getBackendSession: () => null };
-  global.ChatConfig = { getActive: () => ({}) };
+  let config = { localBackend: false, backendUrl: 'https://casa.example.org' };
+  global.ChatStorage = { getBackendSession: url => saved[url] || null };
+  global.ChatConfig = { getActive: () => config };
   global.ChatDefaults = { LOCAL_BACKEND_URL: 'http://127.0.0.1:6388' };
   global.ChatMCP = {
     manager: {
       setSessionToken() {},
-      connect: async () => connectResult
+      connect: async connection => { connects.push(connection.token); return connectResult; }
     }
   };
   try {
     const session = BackendSession.create({
       loadSessions: async () => { loadCalls += 1; }
     });
+    // El remoto sin sesión propia no recibe el token del servidor local.
     await session.connectConfigured();
     assert.equal(loadCalls, 0);
     connectResult = { success: true };
+    config = { localBackend: true };
     await session.connectConfigured();
     assert.equal(loadCalls, 1);
+    assert.deepEqual(connects, [null, 'local-tok']);
   } finally {
     Object.assign(global, prev);
   }

@@ -21,12 +21,9 @@ test('Storage - la sesión del backend guarda un token válido y solo el origen 
   }
 });
 
-test('Storage - el borrado completo solo elimina claves y cookies propias de ZeroChat', async () => {
-  localStorage.setItem('zerochat_language', 'es');
-  localStorage.setItem('otra_app_token', 'x');
-  sessionStorage.setItem('zerochat_tmp', '1');
-  sessionStorage.setItem('otra_app_estado', '2');
-  const writtenCookies = [];
+/** Sustituye document y location por un almacén de cookies mínimo (nombre=valor, Max-Age=0 borra) durante `run`. */
+async function withCookieJar(run) {
+  const jar = new Map();
   const descriptors = {
     document: Object.getOwnPropertyDescriptor(globalThis, 'document'),
     location: Object.getOwnPropertyDescriptor(globalThis, 'location')
@@ -35,23 +32,69 @@ test('Storage - el borrado completo solo elimina claves y cookies propias de Zer
   Object.defineProperty(globalThis, 'document', {
     configurable: true,
     value: {
-      get cookie() { return 'zerochat_backend_session_v1=abc; otra_app_sesion=def'; },
-      set cookie(value) { writtenCookies.push(value); }
+      get cookie() { return [...jar].map(([name, value]) => `${name}=${value}`).join('; '); },
+      set cookie(text) {
+        const [pair, ...attributes] = text.split(';');
+        const name = pair.slice(0, pair.indexOf('='));
+        if (attributes.includes('Max-Age=0')) jar.delete(name);
+        else jar.set(name, pair.slice(pair.indexOf('=') + 1));
+      }
     }
   });
   try {
-    assert.equal(await Storage.clearAllStorage(), true, Storage.getLastClearAllStorageError());
-    assert.equal(localStorage.getItem('zerochat_language'), null);
-    assert.equal(localStorage.getItem('otra_app_token'), 'x');
-    assert.equal(sessionStorage.getItem('zerochat_tmp'), null);
-    assert.equal(sessionStorage.getItem('otra_app_estado'), '2');
-    assert.equal(writtenCookies.length, 1);
-    assert.match(writtenCookies[0], /^zerochat_backend_session_v1=;Max-Age=0;/);
+    await run(jar);
   } finally {
     for (const [name, descriptor] of Object.entries(descriptors)) {
       if (descriptor) Object.defineProperty(globalThis, name, descriptor);
       else delete globalThis[name];
     }
+  }
+}
+
+test('Storage - cada backend guarda su sesión sin pisar la de otro y el arranque toma la última', async t => {
+  const LOCAL = 'http://127.0.0.1:6388';
+  const REMOTE = 'https://casa.example.org';
+  await withCookieJar(async jar => {
+    let now = 1000;
+    t.mock.method(Date, 'now', () => now);
+    assert.equal(Storage.setBackendSession({ token: 'local-tok', url: LOCAL }), true);
+    now = 2000;
+    assert.equal(Storage.setBackendSession({ token: 'remote-tok', url: REMOTE }), true);
+    assert.deepEqual(Storage.getBackendSession(LOCAL), { token: 'local-tok', url: LOCAL });
+    assert.deepEqual(Storage.getBackendSession(`${REMOTE}/`), { token: 'remote-tok', url: REMOTE });
+    assert.deepEqual(Storage.getBackendSession(), { token: 'remote-tok', url: REMOTE });
+    assert.equal(Storage.getBackendSession('http://127.0.0.1:7000'), null);
+    now = 3000;
+    Storage.setBackendSession({ token: 'local-tok-2', url: LOCAL });
+    assert.deepEqual(Storage.getBackendSession(), { token: 'local-tok-2', url: LOCAL });
+    assert.deepEqual(Storage.getBackendSession(REMOTE), { token: 'remote-tok', url: REMOTE });
+    // Una cookie cuyo valor lleva otra URL que la de su nombre no se adopta.
+    const [localName, localValue] = [...jar].find(([name]) => name.endsWith(encodeURIComponent(LOCAL)));
+    jar.delete(localName);
+    jar.set(localName.replace(encodeURIComponent(LOCAL), encodeURIComponent('http://127.0.0.1:7000')), localValue);
+    assert.equal(Storage.getBackendSession('http://127.0.0.1:7000'), null);
+    assert.equal(Storage.getBackendSession(LOCAL), null);
+  });
+});
+
+test('Storage - el borrado completo solo elimina claves y cookies propias de ZeroChat', async () => {
+  localStorage.setItem('zerochat_language', 'es');
+  localStorage.setItem('otra_app_token', 'x');
+  sessionStorage.setItem('zerochat_tmp', '1');
+  sessionStorage.setItem('otra_app_estado', '2');
+  try {
+    await withCookieJar(async jar => {
+      Storage.setBackendSession({ token: 'a', url: 'http://127.0.0.1:6388' });
+      Storage.setBackendSession({ token: 'b', url: 'https://casa.example.org' });
+      jar.set('otra_app_sesion', 'def');
+      assert.equal(await Storage.clearAllStorage(), true, Storage.getLastClearAllStorageError());
+      assert.deepEqual([...jar.keys()], ['otra_app_sesion']);
+    });
+    assert.equal(localStorage.getItem('zerochat_language'), null);
+    assert.equal(localStorage.getItem('otra_app_token'), 'x');
+    assert.equal(sessionStorage.getItem('zerochat_tmp'), null);
+    assert.equal(sessionStorage.getItem('otra_app_estado'), '2');
+  } finally {
     localStorage.removeItem('otra_app_token');
     sessionStorage.removeItem('otra_app_estado');
   }

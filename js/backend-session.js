@@ -2,7 +2,7 @@
  * Sesión con el backend local (zerochat.py): adopta el fragmento de arranque con que zerochat.py abre la
  * página, resuelve el destino configurado (servidor local o remoto, con la clave del proxy si lo usa),
  * conecta con el token guardado de ese destino, se identifica cuando el servidor lo pide y guarda la
- * sesión en la cookie del mismo origen.
+ * sesión en una cookie del mismo origen por backend, para que identificarse en uno no cierre la de otro.
  */
 (function (root, factory) {
   if (typeof exports === 'object' && typeof module !== 'undefined') {
@@ -73,7 +73,7 @@
    */
   function create({ loadSessions }) {
     // El fragmento se usa exclusivamente para el primer arranque desde zerochat.py.
-    // Después la sesión se resuelve mediante una cookie del mismo origen.
+    // Después la sesión se resuelve mediante la cookie de ese backend, en el mismo origen.
     function adoptLaunchFragment() {
       const launchSession = parseLaunchSession(location.hash);
       if (!launchSession) return;
@@ -88,7 +88,7 @@
     }
 
     /**
-     * Conecta al arrancar si hay sesión guardada (sin ella no sondea el equipo, para no disparar el
+     * Conecta al arrancar con la última sesión guardada (sin ella no sondea el equipo, para no disparar el
      * aviso de acceso a la red local del navegador); devuelve el resultado de la conexión.
      */
     function connectStartup() {
@@ -107,11 +107,10 @@
       });
     }
 
-    /** Conecta con el destino configurado, con el token de la sesión si es de esa URL; un 401 pide identificarse. */
+    /** Conecta con el destino configurado, con el token guardado de esa URL; un 401 pide identificarse. */
     async function connectConfigured() {
       const target = configuredTarget();
-      const session = getStorage().getBackendSession();
-      const token = session?.url === target.url ? session.token : null;
+      const token = getStorage().getBackendSession(target.url)?.token || null;
       const mcp = getMcpManager();
       mcp.setSessionToken(token);
       const result = await mcp.connect({ ...target, token, reconcile: true });

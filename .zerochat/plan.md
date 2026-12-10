@@ -23,7 +23,7 @@ Done when: un agente con notify avisa por ntfy/webhook o por correo con el enlac
 - [ ] M111-T8 Skills: SKILL.md files (agentskills.io format, name and description frontmatter) in the project and in ~/zerochat/skills, listed by description in the context and loaded on demand by the model
 - [ ] M111-T9 Preference memory: bounded Markdown file of user preferences in ~/zerochat/memory injected through turnContext into chats and agents, updated by the model only with user approval
 - [ ] M111-T10 Periodic checks of web pages, mail and WhatsApp: run-file templates with precheck and notify (WhatsApp through a managed MCP service)
-- [ ] M111-T11 Per-backend session cookies so logging into a remote backend keeps the local (Termux) session
+- [x] M111-T11 Per-backend session cookies so logging into a remote backend keeps the local (Termux) session (2026-12-10)
 - [ ] M111-T12 Map tool over datasets: apply a prompt template to each item of a project file (CSV/JSONL/lines/folder) with one isolated model request per item, bounded concurrency, results written to an output file and only a summary returned to the context
 - [ ] M111-T13 Provider Batch API variant of the map tool (OpenAI/Anthropic batches) for large non-urgent jobs, with job status polling and fallback to direct requests
 - [x] M111-T14 Verify that accepted directory-rule offers on the authorization card (allow_always with directoryRule) are really persisted in the permissions and honoured on the next call, in chat and in agent runs; fix if not (2026-12-10)
