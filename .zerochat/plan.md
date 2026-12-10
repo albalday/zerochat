@@ -29,6 +29,6 @@ Done when: un agente con notify avisa por ntfy/webhook o por correo con el enlac
 - [x] M111-T14 Verify that accepted directory-rule offers on the authorization card (allow_always with directoryRule) are really persisted in the permissions and honoured on the next call, in chat and in agent runs; fix if not (2026-12-10)
 - [ ] M111-T15 Evaluate automatic language detection of documents uploaded to a RAG branch (vs the branch language set by hand): measure retrieval gain on mixed-language branches and decide whether to implement it or record why not
 - [ ] M111-T16 Align server knowledge_search bm25 column weights with the browser Orama boosts (document title above section title)
-- [ ] M111-T17 Server knowledge_search: prefix match (term*) for query terms of 4+ letters to catch plurals and derived forms
+- [x] M111-T17 Server knowledge_search: prefix match (term*) for query terms of 4+ letters to catch plurals and derived forms (2026-12-10)
 
 ## M112 Consolidación de la memoria privada de los agentes tras la compactación del 2026-12-09: closed 2026-12-09

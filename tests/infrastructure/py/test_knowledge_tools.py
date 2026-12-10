@@ -81,6 +81,25 @@ class KnowledgeToolsTest(unittest.TestCase):
         coverage = self.call("knowledge_search", query="ingresos de amd en 2024", limit=2)
         self.assertTrue(coverage.splitlines()[1].startswith("1. AMD_2015_10K.pdf"), "Más términos acertados ganan al ruido de otra rama")
 
+        # Prefijo desde KNOWLEDGE_PREFIX_MIN_CHARS letras, sin la marca de plural; más corto o con cifras, exacto.
+        prefix_branch = new_branch("Prefijos", {
+            "doc_contrato": ["el contrato de alquiler"],
+            "doc_canciones": ["canción popular", "canciones de cuna"],
+            "doc_cortos": ["gatos y base en 20245"],
+        })
+        self.activate(prefix_branch)
+        self.assertIn("doc_contrato:chunk:0", self.call("knowledge_search", query="contratos"), "El plural encuentra el singular")
+        self.assertEqual(self.call("knowledge_search", query="CANCIONES").count("chunk_id: doc_canciones:"), 2,
+                         "Sin «-es» ni tilde encuentra el singular y el plural")
+        self.assertIn("doc_cortos:chunk:0", self.call("knowledge_search", query="gato"), "Con 4 letras, prefijo")
+        self.assertIn("0 results", self.call("knowledge_search", query="gat"), "Con 3 letras, exacto")
+        self.assertIn("0 results", self.call("knowledge_search", query="2024"), "Con cifras, exacto")
+        self.assertIn("doc_cortos:chunk:0", self.call("knowledge_search", query="bases"),
+                      "Sin «-es», «bas» queda por debajo del mínimo: solo se quita la «-s»")
+        result, _, _ = zerochat.dispatch_local("zerochat/rag/search", {"query": "contratos alquileres"}, self.ctx)
+        self.assertEqual([(hit["chunkId"], hit["matched"]) for hit in result["hits"]], [("doc_contrato:chunk:0", 2)],
+                         "Un término cubierto por prefijo cuenta como acertado")
+
         # Tope KNOWLEDGE_MAX_QUERY_TERMS en N y N+1.
         cap_terms = zerochat.KNOWLEDGE_MAX_QUERY_TERMS
         term_branch = new_branch("TopesTerminos", {

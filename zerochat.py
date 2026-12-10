@@ -13226,6 +13226,9 @@ KNOWLEDGE_TOOLS = frozenset({"knowledge_search", "knowledge_documents", "knowled
 KNOWLEDGE_IMAGE_MIME_TYPES = frozenset(READ_FILE_IMAGE_MIME_BY_EXT.values())
 KNOWLEDGE_MAX_QUERY_CHARS = 500
 KNOWLEDGE_MAX_QUERY_TERMS = 32
+# Desde esta longitud un término se busca por prefijo (plurales y derivados); por debajo, exacto, como el navegador sin
+# tolerancia difusa para los términos de 3 letras o menos (js/rag-index.js).
+KNOWLEDGE_PREFIX_MIN_CHARS = 4
 KNOWLEDGE_DEFAULT_RESULTS = 8
 KNOWLEDGE_MAX_RESULTS = 20
 KNOWLEDGE_RESULTS_PER_DOCUMENT = 3
@@ -13258,11 +13261,31 @@ def _query_terms(query: str) -> list[str]:
     return raw_terms[:KNOWLEDGE_MAX_QUERY_TERMS]
 
 
-def _matched_term_count(norm_terms: set[str], *fields: str) -> int:
-    if len(norm_terms) <= 1:
+def _search_stem(term: str) -> str:
+    """Raíz de búsqueda por prefijo de un término de KNOWLEDGE_PREFIX_MIN_CHARS letras o más, sin tildes y sin la marca
+    de plural («-es», si no «-s») mientras queden esas letras, para que «contratos» encuentre «contrato»; un término más
+    corto («3M», «AMD») o con cifras (años, códigos) se busca exacto y devuelve ""."""
+    folded = _fold_diacritics(term)
+    if len(folded) < KNOWLEDGE_PREFIX_MIN_CHARS or not folded.isalpha():
+        return ""
+    for suffix in ("es", "s"):
+        if folded.endswith(suffix) and len(folded) - len(suffix) >= KNOWLEDGE_PREFIX_MIN_CHARS:
+            return folded[:-len(suffix)]
+    return folded
+
+
+def _search_keys(terms: list[str]) -> list[tuple[str, bool]]:
+    """(término sin tildes, es prefijo) por término, sin repetir los que comparten raíz («contrato contratos»)."""
+    keys = [(stem, True) if (stem := _search_stem(term)) else (_fold_diacritics(term), False) for term in terms]
+    return list(dict.fromkeys(keys))
+
+
+def _matched_term_count(keys: list[tuple[str, bool]], *fields: str) -> int:
+    if len(keys) <= 1:
         return 1
     haystack = set(_KNOWLEDGE_TERM_RE.findall(_fold_diacritics(" ".join(fields))))
-    return len(norm_terms & haystack)
+    return sum(1 for key, prefix in keys
+               if (any(token.startswith(key) for token in haystack) if prefix else key in haystack))
 
 
 def active_knowledge_branches(ctx: SecurityContext | None) -> list[dict]:
@@ -13324,9 +13347,9 @@ def knowledge_search_hits(query: str, document: str = "", limit: int = KNOWLEDGE
     terms = _query_terms(query)
     if not terms:
         raise ValueError("The query has no searchable words.")
-    norm_terms = {_fold_diacritics(term) for term in terms}
+    keys = _search_keys(terms)
     limit = _knowledge_limit(limit)
-    match = " OR ".join(f'"{term}"' for term in terms)
+    match = " OR ".join(f'"{key}"*' if prefix else f'"{key}"' for key, prefix in keys)
     doc_filter = document.strip()
     sql = ("SELECT c.id, c.title, c.doc_title, c.document_id, c.page_start, c.page_end, c.content,"
            " snippet(chunks_fts, 2, '«', '»', '…', 48) AS snip, bm25(chunks_fts, 3.0, 2.0, 1.0) AS score"
@@ -13350,7 +13373,7 @@ def knowledge_search_hits(query: str, document: str = "", limit: int = KNOWLEDGE
                 per_document[document_id] = per_document.get(document_id, 0) + 1
                 branch_hits.append({
                     "branch": branch["name"], "rank": len(branch_hits) + 1,
-                    "matched": _matched_term_count(norm_terms, row["title"], row["doc_title"], row["content"]),
+                    "matched": _matched_term_count(keys, row["title"], row["doc_title"], row["content"]),
                     "chunkId": row["id"], "documentId": document_id, "title": row["title"], "docTitle": row["doc_title"],
                     "pageStart": row["page_start"], "pageEnd": row["page_end"], "snippet": " ".join(row["snip"].split()),
                 })
