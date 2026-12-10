@@ -339,9 +339,7 @@ class PolicyEvaluationTest(ControllerTestCase):
         # URLs, código inline y variables dinámicas no provocan falsos positivos de ruta (fail-open)
         for command in ("git clone https://github.com/org/repo tmp/repo", "curl http://127.0.0.1:8000/api",
                         "awk '{print $1}' datos.csv", "python3 -c \"print(1 / 2)\"",
-                        "git show HEAD@{1}", "grep -E 'price: $5' a.txt",
-                        # Scripts y patrones que empiezan por / sin carpeta de primer nivel existente
-                        "sed -n '/## 8\\. Uso/,/^## 9/p' a.md | head -40", "awk '/^ERROR/' app.log", "grep -n '/api/v1' a.js"):
+                        "git show HEAD@{1}", "grep -E 'price: $5' a.txt"):
             self.assertTrue(self.evaluate("run_command", {"command": command}).allowed, command)
         # Los patrones de comando ('git *', '*') nunca desactivan el control de rutas
         set_patterns(self.controller, "git *", "*")
@@ -368,6 +366,14 @@ class PolicyEvaluationTest(ControllerTestCase):
         norm_rw = zerochat.normalize_directory_path(str(extra_rw.resolve()))
         norm_x = zerochat.normalize_directory_path(str(extra_x.resolve()))
         with unittest.mock.patch.object(zerochat, "COMMAND_SHELL", "posix"):
+            # Rutas de sh fuera de las reglas tras env -C/--chdir, cd -P/--, sh -c y argumentos posicionales de bash -c;
+            # un script o patrón que empieza por / sin carpeta de primer nivel existente no es una ruta
+            set_rules(self.controller, [f"RWX:{self.norm_ws}/**"], self.ctx)
+            for blocked in ("env -C /etc cat passwd", "env --chdir=/etc ls", "sh -e -c 'cat /etc/passwd'", "cd -P /etc && cat passwd",
+                            "cd -- /etc && cat passwd", "bash -c 'cat \"$1\"' _ /etc/passwd"):
+                self.assertEqual(self.evaluate("run_command", {"command": blocked}).status, "ask", blocked)
+            for command in ("sed -n '/## 8\\. Uso/,/^## 9/p' a.md | head -40", "awk '/^ERROR/' app.log", "grep -n '/api/v1' a.js"):
+                self.assertTrue(self.evaluate("run_command", {"command": command}).allowed, command)
             # Sustituciones $(...) se extraen y validan; variables dinámicas ($PAT) se permiten en modo fail-open
             set_rules(self.controller, [f"RWX:{self.norm_ws}/**", f"RW:{norm_rw}/**"], self.ctx)
             self.assertTrue(self.evaluate("run_command", {"command": f"grep '\\$(' {norm_rw}/a.sh"}).allowed)
@@ -408,7 +414,6 @@ class PolicyEvaluationTest(ControllerTestCase):
             self.assertEqual(self.evaluate("run_command", {"command": "bash -c 'git log $(sudo rm x)'"}).status, "ask")
             # bash -c con argumentos posicionales ($0, $1...) desenvuelve el script y conserva las rutas de los argumentos extra
             self.assertEqual([pc.raw for pc in zerochat.parse_shell_commands("bash -c ls _ extra")], ["ls"])
-            self.assertEqual(self.evaluate("run_command", {"command": "bash -c 'cat \"$1\"' _ /etc/passwd"}).status, "ask")
         # Heredocs literales y sin comillas se preprocesan; las sustituciones dentro de heredocs sin comillas se evalúan
         with unittest.mock.patch.object(zerochat, "COMMAND_SHELL", "posix"):
             commit = "git commit -q -m \"$(cat <<'EOF'\nfix: a && b; $(rm x) `y`\n\nCo-Authored-By: X <x@y>\nEOF\n)\" && git log -1"
@@ -447,17 +452,7 @@ class PolicyEvaluationTest(ControllerTestCase):
         self.assertEqual(self.evaluate("run_command", {"command": "GIT_PAGER=cat env git push origin main"}).status, "ask")
 
         # F-02: env -C / --chdir / -S, sh -e -c / bash -c ... arg0, eval, function f { ... } y cd -P / --
-        for blocked in (
-            "env -C /etc cat passwd",
-            "env --chdir=/etc ls",
-            'env -S "sudo ls"',
-            "sh -e -c 'cat /etc/passwd'",
-            "bash -c 'sudo ls' _ arg0",
-            'eval "sudo ls"',
-            "function f { sudo rm -rf /; }; f",
-            "cd -P /etc && cat passwd",
-            "cd -- /etc && cat passwd",
-        ):
+        for blocked in ('env -S "sudo ls"', "bash -c 'sudo ls' _ arg0", 'eval "sudo ls"', "function f { sudo rm -rf /; }; f"):
             with unittest.mock.patch.object(zerochat, "COMMAND_SHELL", "posix"):
                 self.assertEqual(self.evaluate("run_command", {"command": blocked}).status, "ask", blocked)
         # env -C dentro del proyecto sí funciona y aísla el cwd solo a ese subcomando
