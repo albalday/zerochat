@@ -224,6 +224,9 @@
     settingProxyKeyField: 'setting-proxy-key-field',
     settingProxyKey: 'setting-proxy-key',
     btnBackendConnect: 'btn-backend-connect',
+    btnBackendDisconnect: 'btn-backend-disconnect',
+    backendConnectionHeader: 'backend-connection-header',
+    backendConnectionTitle: 'backend-connection-title',
     backendConnectionStatus: 'backend-connection-status',
     backendConnectionError: 'backend-connection-error',
     loginDialog: 'login-dialog',
@@ -993,12 +996,14 @@
       remoteFields: elements.connectionRemoteFields, url: elements.settingBackendUrl,
       useProxy: elements.settingUseProxy, proxyKeyField: elements.settingProxyKeyField,
       proxyKey: elements.settingProxyKey, connect: elements.btnBackendConnect,
+      disconnect: elements.btnBackendDisconnect, header: elements.backendConnectionHeader,
+      title: elements.backendConnectionTitle,
       status: elements.backendConnectionStatus, error: elements.backendConnectionError,
       loginDialog: elements.loginDialog, loginForm: elements.loginForm,
       loginDesc: elements.loginDesc, loginUser: elements.loginUser,
       loginPassword: elements.loginPassword, loginError: elements.loginError,
       loginCancel: elements.loginCancel, loginSubmit: elements.loginSubmit
-    }, { connect: backendSession.connectConfigured, login: backendSession.login });
+    }, { connect: backendSession.connectConfigured, disconnect: backendSession.disconnect, login: backendSession.login });
     UIMcp.initMcpUI({
       statusBadge: elements.mcpStatusBadge, statusText: elements.mcpStatusText,
       serverDetails: elements.mcpServerDetails, commandSnippet: elements.mcpTerminalCommand,

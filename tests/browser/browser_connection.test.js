@@ -117,10 +117,21 @@ test('Browser UI - Conectar pide identificarse ante un 401 y guarda el token dia
       assert.equal(request.headers['x-zerochat-proxy'], '1', request.method);
       assert.equal(request.headers.authorization, 'Bearer clave-caddy', request.method);
     }
+    assert.equal(await page.textContent('#backend-connection-title'), await t('mcp_status_connected'));
     assert.match(await page.textContent('#backend-connection-status'), /ZeroChat Local Server 9\.10/);
     // El icono de la barra lateral lo indica sin abrir el panel.
     assert.equal(await iconStatus(), 'connected');
     assert.equal(await page.getAttribute('#btn-open-connection', 'aria-label'), await page.evaluate(() => window.ChatI18n.t('btn_connection_status', { status: window.ChatI18n.t('mcp_status_connected') })));
+
+    // Desconectar corta la conexión, se oculta y conserva la sesión para volver a conectar sin identificarse.
+    await page.click('#btn-backend-disconnect');
+    await page.waitForFunction(() => document.getElementById('backend-connection-title').textContent === window.ChatI18n.t('mcp_status_disconnected'));
+    assert.equal(await iconStatus(), 'disconnected');
+    assert.equal(await page.isVisible('#btn-backend-disconnect'), false);
+    assert.deepEqual(await page.evaluate(() => window.ChatStorage.getBackendSession()), { token: 'token-de-hoy', url: BACKEND });
+    await page.click('#btn-backend-connect');
+    await page.waitForFunction(() => window.ChatState.get('mcp').status === 'connected');
+    assert.equal(await page.evaluate(() => document.getElementById('login-dialog').open), false);
   } finally {
     await browser.close();
     await stopStaticServer(server);

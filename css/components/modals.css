@@ -215,6 +215,49 @@
   margin-bottom: 0.2rem;
 }
 
+/* Cabecera del panel de Conexión: el estado en grande con su punto de color y, debajo, el detalle. */
+.connection-status-header {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+  padding-bottom: 0.65rem;
+  border-bottom: 1px solid var(--border-color);
+}
+
+.connection-status-heading {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.55rem;
+  font-size: 1.15rem;
+}
+
+.connection-status-heading-dot {
+  flex: none;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--danger);
+}
+
+.connection-status-header[data-status="connected"] .connection-status-heading-dot {
+  background: var(--success);
+}
+
+.connection-status-header[data-status="connecting"] .connection-status-heading-dot,
+.connection-status-header[data-status="login_required"] .connection-status-heading-dot {
+  background: var(--warning);
+}
+
+.connection-status-header[data-status="disconnected"] .connection-status-heading-dot {
+  background: var(--text-muted);
+}
+
+.connection-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
 .setting-toggle-card {
   display: flex;
   align-items: center;

@@ -451,6 +451,13 @@
 
         <!-- Sección: Conexión con el servidor local (la gestiona ChatUIConnection) -->
         <div id="settings-connection" class="settings-section-pane">
+          <div id="backend-connection-header" class="connection-status-header" data-status="disconnected" role="status" aria-live="polite">
+            <span class="connection-status-heading">
+              <span class="connection-status-heading-dot" aria-hidden="true"></span>
+              <strong id="backend-connection-title">Desconectado</strong>
+            </span>
+            <span id="backend-connection-status" class="label-hint"></span>
+          </div>
           <div class="settings-section-intro">
             <p data-i18n="connection_intro">Servidor local de ZeroChat al que se conecta esta página. Si falta el token o ha caducado, se pide el usuario y la contraseña de la cuenta que ejecuta zerochat.</p>
           </div>
@@ -485,8 +492,10 @@
           </div>
           </div>
           <div class="form-field">
-            <button type="button" id="btn-backend-connect" class="btn-secondary" data-i18n="connection_btn_connect">Conectar</button>
-            <p id="backend-connection-status" class="label-hint" role="status" aria-live="polite"></p>
+            <div class="connection-actions">
+              <button type="button" id="btn-backend-connect" class="btn-secondary" data-i18n="connection_btn_connect">Conectar</button>
+              <button type="button" id="btn-backend-disconnect" class="btn-secondary" data-i18n="connection_btn_disconnect" hidden>Desconectar</button>
+            </div>
             <p id="backend-connection-error" class="label-hint" role="alert"></p>
           </div>
         </div>

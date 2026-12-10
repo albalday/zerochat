@@ -882,6 +882,16 @@
     }
 
     /**
+     * Desconexión pedida por el usuario: olvida el destino y detiene el latido y los reintentos, para que
+     * la pestaña no vuelva a conectar sola hasta el siguiente connect.
+     */
+    async stop() {
+      this.target = null;
+      this.setLiveStateWatch(false);
+      return this.disconnect();
+    }
+
+    /**
      * Lee de inmediato el latido (zerochat/heartbeat) y publica su estado vivo; devuelve lo leído o falla
      * si el servidor no responde.
      */

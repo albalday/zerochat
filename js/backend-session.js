@@ -118,6 +118,15 @@
       return result;
     }
 
+    /**
+     * Se desconecta del servidor sin reintentos y recarga la lista de conversaciones. La sesión guardada
+     * se conserva: Conectar o recargar la página vuelven a conectar sin identificarse.
+     */
+    async function disconnect() {
+      await getMcpManager().stop();
+      await loadSessions();
+    }
+
     /** Se identifica en el destino de la conexión, guarda el token diario en la sesión y conecta con él. */
     async function login(user, password) {
       const mcp = getMcpManager();
@@ -129,7 +138,7 @@
       return result;
     }
 
-    return { connectStartup, connectConfigured, login };
+    return { connectStartup, connectConfigured, disconnect, login };
   }
 
   return { parseLaunchSession, parseLaunchProject, parseLaunchChat, connectionTarget, sessionConnection, create };

@@ -479,6 +479,14 @@ test('MCP - con sesión, el latido conecta cuando el servidor local arranca o vu
     await manager.sendHeartbeat();
     assert.equal(ChatState.get('mcp').status, 'connected');
     assert.equal(manager.isConnected(), true);
+
+    // Desconectar a petición del usuario detiene el latido: ni la vuelta a la pestaña reconecta.
+    await manager.stop();
+    assert.equal(ChatState.get('mcp').status, 'disconnected');
+    assert.equal(manager.liveWatchAbort, null);
+    await manager.onPageVisible();
+    assert.equal(ChatState.get('mcp').status, 'disconnected');
+    assert.equal(manager.isConnected(), false);
   } finally {
     manager.setLiveStateWatch(false);
   }

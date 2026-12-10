@@ -3,7 +3,8 @@
  * usa por defecto el servidor local de este equipo; sin él, guarda la URL de otro servidor y, si está
  * detrás de un proxy inverso, «Usar proxy» con su clave. Conectar lo aplica y prueba la conexión. El
  * diálogo pide el usuario y la contraseña de la cuenta del sistema que ejecuta zerochat.py cuando el
- * servidor responde 401 (sin token o caducado); la contraseña solo viaja en zerochat/login.
+ * servidor responde 401 (sin token o caducado); la contraseña solo viaja en zerochat/login. La cabecera
+ * del panel muestra el estado y su detalle; Desconectar corta la conexión y sus reintentos en esta pestaña.
  */
 (function (root, factory) {
   if (typeof exports === 'object' && typeof module !== 'undefined') {
@@ -43,12 +44,12 @@
     return { config: { localBackend: local, backendUrl: backendUrl || '', useProxy, proxyKey: key } };
   }
 
-  /** Estado de la conexión con el servidor local en una línea: estado, destino y detalle. */
+  /** Detalle del estado de la conexión en una línea: destino y servidor con su latencia, o el error. */
   function describeConnection(mcp) {
-    const parts = [t(`mcp_status_${mcp.status}`), mcp.endpoint];
+    const parts = [mcp.endpoint];
     if (mcp.status === 'connected' && mcp.serverInfo) parts.push(`${mcp.serverInfo.name} ${mcp.serverInfo.version || ''}`.trim(), `${mcp.latencyMs} ms`);
     else if (mcp.error) parts.push(mcp.error);
-    return parts.join(' · ');
+    return parts.filter(Boolean).join(' · ');
   }
 
   let els = null;
@@ -91,6 +92,15 @@
     }
   }
 
+  async function disconnect() {
+    els.disconnect.disabled = true;
+    try {
+      await callbacks.disconnect();
+    } finally {
+      els.disconnect.disabled = false;
+    }
+  }
+
   function openLogin() {
     if (els.loginDialog.open) return;
     setText(els.loginDesc, t('login_desc', { url: getState().get('mcp').endpoint }));
@@ -119,8 +129,9 @@
   }
 
   /**
-   * Conecta la sección y el diálogo. `callbacks.connect()` conecta con el backend guardado y
-   * `callbacks.login(user, password)` se identifica en el destino de la conexión y conecta.
+   * Conecta la sección y el diálogo. `callbacks.connect()` conecta con el backend guardado,
+   * `callbacks.disconnect()` se desconecta sin reintentos y `callbacks.login(user, password)` se
+   * identifica en el destino de la conexión y conecta.
    */
   function mount(elements, mountCallbacks) {
     els = elements;
@@ -128,15 +139,20 @@
     els.local.addEventListener('change', syncFields);
     els.useProxy.addEventListener('change', syncFields);
     els.connect.addEventListener('click', connect);
+    els.disconnect.addEventListener('click', disconnect);
     els.loginForm.addEventListener('submit', submitLogin);
     els.loginCancel.addEventListener('click', () => els.loginDialog.close());
     const State = getState();
     let lastStatus = State.get('mcp').status;
     const render = () => {
       const mcp = State.get('mcp');
+      const status = t(`mcp_status_${mcp.status}`);
+      els.header.dataset.status = mcp.status;
+      setText(els.title, status);
       setText(els.status, describeConnection(mcp));
+      els.disconnect.hidden = mcp.status === 'disconnected';
       // El punto del icono de la barra lateral muestra el estado sin abrir el panel.
-      const label = t('btn_connection_status', { status: t(`mcp_status_${mcp.status}`) });
+      const label = t('btn_connection_status', { status });
       els.openButton.dataset.status = mcp.status;
       els.openButton.title = label;
       els.openButton.setAttribute('aria-label', label);
