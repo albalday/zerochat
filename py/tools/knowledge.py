@@ -149,8 +149,10 @@ def knowledge_search_hits(query: str, document: str = "", limit: int = KNOWLEDGE
     limit = _knowledge_limit(limit)
     match = " OR ".join(f'"{key}"*' if prefix else f'"{key}"' for key, prefix in keys)
     doc_filter = document.strip()
+    # Pesos bm25 por columna (título de sección, título del documento, contenido): los boosts de Orama en
+    # js/rag-index.js. El título del documento manda porque separa los informes de una misma empresa por año.
     sql = ("SELECT c.id, c.title, c.doc_title, c.document_id, c.page_start, c.page_end, c.content,"
-           " snippet(chunks_fts, 2, '«', '»', '…', 48) AS snip, bm25(chunks_fts, 3.0, 2.0, 1.0) AS score"
+           " snippet(chunks_fts, 2, '«', '»', '…', 48) AS snip, bm25(chunks_fts, 2.0, 5.0, 1.0) AS score"
            " FROM chunks_fts JOIN chunks c ON c.rowid = chunks_fts.rowid JOIN documents d ON d.id = c.document_id"
            " WHERE chunks_fts MATCH ? AND d.status = 'ready'")
     params: list = [match]

@@ -113,6 +113,7 @@
     const searchParams = {
       term: cleanedTerm,
       properties: ['documentTitle', 'sectionTitle', 'content'],
+      // Los mismos pesos que bm25 en py/tools/knowledge.py (M111-D3).
       boost: {
         documentTitle: 5,
         sectionTitle: 2,
