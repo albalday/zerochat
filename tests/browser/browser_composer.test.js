@@ -180,6 +180,13 @@ test('Browser UI - el modo proyecto se activa desde el diálogo de proyecto de l
             dirs[path] = [];
             return { path };
           }
+          if (method === 'zerochat/project/relocate') {
+            window.__relocateCalls = [...(window.__relocateCalls || []), params];
+            return { from: params.fromPath, to: params.toPath, relocatedConversationIds: ['l1'] };
+          }
+          if (method === 'zerochat/conversations/list') {
+            return { conversations: [{ id: 'l1', title: 'L', project: '/home/u/other', updatedAt: Date.now() + 1000 }] };
+          }
           return {};
         };
       });
@@ -246,6 +253,16 @@ test('Browser UI - el modo proyecto se activa desde el diálogo de proyecto de l
       await page.click('#notice-cancel');
       await page.waitForFunction(() => !document.getElementById('notice-dialog').open);
       assert.equal(await page.locator('#project-modal').isVisible(), true, 'Cancelar borrar no cierra el diálogo de proyecto');
+
+      // Reasignar un proyecto reciente refresca la lista sin error y vuelve al resumen.
+      await page.click('#project-recent-list [data-project-relocate="/home/u/lib"]');
+      await page.waitForFunction(() => document.querySelector('#project-browse-breadcrumbs .project-crumb-current')?.textContent === 'nuevo');
+      await page.click('#project-browse-breadcrumbs [data-browse-path="/home/u/other"]');
+      await page.waitForFunction(() => document.querySelector('#project-browse-breadcrumbs .project-crumb-current')?.textContent === 'other');
+      await page.click('#project-browse-use');
+      await page.waitForFunction(() => document.getElementById('project-recent-list') !== null);
+      assert.deepEqual(await page.evaluate(() => window.__relocateCalls), [{ fromPath: '/home/u/lib', toPath: '/home/u/other' }]);
+      assert.equal(await page.locator('#notice-dialog').evaluate(el => el.open), false, 'Reasignar no muestra diálogo de error');
 
       // Volver desde la subvista regresa al resumen sin cambiar nada.
       await page.click('[data-project-action="openBrowser"]');

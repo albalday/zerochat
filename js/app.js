@@ -769,7 +769,7 @@
         createNewSession,
         removeProjectSessions: (projectPath, deletedIds) =>
           ConversationService.removeProjectSessions(projectPath, deletedIds, getConversationServiceOptions()),
-        refreshSessions: () => ConversationService.loadSavedSessions(getConversationServiceOptions()),
+        refreshSessions: () => ConversationService.loadSessionsFromStorage(getConversationServiceOptions()),
         getChatHistory,
         submitComposerText
       })
