@@ -218,4 +218,4 @@ Implementación en `py/run_mode/` (`state.py`, `run_file.py`, `run_profiles.py`,
    1. Validar cambios en la rama `dev`.
    2. Incrementar versión con `npm run bump minor` o `major` (nunca a mano).
    3. Ejecutar la suite completa (`npm test`).
-   4. Promover a `master` y crear la release en GitHub (`gh release create v<version> --target master --generate-notes`), lo que dispara `.github/workflows/release.yml` para publicar en PyPI mediante Trusted Publishing.
+   4. Promover a `master` y subir el tag por SSH (`git tag v<version> && git push origin v<version>`), lo que dispara `.github/workflows/release.yml` para publicar en PyPI mediante Trusted Publishing y crear la release en GitHub.
