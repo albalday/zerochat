@@ -1046,14 +1046,40 @@
       return result;
     }
 
-    /** Borra los datos de ZeroChat del proyecto actual y, si se confirma, también su directorio en disco. */
-    async deleteProjectDirectory({ deleteDirectory = false, confirmPath = '' } = {}) {
+    /** Borra los datos de ZeroChat del proyecto actual (o de `path`) y, si se confirma, también su directorio en disco. */
+    async deleteProjectDirectory({ path = '', deleteDirectory = false, confirmPath = '' } = {}) {
+      const targetPath = String(path || '').trim();
+      const currentDir = directoryOfProject(currentProject());
+      const deletingOther = Boolean(targetPath && targetPath !== currentDir);
       this.liveStateSeq += 1;
-      const result = await this.request('zerochat/project/delete', { deleteDirectory, confirmPath });
-      // Sin carpeta de respaldo (la carpeta sigue en disco) se recarga la misma: políticas y entorno ya borrados.
-      const nextDir = result?.fallback || directoryOfProject(currentProject());
-      if (nextDir) {
-        await this.setProjectDirectory(nextDir);
+      const result = await this.request('zerochat/project/delete', {
+        ...(targetPath ? { path: targetPath } : {}),
+        deleteDirectory,
+        confirmPath
+      });
+      if (!deletingOther) {
+        // Sin carpeta de respaldo (la carpeta sigue en disco) se recarga la misma: políticas y entorno ya borrados.
+        const nextDir = result?.fallback || currentDir;
+        if (nextDir) {
+          await this.setProjectDirectory(nextDir);
+        }
+      }
+      return result;
+    }
+
+    /** Reasigna los datos de ZeroChat de un proyecto (`fromPath`, aunque ya no exista) a un directorio existente (`toPath`). */
+    async relocateProjectDirectory({ fromPath = '', toPath = '' } = {}) {
+      const from = String(fromPath || '').trim();
+      const to = String(toPath || '').trim();
+      const currentDir = directoryOfProject(currentProject());
+      const relocatingCurrent = !from || from === currentDir;
+      this.liveStateSeq += 1;
+      const result = await this.request('zerochat/project/relocate', {
+        ...(from ? { fromPath: from } : {}),
+        toPath: to
+      });
+      if (relocatingCurrent && result?.to) {
+        await this.setProjectDirectory(result.to);
       }
       return result;
     }

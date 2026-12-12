@@ -1528,12 +1528,19 @@ input.form-input[readonly]:focus-visible {
   overflow-y: auto;
 }
 
+.project-recent-row {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+}
+
 .project-recent-item {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto;
   align-items: center;
   gap: 0.5rem;
-  width: 100%;
+  flex: 1;
+  min-width: 0;
   padding: 0.45rem 0.55rem;
   border: 1px solid transparent;
   border-radius: var(--radius-sm);

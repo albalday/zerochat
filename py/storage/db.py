@@ -1459,6 +1459,87 @@ def delete_project_storage(project_key: str) -> list[str]:
     return deleted_ids
 
 
+def _has_project_storage_data(conn: sqlite3.Connection, project_key: str) -> bool:
+    """True si `project_key` ya tiene entorno, políticas, secretos o conversaciones guardadas."""
+    prefix = project_secret_prefix(project_key)
+    checks = (
+        ("SELECT 1 FROM project_environments WHERE project_key = ? LIMIT 1;", (project_key,)),
+        ("SELECT 1 FROM security_policies WHERE id = ? LIMIT 1;", (project_security_policy_id(project_key),)),
+        ("SELECT 1 FROM secrets WHERE substr(name, 1, ?) = ? LIMIT 1;", (len(prefix), prefix)),
+        ("SELECT 1 FROM conversations WHERE json_extract(extra_json, '$.project') = ? LIMIT 1;", (project_key,)),
+    )
+    return any(conn.execute(sql, args).fetchone() is not None for sql, args in checks)
+
+
+def _relocate_project_policy_in_transaction(
+    conn: sqlite3.Connection, from_key: str, to_key: str, relativize_rule
+) -> None:
+    """Mueve la fila `security_policies` del proyecto y convierte sus reglas antiguas del proyecto a `./`."""
+    from_id = project_security_policy_id(from_key)
+    to_id = project_security_policy_id(to_key)
+    row = conn.execute("SELECT data_json FROM security_policies WHERE id = ?;", (from_id,)).fetchone()
+    if row is None:
+        return
+    data_json = row["data_json"]
+    if relativize_rule is not None and data_json:
+        data = json.loads(data_json)
+        if isinstance(data, dict) and isinstance(data.get("directoryRules"), list):
+            data["directoryRules"] = list(dict.fromkeys(relativize_rule(r, from_key) for r in data["directoryRules"]))
+            data_json = json.dumps(data, ensure_ascii=False)
+    conn.execute("UPDATE security_policies SET id = ?, data_json = ? WHERE id = ?;", (to_id, data_json, from_id))
+
+
+def relocate_project_storage(from_key: str, to_key: str, *, relativize_rule=None) -> list[str]:
+    """
+    Reasigna en una sola transacción los datos de un proyecto (entorno, políticas, secretos y conversaciones,
+    cuyos `runs` siguen enlazados por `conversation_id`) desde `from_key` hacia `to_key`.
+    Falla si hay ejecuciones en marcha o si `to_key` ya tiene datos de proyecto en ZeroChat.
+    """
+    clean_from = clean_project_key(from_key)
+    clean_to = clean_project_key(to_key)
+    if clean_from == clean_to:
+        raise ValueError("El directorio destino coincide con el proyecto actual.")
+    from_prefix = project_secret_prefix(clean_from)
+    to_prefix = project_secret_prefix(clean_to)
+    project_where = "json_extract(extra_json, '$.project') = ?"
+    now_ms = int(time.time() * 1000)
+    with open_storage() as conn:
+        with _immediate_transaction(conn):
+            running = conn.execute(
+                f"SELECT 1 FROM runs WHERE status = 'running' AND conversation_id IN (SELECT id FROM conversations WHERE {project_where}) LIMIT 1;",  # noqa: S608
+                (clean_from,),
+            ).fetchone()
+            if running:
+                raise ValueError("Detén los comandos y ejecuciones activas del proyecto antes de reasignarlo.")
+            if _has_project_storage_data(conn, clean_to):
+                raise ValueError("El directorio destino ya tiene datos de proyecto en ZeroChat. Bórralos antes si quieres reasignar aquí.")
+            conn.execute("UPDATE project_environments SET project_key = ? WHERE project_key = ?;", (clean_to, clean_from))
+            _relocate_project_policy_in_transaction(conn, clean_from, clean_to, relativize_rule)
+            secret_rows = conn.execute(
+                "SELECT name FROM secrets WHERE substr(name, 1, ?) = ?;",
+                (len(from_prefix), from_prefix),
+            ).fetchall()
+            for row in secret_rows:
+                old_name = row["name"]
+                conn.execute("UPDATE secrets SET name = ? WHERE name = ?;", (f"{to_prefix}{old_name[len(from_prefix):]}", old_name))
+            conv_rows = conn.execute(
+                f"SELECT id, extra_json, updated_at FROM conversations WHERE {project_where};",  # noqa: S608
+                (clean_from,),
+            ).fetchall()
+            relocated_ids = []
+            for row in conv_rows:
+                extra = json.loads(row["extra_json"]) if row["extra_json"] else {}
+                extra["project"] = clean_to
+                next_updated = max(int(row["updated_at"] or 0) + 1, now_ms)
+                conn.execute(
+                    "UPDATE conversations SET extra_json = ?, updated_at = ? WHERE id = ?;",
+                    (json.dumps(extra, ensure_ascii=False), next_updated, row["id"]),
+                )
+                relocated_ids.append(row["id"])
+    notify_live_change()
+    return relocated_ids
+
+
 def _has_prefix_match(conn: sqlite3.Connection, table: str, column: str, p1: str, p2: str) -> bool:
     """Si alguna fila de table tiene column empezando por p1 o por p2."""
     prefix = f"substr({column}, 1, ?)"

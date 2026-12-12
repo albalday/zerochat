@@ -109,8 +109,13 @@ class ParsedCommand:
         return " ".join(w.text for w in self.words)
 
 
+def _is_absolute_rule_path(path: str) -> bool:
+    return path.startswith("/") or bool(re.match(r"^[A-Za-z]:(?:/|$)", path))
+
+
 def parse_directory_rule(raw_rule: str) -> dict | None:
-    """Parsea una regla '<permisos>:path' (combinación sin repetidos de R, W, X) normalizando su ruta."""
+    """Parsea una regla '<permisos>:path' (combinación sin repetidos de R, W, X) normalizando su ruta.
+    Las rutas relativas al proyecto se normalizan con prefijo `./` (o `.` para la raíz del proyecto)."""
     if not isinstance(raw_rule, str):
         return None
     match = DIRECTORY_RULE_PATTERN.match(raw_rule.strip())
@@ -124,7 +129,28 @@ def parse_directory_rule(raw_rule: str) -> dict | None:
     path = normalize_directory_path(raw_path)
     if not path:
         return None
+    if not _is_absolute_rule_path(path) and path != ".":
+        path = f"./{path}"
     return {"access": access, "path": path, "rule": f"{access}:{path}"}
+
+
+def relativize_directory_rule(raw_rule: str, project_key: str) -> str:
+    """Si la regla apunta al proyecto `project_key` o a un subárbol suyo, la expresa como relativa (`./...` o `.`)."""
+    parsed = parse_directory_rule(raw_rule)
+    if not parsed:
+        return str(raw_rule)
+    clean_proj = normalize_directory_path(str(project_key or "")).rstrip("/")
+    path = parsed["path"]
+    if not clean_proj or not _is_absolute_rule_path(path):
+        return parsed["rule"]
+    cmp_path = path.lower() if DETECTED_OS in ("windows", "macos") else path
+    cmp_proj = clean_proj.lower() if DETECTED_OS in ("windows", "macos") else clean_proj
+    if cmp_path == cmp_proj:
+        return f"{parsed['access']}:."
+    if cmp_path.startswith(f"{cmp_proj}/"):
+        rest = path[len(clean_proj) + 1:]
+        return f"{parsed['access']}:./{rest}"
+    return parsed["rule"]
 
 
 def matches_directory_pattern(path: str, pattern: str) -> bool:

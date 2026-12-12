@@ -1052,6 +1052,32 @@ test('MCP - deleteProjectDirectory sin carpeta de respaldo recarga la carpeta ac
   assert.deepEqual(reloaded.mock.calls.map(call => call.arguments[0]), ['/proj/a']);
 });
 
+test('MCP - deleteProjectDirectory sobre otro proyecto envía path y no cambia la carpeta actual', async t => {
+  const previousMcp = ChatState.get('mcp');
+  t.after(() => ChatState.set('mcp', previousMcp));
+  ChatState.set('mcp', { ...previousMcp, status: 'connected', serverInfo: { ...previousMcp.serverInfo, cwd: '/proj/a' } });
+  const manager = MCP.manager;
+  const req = t.mock.method(manager, 'request', async () => ({ deleted: '/proj/gone', fallback: null }));
+  const reloaded = t.mock.method(manager, 'setProjectDirectory', async () => ({}));
+  await manager.deleteProjectDirectory({ path: '/proj/gone', deleteDirectory: false });
+  assert.deepEqual(req.mock.calls[0].arguments, ['zerochat/project/delete', { path: '/proj/gone', deleteDirectory: false, confirmPath: '' }]);
+  assert.equal(reloaded.mock.calls.length, 0);
+});
+
+test('MCP - relocateProjectDirectory solo cambia la carpeta activa si se reasigna el proyecto actual', async t => {
+  const previousMcp = ChatState.get('mcp');
+  t.after(() => ChatState.set('mcp', previousMcp));
+  ChatState.set('mcp', { ...previousMcp, status: 'connected', serverInfo: { ...previousMcp.serverInfo, cwd: '/proj/a' } });
+  const manager = MCP.manager;
+  const req = t.mock.method(manager, 'request', async (_m, p) => ({ from: p.fromPath, to: p.toPath, relocatedConversationIds: [] }));
+  const switched = t.mock.method(manager, 'setProjectDirectory', async () => ({}));
+  await manager.relocateProjectDirectory({ fromPath: '/proj/gone', toPath: '/proj/moved' });
+  assert.deepEqual(req.mock.calls[0].arguments, ['zerochat/project/relocate', { fromPath: '/proj/gone', toPath: '/proj/moved' }]);
+  assert.equal(switched.mock.calls.length, 0);
+  await manager.relocateProjectDirectory({ fromPath: '/proj/a', toPath: '/proj/a2' });
+  assert.deepEqual(switched.mock.calls.map(call => call.arguments[0]), ['/proj/a2']);
+});
+
 test('MCP - setProjectDirectory aplica projectEnvironment guardado y concilia arranque/parada de MCPs', async t => {
   const ChatConfig = require('../../js/config-store.js');
   const previousMcp = ChatState.get('mcp');

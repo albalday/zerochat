@@ -226,7 +226,7 @@ describe('Servidor local zerochat.py', () => {
       assert.deepEqual(setEnv.result.projectEnvironment.mcpServers, ['mail']);
       const chosen = await rpc('zerochat/project/set_directory', { path: projects[1] }, { headers: header(projects[0]) });
       assert.equal(chosen.result.cwd, projects[1]);
-      assert.equal(chosen.result.policies.directoryRules[0], `RWX:${projects[1]}/**`);
+      assert.equal(chosen.result.policies.directoryRules[0], 'RWX:./**');
       assert.equal(chosen.result.projectEnvironment.browserConfig.engine, 'firefox');
       assert.equal(chosen.result.projectEnvironment.systemDataPrompt, 'Regla B');
       assert.equal((await rpc('zerochat/heartbeat')).result.cwd, fs.realpathSync(repoRoot));

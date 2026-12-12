@@ -416,7 +416,11 @@ class ZeroChatServerHandler(BaseHTTPRequestHandler):
         None si ya se respondió con el error."""
         safe_path, log_detail, t0, quiet = log
         try:
-            ctx = request_project_context(self.headers.get("X-ZeroChat-Project"), fallback=method == "initialize")
+            ctx = request_project_context(
+                self.headers.get("X-ZeroChat-Project"),
+                fallback=method == "initialize",
+                allow_missing=method in ("zerochat/project/delete", "zerochat/project/relocate"),
+            )
         except ProjectGoneError as ex:
             self._send_rpc_response(req_id, (None, {"code": PROJECT_GONE_CODE, "message": str(ex)}, ""), log_detail, t0, quiet)
             return None

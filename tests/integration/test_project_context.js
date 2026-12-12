@@ -235,9 +235,9 @@ test('ProjectContext.initialize - tras confirmar concede solo .zerochat y envía
 
   const { log, callbacks } = initCallbacks();
   const result = await context.initialize(callbacks);
-  assert.deepEqual(result, { ok: true, rule: 'RW:/repo/.zerochat' });
-  assert.deepEqual(security.rules, ['RW:/repo/.zerochat']);
-  assert.deepEqual(log.confirms, [{ cwd: '/repo', rule: 'RW:/repo/.zerochat' }]);
+  assert.deepEqual(result, { ok: true, rule: 'RW:./.zerochat' });
+  assert.deepEqual(security.rules, ['RW:./.zerochat']);
+  assert.deepEqual(log.confirms, [{ cwd: '/repo', rule: 'RW:./.zerochat' }]);
   assert.equal(log.conversations, 1);
   assert.equal(log.prompts.length, 1);
   assert.match(log.prompts[0], /^Use (Spanish|English) for all messages to the user/);
@@ -248,7 +248,7 @@ test('ProjectContext.initialize - tras confirmar concede solo .zerochat y envía
   await agentHarness.context.refresh();
   const agentInit = initCallbacks();
   const agentResult = await agentHarness.context.initialize({ ...agentInit.callbacks, template: 'agent' });
-  assert.deepEqual(agentResult, { ok: true, rule: 'RW:/repo/.zerochat' });
+  assert.deepEqual(agentResult, { ok: true, rule: 'RW:./.zerochat' });
   assert.equal(agentInit.log.prompts.length, 1);
   assert.match(agentInit.log.prompts[0], /^Use (Spanish|English) for all messages to the user/);
   assert.match(agentInit.log.prompts[0], /Initialize project mode for the directory at \/repo/);
@@ -304,7 +304,7 @@ test('ProjectContext.initialize - registra la regla real para permitir escribir 
   await context.refresh();
   const result = await context.initialize(initCallbacks().callbacks);
   assert.equal(result.ok, true);
-  assert.ok(manager.getDirectoryRules().includes('RW:/repo/.zerochat'));
+  assert.ok(manager.getDirectoryRules().includes('RW:./.zerochat'));
 });
 
 

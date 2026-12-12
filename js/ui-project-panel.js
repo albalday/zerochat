@@ -164,13 +164,13 @@
   const panelState = {
     view: 'overview',
     props: null,
-    browse: { path: '', dirs: [], total: 0, truncated: false, error: '', editPath: false, newFolder: false, seq: 0 },
+    browse: { path: '', dirs: [], total: 0, truncated: false, error: '', editPath: false, newFolder: false, relocateFrom: '', seq: 0 },
     files: { project: '', path: '', listing: null, statusText: '', statusError: false, seq: 0 }
   };
 
   function resetPanelState() {
     panelState.view = 'overview';
-    panelState.browse = { path: '', dirs: [], total: 0, truncated: false, error: '', editPath: false, newFolder: false, seq: panelState.browse.seq + 1 };
+    panelState.browse = { path: '', dirs: [], total: 0, truncated: false, error: '', editPath: false, newFolder: false, relocateFrom: '', seq: panelState.browse.seq + 1 };
     panelState.files.statusText = '';
     panelState.files.statusError = false;
   }
@@ -209,16 +209,19 @@
       </div>`
       : '';
 
+    const relocateLabel = escapeHtml(t('project_action_relocateProject'));
     const recentItems = connected ? recentProjectsList({ current: cwd, recent: recentProjects, generalDir }) : [];
     const recentCardHtml = recentItems.length
       ? `<div class="settings-section-card project-recent-card">
         <div class="project-section-title">${escapeHtml(t('project_recent_title'))}</div>
         <div class="project-recent-list" id="project-recent-list">${recentItems.map(item =>
-          `<button type="button" class="project-recent-item" data-project-switch="${escapeHtml(item.path)}" title="${escapeHtml(item.path)}"${busy ? ' disabled' : ''}>
-            ${Icons.get('folder', { size: 15 })}
-            <span class="project-recent-name">${escapeHtml(item.label)}</span>
-            <span class="project-recent-path">${escapeHtml(shortenHomePath(item.path))}</span>
-          </button>`).join('')}
+          `<div class="project-recent-row">
+            <button type="button" class="project-recent-item" data-project-switch="${escapeHtml(item.path)}" title="${escapeHtml(item.path)}"${busy ? ' disabled' : ''}>
+              ${Icons.get('folder', { size: 15 })}
+              <span class="project-recent-name">${escapeHtml(item.label)}</span>
+              <span class="project-recent-path">${escapeHtml(shortenHomePath(item.path))}</span>
+            </button>${item.isGeneral ? '' : `<button type="button" class="btn-project-directory" data-project-relocate="${escapeHtml(item.path)}" title="${relocateLabel}" aria-label="${relocateLabel}: ${escapeHtml(item.label)}"${busy ? ' disabled' : ''}>${Icons.get('edit', { size: 14 })}</button><button type="button" class="btn-project-directory btn-project-delete" data-project-delete="${escapeHtml(item.path)}" title="${deleteLabel}" aria-label="${deleteLabel}: ${escapeHtml(item.label)}"${busy ? ' disabled' : ''}>${Icons.get('trash', { size: 14 })}</button>`}
+          </div>`).join('')}
         </div>
       </div>`
       : '';
@@ -307,16 +310,25 @@
     const errorHtml = browse.error
       ? `<p id="project-browse-error" class="label-hint project-panel-error" role="alert">${escapeHtml(browse.error)}</p>`
       : '<p id="project-browse-error" class="label-hint project-panel-error" role="alert" hidden></p>';
-    const canUse = Boolean(browse.path) && browse.path !== currentCwd && !busy;
+    const relocateFrom = String(browse.relocateFrom || '');
+    const generalDir = String(props?.generalDir || '');
+    const relocateBannerHtml = relocateFrom
+      ? `<p class="label-hint">${escapeHtml(t('project_relocate_banner', { name: projectName(relocateFrom), path: shortenHomePath(relocateFrom) }))}</p>`
+      : '';
+    const canUse = relocateFrom
+      ? Boolean(browse.path) && browse.path !== relocateFrom && browse.path !== generalDir && !busy
+      : Boolean(browse.path) && browse.path !== currentCwd && !busy;
+    const useLabel = t(relocateFrom ? 'project_relocate_use' : 'folder_picker_use');
 
     return `<div class="project-subview">
       <div class="project-subview-header">
         <button type="button" class="btn-secondary btn-project-back" data-project-action="backToOverview">${Icons.get('arrow-left', { size: 14 })}<span>${escapeHtml(t('project_browser_back'))}</span></button>
         <div class="project-subview-actions">
           <button type="button" id="project-browse-new-toggle" class="btn-secondary" data-project-action="toggleNewFolder">${Icons.get('plus', { size: 14 })}<span>${escapeHtml(t('folder_picker_new'))}</span></button>
-          <button type="button" id="project-browse-use" class="btn-primary btn-project-use" data-project-action="useBrowsedFolder"${canUse ? '' : ' disabled'}>${escapeHtml(t('folder_picker_use'))}</button>
+          <button type="button" id="project-browse-use" class="btn-primary btn-project-use" data-project-action="useBrowsedFolder"${canUse ? '' : ' disabled'}>${escapeHtml(useLabel)}</button>
         </div>
       </div>
+      ${relocateBannerHtml}
       ${locationBarHtml}
       ${newFormHtml}
       <div id="project-browse-list" class="project-browser-list">${listHtml}</div>
@@ -658,6 +670,27 @@
       }
     });
     elements.projectModePanel.addEventListener('click', event => {
+      const relocatePath = event.target.closest('[data-project-relocate]')?.dataset.projectRelocate;
+      if (relocatePath) {
+        if (panelState.props?.busy || !panelState.props?.project?.cwd) return;
+        panelState.view = 'browse';
+        panelState.browse.editPath = false;
+        panelState.browse.newFolder = false;
+        panelState.browse.relocateFrom = relocatePath;
+        panelState.browse.error = '';
+        panelState.browse.path = panelState.props.project.cwd;
+        panelState.browse.dirs = [];
+        panelState.browse.truncated = false;
+        renderCurrentView(elements);
+        loadBrowse(elements, panelState.props.project.cwd);
+        return;
+      }
+      const deletePath = event.target.closest('[data-project-delete]')?.dataset.projectDelete;
+      if (deletePath) {
+        if (panelState.props?.busy) return;
+        handlers.deleteProject?.(deletePath);
+        return;
+      }
       const switchPath = event.target.closest('[data-project-switch]')?.dataset.projectSwitch;
       if (switchPath) {
         if (panelState.props?.busy) return;
@@ -696,6 +729,7 @@
         panelState.view = 'browse';
         panelState.browse.editPath = false;
         panelState.browse.newFolder = false;
+        panelState.browse.relocateFrom = '';
         panelState.browse.error = '';
         panelState.browse.path = panelState.props.project.cwd;
         panelState.browse.dirs = [];
@@ -706,6 +740,7 @@
       }
       if (action === 'backToOverview') {
         panelState.view = 'overview';
+        panelState.browse.relocateFrom = '';
         renderCurrentView(elements);
         return;
       }
@@ -727,6 +762,18 @@
       }
       if (action === 'useBrowsedFolder') {
         const chosen = panelState.browse.path;
+        const relocateFrom = panelState.browse.relocateFrom;
+        if (relocateFrom) {
+          if (!chosen || chosen === relocateFrom || panelState.props?.busy) return;
+          Promise.resolve(handlers.relocateProject?.(relocateFrom, chosen)).then(result => {
+            if (result?.ok && isOpen(elements) && panelState.view === 'browse') {
+              panelState.browse.relocateFrom = '';
+              panelState.view = 'overview';
+              renderCurrentView(elements);
+            }
+          });
+          return;
+        }
         if (!chosen || chosen === panelState.props?.project?.cwd || panelState.props?.busy) return;
         Promise.resolve(handlers.selectDirectory?.(chosen)).then(result => {
           if (result?.ok && isOpen(elements) && panelState.view === 'browse') {

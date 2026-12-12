@@ -16,7 +16,7 @@
 }(typeof self !== 'undefined' ? self : this, function (Utils) {
   'use strict';
 
-  const { resolveDep, joinPath, projectName } = Utils;
+  const { resolveDep, projectName } = Utils;
 
   const RULES_FILE = 'AGENTS.md';
   const MEMORY_DIR = '.zerochat';
@@ -357,7 +357,7 @@ ${stateBody}
       const cwd = project.cwd;
       if (project.status !== 'missing' || !cwd || !canInitialize()) return { ok: false, reason: 'unavailable' };
 
-      const rule = `RW:${joinPath(cwd, MEMORY_DIR)}`;
+      const rule = `RW:./${MEMORY_DIR}`;
       if (!await askConfirmation({ cwd, rule })) return { ok: false, reason: 'cancelled' };
 
       // El servidor o la conversación pueden haber cambiado durante la confirmación.
@@ -453,31 +453,47 @@ ${stateBody}
       return Boolean(cwd && !isNoProject(cwd));
     }
 
-    async function deleteProject({ askDeleteOptions, askConfirmPath, afterDelete, isBusy } = {}) {
+    async function deleteProject({ path = '', askDeleteOptions, askConfirmPath, afterDelete, isBusy } = {}) {
       if (typeof askDeleteOptions !== 'function' || typeof askConfirmPath !== 'function') {
         throw new TypeError('deleteProject requires askDeleteOptions and askConfirmPath');
       }
-      const cwd = getCwd();
-      if (!cwd || !canDeleteProject() || isBusy?.()) return { ok: false, reason: 'unavailable' };
+      const explicitPath = String(path || '').trim();
+      const target = explicitPath || getCwd();
+      if (!target || isNoProject(target) || isBusy?.()) return { ok: false, reason: 'unavailable' };
 
-      const name = projectName(cwd);
-      const choice = await askDeleteOptions({ cwd, name });
+      const name = projectName(target);
+      const choice = await askDeleteOptions({ cwd: target, name });
       if (!choice?.accepted) return { ok: false, reason: 'cancelled' };
 
       const deleteDirectory = choice.checkboxChecked === true;
       let confirmPath = '';
       if (deleteDirectory) {
-        const typed = await askConfirmPath({ cwd, name });
+        const typed = await askConfirmPath({ cwd: target, name });
         if (typed === null) return { ok: false, reason: 'cancelled' };
-        if (String(typed).trim() !== cwd) return { ok: false, reason: 'path-mismatch' };
-        confirmPath = cwd;
+        if (String(typed).trim() !== target) return { ok: false, reason: 'path-mismatch' };
+        confirmPath = target;
       }
 
-      if (getCwd() !== cwd || isBusy?.() || !canDeleteProject()) return { ok: false, reason: 'state-changed' };
+      if (isBusy?.() || (!explicitPath && (getCwd() !== target || !canDeleteProject()))) return { ok: false, reason: 'state-changed' };
 
       try {
-        const result = await getMcp().deleteProjectDirectory({ deleteDirectory, confirmPath });
+        const result = await getMcp().deleteProjectDirectory({ path: explicitPath, deleteDirectory, confirmPath });
         if (typeof afterDelete === 'function') await afterDelete(result);
+        return { ok: true, ...result };
+      } catch (error) {
+        return { ok: false, reason: 'error', error: resolveDep('ChatMCP', './mcp.js').errorReason(error) };
+      }
+    }
+
+    async function relocateProject({ fromPath = '', toPath = '', afterRelocate, isBusy } = {}) {
+      const from = String(fromPath || '').trim() || getCwd();
+      const to = String(toPath || '').trim();
+      if (!from || !to || from === to || isNoProject(from) || isNoProject(to) || isBusy?.()) {
+        return { ok: false, reason: 'unavailable' };
+      }
+      try {
+        const result = await getMcp().relocateProjectDirectory({ fromPath: from, toPath: to });
+        if (typeof afterRelocate === 'function') await afterRelocate(result);
         return { ok: true, ...result };
       } catch (error) {
         return { ok: false, reason: 'error', error: resolveDep('ChatMCP', './mcp.js').errorReason(error) };
@@ -496,7 +512,7 @@ ${stateBody}
       };
     }
 
-    return { refresh, turnContext, canInitialize, initialize, canCompact, compact, updateRules, canChangeDirectory, changeDirectory, canDeleteProject, deleteProject };
+    return { refresh, turnContext, canInitialize, initialize, canCompact, compact, updateRules, canChangeDirectory, changeDirectory, canDeleteProject, deleteProject, relocateProject };
   }
 
   const defaultContext = createProjectContext();
@@ -524,6 +540,7 @@ ${stateBody}
     canChangeDirectory: defaultContext.canChangeDirectory,
     changeDirectory: defaultContext.changeDirectory,
     canDeleteProject: defaultContext.canDeleteProject,
-    deleteProject: defaultContext.deleteProject
+    deleteProject: defaultContext.deleteProject,
+    relocateProject: defaultContext.relocateProject
   };
 }));

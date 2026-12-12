@@ -41,17 +41,22 @@ class ProjectGoneError(ValueError):
     """La carpeta del proyecto de la pestaña ya no existe."""
 
 
-def request_project_context(raw: str | None, *, fallback: bool) -> "SecurityContext":
+def request_project_context(raw: str | None, *, fallback: bool, allow_missing: bool = False) -> "SecurityContext":
     """
     Proyecto de una petición: la carpeta absoluta de la cabecera X-ZeroChat-Project (codificada como en
     una URL) o, sin cabecera, el proyecto por defecto. Una carpeta que ya no existe es un error, salvo con
-    fallback (initialize), que devuelve el proyecto por defecto para que la pestaña sepa dónde está.
+    fallback (initialize), que devuelve el proyecto por defecto para que la pestaña sepa dónde está, o con
+    allow_missing (zerochat/project/delete), que admite una ruta absoluta ya borrada del disco.
     """
     if not raw:
         return project_context()
     path = Path(urllib.parse.unquote(raw))
     if path.is_absolute() and path.is_dir():
         return SecurityContext(path.resolve())
+    if allow_missing and path.is_absolute() and not path.exists() and not path.is_symlink():
+        norm = normalize_directory_path(str(path))
+        if norm:
+            return SecurityContext(Path(norm).resolve())
     if fallback:
         return project_context()
     raise ProjectGoneError(f"La carpeta del proyecto de la pestaña ya no existe: {path}")

@@ -84,7 +84,7 @@ class ProjectDirectoriesTest(unittest.TestCase):
 
     def test_la_credencial_del_runner_no_puede_explorar_ni_crear_carpetas(self):
         grant = zerochat.TokenGrant(token="t", kind="runner", date="2026-01-01", created_at=0, run_id="r", conversation_id="c")
-        for method in ("zerochat/project/browse", "zerochat/project/create_directory", "zerochat/project/delete", "zerochat/project/context"):
+        for method in ("zerochat/project/browse", "zerochat/project/create_directory", "zerochat/project/delete", "zerochat/project/relocate", "zerochat/project/context"):
             self.assertFalse(grant.allows(method, {}))
             self.assertTrue(zerochat.TokenGrant(token="t", kind="remote", date="2026-01-01", created_at=0).allows(method, {}))
 
@@ -231,6 +231,128 @@ class ProjectDirectoriesTest(unittest.TestCase):
         self.assertIsNone(zerochat.get_run_state("conv_run"))
         self.assertIsNotNone(zerochat.get_run_state("conv_otro"))
         self.assertEqual(zerochat.list_project_secret_names(proj_ctx.key), [])
+
+    def test_delete_project_permite_borrar_definicion_si_el_directorio_ya_no_existe(self):
+        gone_dir = (self.home / "proj-gone").resolve()
+        gone_ctx = zerochat.SecurityContext(gone_dir)
+        zerochat.save_project_environment(gone_ctx.key, {"enabledTools": {"read_file": True}})
+        zerochat.ACCESS_CONTROLLER.import_state({"allowAll": True}, gone_ctx)
+        zerochat.save_project_secret(gone_ctx.key, "KEY", "val")
+        zerochat.save_conversation({
+            "id": "conv_gone",
+            "title": "Chat desaparecido",
+            "project": gone_ctx.key,
+            "createdAt": 1,
+            "updatedAt": 2,
+            "messages": [],
+        })
+
+        # Borrado desde otro proyecto pasando path, aunque el directorio no exista (y aunque deleteDirectory=True)
+        res, err, _ = zerochat.dispatch_local(
+            "zerochat/project/delete",
+            {"path": gone_ctx.key, "deleteDirectory": True},
+            self.ctx,
+        )
+        self.assertIsNone(err)
+        self.assertEqual(res["deleted"], gone_ctx.key)
+        self.assertFalse(res["deletedDirectory"])
+        self.assertIsNone(res["fallback"])
+        self.assertEqual(res["deletedConversationIds"], ["conv_gone"])
+        self.assertFalse(zerochat.get_project_environment(gone_ctx.key)["saved"])
+        _, proj_policy = zerochat.get_security_policy_data(gone_ctx.key)
+        self.assertIsNone(proj_policy)
+        self.assertEqual(zerochat.list_project_secret_names(gone_ctx.key), [])
+        self.assertIsNone(zerochat.get_conversation("conv_gone"))
+
+        # Si el propio contexto de la petición apunta a un directorio desaparecido, allow_missing lo resuelve y devuelve fallback a general
+        zerochat.save_project_environment(gone_ctx.key, {"enabledTools": {"read_file": True}})
+        missing_ctx = zerochat.request_project_context(str(gone_dir), fallback=False, allow_missing=True)
+        res_self, err_self, _ = zerochat.dispatch_local("zerochat/project/delete", {"deleteDirectory": False}, missing_ctx)
+        self.assertIsNone(err_self)
+        self.assertEqual(res_self["deleted"], gone_ctx.key)
+        self.assertEqual(res_self["fallback"], str(zerochat.get_no_project_dir()))
+        self.assertFalse(zerochat.get_project_environment(gone_ctx.key)["saved"])
+
+        # Rechaza rutas relativas, un fichero normal o general en path
+        regular_file = self.home / "not-a-dir.txt"
+        regular_file.write_text("x", encoding="utf-8")
+        for bad in ("relativo", str(regular_file), str(zerochat.get_no_project_dir())):
+            _, bad_err, _ = zerochat.dispatch_local("zerochat/project/delete", {"path": bad}, self.ctx)
+            self.assertIsNotNone(bad_err, bad)
+
+    def test_relocate_project_reasigna_proyecto_huerfano_y_bloquea_conflictos(self):
+        orphan_dir = (self.home / "proj-orphan").resolve()
+        orphan_ctx = zerochat.SecurityContext(orphan_dir)
+        dest_dir = (self.home / "proj-moved").resolve()
+        dest_dir.mkdir()
+        dest_ctx = zerochat.SecurityContext(dest_dir)
+
+        zerochat.save_project_environment(orphan_ctx.key, {"enabledTools": {"read_file": False}, "systemDataPrompt": "Manual"})
+        # Simula una política heredada en SQLite con ruta absoluta del proyecto anterior
+        with zerochat.open_storage() as conn:
+            conn.execute(
+                "INSERT OR REPLACE INTO security_policies (id, data_json, updated_at) VALUES (?, ?, ?);",
+                (
+                    zerochat.project_security_policy_id(orphan_ctx.key),
+                    f'{{"allowAll": true, "directoryRules": ["R:{orphan_ctx.key}/docs/**", "R:/opt/shared/**"]}}',
+                    10,
+                ),
+            )
+            conn.commit()
+        zerochat.save_project_secret(orphan_ctx.key, "API_TOK", "secreto-123")
+        zerochat.save_conversation({
+            "id": "conv_reloc",
+            "title": "Chat huérfano",
+            "project": orphan_ctx.key,
+            "createdAt": 1,
+            "updatedAt": 2,
+            "messages": [{"id": "m1", "role": "user", "content": "hola"}],
+        })
+        zerochat.upsert_run_state({
+            "conversation_id": "conv_reloc", "run_id": "r_reloc", "pid": None, "pid_start": None,
+            "started_at": 1, "updated_at": 1, "status": "running", "step_text": "", "pending": None, "error": None,
+        })
+
+        # Con ejecución activa en el origen no reasigna nada
+        _, err_run, _ = zerochat.dispatch_local("zerochat/project/relocate", {"fromPath": orphan_ctx.key, "toPath": dest_ctx.key}, self.ctx)
+        self.assertIsNotNone(err_run)
+
+        zerochat.upsert_run_state({
+            "conversation_id": "conv_reloc", "run_id": "r_reloc", "pid": None, "pid_start": None,
+            "started_at": 1, "updated_at": 1, "status": "done", "step_text": "", "pending": None, "error": None,
+        })
+
+        # Si el destino ya tiene datos (conflicto/duplicado), rechaza sin tocar ninguno de los dos
+        occupied_dir = (self.home / "proj-occupied").resolve()
+        occupied_dir.mkdir()
+        occupied_ctx = zerochat.SecurityContext(occupied_dir)
+        zerochat.save_project_secret(occupied_ctx.key, "OTHER", "abc")
+        _, err_dup, _ = zerochat.dispatch_local("zerochat/project/relocate", {"fromPath": orphan_ctx.key, "toPath": occupied_ctx.key}, self.ctx)
+        self.assertIsNotNone(err_dup)
+        self.assertEqual(zerochat.list_project_secret_names(orphan_ctx.key), ["API_TOK"])
+        self.assertEqual(zerochat.list_project_secret_names(occupied_ctx.key), ["OTHER"])
+
+        # Rechaza destino inexistente o general
+        for bad_to in (str(self.home / "no-existe"), str(zerochat.get_no_project_dir())):
+            _, bad_err, _ = zerochat.dispatch_local("zerochat/project/relocate", {"fromPath": orphan_ctx.key, "toPath": bad_to}, self.ctx)
+            self.assertIsNotNone(bad_err, bad_to)
+
+        # Reasignación válida a directorio existente sin datos en ZeroChat
+        res, err, _ = zerochat.dispatch_local("zerochat/project/relocate", {"fromPath": orphan_ctx.key, "toPath": dest_ctx.key}, self.ctx)
+        self.assertIsNone(err)
+        self.assertEqual(res, {"from": orphan_ctx.key, "to": dest_ctx.key, "relocatedConversationIds": ["conv_reloc"]})
+        self.assertFalse(zerochat.get_project_environment(orphan_ctx.key)["saved"])
+        self.assertEqual(zerochat.get_project_environment(dest_ctx.key)["systemDataPrompt"], "Manual")
+        _, orphan_pol = zerochat.get_security_policy_data(orphan_ctx.key)
+        _, dest_pol = zerochat.get_security_policy_data(dest_ctx.key)
+        self.assertIsNone(orphan_pol)
+        self.assertEqual(dest_pol["directoryRules"], ["R:./docs/**", "R:/opt/shared/**"])
+        self.assertEqual(zerochat.list_project_secret_names(orphan_ctx.key), [])
+        self.assertEqual(zerochat.get_project_secret(dest_ctx.key, "API_TOK"), "secreto-123")
+        conv = zerochat.get_conversation("conv_reloc")
+        self.assertEqual(conv["project"], dest_ctx.key)
+        self.assertGreater(conv["updatedAt"], 2)
+        self.assertIsNotNone(zerochat.get_run_state("conv_reloc"))
 
 
 if __name__ == "__main__":

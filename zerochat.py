@@ -2673,17 +2673,22 @@ class ProjectGoneError(ValueError):
     """La carpeta del proyecto de la pestaña ya no existe."""
 
 
-def request_project_context(raw: str | None, *, fallback: bool) -> "SecurityContext":
+def request_project_context(raw: str | None, *, fallback: bool, allow_missing: bool = False) -> "SecurityContext":
     """
     Proyecto de una petición: la carpeta absoluta de la cabecera X-ZeroChat-Project (codificada como en
     una URL) o, sin cabecera, el proyecto por defecto. Una carpeta que ya no existe es un error, salvo con
-    fallback (initialize), que devuelve el proyecto por defecto para que la pestaña sepa dónde está.
+    fallback (initialize), que devuelve el proyecto por defecto para que la pestaña sepa dónde está, o con
+    allow_missing (zerochat/project/delete), que admite una ruta absoluta ya borrada del disco.
     """
     if not raw:
         return project_context()
     path = Path(urllib.parse.unquote(raw))
     if path.is_absolute() and path.is_dir():
         return SecurityContext(path.resolve())
+    if allow_missing and path.is_absolute() and not path.exists() and not path.is_symlink():
+        norm = normalize_directory_path(str(path))
+        if norm:
+            return SecurityContext(Path(norm).resolve())
     if fallback:
         return project_context()
     raise ProjectGoneError(f"La carpeta del proyecto de la pestaña ya no existe: {path}")
@@ -2872,8 +2877,13 @@ class ParsedCommand:
         return " ".join(w.text for w in self.words)
 
 
+def _is_absolute_rule_path(path: str) -> bool:
+    return path.startswith("/") or bool(re.match(r"^[A-Za-z]:(?:/|$)", path))
+
+
 def parse_directory_rule(raw_rule: str) -> dict | None:
-    """Parsea una regla '<permisos>:path' (combinación sin repetidos de R, W, X) normalizando su ruta."""
+    """Parsea una regla '<permisos>:path' (combinación sin repetidos de R, W, X) normalizando su ruta.
+    Las rutas relativas al proyecto se normalizan con prefijo `./` (o `.` para la raíz del proyecto)."""
     if not isinstance(raw_rule, str):
         return None
     match = DIRECTORY_RULE_PATTERN.match(raw_rule.strip())
@@ -2887,7 +2897,28 @@ def parse_directory_rule(raw_rule: str) -> dict | None:
     path = normalize_directory_path(raw_path)
     if not path:
         return None
+    if not _is_absolute_rule_path(path) and path != ".":
+        path = f"./{path}"
     return {"access": access, "path": path, "rule": f"{access}:{path}"}
+
+
+def relativize_directory_rule(raw_rule: str, project_key: str) -> str:
+    """Si la regla apunta al proyecto `project_key` o a un subárbol suyo, la expresa como relativa (`./...` o `.`)."""
+    parsed = parse_directory_rule(raw_rule)
+    if not parsed:
+        return str(raw_rule)
+    clean_proj = normalize_directory_path(str(project_key or "")).rstrip("/")
+    path = parsed["path"]
+    if not clean_proj or not _is_absolute_rule_path(path):
+        return parsed["rule"]
+    cmp_path = path.lower() if DETECTED_OS in ("windows", "macos") else path
+    cmp_proj = clean_proj.lower() if DETECTED_OS in ("windows", "macos") else clean_proj
+    if cmp_path == cmp_proj:
+        return f"{parsed['access']}:."
+    if cmp_path.startswith(f"{cmp_proj}/"):
+        rest = path[len(clean_proj) + 1:]
+        return f"{parsed['access']}:./{rest}"
+    return parsed["rule"]
 
 
 def matches_directory_pattern(path: str, pattern: str) -> bool:
@@ -5700,6 +5731,87 @@ def delete_project_storage(project_key: str) -> list[str]:
             conn.execute("DELETE FROM secrets WHERE substr(name, 1, ?) = ?;", (len(prefix), prefix))
     notify_live_change()
     return deleted_ids
+
+
+def _has_project_storage_data(conn: sqlite3.Connection, project_key: str) -> bool:
+    """True si `project_key` ya tiene entorno, políticas, secretos o conversaciones guardadas."""
+    prefix = project_secret_prefix(project_key)
+    checks = (
+        ("SELECT 1 FROM project_environments WHERE project_key = ? LIMIT 1;", (project_key,)),
+        ("SELECT 1 FROM security_policies WHERE id = ? LIMIT 1;", (project_security_policy_id(project_key),)),
+        ("SELECT 1 FROM secrets WHERE substr(name, 1, ?) = ? LIMIT 1;", (len(prefix), prefix)),
+        ("SELECT 1 FROM conversations WHERE json_extract(extra_json, '$.project') = ? LIMIT 1;", (project_key,)),
+    )
+    return any(conn.execute(sql, args).fetchone() is not None for sql, args in checks)
+
+
+def _relocate_project_policy_in_transaction(
+    conn: sqlite3.Connection, from_key: str, to_key: str, relativize_rule
+) -> None:
+    """Mueve la fila `security_policies` del proyecto y convierte sus reglas antiguas del proyecto a `./`."""
+    from_id = project_security_policy_id(from_key)
+    to_id = project_security_policy_id(to_key)
+    row = conn.execute("SELECT data_json FROM security_policies WHERE id = ?;", (from_id,)).fetchone()
+    if row is None:
+        return
+    data_json = row["data_json"]
+    if relativize_rule is not None and data_json:
+        data = json.loads(data_json)
+        if isinstance(data, dict) and isinstance(data.get("directoryRules"), list):
+            data["directoryRules"] = list(dict.fromkeys(relativize_rule(r, from_key) for r in data["directoryRules"]))
+            data_json = json.dumps(data, ensure_ascii=False)
+    conn.execute("UPDATE security_policies SET id = ?, data_json = ? WHERE id = ?;", (to_id, data_json, from_id))
+
+
+def relocate_project_storage(from_key: str, to_key: str, *, relativize_rule=None) -> list[str]:
+    """
+    Reasigna en una sola transacción los datos de un proyecto (entorno, políticas, secretos y conversaciones,
+    cuyos `runs` siguen enlazados por `conversation_id`) desde `from_key` hacia `to_key`.
+    Falla si hay ejecuciones en marcha o si `to_key` ya tiene datos de proyecto en ZeroChat.
+    """
+    clean_from = clean_project_key(from_key)
+    clean_to = clean_project_key(to_key)
+    if clean_from == clean_to:
+        raise ValueError("El directorio destino coincide con el proyecto actual.")
+    from_prefix = project_secret_prefix(clean_from)
+    to_prefix = project_secret_prefix(clean_to)
+    project_where = "json_extract(extra_json, '$.project') = ?"
+    now_ms = int(time.time() * 1000)
+    with open_storage() as conn:
+        with _immediate_transaction(conn):
+            running = conn.execute(
+                f"SELECT 1 FROM runs WHERE status = 'running' AND conversation_id IN (SELECT id FROM conversations WHERE {project_where}) LIMIT 1;",  # noqa: S608
+                (clean_from,),
+            ).fetchone()
+            if running:
+                raise ValueError("Detén los comandos y ejecuciones activas del proyecto antes de reasignarlo.")
+            if _has_project_storage_data(conn, clean_to):
+                raise ValueError("El directorio destino ya tiene datos de proyecto en ZeroChat. Bórralos antes si quieres reasignar aquí.")
+            conn.execute("UPDATE project_environments SET project_key = ? WHERE project_key = ?;", (clean_to, clean_from))
+            _relocate_project_policy_in_transaction(conn, clean_from, clean_to, relativize_rule)
+            secret_rows = conn.execute(
+                "SELECT name FROM secrets WHERE substr(name, 1, ?) = ?;",
+                (len(from_prefix), from_prefix),
+            ).fetchall()
+            for row in secret_rows:
+                old_name = row["name"]
+                conn.execute("UPDATE secrets SET name = ? WHERE name = ?;", (f"{to_prefix}{old_name[len(from_prefix):]}", old_name))
+            conv_rows = conn.execute(
+                f"SELECT id, extra_json, updated_at FROM conversations WHERE {project_where};",  # noqa: S608
+                (clean_from,),
+            ).fetchall()
+            relocated_ids = []
+            for row in conv_rows:
+                extra = json.loads(row["extra_json"]) if row["extra_json"] else {}
+                extra["project"] = clean_to
+                next_updated = max(int(row["updated_at"] or 0) + 1, now_ms)
+                conn.execute(
+                    "UPDATE conversations SET extra_json = ?, updated_at = ? WHERE id = ?;",
+                    (json.dumps(extra, ensure_ascii=False), next_updated, row["id"]),
+                )
+                relocated_ids.append(row["id"])
+    notify_live_change()
+    return relocated_ids
 
 
 def _has_prefix_match(conn: sqlite3.Connection, table: str, column: str, p1: str, p2: str) -> bool:
@@ -10950,7 +11062,7 @@ class AccessController:
         return self._effective_state(context)
 
     @staticmethod
-    def _validate_directory_rules(raw_rules: list | tuple) -> list[str]:
+    def _validate_directory_rules(raw_rules: list | tuple, project_key: str = "") -> list[str]:
         if not isinstance(raw_rules, (list, tuple)):
             raise ValueError("Las reglas de directorio deben ser una lista.")
         parsed_rules = []
@@ -10958,7 +11070,8 @@ class AccessController:
             rule_obj = parse_directory_rule(raw)
             if not rule_obj:
                 raise ValueError(f"Regla de directorio inválida: '{raw}'. Formato esperado: combinación de R, W y X (p. ej. R:path, RW:path, RWX:path).")
-            parsed_rules.append(rule_obj["rule"])
+            rule = relativize_directory_rule(rule_obj["rule"], project_key) if project_key else rule_obj["rule"]
+            parsed_rules.append(rule)
         return list(dict.fromkeys(parsed_rules))
 
     @staticmethod
@@ -11011,7 +11124,7 @@ class AccessController:
         if total > MAX_POLICY_ENTRIES:
             raise ValueError(f"El número total de entradas ({total}) supera el máximo permitido ({MAX_POLICY_ENTRIES}).")
 
-    def _validate_state_payload(self, state: dict, scope: str) -> PolicyPatch:
+    def _validate_state_payload(self, state: dict, scope: str, project_key: str = "") -> PolicyPatch:
         if not isinstance(state, dict):
             raise ValueError("El estado de políticas debe ser un diccionario.")
 
@@ -11021,7 +11134,7 @@ class AccessController:
                 raise ValueError("allowAll debe ser un booleano.")
             clean_allow_all = state["allowAll"]
 
-        clean_rules = self._validate_directory_rules(state["directoryRules"]) if "directoryRules" in state else None
+        clean_rules = self._validate_directory_rules(state["directoryRules"], project_key) if "directoryRules" in state else None
         clean_tools = self._validate_policy_entries(state["tools"], "tools", scope) if "tools" in state else None
         clean_servers = self._validate_policy_entries(state["servers"], "servers", scope) if "servers" in state else None
         return PolicyPatch(allow_all=clean_allow_all, directory_rules=clean_rules, tools=clean_tools, servers=clean_servers)
@@ -11045,8 +11158,8 @@ class AccessController:
         `commandPatterns` sustituye los patrones globales y del proyecto actual sin tocar otros proyectos.
         """
         patch = dataclasses.replace(
-            self._validate_state_payload(state, SCOPE_PERMANENT),
-            added_rules=self._validate_directory_rules(state["addDirectoryRules"]) if "addDirectoryRules" in state else [],
+            self._validate_state_payload(state, SCOPE_PERMANENT, context.key),
+            added_rules=self._validate_directory_rules(state["addDirectoryRules"], context.key) if "addDirectoryRules" in state else [],
             command_patterns=self._validate_command_patterns_patch(state["commandPatterns"]) if "commandPatterns" in state else None,
         )
         default_rules = self.get_default_directory_rules(context)
@@ -11138,13 +11251,13 @@ class AccessController:
 
     @staticmethod
     def get_default_directory_rules(context: SecurityContext) -> list[str]:
-        """Reglas de un proyecto sin directoryRules guardadas: RWX sobre su carpeta y sobre el temporal del sistema."""
-        rules = []
-        for folder in (context.workspace_dir, SYSTEM_TEMP_DIR):
-            base = normalize_directory_path(str(folder))
-            rule = f"RWX:{base}" if base == "/" else f"RWX:{base}/**"
-            if rule not in rules:
-                rules.append(rule)
+        """Reglas de un proyecto sin directoryRules guardadas: RWX sobre su carpeta (./**) y sobre el temporal del sistema."""
+        rules = ["RWX:./**"]
+        temp_base = normalize_directory_path(str(SYSTEM_TEMP_DIR))
+        if temp_base and temp_base != context.key:
+            temp_rule = f"RWX:{temp_base}" if temp_base == "/" else f"RWX:{temp_base}/**"
+            if temp_rule not in rules:
+                rules.append(temp_rule)
         return rules
 
     @staticmethod
@@ -11359,8 +11472,9 @@ class AccessController:
         def mutator(global_state: dict, project_state: dict) -> None:
             self._store_decision(global_state, project_state, decision, pattern, tool, server_name, server_id)
             if rules:
+                normalized_rules = [relativize_directory_rule(r, project) for r in rules]
                 base_rules = project_state["directoryRules"] if project_state["directoryRules"] is not None else self.get_default_directory_rules(context)
-                project_state["directoryRules"] = self._append_rules(base_rules, rules)
+                project_state["directoryRules"] = self._append_rules(base_rules, normalized_rules)
         self._update_permanent(context, mutator)
         self._drop_superseded_session_entries(decision, pattern, tool, server_id, project, rules)
 
@@ -17167,33 +17281,76 @@ def _delete_project_secret(params: dict, ctx: SecurityContext) -> RpcOutcome:
         return rpc_error(INVALID_PARAMS, str(exc))
 
 
+def _resolve_delete_project_context(raw_path, ctx: SecurityContext) -> SecurityContext:
+    """Resuelve el proyecto a borrar: el de la petición o el indicado en `path` (también si ya no existe en disco)."""
+    if raw_path is None or str(raw_path).strip() == "":
+        return ctx
+    norm = normalize_directory_path(str(raw_path))
+    if not norm or not Path(norm).is_absolute():
+        raise ValueError("Ruta de proyecto no válida.")
+    candidate = Path(norm)
+    if candidate.exists() and not candidate.is_dir():
+        raise ValueError("La ruta indicada no es un directorio.")
+    return SecurityContext(candidate.resolve())
+
+
 def _delete_project(params: dict, ctx: SecurityContext) -> RpcOutcome:
     try:
+        target_ctx = _resolve_delete_project_context(params.get("path"), ctx)
         delete_directory = bool(params.get("deleteDirectory"))
         confirm_path = str(params.get("confirmPath") or "").strip()
         # La carpeta general no se borra ni en datos ni en disco (M85-D2); la interfaz no lo ofrece.
-        if ctx.workspace_dir.resolve() == get_no_project_dir().resolve():
+        if target_ctx.key == normalize_directory_path(str(get_no_project_dir().resolve())):
             raise ValueError("No se pueden borrar los datos ni la carpeta general.")
-        if JOBS.running(ctx.key):
+        if JOBS.running(target_ctx.key):
             raise ValueError("Detén los comandos y ejecuciones activas del proyecto antes de borrarlo.")
         target = None
-        if delete_directory:
-            target = validate_deletable_project_dir(ctx)
-            if confirm_path != ctx.key and confirm_path != str(target):
+        dir_exists = target_ctx.workspace_dir.exists()
+        if delete_directory and dir_exists:
+            target = validate_deletable_project_dir(target_ctx)
+            if confirm_path != target_ctx.key and confirm_path != str(target):
                 raise ValueError("La ruta de confirmación no coincide con el directorio del proyecto.")
-            if has_nested_project_data(ctx.key):
+            if has_nested_project_data(target_ctx.key):
                 raise ValueError("Existen subproyectos guardados dentro de este directorio: borra primero sus datos.")
+        elif delete_directory:
+            delete_directory = False
         # Primero los datos (atómico y con la comprobación de ejecuciones en marcha); el disco, solo si eso salió bien.
-        deleted_ids = delete_project_storage(ctx.key)
+        deleted_ids = delete_project_storage(target_ctx.key)
         forget_conversations(deleted_ids)
-        ACCESS_CONTROLLER.drop_project_session(ctx.key)
+        ACCESS_CONTROLLER.drop_project_session(target_ctx.key)
         if target is not None and target.exists():
             shutil.rmtree(target)
+        is_current = target_ctx.key == ctx.key
+        fallback = str(get_no_project_dir()) if is_current and (delete_directory or not dir_exists) else None
         return rpc_result({
-            "deleted": ctx.key,
+            "deleted": target_ctx.key,
             "deletedDirectory": delete_directory,
             "deletedConversationIds": deleted_ids,
-            "fallback": str(get_no_project_dir()) if delete_directory else None,
+            "fallback": fallback,
+        })
+    except (ValueError, OSError) as exc:
+        return rpc_error(INVALID_PARAMS, str(exc))
+
+
+def _relocate_project(params: dict, ctx: SecurityContext) -> RpcOutcome:
+    try:
+        from_ctx = _resolve_delete_project_context(params.get("fromPath"), ctx)
+        to_dir = Path(resolve_project_directory(params.get("toPath"), ctx)["cwd"])
+        to_ctx = SecurityContext(to_dir)
+        general_key = normalize_directory_path(str(get_no_project_dir().resolve()))
+        if from_ctx.key == general_key or to_ctx.key == general_key:
+            raise ValueError("No se puede reasignar desde ni hacia la carpeta general.")
+        if from_ctx.key == to_ctx.key:
+            raise ValueError("El directorio destino coincide con el proyecto actual.")
+        if JOBS.running(from_ctx.key) or JOBS.running(to_ctx.key):
+            raise ValueError("Detén los comandos y ejecuciones activas del proyecto antes de reasignarlo.")
+        relocated_ids = relocate_project_storage(from_ctx.key, to_ctx.key, relativize_rule=relativize_directory_rule)
+        ACCESS_CONTROLLER.drop_project_session(from_ctx.key)
+        ACCESS_CONTROLLER.drop_project_session(to_ctx.key)
+        return rpc_result({
+            "from": from_ctx.key,
+            "to": to_ctx.key,
+            "relocatedConversationIds": relocated_ids,
         })
     except (ValueError, OSError) as exc:
         return rpc_error(INVALID_PARAMS, str(exc))
@@ -17238,6 +17395,7 @@ LOCAL_METHODS = {
     "zerochat/project/browse": _browse_directories,
     "zerochat/project/create_directory": _create_directory,
     "zerochat/project/delete": _delete_project,
+    "zerochat/project/relocate": _relocate_project,
     "zerochat/project/secrets/list": _list_project_secrets,
     "zerochat/project/secrets/set": _set_project_secret,
     "zerochat/project/secrets/delete": _delete_project_secret,
@@ -17675,7 +17833,11 @@ class ZeroChatServerHandler(BaseHTTPRequestHandler):
         None si ya se respondió con el error."""
         safe_path, log_detail, t0, quiet = log
         try:
-            ctx = request_project_context(self.headers.get("X-ZeroChat-Project"), fallback=method == "initialize")
+            ctx = request_project_context(
+                self.headers.get("X-ZeroChat-Project"),
+                fallback=method == "initialize",
+                allow_missing=method in ("zerochat/project/delete", "zerochat/project/relocate"),
+            )
         except ProjectGoneError as ex:
             self._send_rpc_response(req_id, (None, {"code": PROJECT_GONE_CODE, "message": str(ex)}, ""), log_detail, t0, quiet)
             return None

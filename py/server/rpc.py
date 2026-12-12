@@ -21,8 +21,9 @@ from rag.rpc import dispatch_rag
 from run_mode.acp import AcpError
 from run_mode.acp_run import list_cli_models
 from run_mode.state import current_run_session, dispatch_run, forget_conversations, run_project_environment
-from security.context import SecurityContext
+from security.context import SecurityContext, normalize_directory_path
 from security.controller import ACCESS_CONTROLLER
+from security.rules import relativize_directory_rule
 from server.state import live_state, wait_live_state
 from server.tool_calls import call_tool, dispatch_security
 from storage.db import (
@@ -31,6 +32,7 @@ from storage.db import (
     get_project_environment,
     has_nested_project_data,
     list_project_secret_names,
+    relocate_project_storage,
     save_project_environment,
     save_project_secret,
 )
@@ -187,33 +189,76 @@ def _delete_project_secret(params: dict, ctx: SecurityContext) -> RpcOutcome:
         return rpc_error(INVALID_PARAMS, str(exc))
 
 
+def _resolve_delete_project_context(raw_path, ctx: SecurityContext) -> SecurityContext:
+    """Resuelve el proyecto a borrar: el de la petición o el indicado en `path` (también si ya no existe en disco)."""
+    if raw_path is None or str(raw_path).strip() == "":
+        return ctx
+    norm = normalize_directory_path(str(raw_path))
+    if not norm or not Path(norm).is_absolute():
+        raise ValueError("Ruta de proyecto no válida.")
+    candidate = Path(norm)
+    if candidate.exists() and not candidate.is_dir():
+        raise ValueError("La ruta indicada no es un directorio.")
+    return SecurityContext(candidate.resolve())
+
+
 def _delete_project(params: dict, ctx: SecurityContext) -> RpcOutcome:
     try:
+        target_ctx = _resolve_delete_project_context(params.get("path"), ctx)
         delete_directory = bool(params.get("deleteDirectory"))
         confirm_path = str(params.get("confirmPath") or "").strip()
         # La carpeta general no se borra ni en datos ni en disco (M85-D2); la interfaz no lo ofrece.
-        if ctx.workspace_dir.resolve() == get_no_project_dir().resolve():
+        if target_ctx.key == normalize_directory_path(str(get_no_project_dir().resolve())):
             raise ValueError("No se pueden borrar los datos ni la carpeta general.")
-        if JOBS.running(ctx.key):
+        if JOBS.running(target_ctx.key):
             raise ValueError("Detén los comandos y ejecuciones activas del proyecto antes de borrarlo.")
         target = None
-        if delete_directory:
-            target = validate_deletable_project_dir(ctx)
-            if confirm_path != ctx.key and confirm_path != str(target):
+        dir_exists = target_ctx.workspace_dir.exists()
+        if delete_directory and dir_exists:
+            target = validate_deletable_project_dir(target_ctx)
+            if confirm_path != target_ctx.key and confirm_path != str(target):
                 raise ValueError("La ruta de confirmación no coincide con el directorio del proyecto.")
-            if has_nested_project_data(ctx.key):
+            if has_nested_project_data(target_ctx.key):
                 raise ValueError("Existen subproyectos guardados dentro de este directorio: borra primero sus datos.")
+        elif delete_directory:
+            delete_directory = False
         # Primero los datos (atómico y con la comprobación de ejecuciones en marcha); el disco, solo si eso salió bien.
-        deleted_ids = delete_project_storage(ctx.key)
+        deleted_ids = delete_project_storage(target_ctx.key)
         forget_conversations(deleted_ids)
-        ACCESS_CONTROLLER.drop_project_session(ctx.key)
+        ACCESS_CONTROLLER.drop_project_session(target_ctx.key)
         if target is not None and target.exists():
             shutil.rmtree(target)
+        is_current = target_ctx.key == ctx.key
+        fallback = str(get_no_project_dir()) if is_current and (delete_directory or not dir_exists) else None
         return rpc_result({
-            "deleted": ctx.key,
+            "deleted": target_ctx.key,
             "deletedDirectory": delete_directory,
             "deletedConversationIds": deleted_ids,
-            "fallback": str(get_no_project_dir()) if delete_directory else None,
+            "fallback": fallback,
+        })
+    except (ValueError, OSError) as exc:
+        return rpc_error(INVALID_PARAMS, str(exc))
+
+
+def _relocate_project(params: dict, ctx: SecurityContext) -> RpcOutcome:
+    try:
+        from_ctx = _resolve_delete_project_context(params.get("fromPath"), ctx)
+        to_dir = Path(resolve_project_directory(params.get("toPath"), ctx)["cwd"])
+        to_ctx = SecurityContext(to_dir)
+        general_key = normalize_directory_path(str(get_no_project_dir().resolve()))
+        if from_ctx.key == general_key or to_ctx.key == general_key:
+            raise ValueError("No se puede reasignar desde ni hacia la carpeta general.")
+        if from_ctx.key == to_ctx.key:
+            raise ValueError("El directorio destino coincide con el proyecto actual.")
+        if JOBS.running(from_ctx.key) or JOBS.running(to_ctx.key):
+            raise ValueError("Detén los comandos y ejecuciones activas del proyecto antes de reasignarlo.")
+        relocated_ids = relocate_project_storage(from_ctx.key, to_ctx.key, relativize_rule=relativize_directory_rule)
+        ACCESS_CONTROLLER.drop_project_session(from_ctx.key)
+        ACCESS_CONTROLLER.drop_project_session(to_ctx.key)
+        return rpc_result({
+            "from": from_ctx.key,
+            "to": to_ctx.key,
+            "relocatedConversationIds": relocated_ids,
         })
     except (ValueError, OSError) as exc:
         return rpc_error(INVALID_PARAMS, str(exc))
@@ -258,6 +303,7 @@ LOCAL_METHODS = {
     "zerochat/project/browse": _browse_directories,
     "zerochat/project/create_directory": _create_directory,
     "zerochat/project/delete": _delete_project,
+    "zerochat/project/relocate": _relocate_project,
     "zerochat/project/secrets/list": _list_project_secrets,
     "zerochat/project/secrets/set": _set_project_secret,
     "zerochat/project/secrets/delete": _delete_project_secret,

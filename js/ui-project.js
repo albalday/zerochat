@@ -74,7 +74,7 @@
     });
   }
 
-  function createPanelHandlers({ elements, createNewSession, removeProjectSessions, getChatHistory, submitComposerText }) {
+  function createPanelHandlers({ elements, createNewSession, removeProjectSessions, refreshSessions, getChatHistory, submitComposerText }) {
     const State = getState();
     const Config = getConfig();
     const Dialogs = getDialogs();
@@ -126,9 +126,10 @@
         const mode = elements.projectModePanel.querySelector('#project-init-template')?.value === 'agent' ? 'agent' : 'default';
         return runInitialize(mode);
       },
-      async deleteProject() {
+      async deleteProject(path = '') {
         try {
           const result = await ProjectContext.deleteProject({
+            path,
             askDeleteOptions: ({ cwd, name }) => Dialogs.confirm(t('project_delete_confirm', { cwd, name }), {
               type: 'warning',
               checkbox: t('project_delete_dir_checkbox'),
@@ -139,6 +140,7 @@
               if (typeof removeProjectSessions === 'function') {
                 await removeProjectSessions(deleted?.deleted, deleted?.deletedConversationIds || []);
               }
+              renderProjectPanel(elements);
             },
             isBusy
           });
@@ -150,6 +152,27 @@
         } catch (error) {
           console.error('[App] Project deletion failed:', error);
           await Dialogs.alert(error?.message || String(error), { type: 'error' });
+        }
+      },
+      async relocateProject(fromPath, toPath) {
+        try {
+          const result = await ProjectContext.relocateProject({
+            fromPath,
+            toPath,
+            afterRelocate: async () => {
+              if (typeof refreshSessions === 'function') await refreshSessions();
+              renderProjectPanel(elements);
+            },
+            isBusy
+          });
+          if (result?.reason === 'error') {
+            await Dialogs.alert(t('project_relocate_error', { error: result.error }), { type: 'error' });
+          }
+          return result;
+        } catch (error) {
+          console.error('[App] Project relocation failed:', error);
+          await Dialogs.alert(error?.message || String(error), { type: 'error' });
+          return { ok: false, reason: 'error' };
         }
       },
       async updateRules() {

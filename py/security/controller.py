@@ -44,6 +44,7 @@ from security.rules import (
     normalize_tool_pattern,
     parse_command_rule,
     parse_directory_rule,
+    relativize_directory_rule,
     parse_shell_commands,
     rebinds_path_variables,
     references_path_variables,
@@ -205,7 +206,7 @@ class AccessController:
         return self._effective_state(context)
 
     @staticmethod
-    def _validate_directory_rules(raw_rules: list | tuple) -> list[str]:
+    def _validate_directory_rules(raw_rules: list | tuple, project_key: str = "") -> list[str]:
         if not isinstance(raw_rules, (list, tuple)):
             raise ValueError("Las reglas de directorio deben ser una lista.")
         parsed_rules = []
@@ -213,7 +214,8 @@ class AccessController:
             rule_obj = parse_directory_rule(raw)
             if not rule_obj:
                 raise ValueError(f"Regla de directorio inválida: '{raw}'. Formato esperado: combinación de R, W y X (p. ej. R:path, RW:path, RWX:path).")
-            parsed_rules.append(rule_obj["rule"])
+            rule = relativize_directory_rule(rule_obj["rule"], project_key) if project_key else rule_obj["rule"]
+            parsed_rules.append(rule)
         return list(dict.fromkeys(parsed_rules))
 
     @staticmethod
@@ -266,7 +268,7 @@ class AccessController:
         if total > MAX_POLICY_ENTRIES:
             raise ValueError(f"El número total de entradas ({total}) supera el máximo permitido ({MAX_POLICY_ENTRIES}).")
 
-    def _validate_state_payload(self, state: dict, scope: str) -> PolicyPatch:
+    def _validate_state_payload(self, state: dict, scope: str, project_key: str = "") -> PolicyPatch:
         if not isinstance(state, dict):
             raise ValueError("El estado de políticas debe ser un diccionario.")
 
@@ -276,7 +278,7 @@ class AccessController:
                 raise ValueError("allowAll debe ser un booleano.")
             clean_allow_all = state["allowAll"]
 
-        clean_rules = self._validate_directory_rules(state["directoryRules"]) if "directoryRules" in state else None
+        clean_rules = self._validate_directory_rules(state["directoryRules"], project_key) if "directoryRules" in state else None
         clean_tools = self._validate_policy_entries(state["tools"], "tools", scope) if "tools" in state else None
         clean_servers = self._validate_policy_entries(state["servers"], "servers", scope) if "servers" in state else None
         return PolicyPatch(allow_all=clean_allow_all, directory_rules=clean_rules, tools=clean_tools, servers=clean_servers)
@@ -300,8 +302,8 @@ class AccessController:
         `commandPatterns` sustituye los patrones globales y del proyecto actual sin tocar otros proyectos.
         """
         patch = dataclasses.replace(
-            self._validate_state_payload(state, SCOPE_PERMANENT),
-            added_rules=self._validate_directory_rules(state["addDirectoryRules"]) if "addDirectoryRules" in state else [],
+            self._validate_state_payload(state, SCOPE_PERMANENT, context.key),
+            added_rules=self._validate_directory_rules(state["addDirectoryRules"], context.key) if "addDirectoryRules" in state else [],
             command_patterns=self._validate_command_patterns_patch(state["commandPatterns"]) if "commandPatterns" in state else None,
         )
         default_rules = self.get_default_directory_rules(context)
@@ -393,13 +395,13 @@ class AccessController:
 
     @staticmethod
     def get_default_directory_rules(context: SecurityContext) -> list[str]:
-        """Reglas de un proyecto sin directoryRules guardadas: RWX sobre su carpeta y sobre el temporal del sistema."""
-        rules = []
-        for folder in (context.workspace_dir, SYSTEM_TEMP_DIR):
-            base = normalize_directory_path(str(folder))
-            rule = f"RWX:{base}" if base == "/" else f"RWX:{base}/**"
-            if rule not in rules:
-                rules.append(rule)
+        """Reglas de un proyecto sin directoryRules guardadas: RWX sobre su carpeta (./**) y sobre el temporal del sistema."""
+        rules = ["RWX:./**"]
+        temp_base = normalize_directory_path(str(SYSTEM_TEMP_DIR))
+        if temp_base and temp_base != context.key:
+            temp_rule = f"RWX:{temp_base}" if temp_base == "/" else f"RWX:{temp_base}/**"
+            if temp_rule not in rules:
+                rules.append(temp_rule)
         return rules
 
     @staticmethod
@@ -614,8 +616,9 @@ class AccessController:
         def mutator(global_state: dict, project_state: dict) -> None:
             self._store_decision(global_state, project_state, decision, pattern, tool, server_name, server_id)
             if rules:
+                normalized_rules = [relativize_directory_rule(r, project) for r in rules]
                 base_rules = project_state["directoryRules"] if project_state["directoryRules"] is not None else self.get_default_directory_rules(context)
-                project_state["directoryRules"] = self._append_rules(base_rules, rules)
+                project_state["directoryRules"] = self._append_rules(base_rules, normalized_rules)
         self._update_permanent(context, mutator)
         self._drop_superseded_session_entries(decision, pattern, tool, server_id, project, rules)
 
