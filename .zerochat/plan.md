@@ -20,7 +20,7 @@ Done when: un agente con notify avisa por ntfy/webhook o por correo con el enlac
 - [ ] M111-T5 precheck run-file header: run a command under the project rules before the model and skip the run (status skipped, no model call) when it reports nothing new
 - [ ] M111-T6 maxTokens run-file header and launch_agent argument: stop the run with code 6 when accumulated usage passes it
 - [ ] M111-T7 Help (es/en) for notifications, precheck, silent answers and maxTokens
-- [ ] M111-T8 Skills: SKILL.md files (agentskills.io format, name and description frontmatter) in the project and in ~/zerochat/skills, listed by description in the context and loaded on demand by the model
+- [x] M111-T8 Skills: SKILL.md files (agentskills.io format, name and description frontmatter) in the project and in ~/zerochat/skills, listed by description in the context and loaded on demand by the model (dropped: pasa a M113 (sistema de skills en .agents/skills y ~/.agents/skills))
 - [ ] M111-T9 Preference memory: bounded Markdown file of user preferences in ~/zerochat/memory injected through turnContext into chats and agents, updated by the model only with user approval
 - [ ] M111-T10 Periodic checks of web pages, mail and WhatsApp: run-file templates with precheck and notify (WhatsApp through a managed MCP service)
 - [x] M111-T11 Per-backend session cookies so logging into a remote backend keeps the local (Termux) session (2026-12-10)
@@ -40,3 +40,16 @@ Done when: un agente con notify avisa por ntfy/webhook o por correo con el enlac
 - [x] M111-T25 Relocate and delete Playwright named browser sessions with project relocate/delete (2026-12-12)
 
 ## M112 Consolidación de la memoria privada de los agentes tras la compactación del 2026-12-09: closed 2026-12-09
+
+## M113 Sistema de skills, serialización de sesiones de navegador y conversión de WhatsApp
+Goal: Incorporar el sistema de skills estándar (`SKILL.md` de `agentskills.io` en `.agents/skills/` y `~/.agents/skills/`) compatible con el motor JS/Node, los perfiles CLI y la ejecución directa en harnesses externos, serializar mediante cerrojo de SO el acceso concurrente a sesiones persistentes `browserSession` de Playwright y convertir el proyecto `whatsapp` al modelo normalizado de skill fachada delegada más skills internas optimizadas.
+Done when: las skills del proyecto y globales con lectura autorizada se anuncian por nombre, descripción y ruta en navegador, runner Node y perfiles CLI (sin duplicar en harnesses que ya las cargan) y se leen bajo demanda con `read_file`; dos ejecuciones concurrentes sobre la misma `browserSession` hacen cola ordenada por cerrojo de SO sin colisionar en Chromium; la ayuda ES/EN y `agents/README.md` normalizan skills en contexto vs delegadas; el proyecto `whatsapp` opera con skills internas optimizadas con `browser_evaluate` y fachada global `~/.agents/skills/whatsapp/` verificada desde ZeroChat, desde un harness CLI directo y en concurrencia; pasan las pruebas de AGENTS.md §4 y el lint.
+- [ ] M113-T1 Descubrimiento, validación de frontmatter YAML (name, description) y permisos de lectura de SKILL.md en backend (py/tools/skills.py, .agents/skills/ y ~/.agents/skills/, regla por defecto R:<~/.agents/skills>/**, filtrado por POLICY_ALLOW, RPC initialize/set_directory/zerochat/skills/list y pruebas de bordes N/N+1)
+- [ ] M113-T2 Inyección y refresco del catálogo ligero de skills en el motor JS (navegador y runner de Node, con y sin projectMode, incluido general, siempre que read_file esté disponible)
+- [ ] M113-T3 Soporte uniforme del catálogo y permisos de lectura de skills en perfiles CLI (claude-cli, copilot-cli, agy-cli y codex-cli en py/run_mode/acp_run.py y acp_permissions.py, sin duplicar en los harnesses que ya descubren .agents/skills)
+- [ ] M113-T4 Serialización multiplataforma por cerrojo de SO (flock/msvcrt) con espera acotada sobre sesiones persistentes nombradas browserSession al arrancar Playwright MCP
+- [ ] M113-T5 Documentación en help/ (ES/EN), templates/project/agents-readme.md y README tácticos: rutas .agents/skills y ~/.agents/skills (y symlink .claude/skills), normalización de skills en contexto vs delegadas con fachada + scripts/run, y serialización de browserSession
+- [ ] M113-T6 Reestructurar el agente del proyecto whatsapp en trabajador mínimo con browserSession: whatsapp y skills internas en contexto (whatsapp/.agents/skills/)
+- [ ] M113-T7 Optimizar la ejecución Playwright en las skills internas de whatsapp (espera de hidratación única + extracción JSON con browser_evaluate y browser_snapshot solo como respaldo o interacción) y medir reducción de pasos y tokens
+- [ ] M113-T8 Publicar la skill fachada global ~/.agents/skills/whatsapp/SKILL.md + scripts/run (doble vía launch_agent y CLI zerochat --run-file, más symlink ~/.claude/skills)
+- [ ] M113-T9 Validación real extremo a extremo de la skill whatsapp: invocación desde otro proyecto en ZeroChat, invocación directa desde un harness CLI externo sin ZeroChat y prueba de cola concurrente sobre browserSession: whatsapp
