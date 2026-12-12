@@ -354,6 +354,59 @@ class ProjectDirectoriesTest(unittest.TestCase):
         self.assertGreater(conv["updatedAt"], 2)
         self.assertIsNotNone(zerochat.get_run_state("conv_reloc"))
 
+    def test_relocate_y_delete_gestionan_sesiones_nombradas_de_playwright(self):
+        src_dir = (self.home / "bancos-old").resolve()
+        src_ctx = zerochat.SecurityContext(src_dir)
+        dst_dir = (self.home / "bancos-new").resolve()
+        dst_dir.mkdir()
+        dst_ctx = zerochat.SecurityContext(dst_dir)
+
+        zerochat.save_project_secret(src_ctx.key, "PIN", "1234")
+        src_session = zerochat.browser_session_dir(src_ctx.key, "chromium", "bbva")
+        zerochat.ensure_browser_session_dir(src_session)
+        (src_session / "Cookies").write_text("cookie-data", encoding="utf-8")
+
+        # Si el destino ya tiene sesiones de navegador en disco, rechaza sin tocar SQLite ni las carpetas
+        conflict_dir = (self.home / "bancos-conflict").resolve()
+        conflict_dir.mkdir()
+        conflict_ctx = zerochat.SecurityContext(conflict_dir)
+        conflict_session = zerochat.browser_session_dir(conflict_ctx.key, "chromium", "ing")
+        zerochat.ensure_browser_session_dir(conflict_session)
+        _, err_conflict, _ = zerochat.dispatch_local(
+            "zerochat/project/relocate",
+            {"fromPath": src_ctx.key, "toPath": conflict_ctx.key},
+            self.ctx,
+        )
+        self.assertIsNotNone(err_conflict)
+        self.assertEqual(zerochat.list_project_secret_names(src_ctx.key), ["PIN"])
+        self.assertTrue((src_session / "Cookies").is_file())
+        self.assertTrue(conflict_session.is_dir())
+
+        # Si había una sesión activa de ese proyecto, detiene Playwright y renombra la carpeta
+        zerochat.set_active_browser_session(src_ctx.key, "bbva")
+        self.addCleanup(zerochat.set_active_browser_session, None, None)
+        with patch.object(zerochat.GLOBAL_MCP_MANAGER, "stop") as stop_mock:
+            _, err, _ = zerochat.dispatch_local(
+                "zerochat/project/relocate",
+                {"fromPath": src_ctx.key, "toPath": dst_ctx.key},
+                self.ctx,
+            )
+        self.assertIsNone(err)
+        stop_mock.assert_called_once_with(zerochat.PLAYWRIGHT_SERVER_ID)
+        self.assertIsNone(zerochat.active_browser_session())
+        dst_session = zerochat.browser_session_dir(dst_ctx.key, "chromium", "bbva")
+        self.assertFalse(zerochat.project_browser_sessions_dir(src_ctx.key).exists())
+        self.assertEqual((dst_session / "Cookies").read_text(encoding="utf-8"), "cookie-data")
+
+        # Borrar los datos del proyecto elimina también su carpeta de sesiones de Playwright
+        _, del_err, _ = zerochat.dispatch_local(
+            "zerochat/project/delete",
+            {"path": dst_ctx.key, "deleteDirectory": False},
+            self.ctx,
+        )
+        self.assertIsNone(del_err)
+        self.assertFalse(zerochat.project_browser_sessions_dir(dst_ctx.key).exists())
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -10,7 +10,15 @@ from pathlib import Path
 import shutil
 
 from auth.login import LoginError, login
-from browser.config import PLAYWRIGHT_SERVER_ID, browser_project_changes
+from browser.config import (
+    PLAYWRIGHT_SERVER_ID,
+    active_browser_session,
+    browser_project_changes,
+    delete_project_browser_sessions,
+    project_browser_sessions_dir,
+    relocate_project_browser_sessions,
+    set_active_browser_session,
+)
 from browser.rpc import dispatch_browser
 from core.environment import DETECTED_OS, get_no_project_dir
 from core.rpc import INTERNAL_ERROR, INVALID_PARAMS, RpcOutcome, parse_nonneg_int, rpc_error, rpc_not_supported, rpc_result
@@ -202,6 +210,14 @@ def _resolve_delete_project_context(raw_path, ctx: SecurityContext) -> SecurityC
     return SecurityContext(candidate.resolve())
 
 
+def _release_project_browser_session(*project_keys: str) -> None:
+    """Detiene Playwright MCP si mantiene abierta una sesión nombrada de alguno de estos proyectos."""
+    session = active_browser_session()
+    if session is not None and session[0] in project_keys:
+        GLOBAL_MCP_MANAGER.stop(PLAYWRIGHT_SERVER_ID)
+        set_active_browser_session(None, None)
+
+
 def _delete_project(params: dict, ctx: SecurityContext) -> RpcOutcome:
     try:
         target_ctx = _resolve_delete_project_context(params.get("path"), ctx)
@@ -226,6 +242,8 @@ def _delete_project(params: dict, ctx: SecurityContext) -> RpcOutcome:
         deleted_ids = delete_project_storage(target_ctx.key)
         forget_conversations(deleted_ids)
         ACCESS_CONTROLLER.drop_project_session(target_ctx.key)
+        _release_project_browser_session(target_ctx.key)
+        delete_project_browser_sessions(target_ctx.key)
         if target is not None and target.exists():
             shutil.rmtree(target)
         is_current = target_ctx.key == ctx.key
@@ -252,7 +270,11 @@ def _relocate_project(params: dict, ctx: SecurityContext) -> RpcOutcome:
             raise ValueError("El directorio destino coincide con el proyecto actual.")
         if JOBS.running(from_ctx.key) or JOBS.running(to_ctx.key):
             raise ValueError("Detén los comandos y ejecuciones activas del proyecto antes de reasignarlo.")
+        if project_browser_sessions_dir(from_ctx.key).exists() and project_browser_sessions_dir(to_ctx.key).exists():
+            raise ValueError("El directorio destino ya tiene sesiones de navegador guardadas en ZeroChat.")
         relocated_ids = relocate_project_storage(from_ctx.key, to_ctx.key, relativize_rule=relativize_directory_rule)
+        _release_project_browser_session(from_ctx.key, to_ctx.key)
+        relocate_project_browser_sessions(from_ctx.key, to_ctx.key)
         ACCESS_CONTROLLER.drop_project_session(from_ctx.key)
         ACCESS_CONTROLLER.drop_project_session(to_ctx.key)
         return rpc_result({

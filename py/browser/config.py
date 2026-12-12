@@ -35,12 +35,40 @@ def validate_browser_session_name(name: str) -> str:
     return name
 
 
+def project_browser_sessions_dir(project_key: str, *, services_root: Path | None = None) -> Path:
+    """Carpeta raíz de todas las sesiones nombradas de Playwright de un proyecto."""
+    project_hash = hashlib.sha256(project_key.encode("utf-8")).hexdigest()[:24]
+    root = services_root if services_root is not None else get_data_dir() / "services"
+    return root / PLAYWRIGHT_SERVER_ID / "sessions" / project_hash
+
+
 def browser_session_dir(project_key: str, engine: str, name: str, *, services_root: Path | None = None) -> Path:
     """Carpeta persistente (--user-data-dir) de una sesión nombrada, aislada por proyecto y motor."""
     clean_name = validate_browser_session_name(name)
-    project_hash = hashlib.sha256(project_key.encode("utf-8")).hexdigest()[:24]
-    root = services_root if services_root is not None else get_data_dir() / "services"
-    return root / PLAYWRIGHT_SERVER_ID / "sessions" / project_hash / engine / clean_name
+    return project_browser_sessions_dir(project_key, services_root=services_root) / engine / clean_name
+
+
+def relocate_project_browser_sessions(from_key: str, to_key: str, *, services_root: Path | None = None) -> bool:
+    """Renombra la carpeta de sesiones nombradas de Playwright al reasignar un proyecto. True si se movió."""
+    src = project_browser_sessions_dir(from_key, services_root=services_root)
+    if not src.exists():
+        return False
+    dst = project_browser_sessions_dir(to_key, services_root=services_root)
+    if src == dst:
+        return False
+    if dst.exists():
+        raise ValueError("El directorio destino ya tiene sesiones de navegador guardadas en ZeroChat.")
+    src.rename(dst)
+    return True
+
+
+def delete_project_browser_sessions(project_key: str, *, services_root: Path | None = None) -> bool:
+    """Elimina la carpeta de sesiones nombradas de Playwright de un proyecto. True si existía."""
+    target = project_browser_sessions_dir(project_key, services_root=services_root)
+    if not target.exists():
+        return False
+    shutil.rmtree(target)
+    return True
 
 
 def ensure_browser_session_dir(session_path: Path) -> None:

@@ -5867,12 +5867,40 @@ def validate_browser_session_name(name: str) -> str:
     return name
 
 
+def project_browser_sessions_dir(project_key: str, *, services_root: Path | None = None) -> Path:
+    """Carpeta raíz de todas las sesiones nombradas de Playwright de un proyecto."""
+    project_hash = hashlib.sha256(project_key.encode("utf-8")).hexdigest()[:24]
+    root = services_root if services_root is not None else get_data_dir() / "services"
+    return root / PLAYWRIGHT_SERVER_ID / "sessions" / project_hash
+
+
 def browser_session_dir(project_key: str, engine: str, name: str, *, services_root: Path | None = None) -> Path:
     """Carpeta persistente (--user-data-dir) de una sesión nombrada, aislada por proyecto y motor."""
     clean_name = validate_browser_session_name(name)
-    project_hash = hashlib.sha256(project_key.encode("utf-8")).hexdigest()[:24]
-    root = services_root if services_root is not None else get_data_dir() / "services"
-    return root / PLAYWRIGHT_SERVER_ID / "sessions" / project_hash / engine / clean_name
+    return project_browser_sessions_dir(project_key, services_root=services_root) / engine / clean_name
+
+
+def relocate_project_browser_sessions(from_key: str, to_key: str, *, services_root: Path | None = None) -> bool:
+    """Renombra la carpeta de sesiones nombradas de Playwright al reasignar un proyecto. True si se movió."""
+    src = project_browser_sessions_dir(from_key, services_root=services_root)
+    if not src.exists():
+        return False
+    dst = project_browser_sessions_dir(to_key, services_root=services_root)
+    if src == dst:
+        return False
+    if dst.exists():
+        raise ValueError("El directorio destino ya tiene sesiones de navegador guardadas en ZeroChat.")
+    src.rename(dst)
+    return True
+
+
+def delete_project_browser_sessions(project_key: str, *, services_root: Path | None = None) -> bool:
+    """Elimina la carpeta de sesiones nombradas de Playwright de un proyecto. True si existía."""
+    target = project_browser_sessions_dir(project_key, services_root=services_root)
+    if not target.exists():
+        return False
+    shutil.rmtree(target)
+    return True
 
 
 def ensure_browser_session_dir(session_path: Path) -> None:
@@ -17294,6 +17322,14 @@ def _resolve_delete_project_context(raw_path, ctx: SecurityContext) -> SecurityC
     return SecurityContext(candidate.resolve())
 
 
+def _release_project_browser_session(*project_keys: str) -> None:
+    """Detiene Playwright MCP si mantiene abierta una sesión nombrada de alguno de estos proyectos."""
+    session = active_browser_session()
+    if session is not None and session[0] in project_keys:
+        GLOBAL_MCP_MANAGER.stop(PLAYWRIGHT_SERVER_ID)
+        set_active_browser_session(None, None)
+
+
 def _delete_project(params: dict, ctx: SecurityContext) -> RpcOutcome:
     try:
         target_ctx = _resolve_delete_project_context(params.get("path"), ctx)
@@ -17318,6 +17354,8 @@ def _delete_project(params: dict, ctx: SecurityContext) -> RpcOutcome:
         deleted_ids = delete_project_storage(target_ctx.key)
         forget_conversations(deleted_ids)
         ACCESS_CONTROLLER.drop_project_session(target_ctx.key)
+        _release_project_browser_session(target_ctx.key)
+        delete_project_browser_sessions(target_ctx.key)
         if target is not None and target.exists():
             shutil.rmtree(target)
         is_current = target_ctx.key == ctx.key
@@ -17344,7 +17382,11 @@ def _relocate_project(params: dict, ctx: SecurityContext) -> RpcOutcome:
             raise ValueError("El directorio destino coincide con el proyecto actual.")
         if JOBS.running(from_ctx.key) or JOBS.running(to_ctx.key):
             raise ValueError("Detén los comandos y ejecuciones activas del proyecto antes de reasignarlo.")
+        if project_browser_sessions_dir(from_ctx.key).exists() and project_browser_sessions_dir(to_ctx.key).exists():
+            raise ValueError("El directorio destino ya tiene sesiones de navegador guardadas en ZeroChat.")
         relocated_ids = relocate_project_storage(from_ctx.key, to_ctx.key, relativize_rule=relativize_directory_rule)
+        _release_project_browser_session(from_ctx.key, to_ctx.key)
+        relocate_project_browser_sessions(from_ctx.key, to_ctx.key)
         ACCESS_CONTROLLER.drop_project_session(from_ctx.key)
         ACCESS_CONTROLLER.drop_project_session(to_ctx.key)
         return rpc_result({
