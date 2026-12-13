@@ -65,8 +65,13 @@ def prepare_copilot_home(home: Path) -> None:
     path.write_text(json.dumps({**current, **login}, indent=2) + "\n", encoding="utf-8")
 
 
+def copilot_work_dir() -> str:
+    """Carpeta raíz propia de Copilot CLI bajo ZeroChat (su COPILOT_HOME)."""
+    return str(get_data_dir() / COPILOT_HOME_DIR)
+
+
 def copilot_home() -> str:
-    folder = get_data_dir() / COPILOT_HOME_DIR
+    folder = Path(copilot_work_dir())
     folder.mkdir(parents=True, exist_ok=True)
     prepare_copilot_home(folder)
     return str(folder)

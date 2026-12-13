@@ -9,6 +9,7 @@ import tempfile
 import threading
 import time
 from collections.abc import Callable
+from pathlib import Path
 
 from core.limits import RUN_USAGE_MAX
 from core.version import SOURCE_BACKEND_VERSION
@@ -64,6 +65,11 @@ def _toml_value(value) -> str:
 def _codex_mcp_override(mcp_servers: list[dict] | None) -> str:
     """Serializa la tabla `mcp_servers` para `-c mcp_servers=...` sustituyendo los servidores personales del usuario."""
     return _toml_value(mcp_servers_map(mcp_servers))
+
+
+def codex_work_dir() -> str:
+    """Carpeta raíz propia de Codex CLI (~/.codex)."""
+    return str(Path.home() / ".codex")
 
 
 def codex_command(mcp_servers: list[dict] | None = None, *, repo_instructions: bool = True) -> list[str]:

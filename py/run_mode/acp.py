@@ -335,8 +335,8 @@ def ensure_agy_settings() -> str:
 
 
 def agy_work_dir() -> str:
-    """La carpeta de trabajo propia de agy, donde deja sus borradores y resultados (brain/<sesión>/scratch)."""
-    return str(Path.home() / ".gemini" / "antigravity-cli" / "brain")
+    """Carpeta raíz propia de agy (~/.gemini)."""
+    return str(Path.home() / ".gemini")
 
 
 def agy_command() -> list[str]:

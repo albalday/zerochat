@@ -10,6 +10,7 @@ import tempfile
 import threading
 import time
 import uuid
+from pathlib import Path
 
 from core.limits import RUN_USAGE_MAX
 from run_mode.acp import (
@@ -47,6 +48,11 @@ CLAUDE_PAUSED_MESSAGE = "The run pauses until the user approves or denies this a
 # Qué se evalúa con las reglas de ZeroChat para cada herramienta nativa: tipo de ACP y campo de la ruta.
 _CLAUDE_EDIT_TOOLS = {"Write": "file_path", "Edit": "file_path", "MultiEdit": "file_path", "NotebookEdit": "notebook_path"}
 _CLAUDE_READ_TOOLS = {"Read": "file_path", "Glob": "path", "Grep": "path", "LS": "path"}
+
+
+def claude_work_dir() -> str:
+    """Carpeta raíz propia de Claude Code (~/.claude)."""
+    return str(Path.home() / ".claude")
 
 
 def claude_environment() -> dict[str, str]:

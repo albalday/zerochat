@@ -7794,8 +7794,8 @@ def ensure_agy_settings() -> str:
 
 
 def agy_work_dir() -> str:
-    """La carpeta de trabajo propia de agy, donde deja sus borradores y resultados (brain/<sesión>/scratch)."""
-    return str(Path.home() / ".gemini" / "antigravity-cli" / "brain")
+    """Carpeta raíz propia de agy (~/.gemini)."""
+    return str(Path.home() / ".gemini")
 
 
 def agy_command() -> list[str]:
@@ -8240,8 +8240,13 @@ def prepare_copilot_home(home: Path) -> None:
     path.write_text(json.dumps({**current, **login}, indent=2) + "\n", encoding="utf-8")
 
 
+def copilot_work_dir() -> str:
+    """Carpeta raíz propia de Copilot CLI bajo ZeroChat (su COPILOT_HOME)."""
+    return str(get_data_dir() / COPILOT_HOME_DIR)
+
+
 def copilot_home() -> str:
-    folder = get_data_dir() / COPILOT_HOME_DIR
+    folder = Path(copilot_work_dir())
     folder.mkdir(parents=True, exist_ok=True)
     prepare_copilot_home(folder)
     return str(folder)
@@ -15439,6 +15444,11 @@ _CLAUDE_EDIT_TOOLS = {"Write": "file_path", "Edit": "file_path", "MultiEdit": "f
 _CLAUDE_READ_TOOLS = {"Read": "file_path", "Glob": "path", "Grep": "path", "LS": "path"}
 
 
+def claude_work_dir() -> str:
+    """Carpeta raíz propia de Claude Code (~/.claude)."""
+    return str(Path.home() / ".claude")
+
+
 def claude_environment() -> dict[str, str]:
     env = acp_environment()
     for key in CLAUDE_REMOVED_ENV:
@@ -15888,6 +15898,11 @@ def _toml_value(value) -> str:
 def _codex_mcp_override(mcp_servers: list[dict] | None) -> str:
     """Serializa la tabla `mcp_servers` para `-c mcp_servers=...` sustituyendo los servidores personales del usuario."""
     return _toml_value(mcp_servers_map(mcp_servers))
+
+
+def codex_work_dir() -> str:
+    """Carpeta raíz propia de Codex CLI (~/.codex)."""
+    return str(Path.home() / ".codex")
 
 
 def codex_command(mcp_servers: list[dict] | None = None, *, repo_instructions: bool = True) -> list[str]:
@@ -16752,7 +16767,7 @@ class CliAdapter:
     """Lo específico de cada agente CLI; el resto del ciclo de ejecución (historial, preámbulo, pausa, guardado,
     telemetría y herramientas MCP de ZeroChat) es común."""
     requires_project_write: bool
-    work_dir: Callable[[], str] | None
+    work_dir: Callable[[], str]
     list_models: Callable[[], list[dict]]
     run_turn: Callable[[CliTurnRequest], AcpTurn]
     uses_developer_instructions: bool = False
@@ -16773,7 +16788,7 @@ CLI_ADAPTERS: dict[str, CliAdapter] = {
     ),
     CODEX_CLI_TYPE: CliAdapter(
         requires_project_write=False,
-        work_dir=None,
+        work_dir=lambda: codex_work_dir(),
         list_models=lambda: list_codex_models(),
         run_turn=run_codex_turn,
         uses_developer_instructions=True,
@@ -16783,7 +16798,7 @@ CLI_ADAPTERS: dict[str, CliAdapter] = {
     # Con --setting-sources "" no carga CLAUDE.md ni AGENTS.md del repositorio, haya o no modo proyecto.
     CLAUDE_CLI_TYPE: CliAdapter(
         requires_project_write=False,
-        work_dir=None,
+        work_dir=lambda: claude_work_dir(),
         list_models=lambda: list_claude_models(),
         run_turn=run_claude_turn,
         uses_developer_instructions=True,
@@ -16791,7 +16806,7 @@ CLI_ADAPTERS: dict[str, CliAdapter] = {
     # Copilot pide permiso también para editar dentro del proyecto; el manual va en el preámbulo, como con agy.
     COPILOT_CLI_TYPE: CliAdapter(
         requires_project_write=False,
-        work_dir=None,
+        work_dir=lambda: copilot_work_dir(),
         list_models=lambda: list_copilot_models(),
         run_turn=run_copilot_turn,
         discovers_agents_skills=True,
@@ -17169,8 +17184,7 @@ def run_acp(session: RunSession) -> None:
             session, ctx, stored, history, state, task, is_new_message=is_new_message, from_history=from_history,
             resume_write=resume_write):
         return
-    if adapter.work_dir is not None:
-        allow_acp_work_dir(adapter.work_dir(), ctx)
+    allow_acp_work_dir(adapter.work_dir(), ctx)
     instructions, project_rules = _system_instructions(session, ctx, adapter)
     preamble = _preamble(history, from_history, state,
                          instructions=instructions, include_instructions=not adapter.uses_developer_instructions)

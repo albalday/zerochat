@@ -1096,17 +1096,25 @@ class AcpPermissionTest(unittest.TestCase):
                          ("WebFetch", {"url": "https://a.com"}))
 
     def test_la_carpeta_de_trabajo_del_agente_se_concede_en_sesion_sin_persistir(self):
+        expected = {
+            zerochat.AGY_CLI_TYPE: str(Path("/home/u/.gemini")),
+            zerochat.CODEX_CLI_TYPE: str(Path("/home/u/.codex")),
+            zerochat.CLAUDE_CLI_TYPE: str(Path("/home/u/.claude")),
+            zerochat.COPILOT_CLI_TYPE: str(zerochat.get_data_dir() / zerochat.COPILOT_HOME_DIR),
+        }
         with unittest.mock.patch.object(Path, "home", return_value=Path("/home/u")):
-            work_dir = zerochat.agy_work_dir()
-        self.assertEqual(work_dir, str(Path("/home/u/.gemini/antigravity-cli/brain")))
-        zerochat.allow_acp_work_dir(work_dir, self.ctx)
-        scratch = "/home/u/.gemini/antigravity-cli/brain/abc/scratch/pie.py"
-        self.assertEqual(zerochat.decide_acp_permission({"kind": "edit", "rawInput": {"Path": scratch}}, self.ctx), zerochat.ACP_ALLOW)
-        self.assertEqual(zerochat.decide_acp_permission({"kind": "read", "rawInput": {"Path": scratch}}, self.ctx), zerochat.ACP_ALLOW)
-        self.assertEqual(
-            zerochat.decide_acp_permission({"kind": "execute", "rawInput": {"CommandLine": f"python3 {scratch}"}}, self.ctx),
-            zerochat.ACP_ALLOW,
-        )
+            resolved = {cli_type: adapter.work_dir() for cli_type, adapter in zerochat.CLI_ADAPTERS.items()}
+        self.assertEqual(resolved, expected)
+
+        for work_dir in expected.values():
+            zerochat.allow_acp_work_dir(work_dir, self.ctx)
+            sample = f"{work_dir}/memory/note.py"
+            self.assertEqual(zerochat.decide_acp_permission({"kind": "edit", "rawInput": {"Path": sample}}, self.ctx), zerochat.ACP_ALLOW)
+            self.assertEqual(zerochat.decide_acp_permission({"kind": "read", "rawInput": {"Path": sample}}, self.ctx), zerochat.ACP_ALLOW)
+            self.assertEqual(
+                zerochat.decide_acp_permission({"kind": "execute", "rawInput": {"CommandLine": f"python3 {sample}"}}, self.ctx),
+                zerochat.ACP_ALLOW,
+            )
         self.assertEqual(
             zerochat.decide_acp_permission({"kind": "edit", "rawInput": {"Path": "/data/a.txt"}}, self.ctx),
             zerochat.ACP_DENY,
