@@ -1,5 +1,5 @@
 # Current state
-- Milestone: M113 Sistema de skills, serialización de sesiones de navegador y conversión de WhatsApp
-- Next task: M113-T9 Validación real extremo a extremo de la skill whatsapp: invocación desde otro proyecto en ZeroChat, invocación directa desde un harness CLI externo sin ZeroChat y prueba de cola concurrente sobre semaphore: whatsapp
-- Last closed: M110 (2026-12-09)
+- Milestone: M111 Mejorar sistema de agentes
+- Next task: M111-T1 Notification destination in Settings (ntfy/webhook URL stored obfuscated on the server) and public interface URL for links to ?project=&chat=
+- Last closed: M113 (2026-12-13)
 - Last updated: 2026-12-13
