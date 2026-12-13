@@ -38,6 +38,7 @@ Done when: un agente con notify avisa por ntfy/webhook o por correo con el enlac
 - [x] M111-T23 Relocate orphaned or existing project definitions to an existing directory (2026-12-12)
 - [x] M111-T24 Fix project relocation refresh calling nonexistent ConversationService.loadSavedSessions (2026-12-12)
 - [x] M111-T25 Relocate and delete Playwright named browser sessions with project relocate/delete (2026-12-12)
+- [x] M111-T26 Instruct agy-cli in first-turn preamble to use zerochat MCP ask_user instead of native ask_question (2026-12-13)
 
 ## M112 Consolidación de la memoria privada de los agentes tras la compactación del 2026-12-09: closed 2026-12-09
 

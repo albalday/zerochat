@@ -63,6 +63,13 @@ CLI_PROGRESS_FLUSH_SECONDS = 0.5
 # turno): solo mensajes del usuario y respuestas finales, los más recientes, con estos topes.
 ACP_HISTORY_MAX_CHARS = 20000
 ACP_HISTORY_MESSAGE_MAX_CHARS = 4000
+# agy acp no tiene flag para desactivar su ask_question nativa (a diferencia de Copilot --no-ask-user o Claude --tools):
+# sin esta nota, el modelo elige ask_question (eager) en vez de la MCP lazy zerochat/ask_user y el turno acaba completed
+# en lugar de pausar en needs_input con la tarjeta de opciones.
+AGY_ASK_USER_NOTE = (
+    "When you need to ask the user a multiple-choice question (e.g., to approve a plan or pick an option), "
+    "call the `zerochat` MCP tool `ask_user` (via `call_mcp_tool`), never the built-in `ask_question` tool."
+)
 
 
 def cli_profile_model(session: RunSession) -> str | None:
@@ -82,6 +89,7 @@ class CliAdapter:
     run_turn: Callable[[CliTurnRequest], AcpTurn]
     uses_developer_instructions: bool = False
     discovers_agents_skills: bool = False
+    ask_user_note: str = ""
 
 
 CLI_ADAPTERS: dict[str, CliAdapter] = {
@@ -93,6 +101,7 @@ CLI_ADAPTERS: dict[str, CliAdapter] = {
         list_models=lambda: list_agy_models(),
         run_turn=run_agy_turn,
         discovers_agents_skills=True,
+        ask_user_note=AGY_ASK_USER_NOTE,
     ),
     CODEX_CLI_TYPE: CliAdapter(
         requires_project_write=False,
@@ -242,7 +251,10 @@ def _system_instructions(session: RunSession, ctx, adapter: CliAdapter) -> tuple
     enabled = env.get("enabledTools") or {}
     skills_block = ("" if enabled.get("read_file") is False or _harness_discovers_skills(adapter)
                     else discover_skills(ctx)["block"])
-    return "\n\n---\n\n".join(part for part in (system_prompt, project_block, skills_block) if part), bool(project_block)
+    ask_user_note = adapter.ask_user_note if adapter.ask_user_note and enabled.get(ASK_USER_TOOL) is not False else ""
+    return "\n\n---\n\n".join(
+        part for part in (system_prompt, project_block, skills_block, ask_user_note) if part
+    ), bool(project_block)
 
 
 def _preamble(history: list[dict], from_history: bool, state: dict,

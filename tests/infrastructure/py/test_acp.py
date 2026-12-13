@@ -318,7 +318,7 @@ class AcpRunTest(unittest.TestCase):
         self.assertEqual((conv["agent"], conv["profileId"]), ("informes.linea", "profile:Agy"))
         self.assertEqual(zerochat.get_conversation_acp("session_acp_1"), {"session": "sess-new", "seen": 2})
         prompts = [item["params"]["prompt"][0]["text"] for item in self.log_items() if item["method"] == "session/prompt"]
-        self.assertEqual(prompts, ["Manual\n\n---\n\nHaz ls"])
+        self.assertEqual(prompts, [f"Manual\n\n---\n\n{zerochat.AGY_ASK_USER_NOTE}\n\n---\n\nHaz ls"])
         self.assertEqual([item["params"]["modelId"] for item in self.log_items() if item["method"] == "session/set_model"], ["claude-sonnet-5-5-low"])
 
     def log_items(self):
@@ -649,7 +649,7 @@ class AcpRunTest(unittest.TestCase):
         self.assertTrue(prompt_on.startswith("Manual del proyecto\n\n---\n\n*Project mode:*"))
         self.assertIn("&lt;/project_rules>seguro", prompt_on)
         self.assertIn("<project_state path=\".zerochat/state.md\">\n# State", prompt_on)
-        self.assertEqual(prompt_off, "Manual del proyecto\n\n---\n\nSin proyecto")
+        self.assertEqual(prompt_off, f"Manual del proyecto\n\n---\n\n{zerochat.AGY_ASK_USER_NOTE}\n\n---\n\nSin proyecto")
         with unittest.mock.patch.dict(os.environ, {"FAKE_ACP_MODE": "cancel"}):
             cancelled = self.session(prompt="Cancela", new_id="session_cancel")
             zerochat.run_acp(cancelled)
@@ -698,6 +698,26 @@ class AcpRunTest(unittest.TestCase):
             self.assertFalse(claude_rules)
             self.assertNotIn("*Available skills:*", agy_inst)
             self.assertIn("*Available skills:*", claude_inst)
+
+    def test_agy_recibe_nota_de_ask_user_solo_cuando_esta_activa(self):
+        zerochat.run_acp(self.session(prompt="Primera", new_id="session_agy_ask_note", project_mode=False))
+        self.assertIn(zerochat.AGY_ASK_USER_NOTE, self.prompts()[-1])
+        # En un turno posterior de la misma sesión recargada no se repite la nota.
+        zerochat.run_acp(self.session(prompt="Segunda", conversation_id="session_agy_ask_note", project_mode=False))
+        self.assertNotIn(zerochat.AGY_ASK_USER_NOTE, self.prompts()[-1])
+
+        # Con ask_user desactivado en el proyecto, se omite.
+        zerochat.save_project_environment(self.ctx.key, {"enabledTools": {"ask_user": False}})
+        zerochat.run_acp(self.session(prompt="Sin ask_user", new_id="session_agy_no_ask", project_mode=False))
+        self.assertNotIn(zerochat.AGY_ASK_USER_NOTE, self.prompts()[-1])
+        zerochat.save_project_environment(self.ctx.key, {"enabledTools": {}})
+
+        # Otros adaptadores (que desactivan su pregunta nativa por flag) no la reciben.
+        for cli_type in (zerochat.CLAUDE_CLI_TYPE, zerochat.COPILOT_CLI_TYPE):
+            inst, _ = zerochat._system_instructions(
+                self.session(prompt="x", project_mode=False), self.ctx, zerochat.CLI_ADAPTERS[cli_type]
+            )
+            self.assertNotIn(zerochat.AGY_ASK_USER_NOTE, inst)
 
     def test_un_perfil_agy_cli_rechaza_export_e_ignora_maxsteps_con_aviso(self):
         zerochat.save_general_profile({"name": "Agy", "settings": {"apiType": "agy-cli", "apiUrl": "agy-cli://local"}})
