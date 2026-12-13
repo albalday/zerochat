@@ -526,6 +526,7 @@ def get_data_dir() -> Path:
 # su proyecto vacío y la nombra por su último nivel, igual que a los demás proyectos.
 NO_PROJECT_DIR_NAME = "general"
 SKILLS_DIR_NAME = "skills"
+LOCKS_DIR_NAME = "locks"
 
 
 def get_no_project_dir() -> Path:
@@ -538,6 +539,11 @@ def get_no_project_dir() -> Path:
 def get_skills_dir() -> Path:
     """Devuelve la carpeta global de skills (~/zerochat/skills) sin crearla si no existe."""
     return get_data_dir() / SKILLS_DIR_NAME
+
+
+def get_locks_dir() -> Path:
+    """Devuelve la carpeta global de cerrojos de semáforos de agentes (~/zerochat/locks)."""
+    return get_data_dir() / LOCKS_DIR_NAME
 
 
 def get_venv_dir() -> Path:
@@ -2641,6 +2647,139 @@ async function loadFiles(version) {
 });
 """.replace("__MAX_BYTES__", str(RUNNER_MAX_BYTES)).replace("__VERSION_PATTERN__", json.dumps(UI_VERSION_TITLE_PATTERN)).replace(
     "__BY_VERSION__", RUNNER_CACHE_BY_VERSION).replace("__RUNNER_URL_ENV__", RUNNER_URL_ENV)
+
+# --- run_mode.semaphore ---
+"""Semáforos nombrados multiplataforma para serializar o acotar la concurrencia entre ejecuciones de agentes."""
+
+
+
+
+if os.name == "nt":
+    import msvcrt
+else:
+    import fcntl
+
+SEMAPHORE_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
+MAX_SEMAPHORE_CONCURRENCY = 8
+SEMAPHORE_POLL_SECONDS = 0.2
+
+
+def parse_semaphore_spec(raw: object) -> tuple[str, int]:
+    """Valida `semaphore` (`<nombre>` o `<nombre>:<1..8>`) y devuelve `(nombre, concurrencia)`."""
+    if not isinstance(raw, str) or not raw.strip():
+        raise ValueError(f"semaphore debe ser <nombre> o <nombre>:<1..{MAX_SEMAPHORE_CONCURRENCY}>")
+    text = raw.strip()
+    name, colon, raw_slots = text.partition(":")
+    if not SEMAPHORE_NAME_RE.fullmatch(name):
+        raise ValueError(
+            "semaphore debe tener un nombre de 1-64 caracteres en minúsculas (letras, dígitos, '-' o '_')"
+        )
+    if not colon:
+        return name, 1
+    if not raw_slots.isascii() or not raw_slots.isdigit():
+        raise ValueError(f"semaphore debe indicar una concurrencia entera entre 1 y {MAX_SEMAPHORE_CONCURRENCY}")
+    slots = int(raw_slots)
+    if not 1 <= slots <= MAX_SEMAPHORE_CONCURRENCY:
+        raise ValueError(f"semaphore debe indicar una concurrencia entera entre 1 y {MAX_SEMAPHORE_CONCURRENCY}")
+    return name, slots
+
+
+def validate_semaphore_spec(raw: object) -> str:
+    """Normaliza una especificación de semáforo válida (`<nombre>` si es 1, `<nombre>:<N>` si > 1)."""
+    name, slots = parse_semaphore_spec(raw)
+    return name if slots == 1 else f"{name}:{slots}"
+
+
+def _ensure_locks_dir() -> Path:
+    root = get_locks_dir()
+    root.mkdir(mode=0o700, parents=True, exist_ok=True)
+    if os.name != "nt":
+        root.chmod(0o700)
+    return root
+
+
+def _try_lock_file(lock_path: Path) -> int | None:
+    """Intenta adquirir sin bloqueo el cerrojo exclusivo del SO sobre `lock_path`; devuelve el fd o None."""
+    fd = os.open(lock_path, os.O_CREAT | os.O_RDWR, 0o600)
+    try:
+        if os.name == "nt":
+            if os.fstat(fd).st_size == 0:
+                os.write(fd, b"\0")
+            os.lseek(fd, 0, os.SEEK_SET)
+            msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)  # pyright: ignore[reportAttributeAccessIssue] - solo Windows
+        else:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)  # pyright: ignore[reportPossiblyUnboundVariable]
+        return fd
+    except OSError:
+        os.close(fd)
+        return None
+
+
+def _unlock_file(fd: int) -> None:
+    """Libera el cerrojo del SO y cierra el descriptor."""
+    try:
+        if os.name == "nt":
+            with contextlib.suppress(OSError):
+                os.lseek(fd, 0, os.SEEK_SET)
+                msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)  # pyright: ignore[reportAttributeAccessIssue] - solo Windows
+        else:
+            with contextlib.suppress(OSError):
+                fcntl.flock(fd, fcntl.LOCK_UN)  # pyright: ignore[reportPossiblyUnboundVariable]
+    finally:
+        with contextlib.suppress(OSError):
+            os.close(fd)
+
+
+def _try_acquire_slot(locks_dir: Path, name: str, slots: int) -> int | None:
+    for slot in range(slots):
+        fd = _try_lock_file(locks_dir / f"{name}.{slot}.lock")
+        if fd is not None:
+            return fd
+    return None
+
+
+def _semaphore_deadline(session) -> tuple[float | None, str]:
+    """(instante límite monotonic o None, mensaje de límite si vence) combinando semaphoreTimeout y timeout."""
+    sem_timeout = getattr(session, "semaphore_timeout_seconds", None)
+    run_timeout = getattr(session, "timeout_seconds", None)
+    started = session.started_monotonic
+    spec = session.semaphore
+    if sem_timeout is not None and (run_timeout is None or sem_timeout <= run_timeout):
+        return started + sem_timeout, f"Límite de espera del semáforo '{spec}' ({sem_timeout} s) alcanzado."
+    if run_timeout is not None:
+        return started + run_timeout, f"Límite de {run_timeout} s alcanzado esperando el semáforo '{spec}'."
+    return None, ""
+
+
+@contextlib.contextmanager
+def acquire_run_semaphore(session) -> Iterator[bool]:
+    """Adquiere una ranura del semáforo de `session` antes de arrancar el turno y la libera al terminar.
+    Produce `True` cuando obtiene turno, o `False` tras marcar `reach_limit` si vence el plazo de espera."""
+    spec = getattr(session, "semaphore", None)
+    if not spec:
+        yield True
+        return
+    name, slots = parse_semaphore_spec(spec)
+    locks_dir = _ensure_locks_dir()
+    fd = _try_acquire_slot(locks_dir, name, slots)
+    if fd is None:
+        deadline, limit_message = _semaphore_deadline(session)
+        session.runner_started = True
+        session.set_step(f"Waiting for semaphore: {spec}")
+        while fd is None:
+            now = time.monotonic()
+            if deadline is not None and now >= deadline:
+                session.reach_limit(limit_message)
+                yield False
+                return
+            wait = SEMAPHORE_POLL_SECONDS if deadline is None else min(SEMAPHORE_POLL_SECONDS, max(0.01, deadline - now))
+            time.sleep(wait)
+            fd = _try_acquire_slot(locks_dir, name, slots)
+        session.set_step("")
+    try:
+        yield True
+    finally:
+        _unlock_file(fd)
 
 # --- security.context ---
 """Proyecto de cada petición (SecurityContext): carpeta canónica, rutas resueltas contra ella y clave de su sesión."""
@@ -8207,6 +8346,7 @@ def run_copilot_turn(request: CliTurnRequest) -> AcpTurn:
 RUN_FILE_TEXT_KEYS = ("conversation_id", "prompt", "profile", "fallbackProfile", "agent")
 # Límites opcionales de la ejecución: llamadas al modelo y segundos desde el arranque del proceso, con su máximo.
 RUN_FILE_LIMIT_KEYS = {"maxSteps": 1000, "timeout": 24 * 60 * 60}
+SEMAPHORE_TIMEOUT_MAX = 24 * 60 * 60
 # describeImages: la rama de la base del servidor cuyas imágenes sin descripción recorre la ejecución, una llamada al
 # modelo por imagen con el prompt como instrucción, en lugar de un turno de chat. Se salta las que quedan fuera de sus
 # topes, cada uno con su rango (mínimo, máximo): minImageSide, el lado menor en píxeles (iconos y viñetas);
@@ -8217,7 +8357,7 @@ RUN_FILE_IMAGE_LIMIT_KEYS = {"minImageSide": (0, 10_000), "maxImageMegapixels": 
 # secciones <!-- system --> (systemDataPrompt, el manual del agente) y <!-- prompt --> (la tarea). El texto del cuerpo
 # que no va tras ningún marcador es el system.
 RUN_FILE_HEADER_KEYS = ("agent", "conversation_id", "profile", "fallbackProfile", "controller", "projectMode", "reasoning",
-                        "browserSession", "describeImages") + tuple(RUN_FILE_LIMIT_KEYS) + tuple(RUN_FILE_IMAGE_LIMIT_KEYS)
+                        "browserSession", "semaphore", "semaphoreTimeout", "describeImages") + tuple(RUN_FILE_LIMIT_KEYS) + tuple(RUN_FILE_IMAGE_LIMIT_KEYS)
 RUN_FILE_SECTIONS = {"system": "systemDataPrompt", "prompt": "prompt"}
 _RUN_FILE_BOOLEAN_KEYS = ("controller", "projectMode")
 _RUN_FILE_SECTION = re.compile(r"<!--[ \t]*(system|prompt)[ \t]*-->[ \t]*")
@@ -8225,7 +8365,8 @@ _MARKDOWN_FENCE = re.compile(r"[ ]{0,3}(`{3,}|~{3,})(.*)")
 _MARKDOWN_FENCE_CLOSE = re.compile(r"[ ]{0,3}(`{3,}|~{3,})[ \t]*")
 # Lo que una conversación de agente guarda de su lanzamiento (además del perfil) y repite al continuarla: con
 # fallbackProfile, cada continuación vuelve a probar primero el principal.
-RUN_LAUNCH_KEYS = ("fallbackProfile", "systemDataPrompt", "projectMode", "controller", "reasoning", "browserSession") + tuple(RUN_FILE_LIMIT_KEYS)
+RUN_LAUNCH_KEYS = ("fallbackProfile", "systemDataPrompt", "projectMode", "controller", "reasoning", "browserSession",
+                   "semaphore", "semaphoreTimeout") + tuple(RUN_FILE_LIMIT_KEYS)
 # Niveles de razonamiento de --run-file (los del selector de la interfaz) y el que usa si no indica ninguno. Describir
 # una imagen es percepción, no razonamiento: describeImages va sin él salvo que lo pida, así cada imagen tarda menos.
 DEFAULT_RUN_REASONING = "medium"
@@ -8239,7 +8380,7 @@ def _header_value(key: str, raw: str):
     texto, que parse_run_request rechaza con el mensaje de esa clave si no vale."""
     if key in _RUN_FILE_BOOLEAN_KEYS and raw in ("true", "false"):
         return raw == "true"
-    if (key in RUN_FILE_LIMIT_KEYS or key in RUN_FILE_IMAGE_LIMIT_KEYS) and raw.isascii() and raw.isdigit():
+    if (key in RUN_FILE_LIMIT_KEYS or key in RUN_FILE_IMAGE_LIMIT_KEYS or key == "semaphoreTimeout") and raw.isascii() and raw.isdigit():
         return int(raw)
     return raw
 
@@ -8367,6 +8508,15 @@ def _agent_options(data: dict) -> dict:
         options["controller"] = True
     if "browserSession" in data:
         options["browserSession"] = validate_browser_session_name(data["browserSession"])
+    if "semaphore" in data:
+        options["semaphore"] = validate_semaphore_spec(data["semaphore"])
+        if "semaphoreTimeout" in data:
+            val = data["semaphoreTimeout"]
+            if isinstance(val, bool) or not isinstance(val, int) or not 1 <= val <= SEMAPHORE_TIMEOUT_MAX:
+                raise ValueError(f"semaphoreTimeout debe ser un entero entre 1 y {SEMAPHORE_TIMEOUT_MAX}")
+            options["semaphoreTimeout"] = val
+    elif "semaphoreTimeout" in data:
+        raise ValueError("semaphoreTimeout requiere semaphore")
     return options
 
 
@@ -9099,7 +9249,8 @@ class RunSession(ControllerState):
                  agent: str | None = None, launch: dict | None = None, controller: bool = False,
                  track_run: bool = False, reasoning: str | None = None, subagents: bool = False, browser_session: str | None = None,
                  fallback_profile: str | None = None, reasoning_explicit: bool | None = None,
-                 persist_state: bool = True, allow_project_write: bool = False, describe_images: dict | None = None):
+                 persist_state: bool = True, allow_project_write: bool = False, describe_images: dict | None = None,
+                 semaphore: str | None = None, semaphore_timeout_seconds: int | None = None):
         super().__init__()
         env_run_id = os.environ.get("ZEROCHAT_RUN_ID", "").strip()
         self.run_id = run_id.strip() if (run_id and isinstance(run_id, str) and run_id.strip()) else (env_run_id or secrets.token_urlsafe(24))
@@ -9127,6 +9278,9 @@ class RunSession(ControllerState):
         self.controller = bool(controller or (subagents and not agent and not track_run))
         # browserSession de --run-file: sesión nombrada de Playwright (--user-data-dir por proyecto y motor).
         self.browser_session = browser_session
+        # semaphore y semaphoreTimeout de --run-file: semáforo nombrado en ~/zerochat/locks/ y su plazo máximo de espera.
+        self.semaphore = semaphore
+        self.semaphore_timeout_seconds = semaphore_timeout_seconds
         # projectMode de --run-file: si el runner inyecta las normas y el estado del proyecto; None (--prompt y
         # --conversation) deja el modo proyecto por defecto del runner.
         self.project_mode = project_mode
@@ -12687,7 +12841,8 @@ def _detail(conv: dict, run: dict, controller: ControllerState, offset: int, inc
 INLINE_LAUNCH_FIELDS = {"agent": "agent", "system_prompt": "systemDataPrompt", "profile": "profile",
                         "fallback_profile": "fallbackProfile", "reasoning": "reasoning",
                         "max_steps": "maxSteps", "timeout": "timeout", "conversation_id": "conversation_id",
-                        "browser_session": "browserSession"}
+                        "browser_session": "browserSession", "semaphore": "semaphore",
+                        "semaphore_timeout": "semaphoreTimeout"}
 _RUN_TO_INLINE_FIELDS = {run_key: inline_key for inline_key, run_key in INLINE_LAUNCH_FIELDS.items()}
 
 _RUN_ERROR_PHRASES = (
@@ -12702,6 +12857,9 @@ _RUN_ERROR_PHRASES = (
     ("aparece dos veces en la cabecera", "Duplicate field in the run-file header."),
     ("aparece dos veces", "Duplicate section in the run-file."),
     ("hay texto antes de las secciones", "Text before sections must go inside <!-- system --> or <!-- prompt -->."),
+    ("semaphore debe tener un nombre", "semaphore must have a 1-64 lowercase name of letters, digits, '-' or '_'."),
+    ("semaphore debe indicar una concurrencia", f"semaphore concurrency must be an integer between 1 and {MAX_SEMAPHORE_CONCURRENCY}."),
+    ("semaphore debe ser", f"semaphore must be <name> or <name>:<1..{MAX_SEMAPHORE_CONCURRENCY}>."),
 )
 
 
@@ -12713,6 +12871,7 @@ _RUN_FIELD_ERROR_TEMPLATES = (
     ("no puede tener saltos de línea", "{field} must not contain line breaks."),
     ("marcador de una sección", "{field} must not contain a line with a section marker."),
     ("bloque de código sin cerrar", "{field} must not leave an unclosed code block."),
+    ("requiere semaphore", "{field} requires semaphore."),
 )
 
 
@@ -12725,7 +12884,8 @@ def _format_run_error(exc: ValueError, *, inline: bool) -> str:
     run_field = msg.split(" ", 1)[0]
     field = _RUN_TO_INLINE_FIELDS.get(run_field, run_field) if inline else run_field
     if "debe ser un entero entre 1 y" in msg:
-        return f"{field} must be an integer between 1 and {RUN_FILE_LIMIT_KEYS.get(run_field, '')}."
+        maximum = SEMAPHORE_TIMEOUT_MAX if run_field == "semaphoreTimeout" else RUN_FILE_LIMIT_KEYS.get(run_field, "")
+        return f"{field} must be an integer between 1 and {maximum}."
     for needle, template in _RUN_FIELD_ERROR_TEMPLATES:
         if needle in msg:
             return template.format(field=field)
@@ -12737,9 +12897,9 @@ def _inline_request(fields: dict, prompt: str | None) -> dict:
     (nunca controller ni permisos, herramientas o servicios MCP, que no tienen argumento)."""
     if prompt is None and not fields.get("conversation_id"):
         raise ValueError("Without run_file, give the agent inline: a prompt (or conversation_id to continue one).")
-    if not all(isinstance(value, str) for key, value in fields.items() if key not in ("max_steps", "timeout")):
-        raise ValueError("agent, system_prompt, profile, fallback_profile, reasoning, conversation_id and "
-                         "browser_session must be texts.")
+    if not all(isinstance(value, str) for key, value in fields.items() if key not in ("max_steps", "timeout", "semaphore_timeout")):
+        raise ValueError("agent, system_prompt, profile, fallback_profile, reasoning, conversation_id, "
+                         "browser_session and semaphore must be texts.")
     if prompt is not None and (not isinstance(prompt, str) or not prompt.strip()):
         raise ValueError("prompt must be a non-empty text.")
     run_fields = {INLINE_LAUNCH_FIELDS[key]: value for key, value in fields.items()}
@@ -12762,14 +12922,16 @@ def launch_agent(run_file: str | None = None, prompt: str | None = None, project
                  agent: str | None = None, system_prompt: str | None = None, profile: str | None = None,
                  fallback_profile: str | None = None, reasoning: str | None = None, max_steps: int | None = None,
                  timeout: int | None = None, conversation_id: str | None = None,
-                 browser_session: str | None = None, ctx: SecurityContext | None = None) -> str:
+                 browser_session: str | None = None, semaphore: str | None = None,
+                 semaphore_timeout: int | None = None, ctx: SecurityContext | None = None) -> str:
     """Lanza un agente separado de este controlador y devuelve su conversation_id y run_id: el de su run-file
     `run_file` (ruta dentro del proyecto) o, sin él, el que se da en línea (agent, system_prompt y prompt, con profile,
-    fallback_profile, reasoning, max_steps, timeout, conversation_id y browser_session opcionales).
+    fallback_profile, reasoning, max_steps, timeout, conversation_id, browser_session, semaphore y semaphore_timeout opcionales).
     Con prompt sustituye el del fichero; con project, el agente se lanza en esa carpeta, con su entorno y sus permisos."""
     fields = {key: value for key, value in (("agent", agent), ("system_prompt", system_prompt), ("profile", profile),
               ("fallback_profile", fallback_profile), ("reasoning", reasoning), ("max_steps", max_steps),
-              ("timeout", timeout), ("conversation_id", conversation_id), ("browser_session", browser_session))
+              ("timeout", timeout), ("conversation_id", conversation_id), ("browser_session", browser_session),
+              ("semaphore", semaphore), ("semaphore_timeout", semaphore_timeout))
               if value is not None}
     # Lanzar en otra carpeta es ejecutar en ella: el agente corre con su entorno y sus permisos, y prompt sustituye
     # las instrucciones del run-file.
@@ -14449,7 +14611,7 @@ LAUNCH_AGENT_DEFINITION = {
         "Start an agent as a separate run that keeps going on its own after your turn ends, and return its conversation_id and "
         "run_id: either from its run-file (run_file, for example agents/report.md, which must set an agent) or given "
         "inline without a file (agent, system_prompt with its manual, prompt, and optionally profile, fallback_profile, reasoning, "
-        "max_steps, timeout, conversation_id and browser_session). It runs with the tools and permissions of its project and "
+        "max_steps, timeout, conversation_id, browser_session, semaphore and semaphore_timeout). It runs with the tools and permissions of its project and "
         "is never a controller; the answer also gives runs (running and max at a time on the machine). In the task, ask the agent to "
         "end with its result or the exact path of the output file you assign it (its own, never one another agent writes). "
         "With run_file, prompt replaces the run-file's task; give project to launch an agent of "
@@ -14469,7 +14631,9 @@ LAUNCH_AGENT_DEFINITION = {
             "max_steps": {"type": "integer", "description": f"Inline: at most this many model calls (1 to {RUN_FILE_LIMIT_KEYS['maxSteps']})"},
             "timeout": {"type": "integer", "description": f"Inline: seconds from the start before it stops (1 to {RUN_FILE_LIMIT_KEYS['timeout']})"},
             "conversation_id": {"type": "string", "maxLength": MAX_CONVERSATION_ID_LENGTH, "description": "Inline: continue this conversation of the agent, or create it with this id (default: a new one)"},
-            "browser_session": {"type": "string", "maxLength": 64, "description": "Inline: named persistent Playwright browser session for this project (letters, digits, '-' or '_')"}
+            "browser_session": {"type": "string", "maxLength": 64, "description": "Inline: named persistent Playwright browser session for this project (letters, digits, '-' or '_')"},
+            "semaphore": {"type": "string", "maxLength": 68, "description": "Inline: named semaphore (<name> or <name>:<1..8>, default concurrency 1) shared across runs in ~/zerochat/locks"},
+            "semaphore_timeout": {"type": "integer", "description": f"Inline: max seconds to wait for semaphore (1 to {SEMAPHORE_TIMEOUT_MAX}; default: wait up to the run's total timeout)"}
         }
     }
 }
@@ -18214,7 +18378,7 @@ def build_parser() -> ZeroChatArgumentParser:
     parser.add_argument("--list-profiles", action="store_true", help="Listar los perfiles de conexión generales almacenados en el servidor local")
     parser.add_argument("--prompt", default=None, help="Ejecutar este prompt sin interfaz gráfica con Node.js, imprimir solo la respuesta final y terminar (salida 0 terminado, 1 error de generación, 2 runner cerrado sin resultado, 3 fallo de arranque, 4 argumentos no válidos, 5 pausada a la espera del usuario, con su pregunta en la salida, 6 límite de --run-file alcanzado)")
     parser.add_argument("--conversation", default=None, help="Con --prompt o para continuar, id de la conversación almacenada en SQLite")
-    parser.add_argument("--run-file", default=None, metavar="FICHERO", help="Ejecutar el agente del fichero Markdown (- para leerlo de stdin) en lugar de --prompt, --conversation y --profile: una cabecera entre dos líneas --- con agent (<nombre> o <subconjunto>.<nombre>: marca la conversación nueva como de ese agente), conversation_id (la continúa o, si no existe, la crea con ese id), profile, controller (true: consulta, lanza, detiene y limpia los agentes del proyecto con check_agents, launch_agent, stop_agent y prune_agents), projectMode (true inyecta AGENTS.md y .zerochat/state.md; por defecto no), reasoning (none, low, medium, high o xhigh; medium por defecto), maxSteps, timeout (segundos) y browserSession, y las secciones <!-- system --> (su manual; también el texto sin marcador) y <!-- prompt --> (la tarea); exige un entorno de proyecto guardado, del que salen siempre herramientas y permisos")
+    parser.add_argument("--run-file", default=None, metavar="FICHERO", help="Ejecutar el agente del fichero Markdown (- para leerlo de stdin) en lugar de --prompt, --conversation y --profile: una cabecera entre dos líneas --- con agent (<nombre> o <subconjunto>.<nombre>: marca la conversación nueva como de ese agente), conversation_id (la continúa o, si no existe, la crea con ese id), profile, controller (true: consulta, lanza, detiene y limpia los agentes del proyecto con check_agents, launch_agent, stop_agent y prune_agents), projectMode (true inyecta AGENTS.md y .zerochat/state.md; por defecto no), reasoning (none, low, medium, high o xhigh; medium por defecto), maxSteps, timeout (segundos), semaphore (<nombre> o <nombre>:<1..8>, por defecto 1), semaphoreTimeout (segundos de espera máxima; por defecto el tiempo total de la ejecución) y browserSession, y las secciones <!-- system --> (su manual; también el texto sin marcador) y <!-- prompt --> (la tarea); exige un entorno de proyecto guardado, del que salen siempre herramientas y permisos")
     parser.add_argument("--profile", default=None, help=f"Con --prompt o --conversation, perfil (nombre o id) que se usa solo en esta ejecución, sin cambiar el activo (por defecto: {DEFAULT_RUN_PROFILE} del servidor)")
     parser.add_argument("--log", choices=("on", "off"), default=None, help="Mostrar la cabecera y el registro del servidor (default: on; off en modo ejecución)")
     parser.add_argument("--export", default=None, metavar="FICHERO", help=f"Con --prompt, --conversation o --run-file, guardar la conversación en FICHERO; el formato sale de la extensión ({', '.join(RUN_EXPORT_FORMATS)})")
@@ -18411,7 +18575,9 @@ def run_session_from_args(parser: ZeroChatArgumentParser, args) -> RunSession | 
                                 controller=bool(options.get("controller")), track_run=args.run_file is not None,
                                 reasoning=options.get("reasoning"), subagents=subagents, browser_session=options.get("browserSession"),
                                 fallback_profile=fallback_profile, reasoning_explicit=explicit_reasoning,
-                                allow_project_write=allow_project_write, describe_images=describe_images)
+                                allow_project_write=allow_project_write, describe_images=describe_images,
+                                semaphore=options.get("semaphore"),
+                                semaphore_timeout_seconds=options.get("semaphoreTimeout"))
     for warning in filter(None, (missing_profile_warning, cli_ignored_options_warning(profile_name, options))):
         session.add_warning(warning, label="Aviso")
     return session
@@ -18671,18 +18837,23 @@ def main():
 
 
 def _run(parser: ZeroChatArgumentParser, args, session: RunSession):
-    """Una ejecución: el turno con su perfil, por el runner de Node o por el agente CLI, y, si no llegó al modelo y hay
-    perfil de respaldo, otra vez con él por su motor (take_fallback). El paso de Node a Node lo hace el supervisor sin
-    cerrar el servidor; los demás, aquí, tras terminar el primer intento. Sale con el resultado del último."""
+    """Una ejecución: adquiere su semáforo si lo declara, hace el turno con su perfil por el runner de Node o por el
+    agente CLI y, si no llegó al modelo y hay perfil de respaldo, otra vez con él por su motor (take_fallback). El paso
+    de Node a Node lo hace el supervisor sin cerrar el servidor; los demás, aquí, tras terminar el primer intento."""
     _prepare_run_environment(parser, args, session)
     result_out = redirect_log(args)
-    first = True
-    while first or take_fallback(session):
-        if is_cli_run(session):
-            _start_acp(session)
-        else:
-            _start(parser, args, session)
-        first = False
+    for name in ("SIGTERM", "SIGINT", "SIGHUP"):
+        if hasattr(signal, name):
+            signal.signal(getattr(signal, name), lambda _signum, _frame: sys.exit(RUN_EXIT_NO_RESULT))
+    with acquire_run_semaphore(session) as acquired:
+        if acquired:
+            first = True
+            while first or take_fallback(session):
+                if is_cli_run(session):
+                    _start_acp(session)
+                else:
+                    _start(parser, args, session)
+                first = False
     finish_run(result_out)
 
 

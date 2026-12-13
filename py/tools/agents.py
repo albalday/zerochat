@@ -26,6 +26,7 @@ from run_mode.run_file import (
     RUN_FILE_LIMIT_KEYS,
     RUN_FILE_MAX_BYTES,
     RUN_LAUNCH_KEYS,
+    SEMAPHORE_TIMEOUT_MAX,
     format_run_request,
     parse_run_request,
     parse_run_request_explicit,
@@ -37,6 +38,7 @@ from run_mode.run_profiles import (
     resolve_run_profiles,
     strip_implicit_cli_reasoning,
 )
+from run_mode.semaphore import MAX_SEMAPHORE_CONCURRENCY
 from run_mode.state import (
     MAX_CONCURRENT_RUNS,
     RUN_INTERRUPTED_ERROR,
@@ -463,7 +465,8 @@ def _detail(conv: dict, run: dict, controller: ControllerState, offset: int, inc
 INLINE_LAUNCH_FIELDS = {"agent": "agent", "system_prompt": "systemDataPrompt", "profile": "profile",
                         "fallback_profile": "fallbackProfile", "reasoning": "reasoning",
                         "max_steps": "maxSteps", "timeout": "timeout", "conversation_id": "conversation_id",
-                        "browser_session": "browserSession"}
+                        "browser_session": "browserSession", "semaphore": "semaphore",
+                        "semaphore_timeout": "semaphoreTimeout"}
 _RUN_TO_INLINE_FIELDS = {run_key: inline_key for inline_key, run_key in INLINE_LAUNCH_FIELDS.items()}
 
 _RUN_ERROR_PHRASES = (
@@ -478,6 +481,9 @@ _RUN_ERROR_PHRASES = (
     ("aparece dos veces en la cabecera", "Duplicate field in the run-file header."),
     ("aparece dos veces", "Duplicate section in the run-file."),
     ("hay texto antes de las secciones", "Text before sections must go inside <!-- system --> or <!-- prompt -->."),
+    ("semaphore debe tener un nombre", "semaphore must have a 1-64 lowercase name of letters, digits, '-' or '_'."),
+    ("semaphore debe indicar una concurrencia", f"semaphore concurrency must be an integer between 1 and {MAX_SEMAPHORE_CONCURRENCY}."),
+    ("semaphore debe ser", f"semaphore must be <name> or <name>:<1..{MAX_SEMAPHORE_CONCURRENCY}>."),
 )
 
 
@@ -489,6 +495,7 @@ _RUN_FIELD_ERROR_TEMPLATES = (
     ("no puede tener saltos de línea", "{field} must not contain line breaks."),
     ("marcador de una sección", "{field} must not contain a line with a section marker."),
     ("bloque de código sin cerrar", "{field} must not leave an unclosed code block."),
+    ("requiere semaphore", "{field} requires semaphore."),
 )
 
 
@@ -501,7 +508,8 @@ def _format_run_error(exc: ValueError, *, inline: bool) -> str:
     run_field = msg.split(" ", 1)[0]
     field = _RUN_TO_INLINE_FIELDS.get(run_field, run_field) if inline else run_field
     if "debe ser un entero entre 1 y" in msg:
-        return f"{field} must be an integer between 1 and {RUN_FILE_LIMIT_KEYS.get(run_field, '')}."
+        maximum = SEMAPHORE_TIMEOUT_MAX if run_field == "semaphoreTimeout" else RUN_FILE_LIMIT_KEYS.get(run_field, "")
+        return f"{field} must be an integer between 1 and {maximum}."
     for needle, template in _RUN_FIELD_ERROR_TEMPLATES:
         if needle in msg:
             return template.format(field=field)
@@ -513,9 +521,9 @@ def _inline_request(fields: dict, prompt: str | None) -> dict:
     (nunca controller ni permisos, herramientas o servicios MCP, que no tienen argumento)."""
     if prompt is None and not fields.get("conversation_id"):
         raise ValueError("Without run_file, give the agent inline: a prompt (or conversation_id to continue one).")
-    if not all(isinstance(value, str) for key, value in fields.items() if key not in ("max_steps", "timeout")):
-        raise ValueError("agent, system_prompt, profile, fallback_profile, reasoning, conversation_id and "
-                         "browser_session must be texts.")
+    if not all(isinstance(value, str) for key, value in fields.items() if key not in ("max_steps", "timeout", "semaphore_timeout")):
+        raise ValueError("agent, system_prompt, profile, fallback_profile, reasoning, conversation_id, "
+                         "browser_session and semaphore must be texts.")
     if prompt is not None and (not isinstance(prompt, str) or not prompt.strip()):
         raise ValueError("prompt must be a non-empty text.")
     run_fields = {INLINE_LAUNCH_FIELDS[key]: value for key, value in fields.items()}
@@ -538,14 +546,16 @@ def launch_agent(run_file: str | None = None, prompt: str | None = None, project
                  agent: str | None = None, system_prompt: str | None = None, profile: str | None = None,
                  fallback_profile: str | None = None, reasoning: str | None = None, max_steps: int | None = None,
                  timeout: int | None = None, conversation_id: str | None = None,
-                 browser_session: str | None = None, ctx: SecurityContext | None = None) -> str:
+                 browser_session: str | None = None, semaphore: str | None = None,
+                 semaphore_timeout: int | None = None, ctx: SecurityContext | None = None) -> str:
     """Lanza un agente separado de este controlador y devuelve su conversation_id y run_id: el de su run-file
     `run_file` (ruta dentro del proyecto) o, sin él, el que se da en línea (agent, system_prompt y prompt, con profile,
-    fallback_profile, reasoning, max_steps, timeout, conversation_id y browser_session opcionales).
+    fallback_profile, reasoning, max_steps, timeout, conversation_id, browser_session, semaphore y semaphore_timeout opcionales).
     Con prompt sustituye el del fichero; con project, el agente se lanza en esa carpeta, con su entorno y sus permisos."""
     fields = {key: value for key, value in (("agent", agent), ("system_prompt", system_prompt), ("profile", profile),
               ("fallback_profile", fallback_profile), ("reasoning", reasoning), ("max_steps", max_steps),
-              ("timeout", timeout), ("conversation_id", conversation_id), ("browser_session", browser_session))
+              ("timeout", timeout), ("conversation_id", conversation_id), ("browser_session", browser_session),
+              ("semaphore", semaphore), ("semaphore_timeout", semaphore_timeout))
               if value is not None}
     # Lanzar en otra carpeta es ejecutar en ella: el agente corre con su entorno y sus permisos, y prompt sustituye
     # las instrucciones del run-file.

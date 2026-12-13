@@ -69,6 +69,7 @@ def get_data_dir() -> Path:
 # su proyecto vacío y la nombra por su último nivel, igual que a los demás proyectos.
 NO_PROJECT_DIR_NAME = "general"
 SKILLS_DIR_NAME = "skills"
+LOCKS_DIR_NAME = "locks"
 
 
 def get_no_project_dir() -> Path:
@@ -81,6 +82,11 @@ def get_no_project_dir() -> Path:
 def get_skills_dir() -> Path:
     """Devuelve la carpeta global de skills (~/zerochat/skills) sin crearla si no existe."""
     return get_data_dir() / SKILLS_DIR_NAME
+
+
+def get_locks_dir() -> Path:
+    """Devuelve la carpeta global de cerrojos de semáforos de agentes (~/zerochat/locks)."""
+    return get_data_dir() / LOCKS_DIR_NAME
 
 
 def get_venv_dir() -> Path:

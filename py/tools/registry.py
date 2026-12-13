@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from core.environment import DETECTED_OS
 from core.limits import MAX_COMMAND_LENGTH, MAX_PATH_LENGTH, MAX_TOOL_TEXT_ARG_LENGTH, RUN_REASONING_LEVELS
-from run_mode.run_file import DEFAULT_RUN_REASONING, RUN_FILE_LIMIT_KEYS
+from run_mode.run_file import DEFAULT_RUN_REASONING, RUN_FILE_LIMIT_KEYS, SEMAPHORE_TIMEOUT_MAX
 from storage.db import MAX_AGENT_ID_LENGTH, MAX_CONVERSATION_ID_LENGTH, MAX_PROFILE_NAME_LENGTH, MAX_PROJECT_PROMPT_LENGTH
 from tools.agents import (
     AGENT_LIST_RESULT_MAX_CHARS,
@@ -348,7 +348,7 @@ LAUNCH_AGENT_DEFINITION = {
         "Start an agent as a separate run that keeps going on its own after your turn ends, and return its conversation_id and "
         "run_id: either from its run-file (run_file, for example agents/report.md, which must set an agent) or given "
         "inline without a file (agent, system_prompt with its manual, prompt, and optionally profile, fallback_profile, reasoning, "
-        "max_steps, timeout, conversation_id and browser_session). It runs with the tools and permissions of its project and "
+        "max_steps, timeout, conversation_id, browser_session, semaphore and semaphore_timeout). It runs with the tools and permissions of its project and "
         "is never a controller; the answer also gives runs (running and max at a time on the machine). In the task, ask the agent to "
         "end with its result or the exact path of the output file you assign it (its own, never one another agent writes). "
         "With run_file, prompt replaces the run-file's task; give project to launch an agent of "
@@ -368,7 +368,9 @@ LAUNCH_AGENT_DEFINITION = {
             "max_steps": {"type": "integer", "description": f"Inline: at most this many model calls (1 to {RUN_FILE_LIMIT_KEYS['maxSteps']})"},
             "timeout": {"type": "integer", "description": f"Inline: seconds from the start before it stops (1 to {RUN_FILE_LIMIT_KEYS['timeout']})"},
             "conversation_id": {"type": "string", "maxLength": MAX_CONVERSATION_ID_LENGTH, "description": "Inline: continue this conversation of the agent, or create it with this id (default: a new one)"},
-            "browser_session": {"type": "string", "maxLength": 64, "description": "Inline: named persistent Playwright browser session for this project (letters, digits, '-' or '_')"}
+            "browser_session": {"type": "string", "maxLength": 64, "description": "Inline: named persistent Playwright browser session for this project (letters, digits, '-' or '_')"},
+            "semaphore": {"type": "string", "maxLength": 68, "description": "Inline: named semaphore (<name> or <name>:<1..8>, default concurrency 1) shared across runs in ~/zerochat/locks"},
+            "semaphore_timeout": {"type": "integer", "description": f"Inline: max seconds to wait for semaphore (1 to {SEMAPHORE_TIMEOUT_MAX}; default: wait up to the run's total timeout)"}
         }
     }
 }

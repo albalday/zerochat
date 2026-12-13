@@ -7,6 +7,7 @@ import re
 from browser.config import validate_browser_session_name
 from core.limits import MAX_HTTP_BODY_BYTES, RUN_REASONING_LEVELS
 from rag.store import RAG_PART_MAX_BYTES, validate_rag_id
+from run_mode.semaphore import validate_semaphore_spec
 from storage.db import _validate_conversation_id, validate_agent_id, validate_project_prompt
 
 
@@ -17,6 +18,7 @@ from storage.db import _validate_conversation_id, validate_agent_id, validate_pr
 RUN_FILE_TEXT_KEYS = ("conversation_id", "prompt", "profile", "fallbackProfile", "agent")
 # Límites opcionales de la ejecución: llamadas al modelo y segundos desde el arranque del proceso, con su máximo.
 RUN_FILE_LIMIT_KEYS = {"maxSteps": 1000, "timeout": 24 * 60 * 60}
+SEMAPHORE_TIMEOUT_MAX = 24 * 60 * 60
 # describeImages: la rama de la base del servidor cuyas imágenes sin descripción recorre la ejecución, una llamada al
 # modelo por imagen con el prompt como instrucción, en lugar de un turno de chat. Se salta las que quedan fuera de sus
 # topes, cada uno con su rango (mínimo, máximo): minImageSide, el lado menor en píxeles (iconos y viñetas);
@@ -27,7 +29,7 @@ RUN_FILE_IMAGE_LIMIT_KEYS = {"minImageSide": (0, 10_000), "maxImageMegapixels": 
 # secciones <!-- system --> (systemDataPrompt, el manual del agente) y <!-- prompt --> (la tarea). El texto del cuerpo
 # que no va tras ningún marcador es el system.
 RUN_FILE_HEADER_KEYS = ("agent", "conversation_id", "profile", "fallbackProfile", "controller", "projectMode", "reasoning",
-                        "browserSession", "describeImages") + tuple(RUN_FILE_LIMIT_KEYS) + tuple(RUN_FILE_IMAGE_LIMIT_KEYS)
+                        "browserSession", "semaphore", "semaphoreTimeout", "describeImages") + tuple(RUN_FILE_LIMIT_KEYS) + tuple(RUN_FILE_IMAGE_LIMIT_KEYS)
 RUN_FILE_SECTIONS = {"system": "systemDataPrompt", "prompt": "prompt"}
 _RUN_FILE_BOOLEAN_KEYS = ("controller", "projectMode")
 _RUN_FILE_SECTION = re.compile(r"<!--[ \t]*(system|prompt)[ \t]*-->[ \t]*")
@@ -35,7 +37,8 @@ _MARKDOWN_FENCE = re.compile(r"[ ]{0,3}(`{3,}|~{3,})(.*)")
 _MARKDOWN_FENCE_CLOSE = re.compile(r"[ ]{0,3}(`{3,}|~{3,})[ \t]*")
 # Lo que una conversación de agente guarda de su lanzamiento (además del perfil) y repite al continuarla: con
 # fallbackProfile, cada continuación vuelve a probar primero el principal.
-RUN_LAUNCH_KEYS = ("fallbackProfile", "systemDataPrompt", "projectMode", "controller", "reasoning", "browserSession") + tuple(RUN_FILE_LIMIT_KEYS)
+RUN_LAUNCH_KEYS = ("fallbackProfile", "systemDataPrompt", "projectMode", "controller", "reasoning", "browserSession",
+                   "semaphore", "semaphoreTimeout") + tuple(RUN_FILE_LIMIT_KEYS)
 # Niveles de razonamiento de --run-file (los del selector de la interfaz) y el que usa si no indica ninguno. Describir
 # una imagen es percepción, no razonamiento: describeImages va sin él salvo que lo pida, así cada imagen tarda menos.
 DEFAULT_RUN_REASONING = "medium"
@@ -49,7 +52,7 @@ def _header_value(key: str, raw: str):
     texto, que parse_run_request rechaza con el mensaje de esa clave si no vale."""
     if key in _RUN_FILE_BOOLEAN_KEYS and raw in ("true", "false"):
         return raw == "true"
-    if (key in RUN_FILE_LIMIT_KEYS or key in RUN_FILE_IMAGE_LIMIT_KEYS) and raw.isascii() and raw.isdigit():
+    if (key in RUN_FILE_LIMIT_KEYS or key in RUN_FILE_IMAGE_LIMIT_KEYS or key == "semaphoreTimeout") and raw.isascii() and raw.isdigit():
         return int(raw)
     return raw
 
@@ -177,6 +180,15 @@ def _agent_options(data: dict) -> dict:
         options["controller"] = True
     if "browserSession" in data:
         options["browserSession"] = validate_browser_session_name(data["browserSession"])
+    if "semaphore" in data:
+        options["semaphore"] = validate_semaphore_spec(data["semaphore"])
+        if "semaphoreTimeout" in data:
+            val = data["semaphoreTimeout"]
+            if isinstance(val, bool) or not isinstance(val, int) or not 1 <= val <= SEMAPHORE_TIMEOUT_MAX:
+                raise ValueError(f"semaphoreTimeout debe ser un entero entre 1 y {SEMAPHORE_TIMEOUT_MAX}")
+            options["semaphoreTimeout"] = val
+    elif "semaphoreTimeout" in data:
+        raise ValueError("semaphoreTimeout requiere semaphore")
     return options
 
 

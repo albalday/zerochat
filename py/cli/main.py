@@ -45,6 +45,7 @@ from run_mode.run_profiles import (
     resolve_run_profiles,
     strip_implicit_cli_reasoning,
 )
+from run_mode.semaphore import acquire_run_semaphore
 from run_mode.state import (
     RUN_EXIT_ARGS,
     RUN_EXIT_BUSY,
@@ -121,7 +122,7 @@ def build_parser() -> ZeroChatArgumentParser:
     parser.add_argument("--list-profiles", action="store_true", help="Listar los perfiles de conexión generales almacenados en el servidor local")
     parser.add_argument("--prompt", default=None, help="Ejecutar este prompt sin interfaz gráfica con Node.js, imprimir solo la respuesta final y terminar (salida 0 terminado, 1 error de generación, 2 runner cerrado sin resultado, 3 fallo de arranque, 4 argumentos no válidos, 5 pausada a la espera del usuario, con su pregunta en la salida, 6 límite de --run-file alcanzado)")
     parser.add_argument("--conversation", default=None, help="Con --prompt o para continuar, id de la conversación almacenada en SQLite")
-    parser.add_argument("--run-file", default=None, metavar="FICHERO", help="Ejecutar el agente del fichero Markdown (- para leerlo de stdin) en lugar de --prompt, --conversation y --profile: una cabecera entre dos líneas --- con agent (<nombre> o <subconjunto>.<nombre>: marca la conversación nueva como de ese agente), conversation_id (la continúa o, si no existe, la crea con ese id), profile, controller (true: consulta, lanza, detiene y limpia los agentes del proyecto con check_agents, launch_agent, stop_agent y prune_agents), projectMode (true inyecta AGENTS.md y .zerochat/state.md; por defecto no), reasoning (none, low, medium, high o xhigh; medium por defecto), maxSteps, timeout (segundos) y browserSession, y las secciones <!-- system --> (su manual; también el texto sin marcador) y <!-- prompt --> (la tarea); exige un entorno de proyecto guardado, del que salen siempre herramientas y permisos")
+    parser.add_argument("--run-file", default=None, metavar="FICHERO", help="Ejecutar el agente del fichero Markdown (- para leerlo de stdin) en lugar de --prompt, --conversation y --profile: una cabecera entre dos líneas --- con agent (<nombre> o <subconjunto>.<nombre>: marca la conversación nueva como de ese agente), conversation_id (la continúa o, si no existe, la crea con ese id), profile, controller (true: consulta, lanza, detiene y limpia los agentes del proyecto con check_agents, launch_agent, stop_agent y prune_agents), projectMode (true inyecta AGENTS.md y .zerochat/state.md; por defecto no), reasoning (none, low, medium, high o xhigh; medium por defecto), maxSteps, timeout (segundos), semaphore (<nombre> o <nombre>:<1..8>, por defecto 1), semaphoreTimeout (segundos de espera máxima; por defecto el tiempo total de la ejecución) y browserSession, y las secciones <!-- system --> (su manual; también el texto sin marcador) y <!-- prompt --> (la tarea); exige un entorno de proyecto guardado, del que salen siempre herramientas y permisos")
     parser.add_argument("--profile", default=None, help=f"Con --prompt o --conversation, perfil (nombre o id) que se usa solo en esta ejecución, sin cambiar el activo (por defecto: {DEFAULT_RUN_PROFILE} del servidor)")
     parser.add_argument("--log", choices=("on", "off"), default=None, help="Mostrar la cabecera y el registro del servidor (default: on; off en modo ejecución)")
     parser.add_argument("--export", default=None, metavar="FICHERO", help=f"Con --prompt, --conversation o --run-file, guardar la conversación en FICHERO; el formato sale de la extensión ({', '.join(RUN_EXPORT_FORMATS)})")
@@ -318,7 +319,9 @@ def run_session_from_args(parser: ZeroChatArgumentParser, args) -> RunSession | 
                                 controller=bool(options.get("controller")), track_run=args.run_file is not None,
                                 reasoning=options.get("reasoning"), subagents=subagents, browser_session=options.get("browserSession"),
                                 fallback_profile=fallback_profile, reasoning_explicit=explicit_reasoning,
-                                allow_project_write=allow_project_write, describe_images=describe_images)
+                                allow_project_write=allow_project_write, describe_images=describe_images,
+                                semaphore=options.get("semaphore"),
+                                semaphore_timeout_seconds=options.get("semaphoreTimeout"))
     for warning in filter(None, (missing_profile_warning, cli_ignored_options_warning(profile_name, options))):
         session.add_warning(warning, label="Aviso")
     return session
@@ -578,18 +581,23 @@ def main():
 
 
 def _run(parser: ZeroChatArgumentParser, args, session: RunSession):
-    """Una ejecución: el turno con su perfil, por el runner de Node o por el agente CLI, y, si no llegó al modelo y hay
-    perfil de respaldo, otra vez con él por su motor (take_fallback). El paso de Node a Node lo hace el supervisor sin
-    cerrar el servidor; los demás, aquí, tras terminar el primer intento. Sale con el resultado del último."""
+    """Una ejecución: adquiere su semáforo si lo declara, hace el turno con su perfil por el runner de Node o por el
+    agente CLI y, si no llegó al modelo y hay perfil de respaldo, otra vez con él por su motor (take_fallback). El paso
+    de Node a Node lo hace el supervisor sin cerrar el servidor; los demás, aquí, tras terminar el primer intento."""
     _prepare_run_environment(parser, args, session)
     result_out = redirect_log(args)
-    first = True
-    while first or take_fallback(session):
-        if is_cli_run(session):
-            _start_acp(session)
-        else:
-            _start(parser, args, session)
-        first = False
+    for name in ("SIGTERM", "SIGINT", "SIGHUP"):
+        if hasattr(signal, name):
+            signal.signal(getattr(signal, name), lambda _signum, _frame: sys.exit(RUN_EXIT_NO_RESULT))
+    with acquire_run_semaphore(session) as acquired:
+        if acquired:
+            first = True
+            while first or take_fallback(session):
+                if is_cli_run(session):
+                    _start_acp(session)
+                else:
+                    _start(parser, args, session)
+                first = False
     finish_run(result_out)
 
 
