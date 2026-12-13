@@ -19,7 +19,7 @@ import time
 import uuid
 from pathlib import Path
 
-from core.limits import RUN_REASONING_LEVELS, TOOL_WAIT_MAX_SECONDS
+from core.limits import MAX_CONCURRENT_RUNS, RUN_REASONING_LEVELS, TOOL_WAIT_MAX_SECONDS
 from core.live_events import live_change_seq, wait_live_change
 from core.process import _kill_process_tree
 from run_mode.run_file import (
@@ -38,9 +38,7 @@ from run_mode.run_profiles import (
     resolve_run_profiles,
     strip_implicit_cli_reasoning,
 )
-from run_mode.semaphore import MAX_SEMAPHORE_CONCURRENCY
 from run_mode.state import (
-    MAX_CONCURRENT_RUNS,
     RUN_INTERRUPTED_ERROR,
     INTERFACE_CONTROLLER,
     ControllerState,
@@ -482,8 +480,8 @@ _RUN_ERROR_PHRASES = (
     ("aparece dos veces", "Duplicate section in the run-file."),
     ("hay texto antes de las secciones", "Text before sections must go inside <!-- system --> or <!-- prompt -->."),
     ("semaphore debe tener un nombre", "semaphore must have a 1-64 lowercase name of letters, digits, '-' or '_'."),
-    ("semaphore debe indicar una concurrencia", f"semaphore concurrency must be an integer between 1 and {MAX_SEMAPHORE_CONCURRENCY}."),
-    ("semaphore debe ser", f"semaphore must be <name> or <name>:<1..{MAX_SEMAPHORE_CONCURRENCY}>."),
+    ("semaphore debe indicar una concurrencia", f"semaphore concurrency must be an integer between 1 and {MAX_CONCURRENT_RUNS}."),
+    ("semaphore debe ser", f"semaphore must be <name> or <name>:<1..{MAX_CONCURRENT_RUNS}>."),
 )
 
 

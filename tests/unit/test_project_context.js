@@ -127,6 +127,12 @@ test('ProjectContext.refreshSkills y ChatEngine - refresca con o sin projectMode
   const secondTurn = ProjectContext.turnContext({ ...prevConfig, projectMode: false });
   assert.equal(secondTurn.skills.skills[0].name, 'fresh');
 
+  // Al cambiar de proyecto, turnContext no filtra el catálogo del proyecto anterior antes del refresco.
+  State.set('mcp', { status: 'connected', serverInfo: { cwd: '/other-repo', noProjectDir: '/general' } });
+  assert.equal(ProjectContext.turnContext({ ...prevConfig, projectMode: false }).skills, null);
+  State.set('mcp', { status: 'connected', serverInfo: { cwd: '/repo', noProjectDir: '/general' } });
+  await ProjectContext.refreshSkills();
+
   // En buildEffectiveMessages: skillsBlock va tras projectBlock y antes de RAG y fecha.
   const built = Engine.buildEffectiveMessages(
     [{ role: 'user', content: 'Hola', timestamp: '2026-12-13T12:00:00Z' }],

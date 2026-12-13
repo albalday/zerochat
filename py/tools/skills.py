@@ -28,12 +28,15 @@ def _is_valid_skill_name(name: str) -> bool:
 
 
 def _unquote_yaml_scalar(value: str) -> str:
-    """Retira comillas simples o dobles envolventes de un escalar YAML sencillo."""
+    """Retira comillas envolventes o comentarios en línea (` #`) de un escalar YAML sencillo."""
     if len(value) >= 2 and value[0] == '"' and value[-1] == '"':
         inner = value[1:-1]
         return inner.replace('\\"', '"').replace("\\\\", "\\")
     if len(value) >= 2 and value[0] == "'" and value[-1] == "'":
         return value[1:-1].replace("''", "'")
+    for idx, ch in enumerate(value):
+        if ch == "#" and idx > 0 and value[idx - 1] in (" ", "\t"):
+            return value[:idx].rstrip()
     return value
 
 

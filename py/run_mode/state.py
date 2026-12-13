@@ -16,7 +16,7 @@ import uuid
 from pathlib import Path
 
 from core.environment import DETECTED_OS, get_no_project_dir
-from core.limits import RUN_REASONING_LEVELS, RUN_USAGE_MAX
+from core.limits import MAX_CONCURRENT_RUNS, RUN_REASONING_LEVELS, RUN_USAGE_MAX
 from core.logging import console_error, log_event, timestamp_message
 from core.live_events import notify_live_change
 from core.process import _kill_process_tree, _pid_alive, _process_start_token, wait_pid_exit
@@ -294,11 +294,6 @@ def check_no_active_run(conv_id: str, own_run_id: str | None = None):
     existing = get_run_state(conv_id)
     if existing and existing.get("status") == "running" and existing.get("run_id") != own_run_id and run_process_alive(existing):
         raise ValueError(f"Ya hay una ejecución en marcha para la conversación '{conv_id}'.")
-
-
-# Ejecuciones en marcha a la vez en esta máquina, las lance la interfaz o un agente: frena a un orquestador
-# que lanza demasiados agentes y a un agente que se relanza en cadena.
-MAX_CONCURRENT_RUNS = 8
 
 
 def running_run_count() -> int:

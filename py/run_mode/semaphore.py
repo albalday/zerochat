@@ -10,34 +10,36 @@ from collections.abc import Iterator
 from pathlib import Path
 
 from core.environment import get_locks_dir
+from core.limits import MAX_CONCURRENT_RUNS
 
 if os.name == "nt":
     import msvcrt
 else:
     import fcntl
 
-SEMAPHORE_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
-MAX_SEMAPHORE_CONCURRENCY = 8
+MAX_SEMAPHORE_NAME_LENGTH = 64
+MAX_SEMAPHORE_SPEC_LENGTH = MAX_SEMAPHORE_NAME_LENGTH + 1 + len(str(MAX_CONCURRENT_RUNS))
+SEMAPHORE_NAME_RE = re.compile(rf"^[a-z0-9][a-z0-9_-]{{0,{MAX_SEMAPHORE_NAME_LENGTH - 1}}}$")
 SEMAPHORE_POLL_SECONDS = 0.2
 
 
 def parse_semaphore_spec(raw: object) -> tuple[str, int]:
-    """Valida `semaphore` (`<nombre>` o `<nombre>:<1..8>`) y devuelve `(nombre, concurrencia)`."""
+    """Valida `semaphore` (`<nombre>` o `<nombre>:<1..MAX_CONCURRENT_RUNS>`) y devuelve `(nombre, concurrencia)`."""
     if not isinstance(raw, str) or not raw.strip():
-        raise ValueError(f"semaphore debe ser <nombre> o <nombre>:<1..{MAX_SEMAPHORE_CONCURRENCY}>")
+        raise ValueError(f"semaphore debe ser <nombre> o <nombre>:<1..{MAX_CONCURRENT_RUNS}>")
     text = raw.strip()
     name, colon, raw_slots = text.partition(":")
     if not SEMAPHORE_NAME_RE.fullmatch(name):
         raise ValueError(
-            "semaphore debe tener un nombre de 1-64 caracteres en minúsculas (letras, dígitos, '-' o '_')"
+            f"semaphore debe tener un nombre de 1-{MAX_SEMAPHORE_NAME_LENGTH} caracteres en minúsculas (letras, dígitos, '-' o '_')"
         )
     if not colon:
         return name, 1
     if not raw_slots.isascii() or not raw_slots.isdigit():
-        raise ValueError(f"semaphore debe indicar una concurrencia entera entre 1 y {MAX_SEMAPHORE_CONCURRENCY}")
+        raise ValueError(f"semaphore debe indicar una concurrencia entera entre 1 y {MAX_CONCURRENT_RUNS}")
     slots = int(raw_slots)
-    if not 1 <= slots <= MAX_SEMAPHORE_CONCURRENCY:
-        raise ValueError(f"semaphore debe indicar una concurrencia entera entre 1 y {MAX_SEMAPHORE_CONCURRENCY}")
+    if not 1 <= slots <= MAX_CONCURRENT_RUNS:
+        raise ValueError(f"semaphore debe indicar una concurrencia entera entre 1 y {MAX_CONCURRENT_RUNS}")
     return name, slots
 
 
@@ -121,11 +123,11 @@ def acquire_run_semaphore(session) -> Iterator[bool]:
     fd = _try_acquire_slot(locks_dir, name, slots)
     if fd is None:
         deadline, limit_message = _semaphore_deadline(session)
-        session.runner_started = True
         session.set_step(f"Waiting for semaphore: {spec}")
         while fd is None:
             now = time.monotonic()
             if deadline is not None and now >= deadline:
+                session.runner_started = True
                 session.reach_limit(limit_message)
                 yield False
                 return

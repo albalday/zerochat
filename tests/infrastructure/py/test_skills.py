@@ -46,7 +46,7 @@ class SkillsDiscoveryTest(unittest.TestCase):
         _write_skill(
             self.skills_dir,
             "beta",
-            "---\nname: beta\ndescription: |\n  Bloque literal\n  con salto\n...\n",
+            "---\nname: beta # comentario inline\ndescription: |\n  Bloque literal\n  con salto\n...\n",
         )
         # Duplicado de name: gana la primera carpeta en orden alfabético (alfa).
         _write_skill(self.skills_dir, "z-dup", "---\nname: alfa\ndescription: Duplicada\n---\n")

@@ -60,9 +60,9 @@ class RunSemaphoreTest(unittest.TestCase):
                 stream.close()
 
     def test_validacion_bordes_run_file_y_launch_inline(self):
-        name_64 = "a" * 64
-        name_65 = "a" * 65
-        max_slots = zerochat.MAX_SEMAPHORE_CONCURRENCY
+        name_64 = "a" * zerochat.MAX_SEMAPHORE_NAME_LENGTH
+        name_65 = "a" * (zerochat.MAX_SEMAPHORE_NAME_LENGTH + 1)
+        max_slots = zerochat.MAX_CONCURRENT_RUNS
 
         # Normalización y bordes N / N+1 de nombre (64 vs 65) y concurrencia (1..8 vs 0 y 9).
         self.assertEqual(zerochat.validate_semaphore_spec("whatsapp"), "whatsapp")

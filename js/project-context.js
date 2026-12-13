@@ -526,6 +526,7 @@ ${stateBody}
         skillsState = null;
         return null;
       }
+      if (skillsState && skillsState.cwd !== cwd) skillsState = null;
       const cached = getMcp().takeSkills(cwd);
       let response;
       try {
@@ -536,15 +537,16 @@ ${stateBody}
         );
       } catch (error) {
         console.warn('[ProjectContext] Could not read skills:', error?.message || String(error));
-        return skillsState;
+        return skillsState?.cwd === cwd ? skillsState.data : null;
       }
-      if (sequence !== skillsSequence) return skillsState;
-      if (!getAvailableTool(READ_TOOL)) {
-        skillsState = null;
+      if (sequence !== skillsSequence) return skillsState?.cwd === cwd ? skillsState.data : null;
+      if (!getAvailableTool(READ_TOOL) || getCwd() !== cwd) {
+        if (!getAvailableTool(READ_TOOL)) skillsState = null;
         return null;
       }
-      skillsState = response && Array.isArray(response.skills) ? response : null;
-      return skillsState;
+      const data = response && Array.isArray(response.skills) ? response : null;
+      skillsState = data ? { cwd, data } : null;
+      return data;
     }
 
     /**
@@ -554,10 +556,11 @@ ${stateBody}
      * de skills legibles con `read_file`.
      */
     function turnContext(config) {
+      const cwd = getCwd();
       return {
         projectContext: config?.projectMode === true ? getState().get('project') : null,
-        projectDirectory: getCwd(),
-        skills: getAvailableTool(READ_TOOL) ? skillsState : null
+        projectDirectory: cwd,
+        skills: cwd && skillsState?.cwd === cwd && getAvailableTool(READ_TOOL) ? skillsState.data : null
       };
     }
 

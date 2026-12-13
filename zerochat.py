@@ -150,6 +150,8 @@ LONG_POLL_MAX_WAIT_MS = 30000
 TOOL_WAIT_MAX_SECONDS = 240
 # Tope de cada contador de consumo de una ejecución (zerochat/run/usage y ACP).
 RUN_USAGE_MAX = 10 ** 12
+# Ejecuciones en marcha a la vez en esta máquina (interfaz, agentes y concurrencia máxima de un semáforo).
+MAX_CONCURRENT_RUNS = 8
 # Niveles de razonamiento válidos en perfiles, conversaciones y ejecuciones.
 RUN_REASONING_LEVELS = ("none", "low", "medium", "high", "xhigh")
 
@@ -2659,28 +2661,29 @@ if os.name == "nt":
 else:
     import fcntl
 
-SEMAPHORE_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
-MAX_SEMAPHORE_CONCURRENCY = 8
+MAX_SEMAPHORE_NAME_LENGTH = 64
+MAX_SEMAPHORE_SPEC_LENGTH = MAX_SEMAPHORE_NAME_LENGTH + 1 + len(str(MAX_CONCURRENT_RUNS))
+SEMAPHORE_NAME_RE = re.compile(rf"^[a-z0-9][a-z0-9_-]{{0,{MAX_SEMAPHORE_NAME_LENGTH - 1}}}$")
 SEMAPHORE_POLL_SECONDS = 0.2
 
 
 def parse_semaphore_spec(raw: object) -> tuple[str, int]:
-    """Valida `semaphore` (`<nombre>` o `<nombre>:<1..8>`) y devuelve `(nombre, concurrencia)`."""
+    """Valida `semaphore` (`<nombre>` o `<nombre>:<1..MAX_CONCURRENT_RUNS>`) y devuelve `(nombre, concurrencia)`."""
     if not isinstance(raw, str) or not raw.strip():
-        raise ValueError(f"semaphore debe ser <nombre> o <nombre>:<1..{MAX_SEMAPHORE_CONCURRENCY}>")
+        raise ValueError(f"semaphore debe ser <nombre> o <nombre>:<1..{MAX_CONCURRENT_RUNS}>")
     text = raw.strip()
     name, colon, raw_slots = text.partition(":")
     if not SEMAPHORE_NAME_RE.fullmatch(name):
         raise ValueError(
-            "semaphore debe tener un nombre de 1-64 caracteres en minúsculas (letras, dígitos, '-' o '_')"
+            f"semaphore debe tener un nombre de 1-{MAX_SEMAPHORE_NAME_LENGTH} caracteres en minúsculas (letras, dígitos, '-' o '_')"
         )
     if not colon:
         return name, 1
     if not raw_slots.isascii() or not raw_slots.isdigit():
-        raise ValueError(f"semaphore debe indicar una concurrencia entera entre 1 y {MAX_SEMAPHORE_CONCURRENCY}")
+        raise ValueError(f"semaphore debe indicar una concurrencia entera entre 1 y {MAX_CONCURRENT_RUNS}")
     slots = int(raw_slots)
-    if not 1 <= slots <= MAX_SEMAPHORE_CONCURRENCY:
-        raise ValueError(f"semaphore debe indicar una concurrencia entera entre 1 y {MAX_SEMAPHORE_CONCURRENCY}")
+    if not 1 <= slots <= MAX_CONCURRENT_RUNS:
+        raise ValueError(f"semaphore debe indicar una concurrencia entera entre 1 y {MAX_CONCURRENT_RUNS}")
     return name, slots
 
 
@@ -2764,11 +2767,11 @@ def acquire_run_semaphore(session) -> Iterator[bool]:
     fd = _try_acquire_slot(locks_dir, name, slots)
     if fd is None:
         deadline, limit_message = _semaphore_deadline(session)
-        session.runner_started = True
         session.set_step(f"Waiting for semaphore: {spec}")
         while fd is None:
             now = time.monotonic()
             if deadline is not None and now >= deadline:
+                session.runner_started = True
                 session.reach_limit(limit_message)
                 yield False
                 return
@@ -9007,11 +9010,6 @@ def check_no_active_run(conv_id: str, own_run_id: str | None = None):
         raise ValueError(f"Ya hay una ejecución en marcha para la conversación '{conv_id}'.")
 
 
-# Ejecuciones en marcha a la vez en esta máquina, las lance la interfaz o un agente: frena a un orquestador
-# que lanza demasiados agentes y a un agente que se relanza en cadena.
-MAX_CONCURRENT_RUNS = 8
-
-
 def running_run_count() -> int:
     """Ejecuciones en marcha con su proceso vivo en toda la máquina: las que cuenta MAX_CONCURRENT_RUNS."""
     return sum(1 for data in list_run_states() if data.get("status") == "running" and run_process_alive(data))
@@ -12858,8 +12856,8 @@ _RUN_ERROR_PHRASES = (
     ("aparece dos veces", "Duplicate section in the run-file."),
     ("hay texto antes de las secciones", "Text before sections must go inside <!-- system --> or <!-- prompt -->."),
     ("semaphore debe tener un nombre", "semaphore must have a 1-64 lowercase name of letters, digits, '-' or '_'."),
-    ("semaphore debe indicar una concurrencia", f"semaphore concurrency must be an integer between 1 and {MAX_SEMAPHORE_CONCURRENCY}."),
-    ("semaphore debe ser", f"semaphore must be <name> or <name>:<1..{MAX_SEMAPHORE_CONCURRENCY}>."),
+    ("semaphore debe indicar una concurrencia", f"semaphore concurrency must be an integer between 1 and {MAX_CONCURRENT_RUNS}."),
+    ("semaphore debe ser", f"semaphore must be <name> or <name>:<1..{MAX_CONCURRENT_RUNS}>."),
 )
 
 
@@ -14632,7 +14630,7 @@ LAUNCH_AGENT_DEFINITION = {
             "timeout": {"type": "integer", "description": f"Inline: seconds from the start before it stops (1 to {RUN_FILE_LIMIT_KEYS['timeout']})"},
             "conversation_id": {"type": "string", "maxLength": MAX_CONVERSATION_ID_LENGTH, "description": "Inline: continue this conversation of the agent, or create it with this id (default: a new one)"},
             "browser_session": {"type": "string", "maxLength": 64, "description": "Inline: named persistent Playwright browser session for this project (letters, digits, '-' or '_')"},
-            "semaphore": {"type": "string", "maxLength": 68, "description": "Inline: named semaphore (<name> or <name>:<1..8>, default concurrency 1) shared across runs in ~/zerochat/locks"},
+            "semaphore": {"type": "string", "maxLength": MAX_SEMAPHORE_SPEC_LENGTH, "description": "Inline: named semaphore (<name> or <name>:<1..8>, default concurrency 1) shared across runs in ~/zerochat/locks"},
             "semaphore_timeout": {"type": "integer", "description": f"Inline: max seconds to wait for semaphore (1 to {SEMAPHORE_TIMEOUT_MAX}; default: wait up to the run's total timeout)"}
         }
     }
@@ -17087,12 +17085,15 @@ def _is_valid_skill_name(name: str) -> bool:
 
 
 def _unquote_yaml_scalar(value: str) -> str:
-    """Retira comillas simples o dobles envolventes de un escalar YAML sencillo."""
+    """Retira comillas envolventes o comentarios en línea (` #`) de un escalar YAML sencillo."""
     if len(value) >= 2 and value[0] == '"' and value[-1] == '"':
         inner = value[1:-1]
         return inner.replace('\\"', '"').replace("\\\\", "\\")
     if len(value) >= 2 and value[0] == "'" and value[-1] == "'":
         return value[1:-1].replace("''", "'")
+    for idx, ch in enumerate(value):
+        if ch == "#" and idx > 0 and value[idx - 1] in (" ", "\t"):
+            return value[:idx].rstrip()
     return value
 
 
