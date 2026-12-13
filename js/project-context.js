@@ -241,19 +241,6 @@ ${stateBody}
   }
 
   /**
-   * Bloque ligero con el catálogo de skills legibles en ~/zerochat/skills/. Vacío cuando no hay ninguna.
-   */
-  function buildSkillsBlock(skillsData) {
-    const items = Array.isArray(skillsData?.skills) ? skillsData.skills : [];
-    if (!items.length) return '';
-    const lines = items.map(skill => `- ${skill.name} (${skill.path}): ${skill.description}`);
-    const truncatedNote = skillsData.truncated === true
-      ? `\n[Only the first ${items.length} skills are listed.]`
-      : '';
-    return `*Available skills:* When a task matches one of these skills, read its SKILL.md with ${READ_TOOL} before proceeding:\n${lines.join('\n')}${truncatedNote}`;
-  }
-
-  /**
    * Estado del proyecto a partir de la configuración, el servidor local y la lectura de
    * .zerochat/task.py, cuya existencia marca el proyecto como inicializado
    * (`helperRead.status`: ok | missing | denied | unavailable | error).
@@ -578,7 +565,6 @@ ${stateBody}
     SUMMARIZER_PROJECT_ADDENDUM,
     computeStatus,
     buildPromptBlock,
-    buildSkillsBlock,
     buildBootstrapPrompt,
     buildAgentBootstrapPrompt,
     buildCompactPrompt,

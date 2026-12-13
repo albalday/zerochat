@@ -659,6 +659,46 @@ class AcpRunTest(unittest.TestCase):
             zerochat.run_acp(timed_out)
         self.assertEqual(timed_out.status, "limit")
 
+    def test_perfiles_cli_inyectan_bloque_unificado_de_skills_y_evitan_duplicar_enlace_del_harness(self):
+        skill_dir = zerochat.get_skills_dir() / "resumen"
+        skill_dir.mkdir(parents=True)
+        skill_file = skill_dir / "SKILL.md"
+        skill_file.write_text("---\nname: resumen\ndescription: Resume informes\n---\n", encoding="utf-8")
+
+        zerochat.run_acp(self.session(prompt="Tarea con skill", new_id="session_cli_skills", project_mode=False))
+        prompt_with_skill = self.prompts()[-1]
+        self.assertIn("*Available skills:*", prompt_with_skill)
+        self.assertIn(f"- resumen ({skill_file}): Resume informes", prompt_with_skill)
+
+        # Con read_file apagado en el proyecto, el bloque se omite igual que en JS/Node.
+        zerochat.save_project_environment(self.ctx.key, {"enabledTools": {"read_file": False}})
+        zerochat.run_acp(self.session(prompt="Sin read_file", new_id="session_cli_no_read", project_mode=False))
+        self.assertNotIn("*Available skills:*", self.prompts()[-1])
+        zerochat.save_project_environment(self.ctx.key, {"enabledTools": {}})
+
+        # Si ~/.agents/skills apunta a ~/zerochat/skills, los harnesses que lo descubren no lo reciben dos veces,
+        # mientras que claude-cli (--setting-sources "") sigue recibiéndolo.
+        fake_home = zerochat.get_data_dir() / "fake_home"
+        agents_dir = fake_home / ".agents"
+        agents_dir.mkdir(parents=True)
+        try:
+            os.symlink(zerochat.get_skills_dir(), agents_dir / "skills")
+            linked = True
+        except OSError:
+            linked = False
+        if linked:
+            with unittest.mock.patch.object(zerochat.Path, "home", return_value=fake_home):
+                agy_inst, agy_rules = zerochat._system_instructions(
+                    self.session(prompt="x", project_mode=False), self.ctx, zerochat.CLI_ADAPTERS[zerochat.AGY_CLI_TYPE]
+                )
+                claude_inst, claude_rules = zerochat._system_instructions(
+                    self.session(prompt="x", project_mode=False), self.ctx, zerochat.CLI_ADAPTERS[zerochat.CLAUDE_CLI_TYPE]
+                )
+            self.assertFalse(agy_rules)
+            self.assertFalse(claude_rules)
+            self.assertNotIn("*Available skills:*", agy_inst)
+            self.assertIn("*Available skills:*", claude_inst)
+
     def test_un_perfil_agy_cli_rechaza_export_e_ignora_maxsteps_con_aviso(self):
         zerochat.save_general_profile({"name": "Agy", "settings": {"apiType": "agy-cli", "apiUrl": "agy-cli://local"}})
         zerochat.save_general_profile({"name": "Normal", "settings": {"apiType": "openai"}})

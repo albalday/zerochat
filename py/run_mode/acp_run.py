@@ -12,7 +12,9 @@ import time
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass
+from pathlib import Path
 
+from core.environment import get_skills_dir
 from core.limits import RUN_REASONING_LEVELS
 from run_mode.acp import AcpError, AcpTurn, CliTurnRequest, agy_work_dir, list_agy_models, run_agy_turn
 from run_mode.acp_permissions import ACP_ALLOW, ACP_DENY, allow_acp_work_dir, decide_acp_permission
@@ -50,6 +52,7 @@ from storage.db import (
     set_conversation_acp,
 )
 from tools.filesystem import PROJECT_CONTEXT_MAX_BYTES, read_project_context
+from tools.skills import discover_skills
 
 ACP_NO_TASK_ERROR = "The conversation has no task to run."
 ACP_NO_WRITE_ERROR = ("agy edits the project's files without asking, and this project's directory rules forbid writing "
@@ -78,6 +81,7 @@ class CliAdapter:
     list_models: Callable[[], list[dict]]
     run_turn: Callable[[CliTurnRequest], AcpTurn]
     uses_developer_instructions: bool = False
+    discovers_agents_skills: bool = False
 
 
 CLI_ADAPTERS: dict[str, CliAdapter] = {
@@ -88,6 +92,7 @@ CLI_ADAPTERS: dict[str, CliAdapter] = {
         work_dir=lambda: agy_work_dir(),
         list_models=lambda: list_agy_models(),
         run_turn=run_agy_turn,
+        discovers_agents_skills=True,
     ),
     CODEX_CLI_TYPE: CliAdapter(
         requires_project_write=False,
@@ -95,6 +100,7 @@ CLI_ADAPTERS: dict[str, CliAdapter] = {
         list_models=lambda: list_codex_models(),
         run_turn=run_codex_turn,
         uses_developer_instructions=True,
+        discovers_agents_skills=True,
     ),
     # Claude Code pide permiso también para editar dentro del proyecto y recibe el manual con --append-system-prompt.
     # Con --setting-sources "" no carga CLAUDE.md ni AGENTS.md del repositorio, haya o no modo proyecto.
@@ -111,6 +117,7 @@ CLI_ADAPTERS: dict[str, CliAdapter] = {
         work_dir=None,
         list_models=lambda: list_copilot_models(),
         run_turn=run_copilot_turn,
+        discovers_agents_skills=True,
     ),
 }
 
@@ -215,12 +222,27 @@ def _project_context_block(session: RunSession, ctx) -> str:
     )
 
 
-def _system_instructions(session: RunSession, ctx) -> tuple[str, bool]:
-    """(manual del agente, `systemDataPrompt`, más el bloque de modo proyecto si está activo; si lleva ese bloque)."""
-    env_prompt = get_project_environment(ctx.key).get("systemDataPrompt")
-    system_prompt = session.system_data_prompt if session.system_data_prompt is not None else env_prompt
+def _harness_discovers_skills(adapter: CliAdapter) -> bool:
+    """Si el harness CLI ya descubre por sí mismo ~/zerochat/skills vía enlace en ~/.agents/skills."""
+    if not adapter.discovers_agents_skills:
+        return False
+    try:
+        link = Path.home() / ".agents" / "skills"
+        return link.is_dir() and link.resolve() == get_skills_dir().resolve()
+    except OSError:
+        return False
+
+
+def _system_instructions(session: RunSession, ctx, adapter: CliAdapter) -> tuple[str, bool]:
+    """(manual del agente, `systemDataPrompt`, más el bloque de modo proyecto si está activo y las skills legibles;
+    si lleva el bloque de modo proyecto)."""
+    env = get_project_environment(ctx.key)
+    system_prompt = session.system_data_prompt if session.system_data_prompt is not None else env.get("systemDataPrompt")
     project_block = _project_context_block(session, ctx)
-    return "\n\n---\n\n".join(part for part in (system_prompt, project_block) if part), bool(project_block)
+    enabled = env.get("enabledTools") or {}
+    skills_block = ("" if enabled.get("read_file") is False or _harness_discovers_skills(adapter)
+                    else discover_skills(ctx)["block"])
+    return "\n\n---\n\n".join(part for part in (system_prompt, project_block, skills_block) if part), bool(project_block)
 
 
 def _preamble(history: list[dict], from_history: bool, state: dict,
@@ -469,7 +491,7 @@ def run_acp(session: RunSession) -> None:
         return
     if adapter.work_dir is not None:
         allow_acp_work_dir(adapter.work_dir(), ctx)
-    instructions, project_rules = _system_instructions(session, ctx)
+    instructions, project_rules = _system_instructions(session, ctx, adapter)
     preamble = _preamble(history, from_history, state,
                          instructions=instructions, include_instructions=not adapter.uses_developer_instructions)
     if is_new_message:

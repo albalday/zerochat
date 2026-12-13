@@ -122,11 +122,23 @@ def _can_read_skill(skill_file: Path, ctx: SecurityContext) -> bool:
     ).status == POLICY_ALLOW
 
 
+def _format_skills_block(items: list[dict[str, str]], *, truncated: bool = False) -> str:
+    """Bloque ligero del prompt de sistema con el catálogo de skills legibles (única fuente para JS, Node y CLI)."""
+    if not items:
+        return ""
+    lines = "\n".join(f"- {item['name']} ({item['path']}): {item['description']}" for item in items)
+    note = f"\n[Only the first {len(items)} skills are listed.]" if truncated else ""
+    return (
+        "*Available skills:* When a task matches one of these skills, read its SKILL.md with read_file before "
+        f"proceeding:\n{lines}{note}"
+    )
+
+
 def discover_skills(ctx: SecurityContext) -> dict:
-    """Lista ordenada de skills válidas y legibles en ~/zerochat/skills/, acotada a MAX_SKILLS."""
+    """Lista ordenada de skills válidas y legibles en ~/zerochat/skills/, acotada a MAX_SKILLS, con su bloque listo."""
     root = get_skills_dir()
     if not root.is_dir():
-        return {"skills": [], "truncated": False}
+        return {"skills": [], "truncated": False, "block": ""}
     try:
         with os.scandir(root) as it:
             folders = sorted(
@@ -134,7 +146,7 @@ def discover_skills(ctx: SecurityContext) -> dict:
                 key=lambda entry: (entry.name.lower(), entry.name),
             )
     except OSError:
-        return {"skills": [], "truncated": False}
+        return {"skills": [], "truncated": False, "block": ""}
 
     seen: set[str] = set()
     items: list[dict[str, str]] = []
@@ -163,4 +175,5 @@ def discover_skills(ctx: SecurityContext) -> dict:
 
     items.sort(key=lambda item: item["name"])
     truncated = len(items) > MAX_SKILLS
-    return {"skills": items[:MAX_SKILLS], "truncated": truncated}
+    visible = items[:MAX_SKILLS]
+    return {"skills": visible, "truncated": truncated, "block": _format_skills_block(visible, truncated=truncated)}

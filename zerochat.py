@@ -16415,6 +16415,304 @@ def run_codex_turn(request: CliTurnRequest) -> AcpTurn:
         warnings=warnings,
     )
 
+# --- tools.sandbox_script ---
+"""Proceso hijo de execute_javascript en Node. Generated from scripts/sandbox-child.js by scripts/build-sandbox-script.mjs. Do not edit."""
+
+
+NODE_SANDBOX_ARGS = ["--permission","--disallow-code-generation-from-strings"]
+NODE_SANDBOX_MAX_OUTPUT_BYTES = 1048576
+NODE_SANDBOX_SCRIPT = "'use strict';\n// Proceso hijo de execute_javascript en Node: ejecuta el c\u00f3digo del modelo en un contexto de node:vm.\n// Fuente \u00fanica: scripts/build-sandbox-script.mjs genera de aqu\u00ed py/tools/sandbox_script.py y\n// js/sandbox-node-script.js. Se lanza con `node --permission --disallow-code-generation-from-strings -e`.\n//\n// node:vm no es una frontera de seguridad, as\u00ed que hay tres capas:\n//  1. El contexto no recibe ning\u00fan objeto de este proceso: trae sus propios Object, Array, Promise\u2026, y\n//     console y el formato del resultado se definen dentro. Entre los dos lados solo cruzan cadenas, y\n//     el resultado se recoge por sondeo: ni siquiera se espera su promesa, que entregar\u00eda funciones de\n//     este lado a su `then`.\n//  2. Nadie genera c\u00f3digo desde cadenas: ni el contexto (codeGeneration) ni este proceso (el indicador\n//     de arranque). Si un objeto de aqu\u00ed se filtrara (un error de import()), su constructor de funciones\n//     no servir\u00eda para ejecutar nada.\n//  3. Antes de ejecutar el c\u00f3digo, este proceso se queda sin process, require ni module en su global.\nconst vm = require('node:vm');\n\nconst POLL_MS = 5;\nconst stdin = process.stdin;\nconst writeOut = process.stdout.write.bind(process.stdout);\n\nasync function readStdin() {\n  const chunks = [];\n  for await (const chunk of stdin) chunks.push(chunk);\n  return Buffer.concat(chunks).toString('utf8');\n}\n\nconst positiveInt = (value, fallback) => (Number.isInteger(value) && value > 0 ? value : fallback);\n\n// Se ejecuta dentro del contexto: todo lo que crea pertenece al contexto. Guarda las funciones que usa\n// antes de que el c\u00f3digo del modelo pueda cambiarlas.\nconst prelude = (maxOutputLength, maxLogEntries) => `(() => {\n  \"use strict\";\n  const stringify = JSON.stringify;\n  const toText = String;\n  const resolved = Promise.resolve.bind(Promise);\n  const then = Function.prototype.call.bind(Promise.prototype.then);\n  const push = Function.prototype.call.bind(Array.prototype.push);\n  const join = Function.prototype.call.bind(Array.prototype.join);\n  const map = Function.prototype.call.bind(Array.prototype.map);\n  const slice = Function.prototype.call.bind(String.prototype.slice);\n  const maxOut = ${maxOutputLength};\n  const maxLogs = ${maxLogEntries};\n  const logLimitNotice = \"... [console output limit reached: further logs dropped]\";\n  const logs = [];\n  let logChars = 0;\n  let logsDropped = false;\n  let outcome;\n\n  function formatValue(value) {\n    if (value === null) return \"null\";\n    if (value === undefined) return \"undefined\";\n    if (typeof value === \"bigint\") return value.toString();\n    if (typeof value !== \"object\") return toText(value);\n    try {\n      // Un toJSON que devuelve undefined deja a stringify sin texto.\n      const text = stringify(value, (_key, item) => (typeof item === \"bigint\" ? item.toString() : item), 2);\n      return text === undefined ? \"undefined\" : text;\n    } catch {\n      return toText(value);\n    }\n  }\n  const truncate = (text, limit = maxOut) => (text.length > limit ? slice(text, 0, limit) + \"... [output truncated]\" : text);\n  // La consola entera cabe en maxLogs entradas y en maxOut caracteres contando el salto de l\u00ednea que las une:\n  // la primera que no cabe deja un aviso y las siguientes se descartan.\n  function addLog(prefix, args) {\n    if (logsDropped) return;\n    if (logs.length >= maxLogs || logChars >= maxOut) {\n      logsDropped = true;\n      push(logs, logLimitNotice);\n      return;\n    }\n    const text = join(map(args, formatValue), \" \");\n    const entry = truncate(prefix ? \"[\" + prefix + \"] \" + text : text, maxOut - logChars);\n    logChars += entry.length + 1;\n    push(logs, entry);\n  }\n  const finish = value => {\n    outcome = stringify({\n      success: true,\n      result: value !== undefined ? truncate(formatValue(value)) : (logs.length > 0 ? join(logs, \"\\\\n\") : \"undefined\"),\n      logs\n    });\n  };\n  const fail = error => {\n    let message;\n    try {\n      message = error && error.message ? toText(error.message) : toText(error);\n    } catch {\n      message = \"Error\";\n    }\n    outcome = stringify({ success: false, result: \"\", logs, error: truncate(message) });\n  };\n\n  globalThis.console = {\n    log: (...args) => addLog(\"\", args),\n    info: (...args) => addLog(\"INFO\", args),\n    warn: (...args) => addLog(\"WARN\", args),\n    error: (...args) => addLog(\"ERROR\", args)\n  };\n  Object.defineProperty(globalThis, \"__sandbox\", {\n    value: Object.freeze({\n      run(fn) {\n        try {\n          then(resolved(fn()), finish, fail);\n        } catch (error) {\n          fail(error);\n        }\n      },\n      outcome: () => outcome\n    })\n  });\n})();`;\n\n(async () => {\n  const started = Date.now();\n  const payload = JSON.parse(await readStdin());\n  const code = String(payload.code ?? '');\n  const timeoutMs = positiveInt(payload.timeoutMs, 2500);\n  const maxOutputLength = positiveInt(payload.maxOutputLength, 30000);\n  const maxLogEntries = positiveInt(payload.maxLogEntries, 200);\n\n  const respond = result => writeOut(JSON.stringify({ ...result, executionTimeMs: Date.now() - started }));\n  const failure = error => respond({ success: false, result: '', logs: [], error });\n\n  // Capa 3: lo que un c\u00f3digo que alcanzara este global usar\u00eda para abrir una conexi\u00f3n o cargar m\u00f3dulos.\n  for (const key of ['process', 'require', 'module', 'exports', '__filename', '__dirname', 'fetch', 'WebSocket', 'XMLHttpRequest', 'EventSource']) {\n    delete globalThis[key];\n  }\n\n  const trimmed = code.trim();\n  const isStatement = /^(?:while|for|if|let|const|var|function|class|try|throw|switch|do)\\b/.test(trimmed)\n    || trimmed.includes(';') || trimmed.includes('\\n') || trimmed.includes('return');\n  const body = isStatement ? `\"use strict\";\\n${trimmed}` : `\"use strict\"; return (${trimmed});`;\n  const wrapper = `__sandbox.run(${/\\bawait\\b/.test(trimmed) ? 'async ' : ''}function () {\\n${body}\\n});`;\n\n  const context = vm.createContext(Object.create(null), { codeGeneration: { strings: false, wasm: false } });\n  vm.runInContext(prelude(maxOutputLength, maxLogEntries), context);\n  try {\n    new vm.Script(wrapper).runInContext(context, { timeout: timeoutMs });\n  } catch (err) {\n    const timedOut = err && err.code === 'ERR_SCRIPT_EXECUTION_TIMEOUT';\n    failure(timedOut ? `Execution timed out after ${timeoutMs}ms and was terminated.` : (err && err.message ? String(err.message) : String(err)));\n    return;\n  }\n\n  // El resultado es una cadena que deja el contexto; quien lanza este proceso lo mata al vencer el plazo.\n  const readOutcome = new vm.Script('__sandbox.outcome()');\n  const poll = setInterval(() => {\n    let raw;\n    try {\n      raw = readOutcome.runInContext(context, { timeout: 100 });\n    } catch {\n      return;\n    }\n    if (typeof raw !== 'string') return;\n    clearInterval(poll);\n    let parsed;\n    try {\n      parsed = JSON.parse(raw);\n    } catch {\n      parsed = null;\n    }\n    if (!parsed || typeof parsed !== 'object') {\n      failure('The sandbox returned an unreadable result.');\n      return;\n    }\n    // maxLogEntries entradas m\u00e1s el aviso de que no caben m\u00e1s.\n    const logs = Array.isArray(parsed.logs) ? parsed.logs.filter(item => typeof item === 'string').slice(0, maxLogEntries + 1) : [];\n    if (parsed.success === true) respond({ success: true, result: String(parsed.result ?? ''), logs });\n    else respond({ success: false, result: '', logs, error: String(parsed.error ?? 'Error') });\n  }, POLL_MS);\n})();"
+
+# --- tools.sandbox ---
+"""Ejecución aislada de JavaScript en un subproceso Node sin credenciales ni permisos."""
+
+
+
+
+DEFAULT_SANDBOX_TIMEOUT_MS = 2500
+MAX_SANDBOX_TIMEOUT_MS = 30000
+MAX_SANDBOX_OUTPUT_LENGTH = 30000
+MAX_SANDBOX_LOG_ENTRIES = 200
+
+def _normalize_timeout_ms(timeout_ms: int | float | None) -> int:
+    """Valida y acota el timeout del sandbox en milisegundos."""
+    if timeout_ms is None:
+        return DEFAULT_SANDBOX_TIMEOUT_MS
+    # json.loads admite Infinity y NaN: int() los rechazaría con OverflowError/ValueError sin este mensaje.
+    if isinstance(timeout_ms, bool) or not isinstance(timeout_ms, (int, float)) or not math.isfinite(timeout_ms) or timeout_ms <= 0:
+        raise ValueError("timeout_ms debe ser un número positivo")
+    return min(int(timeout_ms), MAX_SANDBOX_TIMEOUT_MS)
+
+
+def _failure(error: str, elapsed_ms: int) -> dict:
+    return {"success": False, "result": "", "logs": [], "executionTimeMs": elapsed_ms, "error": error}
+
+
+def _write_and_close(stream, data: bytes) -> None:
+    """Escribe el payload en stdin y cierra el flujo aunque el hijo haya terminado antes."""
+    try:
+        with contextlib.suppress(OSError):
+            stream.write(data)
+    finally:
+        with contextlib.suppress(OSError):
+            stream.close()
+
+
+def _run_child(node_path: str, payload: str, timeout_s: float) -> tuple[str, bytes, bytes, int | None]:
+    """
+    Lanza el hijo de Node, le pasa `payload` por stdin y lee stdout y stderr hasta NODE_SANDBOX_MAX_OUTPUT_BYTES
+    cada uno. Devuelve (estado, stdout, stderr, código): estado "done", "timeout" o "overflow"; al vencer el plazo
+    o pasar el tope el hijo se mata en vez de seguir leyendo.
+    """
+    popen_kwargs: dict = {"stdin": subprocess.PIPE, "stdout": subprocess.PIPE, "stderr": subprocess.PIPE,
+                          "env": minimal_child_env()}
+    if DETECTED_OS != "windows":
+        popen_kwargs["start_new_session"] = True
+    proc = subprocess.Popen([node_path, *NODE_SANDBOX_ARGS, "-e", NODE_SANDBOX_SCRIPT], **popen_kwargs)
+    outputs: dict[str, bytes] = {}
+    overflow = threading.Event()
+
+    def read_bounded(name: str, stream) -> None:
+        data = stream.read(NODE_SANDBOX_MAX_OUTPUT_BYTES + 1)
+        outputs[name] = data
+        if len(data) > NODE_SANDBOX_MAX_OUTPUT_BYTES:
+            overflow.set()
+            _kill_process_tree(proc, grace_seconds=0.05)
+
+    writer = threading.Thread(target=_write_and_close, args=(proc.stdin, payload.encode("utf-8")), daemon=True)
+    readers = [threading.Thread(target=read_bounded, args=(name, stream), daemon=True)
+               for name, stream in (("stdout", proc.stdout), ("stderr", proc.stderr))]
+    writer.start()
+    for reader in readers:
+        reader.start()
+    status = "done"
+    try:
+        try:
+            proc.wait(timeout=timeout_s)
+        except subprocess.TimeoutExpired:
+            status = "timeout"
+            _kill_process_tree(proc, grace_seconds=0.05)
+            with contextlib.suppress(subprocess.TimeoutExpired):
+                proc.wait(timeout=1.0)
+    finally:
+        writer.join(timeout=1.0)
+        for reader in readers:
+            reader.join(timeout=1.0)
+        for stream in (proc.stdin, proc.stdout, proc.stderr):
+            with contextlib.suppress(OSError):
+                stream.close()
+    if status == "done" and overflow.is_set():
+        status = "overflow"
+    return status, outputs.get("stdout", b""), outputs.get("stderr", b""), proc.returncode
+
+
+def execute_js_sandbox(code: str, timeout_ms: int | float | None = None) -> dict:
+    """Ejecuta código JavaScript en un subproceso de Node sin entorno, con el script y los indicadores de tools.sandbox_script."""
+    if not isinstance(code, str) or not code.strip():
+        return _failure("No code provided to execute.", 0)
+    resolved_timeout = _normalize_timeout_ms(timeout_ms)
+    node_path = find_node_executable()
+    if not node_path:
+        raise RuntimeError(f"{NODE_REQUIRED_TOOL_ERROR} to run execute_javascript.")
+
+    payload = json.dumps({
+        "code": code,
+        "timeoutMs": resolved_timeout,
+        "maxOutputLength": MAX_SANDBOX_OUTPUT_LENGTH,
+        "maxLogEntries": MAX_SANDBOX_LOG_ENTRIES,
+    })
+    started = time.monotonic()
+    status, stdout, stderr, returncode = _run_child(node_path, payload, (resolved_timeout + 250) / 1000.0)
+    elapsed_ms = int((time.monotonic() - started) * 1000)
+    if status == "timeout":
+        return _failure(f"Execution timed out after {resolved_timeout}ms and was terminated.", elapsed_ms)
+    if status == "overflow":
+        return _failure(f"The sandbox output exceeded {NODE_SANDBOX_MAX_OUTPUT_BYTES} bytes and was discarded.", elapsed_ms)
+    raw = stdout.decode("utf-8", errors="replace").strip()
+    if raw:
+        try:
+            parsed = json.loads(raw)
+            if isinstance(parsed, dict) and "success" in parsed:
+                return parsed
+        except json.JSONDecodeError:
+            pass
+    err_detail = (stderr.decode("utf-8", errors="replace") or raw or f"Sandbox exited with code {returncode}").strip()
+    return _failure(err_detail, elapsed_ms)
+
+# --- tools.skills ---
+"""Descubrimiento y validación del catálogo global de skills (~/zerochat/skills/*/SKILL.md, formato agentskills.io)."""
+
+
+
+
+SKILL_FILE_NAME = "SKILL.md"
+MAX_SKILLS = 50
+MAX_SKILL_HEADER_BYTES = 8192
+MAX_SKILL_NAME_CHARS = 64
+MAX_SKILL_DESCRIPTION_CHARS = 500
+_YAML_BLOCK_MARKERS = frozenset({">", ">-", ">+", "|", "|-", "|+"})
+
+
+def _is_valid_skill_name(name: str) -> bool:
+    """Identificador válido de skill: 1..64 caracteres [a-z0-9-] sin guiones iniciales, finales ni dobles."""
+    if not name or len(name) > MAX_SKILL_NAME_CHARS:
+        return False
+    if name[0] == "-" or name[-1] == "-" or "--" in name:
+        return False
+    return all(("a" <= ch <= "z") or ("0" <= ch <= "9") or ch == "-" for ch in name)
+
+
+def _unquote_yaml_scalar(value: str) -> str:
+    """Retira comillas envolventes o comentarios en línea (` #`) de un escalar YAML sencillo."""
+    if len(value) >= 2 and value[0] == '"' and value[-1] == '"':
+        inner = value[1:-1]
+        return inner.replace('\\"', '"').replace("\\\\", "\\")
+    if len(value) >= 2 and value[0] == "'" and value[-1] == "'":
+        return value[1:-1].replace("''", "'")
+    for idx, ch in enumerate(value):
+        if ch == "#" and idx > 0 and value[idx - 1] in (" ", "\t"):
+            return value[:idx].rstrip()
+    return value
+
+
+def _consume_yaml_block(lines: list[str], start: int) -> tuple[str, int]:
+    """Lee un bloque YAML indentado a partir de `start` y devuelve (texto unido por espacios, índice siguiente)."""
+    parts: list[str] = []
+    idx = start
+    while idx < len(lines):
+        raw = lines[idx]
+        if not raw.strip():
+            idx += 1
+            continue
+        if raw[0] not in (" ", "\t"):
+            break
+        parts.append(raw.strip())
+        idx += 1
+    return " ".join(parts), idx
+
+
+def _extract_frontmatter_lines(raw_text: str) -> list[str] | None:
+    """Devuelve las líneas entre las dos primeras marcas `---`, o None si no hay frontmatter cerrado."""
+    text = raw_text[1:] if raw_text.startswith("\ufeff") else raw_text
+    lines = text.splitlines()
+    if not lines or lines[0].rstrip() != "---":
+        return None
+    for idx in range(1, len(lines)):
+        marker = lines[idx].rstrip()
+        if marker in ("---", "..."):
+            return lines[1:idx]
+    return None
+
+
+def parse_skill_frontmatter(raw_text: str) -> tuple[str, str] | None:
+    """Extrae y valida `(name, description)` del frontmatter YAML de un SKILL.md, o None si no es válido."""
+    header_lines = _extract_frontmatter_lines(raw_text)
+    if header_lines is None:
+        return None
+    fields: dict[str, str] = {}
+    idx = 0
+    while idx < len(header_lines):
+        line = header_lines[idx]
+        idx += 1
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#") or line[0] in (" ", "\t"):
+            continue
+        key, sep, rest = line.partition(":")
+        if not sep:
+            continue
+        key = key.strip()
+        if key not in ("name", "description"):
+            continue
+        val = rest.strip()
+        if not val or val in _YAML_BLOCK_MARKERS:
+            val, idx = _consume_yaml_block(header_lines, idx)
+        else:
+            val = _unquote_yaml_scalar(val)
+        fields[key] = val
+    name = fields.get("name", "").strip()
+    if not _is_valid_skill_name(name):
+        return None
+    description = " ".join(fields.get("description", "").split())
+    if not description:
+        return None
+    if len(description) > MAX_SKILL_DESCRIPTION_CHARS:
+        description = description[: MAX_SKILL_DESCRIPTION_CHARS - 1].rstrip() + "…"
+    return name, description
+
+
+def _read_skill_header(skill_file: Path) -> str | None:
+    """Lee como máximo MAX_SKILL_HEADER_BYTES bytes de un SKILL.md para analizar solo su cabecera."""
+    try:
+        with open(skill_file, "rb") as handle:
+            data = handle.read(MAX_SKILL_HEADER_BYTES)
+    except OSError:
+        return None
+    return data.decode("utf-8", errors="replace")
+
+
+def _can_read_skill(skill_file: Path, ctx: SecurityContext) -> bool:
+    """Solo se anuncian skills cuya lectura con read_file permite el proyecto sin abrir retos."""
+    return ACCESS_CONTROLLER.evaluate_authorization(
+        "read_file", {"path": str(skill_file)}, context=ctx, server_name="mcp-proxy", server_id=""
+    ).status == POLICY_ALLOW
+
+
+def _format_skills_block(items: list[dict[str, str]], *, truncated: bool = False) -> str:
+    """Bloque ligero del prompt de sistema con el catálogo de skills legibles (única fuente para JS, Node y CLI)."""
+    if not items:
+        return ""
+    lines = "\n".join(f"- {item['name']} ({item['path']}): {item['description']}" for item in items)
+    note = f"\n[Only the first {len(items)} skills are listed.]" if truncated else ""
+    return (
+        "*Available skills:* When a task matches one of these skills, read its SKILL.md with read_file before "
+        f"proceeding:\n{lines}{note}"
+    )
+
+
+def discover_skills(ctx: SecurityContext) -> dict:
+    """Lista ordenada de skills válidas y legibles en ~/zerochat/skills/, acotada a MAX_SKILLS, con su bloque listo."""
+    root = get_skills_dir()
+    if not root.is_dir():
+        return {"skills": [], "truncated": False, "block": ""}
+    try:
+        with os.scandir(root) as it:
+            folders = sorted(
+                (entry for entry in it if not entry.name.startswith(".")),
+                key=lambda entry: (entry.name.lower(), entry.name),
+            )
+    except OSError:
+        return {"skills": [], "truncated": False, "block": ""}
+
+    seen: set[str] = set()
+    items: list[dict[str, str]] = []
+    for entry in folders:
+        try:
+            if not entry.is_dir():
+                continue
+            skill_file = Path(entry.path) / SKILL_FILE_NAME
+            if not skill_file.is_file():
+                continue
+        except OSError:
+            continue
+        if not _can_read_skill(skill_file, ctx):
+            continue
+        header = _read_skill_header(skill_file)
+        if header is None:
+            continue
+        parsed = parse_skill_frontmatter(header)
+        if parsed is None:
+            continue
+        name, description = parsed
+        if name in seen:
+            continue
+        seen.add(name)
+        items.append({"name": name, "description": description, "path": str(skill_file)})
+
+    items.sort(key=lambda item: item["name"])
+    truncated = len(items) > MAX_SKILLS
+    visible = items[:MAX_SKILLS]
+    return {"skills": visible, "truncated": truncated, "block": _format_skills_block(visible, truncated=truncated)}
+
 # --- run_mode.acp_run ---
 """Ejecución desatendida con un perfil CLI (M103): el turno lo hace el agente por su protocolo stdio en lugar del runner
 de Node, sin servidor HTTP. Guarda la conversación con la respuesta final (y gráficos render_chart si los hubo), deja
@@ -16451,6 +16749,7 @@ class CliAdapter:
     list_models: Callable[[], list[dict]]
     run_turn: Callable[[CliTurnRequest], AcpTurn]
     uses_developer_instructions: bool = False
+    discovers_agents_skills: bool = False
 
 
 CLI_ADAPTERS: dict[str, CliAdapter] = {
@@ -16461,6 +16760,7 @@ CLI_ADAPTERS: dict[str, CliAdapter] = {
         work_dir=lambda: agy_work_dir(),
         list_models=lambda: list_agy_models(),
         run_turn=run_agy_turn,
+        discovers_agents_skills=True,
     ),
     CODEX_CLI_TYPE: CliAdapter(
         requires_project_write=False,
@@ -16468,6 +16768,7 @@ CLI_ADAPTERS: dict[str, CliAdapter] = {
         list_models=lambda: list_codex_models(),
         run_turn=run_codex_turn,
         uses_developer_instructions=True,
+        discovers_agents_skills=True,
     ),
     # Claude Code pide permiso también para editar dentro del proyecto y recibe el manual con --append-system-prompt.
     # Con --setting-sources "" no carga CLAUDE.md ni AGENTS.md del repositorio, haya o no modo proyecto.
@@ -16484,6 +16785,7 @@ CLI_ADAPTERS: dict[str, CliAdapter] = {
         work_dir=None,
         list_models=lambda: list_copilot_models(),
         run_turn=run_copilot_turn,
+        discovers_agents_skills=True,
     ),
 }
 
@@ -16588,12 +16890,27 @@ def _project_context_block(session: RunSession, ctx) -> str:
     )
 
 
-def _system_instructions(session: RunSession, ctx) -> tuple[str, bool]:
-    """(manual del agente, `systemDataPrompt`, más el bloque de modo proyecto si está activo; si lleva ese bloque)."""
-    env_prompt = get_project_environment(ctx.key).get("systemDataPrompt")
-    system_prompt = session.system_data_prompt if session.system_data_prompt is not None else env_prompt
+def _harness_discovers_skills(adapter: CliAdapter) -> bool:
+    """Si el harness CLI ya descubre por sí mismo ~/zerochat/skills vía enlace en ~/.agents/skills."""
+    if not adapter.discovers_agents_skills:
+        return False
+    try:
+        link = Path.home() / ".agents" / "skills"
+        return link.is_dir() and link.resolve() == get_skills_dir().resolve()
+    except OSError:
+        return False
+
+
+def _system_instructions(session: RunSession, ctx, adapter: CliAdapter) -> tuple[str, bool]:
+    """(manual del agente, `systemDataPrompt`, más el bloque de modo proyecto si está activo y las skills legibles;
+    si lleva el bloque de modo proyecto)."""
+    env = get_project_environment(ctx.key)
+    system_prompt = session.system_data_prompt if session.system_data_prompt is not None else env.get("systemDataPrompt")
     project_block = _project_context_block(session, ctx)
-    return "\n\n---\n\n".join(part for part in (system_prompt, project_block) if part), bool(project_block)
+    enabled = env.get("enabledTools") or {}
+    skills_block = ("" if enabled.get("read_file") is False or _harness_discovers_skills(adapter)
+                    else discover_skills(ctx)["block"])
+    return "\n\n---\n\n".join(part for part in (system_prompt, project_block, skills_block) if part), bool(project_block)
 
 
 def _preamble(history: list[dict], from_history: bool, state: dict,
@@ -16842,7 +17159,7 @@ def run_acp(session: RunSession) -> None:
         return
     if adapter.work_dir is not None:
         allow_acp_work_dir(adapter.work_dir(), ctx)
-    instructions, project_rules = _system_instructions(session, ctx)
+    instructions, project_rules = _system_instructions(session, ctx, adapter)
     preamble = _preamble(history, from_history, state,
                          instructions=instructions, include_instructions=not adapter.uses_developer_instructions)
     if is_new_message:
@@ -16936,291 +17253,6 @@ def _record_turn(session: RunSession, stored: dict | None, history: list[dict], 
             session.fail("The agent cancelled the turn.")
     else:
         session.complete(turn.text)
-
-# --- tools.sandbox_script ---
-"""Proceso hijo de execute_javascript en Node. Generated from scripts/sandbox-child.js by scripts/build-sandbox-script.mjs. Do not edit."""
-
-
-NODE_SANDBOX_ARGS = ["--permission","--disallow-code-generation-from-strings"]
-NODE_SANDBOX_MAX_OUTPUT_BYTES = 1048576
-NODE_SANDBOX_SCRIPT = "'use strict';\n// Proceso hijo de execute_javascript en Node: ejecuta el c\u00f3digo del modelo en un contexto de node:vm.\n// Fuente \u00fanica: scripts/build-sandbox-script.mjs genera de aqu\u00ed py/tools/sandbox_script.py y\n// js/sandbox-node-script.js. Se lanza con `node --permission --disallow-code-generation-from-strings -e`.\n//\n// node:vm no es una frontera de seguridad, as\u00ed que hay tres capas:\n//  1. El contexto no recibe ning\u00fan objeto de este proceso: trae sus propios Object, Array, Promise\u2026, y\n//     console y el formato del resultado se definen dentro. Entre los dos lados solo cruzan cadenas, y\n//     el resultado se recoge por sondeo: ni siquiera se espera su promesa, que entregar\u00eda funciones de\n//     este lado a su `then`.\n//  2. Nadie genera c\u00f3digo desde cadenas: ni el contexto (codeGeneration) ni este proceso (el indicador\n//     de arranque). Si un objeto de aqu\u00ed se filtrara (un error de import()), su constructor de funciones\n//     no servir\u00eda para ejecutar nada.\n//  3. Antes de ejecutar el c\u00f3digo, este proceso se queda sin process, require ni module en su global.\nconst vm = require('node:vm');\n\nconst POLL_MS = 5;\nconst stdin = process.stdin;\nconst writeOut = process.stdout.write.bind(process.stdout);\n\nasync function readStdin() {\n  const chunks = [];\n  for await (const chunk of stdin) chunks.push(chunk);\n  return Buffer.concat(chunks).toString('utf8');\n}\n\nconst positiveInt = (value, fallback) => (Number.isInteger(value) && value > 0 ? value : fallback);\n\n// Se ejecuta dentro del contexto: todo lo que crea pertenece al contexto. Guarda las funciones que usa\n// antes de que el c\u00f3digo del modelo pueda cambiarlas.\nconst prelude = (maxOutputLength, maxLogEntries) => `(() => {\n  \"use strict\";\n  const stringify = JSON.stringify;\n  const toText = String;\n  const resolved = Promise.resolve.bind(Promise);\n  const then = Function.prototype.call.bind(Promise.prototype.then);\n  const push = Function.prototype.call.bind(Array.prototype.push);\n  const join = Function.prototype.call.bind(Array.prototype.join);\n  const map = Function.prototype.call.bind(Array.prototype.map);\n  const slice = Function.prototype.call.bind(String.prototype.slice);\n  const maxOut = ${maxOutputLength};\n  const maxLogs = ${maxLogEntries};\n  const logLimitNotice = \"... [console output limit reached: further logs dropped]\";\n  const logs = [];\n  let logChars = 0;\n  let logsDropped = false;\n  let outcome;\n\n  function formatValue(value) {\n    if (value === null) return \"null\";\n    if (value === undefined) return \"undefined\";\n    if (typeof value === \"bigint\") return value.toString();\n    if (typeof value !== \"object\") return toText(value);\n    try {\n      // Un toJSON que devuelve undefined deja a stringify sin texto.\n      const text = stringify(value, (_key, item) => (typeof item === \"bigint\" ? item.toString() : item), 2);\n      return text === undefined ? \"undefined\" : text;\n    } catch {\n      return toText(value);\n    }\n  }\n  const truncate = (text, limit = maxOut) => (text.length > limit ? slice(text, 0, limit) + \"... [output truncated]\" : text);\n  // La consola entera cabe en maxLogs entradas y en maxOut caracteres contando el salto de l\u00ednea que las une:\n  // la primera que no cabe deja un aviso y las siguientes se descartan.\n  function addLog(prefix, args) {\n    if (logsDropped) return;\n    if (logs.length >= maxLogs || logChars >= maxOut) {\n      logsDropped = true;\n      push(logs, logLimitNotice);\n      return;\n    }\n    const text = join(map(args, formatValue), \" \");\n    const entry = truncate(prefix ? \"[\" + prefix + \"] \" + text : text, maxOut - logChars);\n    logChars += entry.length + 1;\n    push(logs, entry);\n  }\n  const finish = value => {\n    outcome = stringify({\n      success: true,\n      result: value !== undefined ? truncate(formatValue(value)) : (logs.length > 0 ? join(logs, \"\\\\n\") : \"undefined\"),\n      logs\n    });\n  };\n  const fail = error => {\n    let message;\n    try {\n      message = error && error.message ? toText(error.message) : toText(error);\n    } catch {\n      message = \"Error\";\n    }\n    outcome = stringify({ success: false, result: \"\", logs, error: truncate(message) });\n  };\n\n  globalThis.console = {\n    log: (...args) => addLog(\"\", args),\n    info: (...args) => addLog(\"INFO\", args),\n    warn: (...args) => addLog(\"WARN\", args),\n    error: (...args) => addLog(\"ERROR\", args)\n  };\n  Object.defineProperty(globalThis, \"__sandbox\", {\n    value: Object.freeze({\n      run(fn) {\n        try {\n          then(resolved(fn()), finish, fail);\n        } catch (error) {\n          fail(error);\n        }\n      },\n      outcome: () => outcome\n    })\n  });\n})();`;\n\n(async () => {\n  const started = Date.now();\n  const payload = JSON.parse(await readStdin());\n  const code = String(payload.code ?? '');\n  const timeoutMs = positiveInt(payload.timeoutMs, 2500);\n  const maxOutputLength = positiveInt(payload.maxOutputLength, 30000);\n  const maxLogEntries = positiveInt(payload.maxLogEntries, 200);\n\n  const respond = result => writeOut(JSON.stringify({ ...result, executionTimeMs: Date.now() - started }));\n  const failure = error => respond({ success: false, result: '', logs: [], error });\n\n  // Capa 3: lo que un c\u00f3digo que alcanzara este global usar\u00eda para abrir una conexi\u00f3n o cargar m\u00f3dulos.\n  for (const key of ['process', 'require', 'module', 'exports', '__filename', '__dirname', 'fetch', 'WebSocket', 'XMLHttpRequest', 'EventSource']) {\n    delete globalThis[key];\n  }\n\n  const trimmed = code.trim();\n  const isStatement = /^(?:while|for|if|let|const|var|function|class|try|throw|switch|do)\\b/.test(trimmed)\n    || trimmed.includes(';') || trimmed.includes('\\n') || trimmed.includes('return');\n  const body = isStatement ? `\"use strict\";\\n${trimmed}` : `\"use strict\"; return (${trimmed});`;\n  const wrapper = `__sandbox.run(${/\\bawait\\b/.test(trimmed) ? 'async ' : ''}function () {\\n${body}\\n});`;\n\n  const context = vm.createContext(Object.create(null), { codeGeneration: { strings: false, wasm: false } });\n  vm.runInContext(prelude(maxOutputLength, maxLogEntries), context);\n  try {\n    new vm.Script(wrapper).runInContext(context, { timeout: timeoutMs });\n  } catch (err) {\n    const timedOut = err && err.code === 'ERR_SCRIPT_EXECUTION_TIMEOUT';\n    failure(timedOut ? `Execution timed out after ${timeoutMs}ms and was terminated.` : (err && err.message ? String(err.message) : String(err)));\n    return;\n  }\n\n  // El resultado es una cadena que deja el contexto; quien lanza este proceso lo mata al vencer el plazo.\n  const readOutcome = new vm.Script('__sandbox.outcome()');\n  const poll = setInterval(() => {\n    let raw;\n    try {\n      raw = readOutcome.runInContext(context, { timeout: 100 });\n    } catch {\n      return;\n    }\n    if (typeof raw !== 'string') return;\n    clearInterval(poll);\n    let parsed;\n    try {\n      parsed = JSON.parse(raw);\n    } catch {\n      parsed = null;\n    }\n    if (!parsed || typeof parsed !== 'object') {\n      failure('The sandbox returned an unreadable result.');\n      return;\n    }\n    // maxLogEntries entradas m\u00e1s el aviso de que no caben m\u00e1s.\n    const logs = Array.isArray(parsed.logs) ? parsed.logs.filter(item => typeof item === 'string').slice(0, maxLogEntries + 1) : [];\n    if (parsed.success === true) respond({ success: true, result: String(parsed.result ?? ''), logs });\n    else respond({ success: false, result: '', logs, error: String(parsed.error ?? 'Error') });\n  }, POLL_MS);\n})();"
-
-# --- tools.sandbox ---
-"""Ejecución aislada de JavaScript en un subproceso Node sin credenciales ni permisos."""
-
-
-
-
-DEFAULT_SANDBOX_TIMEOUT_MS = 2500
-MAX_SANDBOX_TIMEOUT_MS = 30000
-MAX_SANDBOX_OUTPUT_LENGTH = 30000
-MAX_SANDBOX_LOG_ENTRIES = 200
-
-def _normalize_timeout_ms(timeout_ms: int | float | None) -> int:
-    """Valida y acota el timeout del sandbox en milisegundos."""
-    if timeout_ms is None:
-        return DEFAULT_SANDBOX_TIMEOUT_MS
-    # json.loads admite Infinity y NaN: int() los rechazaría con OverflowError/ValueError sin este mensaje.
-    if isinstance(timeout_ms, bool) or not isinstance(timeout_ms, (int, float)) or not math.isfinite(timeout_ms) or timeout_ms <= 0:
-        raise ValueError("timeout_ms debe ser un número positivo")
-    return min(int(timeout_ms), MAX_SANDBOX_TIMEOUT_MS)
-
-
-def _failure(error: str, elapsed_ms: int) -> dict:
-    return {"success": False, "result": "", "logs": [], "executionTimeMs": elapsed_ms, "error": error}
-
-
-def _write_and_close(stream, data: bytes) -> None:
-    """Escribe el payload en stdin y cierra el flujo aunque el hijo haya terminado antes."""
-    try:
-        with contextlib.suppress(OSError):
-            stream.write(data)
-    finally:
-        with contextlib.suppress(OSError):
-            stream.close()
-
-
-def _run_child(node_path: str, payload: str, timeout_s: float) -> tuple[str, bytes, bytes, int | None]:
-    """
-    Lanza el hijo de Node, le pasa `payload` por stdin y lee stdout y stderr hasta NODE_SANDBOX_MAX_OUTPUT_BYTES
-    cada uno. Devuelve (estado, stdout, stderr, código): estado "done", "timeout" o "overflow"; al vencer el plazo
-    o pasar el tope el hijo se mata en vez de seguir leyendo.
-    """
-    popen_kwargs: dict = {"stdin": subprocess.PIPE, "stdout": subprocess.PIPE, "stderr": subprocess.PIPE,
-                          "env": minimal_child_env()}
-    if DETECTED_OS != "windows":
-        popen_kwargs["start_new_session"] = True
-    proc = subprocess.Popen([node_path, *NODE_SANDBOX_ARGS, "-e", NODE_SANDBOX_SCRIPT], **popen_kwargs)
-    outputs: dict[str, bytes] = {}
-    overflow = threading.Event()
-
-    def read_bounded(name: str, stream) -> None:
-        data = stream.read(NODE_SANDBOX_MAX_OUTPUT_BYTES + 1)
-        outputs[name] = data
-        if len(data) > NODE_SANDBOX_MAX_OUTPUT_BYTES:
-            overflow.set()
-            _kill_process_tree(proc, grace_seconds=0.05)
-
-    writer = threading.Thread(target=_write_and_close, args=(proc.stdin, payload.encode("utf-8")), daemon=True)
-    readers = [threading.Thread(target=read_bounded, args=(name, stream), daemon=True)
-               for name, stream in (("stdout", proc.stdout), ("stderr", proc.stderr))]
-    writer.start()
-    for reader in readers:
-        reader.start()
-    status = "done"
-    try:
-        try:
-            proc.wait(timeout=timeout_s)
-        except subprocess.TimeoutExpired:
-            status = "timeout"
-            _kill_process_tree(proc, grace_seconds=0.05)
-            with contextlib.suppress(subprocess.TimeoutExpired):
-                proc.wait(timeout=1.0)
-    finally:
-        writer.join(timeout=1.0)
-        for reader in readers:
-            reader.join(timeout=1.0)
-        for stream in (proc.stdin, proc.stdout, proc.stderr):
-            with contextlib.suppress(OSError):
-                stream.close()
-    if status == "done" and overflow.is_set():
-        status = "overflow"
-    return status, outputs.get("stdout", b""), outputs.get("stderr", b""), proc.returncode
-
-
-def execute_js_sandbox(code: str, timeout_ms: int | float | None = None) -> dict:
-    """Ejecuta código JavaScript en un subproceso de Node sin entorno, con el script y los indicadores de tools.sandbox_script."""
-    if not isinstance(code, str) or not code.strip():
-        return _failure("No code provided to execute.", 0)
-    resolved_timeout = _normalize_timeout_ms(timeout_ms)
-    node_path = find_node_executable()
-    if not node_path:
-        raise RuntimeError(f"{NODE_REQUIRED_TOOL_ERROR} to run execute_javascript.")
-
-    payload = json.dumps({
-        "code": code,
-        "timeoutMs": resolved_timeout,
-        "maxOutputLength": MAX_SANDBOX_OUTPUT_LENGTH,
-        "maxLogEntries": MAX_SANDBOX_LOG_ENTRIES,
-    })
-    started = time.monotonic()
-    status, stdout, stderr, returncode = _run_child(node_path, payload, (resolved_timeout + 250) / 1000.0)
-    elapsed_ms = int((time.monotonic() - started) * 1000)
-    if status == "timeout":
-        return _failure(f"Execution timed out after {resolved_timeout}ms and was terminated.", elapsed_ms)
-    if status == "overflow":
-        return _failure(f"The sandbox output exceeded {NODE_SANDBOX_MAX_OUTPUT_BYTES} bytes and was discarded.", elapsed_ms)
-    raw = stdout.decode("utf-8", errors="replace").strip()
-    if raw:
-        try:
-            parsed = json.loads(raw)
-            if isinstance(parsed, dict) and "success" in parsed:
-                return parsed
-        except json.JSONDecodeError:
-            pass
-    err_detail = (stderr.decode("utf-8", errors="replace") or raw or f"Sandbox exited with code {returncode}").strip()
-    return _failure(err_detail, elapsed_ms)
-
-# --- tools.skills ---
-"""Descubrimiento y validación del catálogo global de skills (~/zerochat/skills/*/SKILL.md, formato agentskills.io)."""
-
-
-
-
-SKILL_FILE_NAME = "SKILL.md"
-MAX_SKILLS = 50
-MAX_SKILL_HEADER_BYTES = 8192
-MAX_SKILL_NAME_CHARS = 64
-MAX_SKILL_DESCRIPTION_CHARS = 500
-_YAML_BLOCK_MARKERS = frozenset({">", ">-", ">+", "|", "|-", "|+"})
-
-
-def _is_valid_skill_name(name: str) -> bool:
-    """Identificador válido de skill: 1..64 caracteres [a-z0-9-] sin guiones iniciales, finales ni dobles."""
-    if not name or len(name) > MAX_SKILL_NAME_CHARS:
-        return False
-    if name[0] == "-" or name[-1] == "-" or "--" in name:
-        return False
-    return all(("a" <= ch <= "z") or ("0" <= ch <= "9") or ch == "-" for ch in name)
-
-
-def _unquote_yaml_scalar(value: str) -> str:
-    """Retira comillas envolventes o comentarios en línea (` #`) de un escalar YAML sencillo."""
-    if len(value) >= 2 and value[0] == '"' and value[-1] == '"':
-        inner = value[1:-1]
-        return inner.replace('\\"', '"').replace("\\\\", "\\")
-    if len(value) >= 2 and value[0] == "'" and value[-1] == "'":
-        return value[1:-1].replace("''", "'")
-    for idx, ch in enumerate(value):
-        if ch == "#" and idx > 0 and value[idx - 1] in (" ", "\t"):
-            return value[:idx].rstrip()
-    return value
-
-
-def _consume_yaml_block(lines: list[str], start: int) -> tuple[str, int]:
-    """Lee un bloque YAML indentado a partir de `start` y devuelve (texto unido por espacios, índice siguiente)."""
-    parts: list[str] = []
-    idx = start
-    while idx < len(lines):
-        raw = lines[idx]
-        if not raw.strip():
-            idx += 1
-            continue
-        if raw[0] not in (" ", "\t"):
-            break
-        parts.append(raw.strip())
-        idx += 1
-    return " ".join(parts), idx
-
-
-def _extract_frontmatter_lines(raw_text: str) -> list[str] | None:
-    """Devuelve las líneas entre las dos primeras marcas `---`, o None si no hay frontmatter cerrado."""
-    text = raw_text[1:] if raw_text.startswith("\ufeff") else raw_text
-    lines = text.splitlines()
-    if not lines or lines[0].rstrip() != "---":
-        return None
-    for idx in range(1, len(lines)):
-        marker = lines[idx].rstrip()
-        if marker in ("---", "..."):
-            return lines[1:idx]
-    return None
-
-
-def parse_skill_frontmatter(raw_text: str) -> tuple[str, str] | None:
-    """Extrae y valida `(name, description)` del frontmatter YAML de un SKILL.md, o None si no es válido."""
-    header_lines = _extract_frontmatter_lines(raw_text)
-    if header_lines is None:
-        return None
-    fields: dict[str, str] = {}
-    idx = 0
-    while idx < len(header_lines):
-        line = header_lines[idx]
-        idx += 1
-        stripped = line.strip()
-        if not stripped or stripped.startswith("#") or line[0] in (" ", "\t"):
-            continue
-        key, sep, rest = line.partition(":")
-        if not sep:
-            continue
-        key = key.strip()
-        if key not in ("name", "description"):
-            continue
-        val = rest.strip()
-        if not val or val in _YAML_BLOCK_MARKERS:
-            val, idx = _consume_yaml_block(header_lines, idx)
-        else:
-            val = _unquote_yaml_scalar(val)
-        fields[key] = val
-    name = fields.get("name", "").strip()
-    if not _is_valid_skill_name(name):
-        return None
-    description = " ".join(fields.get("description", "").split())
-    if not description:
-        return None
-    if len(description) > MAX_SKILL_DESCRIPTION_CHARS:
-        description = description[: MAX_SKILL_DESCRIPTION_CHARS - 1].rstrip() + "…"
-    return name, description
-
-
-def _read_skill_header(skill_file: Path) -> str | None:
-    """Lee como máximo MAX_SKILL_HEADER_BYTES bytes de un SKILL.md para analizar solo su cabecera."""
-    try:
-        with open(skill_file, "rb") as handle:
-            data = handle.read(MAX_SKILL_HEADER_BYTES)
-    except OSError:
-        return None
-    return data.decode("utf-8", errors="replace")
-
-
-def _can_read_skill(skill_file: Path, ctx: SecurityContext) -> bool:
-    """Solo se anuncian skills cuya lectura con read_file permite el proyecto sin abrir retos."""
-    return ACCESS_CONTROLLER.evaluate_authorization(
-        "read_file", {"path": str(skill_file)}, context=ctx, server_name="mcp-proxy", server_id=""
-    ).status == POLICY_ALLOW
-
-
-def discover_skills(ctx: SecurityContext) -> dict:
-    """Lista ordenada de skills válidas y legibles en ~/zerochat/skills/, acotada a MAX_SKILLS."""
-    root = get_skills_dir()
-    if not root.is_dir():
-        return {"skills": [], "truncated": False}
-    try:
-        with os.scandir(root) as it:
-            folders = sorted(
-                (entry for entry in it if not entry.name.startswith(".")),
-                key=lambda entry: (entry.name.lower(), entry.name),
-            )
-    except OSError:
-        return {"skills": [], "truncated": False}
-
-    seen: set[str] = set()
-    items: list[dict[str, str]] = []
-    for entry in folders:
-        try:
-            if not entry.is_dir():
-                continue
-            skill_file = Path(entry.path) / SKILL_FILE_NAME
-            if not skill_file.is_file():
-                continue
-        except OSError:
-            continue
-        if not _can_read_skill(skill_file, ctx):
-            continue
-        header = _read_skill_header(skill_file)
-        if header is None:
-            continue
-        parsed = parse_skill_frontmatter(header)
-        if parsed is None:
-            continue
-        name, description = parsed
-        if name in seen:
-            continue
-        seen.add(name)
-        items.append({"name": name, "description": description, "path": str(skill_file)})
-
-    items.sort(key=lambda item: item["name"])
-    truncated = len(items) > MAX_SKILLS
-    return {"skills": items[:MAX_SKILLS], "truncated": truncated}
 
 # --- web.fetch ---
 """Transporte web saliente del servidor (zerochat/web/fetch): anti-SSRF en la URL y en cada redirección, cuerpo acotado, cabeceras de navegador y frecuencia por dominio."""

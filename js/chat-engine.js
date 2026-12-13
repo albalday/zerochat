@@ -196,7 +196,7 @@
       ? `*Project directory:* ${options.projectDirectory}. Relative paths in local tools resolve against it.`
       : '';
     const hasReadFile = activeTools.some(tool => tool.name === 'read_file');
-    const skillsBlock = hasReadFile && options.skills ? getProjectContext().buildSkillsBlock(options.skills) : '';
+    const skillsBlock = hasReadFile && typeof options.skills?.block === 'string' ? options.skills.block : '';
 
     // 4. Base de conocimiento (estable mientras no cambien las ramas) y fecha inicial persistida.
     // Sin contexto del turno (runner de Node, que no tiene la rama del navegador), el de las ramas del servidor activas.

@@ -60,26 +60,6 @@ test('ProjectContext - templates/project/task.py mantiene paridad exacta con .ze
   assert.equal(fs.readFileSync(templatePath, 'utf-8').trim(), fs.readFileSync(diskPath, 'utf-8').trim());
 });
 
-test('ProjectContext.buildSkillsBlock - formatea catálogo, avisa si está truncado y se omite si está vacío', () => {
-  assert.equal(ProjectContext.buildSkillsBlock(null), '');
-  assert.equal(ProjectContext.buildSkillsBlock({ skills: [], truncated: false }), '');
-
-  const block = ProjectContext.buildSkillsBlock({
-    skills: [{ name: 'whatsapp', path: '/home/u/zerochat/skills/whatsapp/SKILL.md', description: 'Send and read messages' }],
-    truncated: false
-  });
-  assert.match(block, /^\*Available skills:\*/);
-  assert.match(block, /read its SKILL\.md with read_file/);
-  assert.match(block, /- whatsapp \(\/home\/u\/zerochat\/skills\/whatsapp\/SKILL\.md\): Send and read messages/);
-  assert.doesNotMatch(block, /Only the first/);
-
-  const truncated = ProjectContext.buildSkillsBlock({
-    skills: [{ name: 'a', path: '/s/a/SKILL.md', description: 'Skill A' }],
-    truncated: true
-  });
-  assert.match(truncated, /Only the first 1 skills are listed/);
-});
-
 test('ProjectContext.refreshSkills y ChatEngine - refresca con o sin projectMode y respeta orden de caché KV y read_file', async t => {
   const State = require('../../js/state.js');
   const Config = require('../../js/config-store.js');
@@ -103,7 +83,11 @@ test('ProjectContext.refreshSkills y ChatEngine - refresca con o sin projectMode
   t.mock.method(MCP.manager, 'request', async method => {
     if (method === 'zerochat/skills/list') {
       rpcCalls += 1;
-      return { skills: [{ name: 'fresh', path: '/s/fresh/SKILL.md', description: 'Fresh skill' }], truncated: false };
+      return {
+        skills: [{ name: 'fresh', path: '/s/fresh/SKILL.md', description: 'Fresh skill' }],
+        truncated: false,
+        block: '*Available skills:* When a task matches one of these skills, read its SKILL.md with read_file before proceeding:\n- fresh (/s/fresh/SKILL.md): Fresh skill'
+      };
     }
     throw new Error(`Unexpected RPC ${method}`);
   });
@@ -111,7 +95,8 @@ test('ProjectContext.refreshSkills y ChatEngine - refresca con o sin projectMode
   State.set('mcp', { status: 'connected', serverInfo: { cwd: '/repo', noProjectDir: '/general' } });
   MCP.manager.recordSkills('/repo', {
     skills: [{ name: 'cached', path: '/s/cached/SKILL.md', description: 'From initialize' }],
-    truncated: false
+    truncated: false,
+    block: '*Available skills:* When a task matches one of these skills, read its SKILL.md with read_file before proceeding:\n- cached (/s/cached/SKILL.md): From initialize'
   });
 
   // Primera llamada consume la caché de initialize sin RPC; funciona con projectMode: false.

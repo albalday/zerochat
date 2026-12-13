@@ -27,10 +27,10 @@ class SkillsDiscoveryTest(unittest.TestCase):
         self.ctx = zerochat.SecurityContext(workspace_dir=self.project_dir)
 
     def test_carpeta_ausente_o_vacia_devuelve_catalogo_vacio(self):
-        self.assertEqual(zerochat.discover_skills(self.ctx), {"skills": [], "truncated": False})
+        self.assertEqual(zerochat.discover_skills(self.ctx), {"skills": [], "truncated": False, "block": ""})
         self.assertFalse(self.skills_dir.exists())
         self.skills_dir.mkdir()
-        self.assertEqual(zerochat.discover_skills(self.ctx), {"skills": [], "truncated": False})
+        self.assertEqual(zerochat.discover_skills(self.ctx), {"skills": [], "truncated": False, "block": ""})
 
     def test_parsea_formatos_yaml_y_omite_invalidos_y_duplicados(self):
         _write_skill(
@@ -66,6 +66,9 @@ class SkillsDiscoveryTest(unittest.TestCase):
         self.assertEqual(by_name["beta"]["description"], "Bloque literal con salto")
         self.assertEqual(by_name["zeta-1"]["description"], 'Primera "skill" en línea')
         self.assertEqual(by_name["alfa"]["path"], str(self.skills_dir / "alfa" / "SKILL.md"))
+        self.assertTrue(result["block"].startswith("*Available skills:* When a task matches one of these skills, read its SKILL.md with read_file before proceeding:\n"))
+        self.assertIn(f"- alfa ({by_name['alfa']['path']}): Linea uno linea dos", result["block"])
+        self.assertNotIn("Only the first", result["block"])
 
     def test_bordes_exactos_cabecera_descripcion_y_max_skills(self):
         # Borde de MAX_SKILL_HEADER_BYTES: N cabe con su cierre ---, N+1 corta el cierre fuera.
@@ -101,12 +104,14 @@ class SkillsDiscoveryTest(unittest.TestCase):
         at_limit = zerochat.discover_skills(self.ctx)
         self.assertEqual(len(at_limit["skills"]), zerochat.MAX_SKILLS)
         self.assertFalse(at_limit["truncated"])
+        self.assertNotIn("Only the first", at_limit["block"])
 
         _write_skill(self.skills_dir, "s-999", "---\nname: s-999\ndescription: Extra\n---\n")
         over_limit = zerochat.discover_skills(self.ctx)
         self.assertEqual(len(over_limit["skills"]), zerochat.MAX_SKILLS)
         self.assertTrue(over_limit["truncated"])
         self.assertNotIn("s-999", [item["name"] for item in over_limit["skills"]])
+        self.assertIn(f"[Only the first {zerochat.MAX_SKILLS} skills are listed.]", over_limit["block"])
 
     def test_filtrado_por_directory_rules_y_symlinks(self):
         _write_skill(self.skills_dir, "alfa", "---\nname: alfa\ndescription: Skill alfa\n---\n")
@@ -157,7 +162,7 @@ class SkillsDiscoveryTest(unittest.TestCase):
         # Al cambiar a other_project (con directoryRules: []), set_directory devuelve skills vacías.
         switch_result, switch_err, _ = zerochat.dispatch_local("zerochat/project/set_directory", {"path": str(other_project)}, self.ctx)
         self.assertIsNone(switch_err)
-        self.assertEqual(switch_result["skills"], {"skills": [], "truncated": False})
+        self.assertEqual(switch_result["skills"], {"skills": [], "truncated": False, "block": ""})
 
         # La credencial del runner puede invocar zerochat/skills/list.
         runner_grant = zerochat.TokenGrant(
