@@ -39,6 +39,7 @@ RUNNER_ALLOWED_METHODS = frozenset({
     "zerochat/external/servers/wait",
     "zerochat/external/servers/stop",
     "zerochat/sandbox/execute",
+    "zerochat/skills/list",
 })
 
 

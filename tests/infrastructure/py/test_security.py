@@ -241,27 +241,30 @@ class PolicyEvaluationTest(ControllerTestCase):
         file_a, file_b = str(proj_a / "test.txt"), str(proj_b / "test.txt")
         rule_a = f"RWX:{zerochat.normalize_directory_path(str(proj_a.resolve()))}/**"
         temp_rule = f"RWX:{zerochat.normalize_directory_path(str(zerochat.SYSTEM_TEMP_DIR))}/**"
+        skills_rule = f"R:{zerochat.normalize_directory_path(str(zerochat.get_skills_dir()))}/**"
         rule_b = self.controller.get_default_directory_rules(ctx_b)[0]
         self.assertEqual(rule_b, "RWX:./**")
 
         self.assertTrue(self.evaluate("read_file", {"path": file_a}, ctx_a).allowed)
         self.assertTrue(self.evaluate("write_file", {"path": file_a}, ctx_a).allowed)
         self.assertEqual(self.evaluate("read_file", {"path": file_b}, ctx_a).status, "ask")
-        # El temporal del sistema también entra por defecto.
+        # El temporal del sistema también entra por defecto y las skills globales solo en lectura.
         self.assertTrue(self.evaluate("write_file", {"path": str(zerochat.SYSTEM_TEMP_DIR / "x.txt")}, ctx_a).allowed)
+        self.assertTrue(self.evaluate("read_file", {"path": str(zerochat.get_skills_dir() / "demo/SKILL.md")}, ctx_a).allowed)
+        self.assertEqual(self.evaluate("write_file", {"path": str(zerochat.get_skills_dir() / "demo/SKILL.md")}, ctx_a).status, "ask")
 
         # Las reglas por defecto se entregan con ./ sin guardarse en SQLite hasta personalizarse,
         # y escribir la ruta absoluta del propio proyecto se relativiza a ./.
         exported_a = self.controller.export_state(ctx_a)
-        self.assertEqual(exported_a["directoryRules"], ["RWX:./**", temp_rule])
-        self.controller.import_state({**exported_a, "directoryRules": [rule_a, temp_rule]}, context=ctx_a)
+        self.assertEqual(exported_a["directoryRules"], ["RWX:./**", temp_rule, skills_rule])
+        self.controller.import_state({**exported_a, "directoryRules": [rule_a, temp_rule, skills_rule]}, context=ctx_a)
         self.assertIsNone(zerochat.get_security_policy_data(ctx_a.key)[1])
         set_rules(self.controller, [f"R:{zerochat.normalize_directory_path(str(proj_a.resolve()))}/docs/**", "RW:src/**"], ctx_a)
         self.assertEqual(
             (zerochat.get_security_policy_data(ctx_a.key)[1] or {}).get("directoryRules"),
             ["R:./docs/**", "RW:./src/**"],
         )
-        set_rules(self.controller, ["RWX:./**", temp_rule], ctx_a)
+        set_rules(self.controller, ["RWX:./**", temp_rule, skills_rule], ctx_a)
 
         # En el proyecto B rige su propia regla y A deja de estar autorizado
         self.assertTrue(self.evaluate("write_file", {"path": file_b}, ctx_b).allowed)
@@ -271,7 +274,7 @@ class PolicyEvaluationTest(ControllerTestCase):
         set_rules(self.controller, [rule_b, rule_a], ctx_b)
         self.assertEqual((zerochat.get_security_policy_data(ctx_b.key)[1] or {}).get("directoryRules"), [rule_b, rule_a])
         self.assertIsNone(zerochat.get_security_policy_data(ctx_a.key)[1])
-        self.assertEqual(self.controller.export_state(ctx_a)["directoryRules"], ["RWX:./**", temp_rule])
+        self.assertEqual(self.controller.export_state(ctx_a)["directoryRules"], ["RWX:./**", temp_rule, skills_rule])
         self.assertEqual(self.evaluate("read_file", {"path": file_b}, ctx_a).status, "ask")
 
         # Vaciar las reglas de B deja al proyecto sin permisos automáticos

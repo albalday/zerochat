@@ -68,6 +68,7 @@ def get_data_dir() -> Path:
 # Carpeta de los chats sin proyecto (los hechos sin conexión o fuera de un proyecto): el cliente guarda
 # su proyecto vacío y la nombra por su último nivel, igual que a los demás proyectos.
 NO_PROJECT_DIR_NAME = "general"
+SKILLS_DIR_NAME = "skills"
 
 
 def get_no_project_dir() -> Path:
@@ -75,6 +76,11 @@ def get_no_project_dir() -> Path:
     target = get_data_dir() / NO_PROJECT_DIR_NAME
     target.mkdir(mode=0o700, parents=True, exist_ok=True)
     return target
+
+
+def get_skills_dir() -> Path:
+    """Devuelve la carpeta global de skills (~/zerochat/skills) sin crearla si no existe."""
+    return get_data_dir() / SKILLS_DIR_NAME
 
 
 def get_venv_dir() -> Path:

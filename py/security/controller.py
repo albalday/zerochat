@@ -12,6 +12,7 @@ import time
 import typing
 from pathlib import Path
 
+from core.environment import get_skills_dir
 from core.logging import log_event
 from security.context import SecurityContext, normalize_directory_path
 from security.rules import (
@@ -395,13 +396,19 @@ class AccessController:
 
     @staticmethod
     def get_default_directory_rules(context: SecurityContext) -> list[str]:
-        """Reglas de un proyecto sin directoryRules guardadas: RWX sobre su carpeta (./**) y sobre el temporal del sistema."""
+        """Reglas de un proyecto sin directoryRules guardadas: RWX en su carpeta (./**) y en el temporal del sistema,
+        y solo lectura (R:) sobre la carpeta global de skills (~/zerochat/skills)."""
         rules = ["RWX:./**"]
         temp_base = normalize_directory_path(str(SYSTEM_TEMP_DIR))
         if temp_base and temp_base != context.key:
             temp_rule = f"RWX:{temp_base}" if temp_base == "/" else f"RWX:{temp_base}/**"
             if temp_rule not in rules:
                 rules.append(temp_rule)
+        skills_base = normalize_directory_path(str(get_skills_dir()))
+        if skills_base and skills_base != context.key:
+            skills_rule = f"R:{skills_base}" if skills_base == "/" else f"R:{skills_base}/**"
+            if skills_rule not in rules:
+                rules.append(skills_rule)
         return rules
 
     @staticmethod

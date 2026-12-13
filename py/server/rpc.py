@@ -59,6 +59,7 @@ from tools.knowledge import KNOWLEDGE_TOOLS, active_knowledge_branches
 from tools.project_files import dispatch_files
 from tools.registry import CONTROLLER_TOOL_DEFINITIONS, LOCAL_TOOLS_DEFINITIONS
 from tools.sandbox import execute_js_sandbox
+from tools.skills import discover_skills
 from web.fetch import fetch_web_resource
 
 
@@ -121,6 +122,7 @@ def _initialize(_params: dict, ctx: SecurityContext) -> RpcOutcome:
         "tools": _local_tools(),
         "policies": ACCESS_CONTROLLER.export_state(ctx),
         "projectContext": read_project_context(ctx),
+        "skills": discover_skills(ctx),
         "projectEnvironment": env,
         "liveState": live_state(ctx),
     })
@@ -148,6 +150,7 @@ def _set_project_directory(params: dict, ctx: SecurityContext) -> RpcOutcome:
             **resolved,
             "policies": ACCESS_CONTROLLER.export_state(next_ctx),
             "projectContext": read_project_context(next_ctx),
+            "skills": discover_skills(next_ctx),
             "projectEnvironment": _project_environment_payload(next_ctx),
         })
     except (ValueError, OSError) as exc:
@@ -320,6 +323,7 @@ LOCAL_METHODS = {
     "tools/list": lambda _params, _ctx: rpc_result({"tools": _local_tools() + GLOBAL_MCP_MANAGER.tools()}),
     "tools/call": call_tool,
     "zerochat/project/context": lambda _params, ctx: rpc_result(read_project_context(ctx)),
+    "zerochat/skills/list": lambda _params, ctx: rpc_result(discover_skills(ctx)),
     "zerochat/project/environment/set": _set_project_environment,
     "zerochat/project/set_directory": _set_project_directory,
     "zerochat/project/browse": _browse_directories,

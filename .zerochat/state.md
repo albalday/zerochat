@@ -1,5 +1,5 @@
 # Current state
 - Milestone: M113 Sistema de skills, serialización de sesiones de navegador y conversión de WhatsApp
-- Next task: M113-T1 Descubrimiento, validación de frontmatter YAML (name, description) y permisos de lectura de SKILL.md en backend (py/tools/skills.py, .agents/skills/ y ~/.agents/skills/, regla por defecto R:<~/.agents/skills>/**, filtrado por POLICY_ALLOW, RPC initialize/set_directory/zerochat/skills/list y pruebas de bordes N/N+1)
+- Next task: M113-T2 Inyección y refresco del catálogo ligero de skills en el motor JS (navegador y runner de Node, con y sin projectMode, incluido general, siempre que read_file esté disponible)
 - Last closed: M110 (2026-12-09)
-- Last updated: 2026-12-12
+- Last updated: 2026-12-13

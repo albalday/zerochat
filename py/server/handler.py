@@ -117,6 +117,7 @@ QUIET_RPC_METHODS = frozenset({
     "zerochat/run/progress",
     "zerochat/run/usage",
     "zerochat/project/context",
+    "zerochat/skills/list",
 })
 DEV_CONTENT_TYPES = {
     ".html": "text/html; charset=utf-8",
