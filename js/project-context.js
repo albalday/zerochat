@@ -241,6 +241,19 @@ ${stateBody}
   }
 
   /**
+   * Bloque ligero con el catálogo de skills legibles en ~/zerochat/skills/. Vacío cuando no hay ninguna.
+   */
+  function buildSkillsBlock(skillsData) {
+    const items = Array.isArray(skillsData?.skills) ? skillsData.skills : [];
+    if (!items.length) return '';
+    const lines = items.map(skill => `- ${skill.name} (${skill.path}): ${skill.description}`);
+    const truncatedNote = skillsData.truncated === true
+      ? `\n[Only the first ${items.length} skills are listed.]`
+      : '';
+    return `*Available skills:* When a task matches one of these skills, read its SKILL.md with ${READ_TOOL} before proceeding:\n${lines.join('\n')}${truncatedNote}`;
+  }
+
+  /**
    * Estado del proyecto a partir de la configuración, el servidor local y la lectura de
    * .zerochat/task.py, cuya existencia marca el proyecto como inicializado
    * (`helperRead.status`: ok | missing | denied | unavailable | error).
@@ -267,6 +280,8 @@ ${stateBody}
     const getMcp = () => resolveDep('ChatMCP', './mcp.js').manager;
 
     let refreshSequence = 0;
+    let skillsSequence = 0;
+    let skillsState = null;
 
     function getAvailableTool(name) {
       const tool = getAgentCore().registry.getTool(name);
@@ -501,18 +516,52 @@ ${stateBody}
     }
 
     /**
+     * Refresca el catálogo de skills legibles desde el servidor local (independiente de projectMode,
+     * también en general). Aprovecha la copia recién entregada por initialize o set_directory una vez.
+     */
+    async function refreshSkills(options = {}) {
+      const sequence = ++skillsSequence;
+      const cwd = getCwd();
+      if (!cwd || !getAvailableTool(READ_TOOL)) {
+        skillsState = null;
+        return null;
+      }
+      const cached = getMcp().takeSkills(cwd);
+      let response;
+      try {
+        response = cached || await getMcp().request(
+          'zerochat/skills/list',
+          {},
+          options.signal ? { signal: options.signal } : {}
+        );
+      } catch (error) {
+        console.warn('[ProjectContext] Could not read skills:', error?.message || String(error));
+        return skillsState;
+      }
+      if (sequence !== skillsSequence) return skillsState;
+      if (!getAvailableTool(READ_TOOL)) {
+        skillsState = null;
+        return null;
+      }
+      skillsState = response && Array.isArray(response.skills) ? response : null;
+      return skillsState;
+    }
+
+    /**
      * Lo que un turno recibe del proyecto, igual en la interfaz y en el runner de Node: `projectContext`, la
-     * instantánea de normas y estado si el modo proyecto está activo (o null), y `projectDirectory`, la carpeta del
-     * servidor contra la que se resuelven las rutas relativas de las herramientas locales, con o sin modo proyecto.
+     * instantánea de normas y estado si el modo proyecto está activo (o null), `projectDirectory`, la carpeta del
+     * servidor contra la que se resuelven las rutas relativas de las herramientas locales, y `skills`, el catálogo
+     * de skills legibles con `read_file`.
      */
     function turnContext(config) {
       return {
         projectContext: config?.projectMode === true ? getState().get('project') : null,
-        projectDirectory: getCwd()
+        projectDirectory: getCwd(),
+        skills: getAvailableTool(READ_TOOL) ? skillsState : null
       };
     }
 
-    return { refresh, turnContext, canInitialize, initialize, canCompact, compact, updateRules, canChangeDirectory, changeDirectory, canDeleteProject, deleteProject, relocateProject };
+    return { refresh, refreshSkills, turnContext, canInitialize, initialize, canCompact, compact, updateRules, canChangeDirectory, changeDirectory, canDeleteProject, deleteProject, relocateProject };
   }
 
   const defaultContext = createProjectContext();
@@ -526,11 +575,13 @@ ${stateBody}
     SUMMARIZER_PROJECT_ADDENDUM,
     computeStatus,
     buildPromptBlock,
+    buildSkillsBlock,
     buildBootstrapPrompt,
     buildAgentBootstrapPrompt,
     buildCompactPrompt,
     buildUpdateRulesPrompt,
     refresh: defaultContext.refresh,
+    refreshSkills: defaultContext.refreshSkills,
     turnContext: defaultContext.turnContext,
     canInitialize: defaultContext.canInitialize,
     initialize: defaultContext.initialize,

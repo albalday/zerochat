@@ -190,18 +190,20 @@
     // 2. Instrucción de flujo para herramientas (estable)
     const toolsGuide = isToolsEnabled ? AgentCore.TOOL_WORKFLOW_INSTRUCTION : '';
 
-    // 3. Contexto del proyecto: directorio (si hay herramientas locales) y normas/estado (modo proyecto).
+    // 3. Contexto del proyecto: directorio (si hay herramientas locales), normas/estado (modo proyecto) y skills.
     const projectBlock = options.projectContext ? getProjectContext().buildPromptBlock(options.projectContext) : '';
     const directoryLine = hasLocalTools && options.projectDirectory
       ? `*Project directory:* ${options.projectDirectory}. Relative paths in local tools resolve against it.`
       : '';
+    const hasReadFile = activeTools.some(tool => tool.name === 'read_file');
+    const skillsBlock = hasReadFile && options.skills ? getProjectContext().buildSkillsBlock(options.skills) : '';
 
     // 4. Base de conocimiento (estable mientras no cambien las ramas) y fecha inicial persistida.
     // Sin contexto del turno (runner de Node, que no tiene la rama del navegador), el de las ramas del servidor activas.
     const ragContext = options.currentRagSystemContext || resolveDep('ChatRagService', './rag-service.js').serverKnowledgeContext(getConfig().normalize(appConfig));
     const dateAnchor = ensureConversationDate(chatHistory);
 
-    const fullSystemPrompt = [baseSystemPrompt, toolsGuide, directoryLine, projectBlock, ragContext, dateAnchor]
+    const fullSystemPrompt = [baseSystemPrompt, toolsGuide, directoryLine, projectBlock, skillsBlock, ragContext, dateAnchor]
       .filter(Boolean)
       .join('\n\n');
 
@@ -257,6 +259,7 @@
       currentRagSystemContext = '',
       projectContext = null,
       projectDirectory = '',
+      skills = null,
       view,
       onReasoningChunk,
       onLog,
@@ -347,6 +350,7 @@
         currentRagSystemContext,
         projectContext,
         projectDirectory,
+        skills,
         ...extraOptions
       }),
       resolveToolDefinitions: () => AgentCore.registry.getActiveDefinitions(turn.appConfig),

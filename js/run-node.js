@@ -351,9 +351,13 @@
         return { error: 'WebLLM / WebGPU is not supported in the headless Node.js runner.' };
       }
       currentAbortController = new AbortController();
-      // Como en la interfaz: normas y estado del proyecto con projectMode y la carpeta de las rutas relativas.
-      if (activeConfig.projectMode === true) await getProjectContext().refresh();
-      const { projectContext, projectDirectory } = getProjectContext().turnContext(activeConfig);
+      // Como en la interfaz: normas y estado del proyecto con projectMode, catálogo de skills y carpeta de rutas relativas.
+      const ProjectContext = getProjectContext();
+      await Promise.all([
+        activeConfig.projectMode === true ? ProjectContext.refresh() : Promise.resolve(),
+        ProjectContext.refreshSkills()
+      ]);
+      const { projectContext, projectDirectory, skills } = ProjectContext.turnContext(activeConfig);
 
       const view = createHeadlessTurnView({
         getAuthorizationResponder: () => ToolCards.getAuthorizationResponder?.() || null
@@ -365,6 +369,7 @@
         appConfig: activeConfig,
         projectContext,
         projectDirectory,
+        skills,
         activateProfile: async (profileId, profile) => {
           if (profile?.settings?.apiType === 'webllm') throw new Error('WebLLM / WebGPU profiles are not supported in the headless Node.js runner.');
           await activateSessionProfile(profileId);

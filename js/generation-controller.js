@@ -335,12 +335,13 @@
     let cancelled = false;
     pendingTurnNotices = [];
     try {
-      const [currentRagSystemContext, commandNotes, , activeProfile] = await Promise.all([
+      const [currentRagSystemContext, commandNotes, , , activeProfile] = await Promise.all([
         loadRagSystemContext(elements, config),
         resolveDep('ChatMCP', './mcp.js').manager.buildCommandNotes(State.get('messages')),
         config.projectMode === true
           ? ProjectContext.refresh().catch(error => console.warn('[GenerationController] Could not refresh project context:', error))
           : Promise.resolve(),
+        ProjectContext.refreshSkills().catch(error => console.warn('[GenerationController] Could not refresh skills:', error)),
         resolveDep('ChatProfileRepository', './profile-repository.js').load(config.activeProfile?.id)
       ]);
       // Los comandos en segundo plano que han terminado sin que el modelo lo viera se le comunican
@@ -353,7 +354,7 @@
       }
       // Instantánea del proyecto para todo el turno, como el resto de la configuración capturada: con el modo proyecto,
       // releída antes del turno (como en el runner), por si las normas o el estado cambiaron fuera de la pestaña.
-      const { projectContext, projectDirectory } = ProjectContext.turnContext(config);
+      const { projectContext, projectDirectory, skills } = ProjectContext.turnContext(config);
       const loopResult = await getEngine().executeAgentTurnLoop({
         apiKey: activeProfile?.settings?.apiKey || '',
         chatHistory: State.get('messages'),
@@ -371,6 +372,7 @@
         currentRagSystemContext,
         projectContext,
         projectDirectory,
+        skills,
         signal: currentAbortController.signal,
         consumeTurnNotices,
         view: UIConversation.createTurnView(content, { scrollToBottom }),

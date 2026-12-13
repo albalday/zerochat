@@ -145,6 +145,7 @@
           tools: initResult.tools,
           policies: initResult.policies,
           projectContext: initResult.projectContext,
+          skills: initResult.skills,
           projectEnvironment: initResult.projectEnvironment,
           liveState: initResult.liveState
         };
@@ -259,6 +260,7 @@
         tools: Array.isArray(result?.tools) ? result.tools : null,
         policies: result?.policies || null,
         projectContext: result?.projectContext || null,
+        skills: result?.skills || null,
         projectEnvironment: result?.projectEnvironment || null,
         liveState: result?.liveState || null
       };
@@ -459,6 +461,7 @@
       this.liveRunning = null;
       this.liveExternalTools = null;
       this.projectSnapshot = null;
+      this.skillsSnapshot = null;
       this.profileSyncHandler = null;
       this.profileSyncPromise = null;
       // Proyecto de esta pestaña (?project= inicial o último cwd confirmado): se reenvía al reconectar al mismo servidor.
@@ -473,6 +476,11 @@
     /** Instantánea del contexto de proyecto entregada por initialize o set_directory para `cwd`, de un solo uso. */
     recordProjectContext(cwd, data) {
       this.projectSnapshot = data ? { cwd: cwd || '', data } : null;
+    }
+
+    /** Instantánea del catálogo de skills entregada por initialize o set_directory para `cwd`, de un solo uso. */
+    recordSkills(cwd, data) {
+      this.skillsSnapshot = data ? { cwd: cwd || '', data } : null;
     }
 
     /**
@@ -512,6 +520,12 @@
     takeProjectContext(cwd) {
       const snapshot = this.projectSnapshot;
       this.projectSnapshot = null;
+      return snapshot && snapshot.cwd === cwd ? snapshot.data : null;
+    }
+
+    takeSkills(cwd) {
+      const snapshot = this.skillsSnapshot;
+      this.skillsSnapshot = null;
       return snapshot && snapshot.cwd === cwd ? snapshot.data : null;
     }
 
@@ -678,6 +692,7 @@
         }
         this.tabProject = probe.serverInfo?.cwd || '';
         this.recordProjectContext(probe.serverInfo?.cwd, probe.projectContext);
+        this.recordSkills(probe.serverInfo?.cwd, probe.skills);
         State.set('mcp', { status: 'connected', serverInfo: probe.serverInfo, latencyMs: probe.latencyMs, error: null });
         if (probe.policies) getSecurity().manager.applyPolicies(probe.policies);
         await this.applyLiveState(probe.liveState);
@@ -843,6 +858,7 @@
       }
 
       this.recordProjectContext(probe.serverInfo?.cwd, probe.projectContext);
+      this.recordSkills(probe.serverInfo?.cwd, probe.skills);
       this.applyProjectEnvironment(probe.serverInfo?.cwd, probe.projectEnvironment);
       State.set('mcp', {
         status: error ? 'error' : 'connected',
@@ -876,6 +892,7 @@
       this.restartLiveWait();
       this.serverLogSeq = 0;
       this.projectSnapshot = null;
+      this.skillsSnapshot = null;
       getProfiles().clearSessionProfile();
       getState().set('mcp', { status: 'disconnected', latencyMs: null, error: null, ...LIVE_RESET });
       return { success: true };
@@ -956,6 +973,7 @@
         }
         this.tabProject = probe.serverInfo?.cwd || '';
         this.recordProjectContext(probe.serverInfo?.cwd, probe.projectContext);
+        this.recordSkills(probe.serverInfo?.cwd, probe.skills);
         this.applyProjectEnvironment(probe.serverInfo?.cwd, probe.projectEnvironment);
         getState().set('mcp', { serverInfo: probe.serverInfo });
         getSecurity().manager.applyPolicies(probe.policies);
@@ -1040,6 +1058,7 @@
       this.liveStateSeq += 1;
       this.restartLiveWait();
       this.recordProjectContext(result?.cwd, result?.projectContext);
+      this.recordSkills(result?.cwd, result?.skills);
       this.applyProjectEnvironment(result?.cwd, result?.projectEnvironment);
       await this.applyLiveState({ cwd: result?.cwd, policies: result?.policies });
       await this.reconcileProjectServers();
