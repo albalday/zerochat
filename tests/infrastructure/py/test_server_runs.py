@@ -418,7 +418,11 @@ class ServerRunsInfrastructureTest(unittest.TestCase):
             rejects(["--run-file", write_request(invalid)])
         rejects(["--run-file", write_request({"profile": "local"})])
         rejects(["--run-file", str(folder / "no_existe.md")])
-        rejects(["--run-file", write_request({"prompt": "Hola"}), "--prompt", "Otro"])
+        rejects(["--run-file", write_request({"prompt": "Hola"}), "--conversation", "conv1"])
+        rejects(["--run-file", write_request({"prompt": "Hola"}), "--profile", "local"])
+        rejects(["--run-file", write_request({"prompt": "Hola"}), "--prompt", "   "])
+        self.assertEqual(session_from(["--run-file", write_request({"prompt": "Hola"}), "--prompt", "Otro"]).prompt, "Otro")
+        self.assertEqual(session_from(["--run-file", write_request({"profile": "local"}), "--prompt", "Dinámico"]).prompt, "Dinámico")
         for text, message in (("---\nprofile: a\nprofile: b\n---\n", "dos veces"), ("---\nsin dos puntos\n---\n", "desconocido"),
                               ("---\n---\n<!-- prompt -->\nA\n<!-- prompt -->\nB\n", "dos veces"),
                               ("---\n---\nManual\n<!-- system -->\nOtro\n", "antes de las secciones"), (b"---\n---\n\xff", "UTF-8")):
