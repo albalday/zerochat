@@ -852,6 +852,22 @@
     return merge ? 'merge' : 'cancel';
   }
 
+  /** Sincroniza el disparador, el menú abierto y los campos del editor (si está cerrado) con la configuración activa. */
+  function syncFromConfig(elements, config) {
+    syncActiveProfileTrigger();
+    if (elements.activeProfilePopover.open && !elements.activeProfilePopover.hidden) {
+      renderProfileMenu();
+    }
+    // El diálogo contiene un borrador de perfil. Las notificaciones de la
+    // configuración activa (telemetría, caché, etc.) no deben sobrescribirlo.
+    if (!elements.profilesDialog.open) {
+      elements.settingApiType.value = config.apiType;
+      elements.settingApiUrl.value = config.apiUrl;
+      elements.settingModel.value = config.model;
+      if (config.model) elements.modelSelectHelper.value = config.model;
+    }
+  }
+
   /**
    * Conecta el menú y el editor de perfiles. `callbacks` aporta getRuntimeConfig, updateUIFromConfig,
    * loadCachedModels, resetTelemetryDisplay y closeSettingsModal.
@@ -883,6 +899,7 @@
     isServerMode,
     setServerMode,
     syncActiveProfileTrigger,
+    syncFromConfig,
     syncHeaderReadOnly,
     confirmServerProfileSync
   };

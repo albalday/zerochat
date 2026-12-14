@@ -816,6 +816,28 @@
     callbacks.updateTelemetry();
   }
 
+  /** Solo la última pregunta de ask_user, si sigue pendiente, admite elegir opción. */
+  function syncAskUserCards(messagesList, pending) {
+    const cards = [...messagesList.querySelectorAll('.ask-user-card')];
+    cards.forEach((card, index) => {
+      const active = pending && index === cards.length - 1;
+      card.classList.toggle('ask-user-answered', !active);
+      card.querySelectorAll('[data-ask-option]').forEach(button => { button.disabled = !active; });
+    });
+  }
+
+  /** Enlaza las opciones rápidas de ask_user en el contenedor de mensajes. */
+  function mountAskUserOptions(messagesList, { isBlocked, onSelectOption }) {
+    messagesList.addEventListener('click', event => {
+      const button = event.target.closest('[data-ask-option]');
+      if (!button || button.disabled || isBlocked()) return;
+      const label = button.getAttribute('data-ask-option');
+      if (!label) return;
+      messagesList.querySelectorAll('[data-ask-option]').forEach(option => { option.disabled = true; });
+      onSelectOption(label);
+    });
+  }
+
   return {
     bindMessageCopy,
     renderErrorCard,
@@ -829,6 +851,8 @@
     setAssistantGroupMessageIds,
     scrollToBottom,
     mountScrollToBottomButton,
+    syncAskUserCards,
+    mountAskUserOptions,
     showTypingIndicator,
     removeTypingIndicator,
     removeLastTurn,

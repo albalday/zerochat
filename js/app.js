@@ -21,7 +21,8 @@
     ChatUIConnection: UIConnection, ChatRagUI: RagUI,
     ChatBackendSession: BackendSession, ChatServerRun: ServerRun, ChatTabAlert: TabAlert,
     ChatProfileCheck: ProfileCheck, ChatContextManager: ContextManager,
-    ChatUIGenerationStatus: UIGenerationStatus, ChatUIProfileTest: UIProfileTest
+    ChatUIGenerationStatus: UIGenerationStatus, ChatUIProfileTest: UIProfileTest,
+    ChatPwaInstall: PwaInstall
   } = window;
   const { t } = I18n;
 
@@ -548,30 +549,10 @@
 
   const renderProjectPanel = () => UIProject.renderProjectPanel(elements);
 
-  // ==========================================================================
-  // Preguntas del agente (ask_user)
-  // ==========================================================================
-
-  /** Solo la última pregunta, sin respuesta posterior ni generación en curso, admite elegir opción. */
-  function syncAskUserCards() {
-    const pending = Boolean(MessageTurns.pendingAskUserQuestion(getChatHistory())) && !isTurnInteractionBlocked();
-    const cards = [...elements.messagesList.querySelectorAll('.ask-user-card')];
-    cards.forEach((card, index) => {
-      const active = pending && index === cards.length - 1;
-      card.classList.toggle('ask-user-answered', !active);
-      card.querySelectorAll('[data-ask-option]').forEach(button => { button.disabled = !active; });
-    });
-  }
-
-  async function handleAskUserOption(button) {
-    if (button.disabled || isTurnInteractionBlocked()) return;
-    const label = button.getAttribute('data-ask-option');
-    if (!label) return;
-    // Lo que el usuario ya hubiera escrito acompaña a la opción como aclaración.
-    const typed = elements.userInput.value.trim();
-    elements.messagesList.querySelectorAll('[data-ask-option]').forEach(option => { option.disabled = true; });
-    await submitComposerText(typed ? `${label}\n\n${typed}` : label);
-  }
+  const syncAskUserCards = () => UIConversation.syncAskUserCards(
+    elements.messagesList,
+    Boolean(MessageTurns.pendingAskUserQuestion(getChatHistory())) && !isTurnInteractionBlocked()
+  );
 
   // ==========================================================================
   // Depuración, telemetría y configuración visible
@@ -579,10 +560,7 @@
 
   function syncDebugMessagesState(enabled, persist = true) {
     const value = Boolean(enabled);
-    elements.chkEnableDebugMessages.checked = value;
-    elements.debugMessagesStatusBadge.textContent = value ? 'ON' : 'OFF';
-    elements.debugMessagesStatusBadge.classList.toggle('on', value);
-    elements.debugMessagesStatusBadge.classList.toggle('off', !value);
+    Debug.syncDebugMessagesState(value);
     if (persist) Config.updateRuntime({ enableDebugMessages: value });
   }
 
@@ -591,6 +569,13 @@
   });
 
   const applyTheme = theme => UISettings.applyTheme(elements, theme);
+
+  const syncCompactButton = () => {
+    elements.btnCompactContext.disabled = isBusy()
+      || ServerRun.isActiveSessionRunning()
+      || Boolean(activeAgentSession())
+      || !ContextManager.hasCompactableHistory(getChatHistory());
+  };
 
   /** Conversaciones de cualquier proyecto que necesitan atención: aviso sobre el compositor y en la pestaña. */
   const getAttentionCounts = (sessions = State.get('sessions'), mcp = State.get('mcp')) => ServerRun.attentionCounts(sessions.list, mcp.serverRuns);
@@ -616,18 +601,7 @@
 
   function updateUIFromConfig() {
     const config = getRuntimeConfig();
-    UIProfiles.syncActiveProfileTrigger();
-    if (elements.activeProfilePopover.open && !elements.activeProfilePopover.hidden) {
-      UIProfiles.renderProfileMenu();
-    }
-    // El diálogo contiene un borrador de perfil. Las notificaciones de la
-    // configuración activa (telemetría, caché, etc.) no deben sobrescribirlo.
-    if (!elements.profilesDialog.open) {
-      elements.settingApiType.value = config.apiType;
-      elements.settingApiUrl.value = config.apiUrl;
-      elements.settingModel.value = config.model;
-      if (config.model) elements.modelSelectHelper.value = config.model;
-    }
+    UIProfiles.syncFromConfig(elements, config);
     syncServerRunControl();
     applyTheme(config.theme);
     applyLanguage(config.language);
@@ -666,15 +640,6 @@
   // ==========================================================================
 
   function setupEventListeners() {
-    // Ojo de los campos de clave: muestra u oculta el texto del campo que acompaña.
-    document.addEventListener('click', event => {
-      const button = event.target.closest('.btn-toggle-visibility');
-      const input = button?.closest('.input-password-wrapper')?.querySelector('input');
-      if (!input) return;
-      const reveal = input.type === 'password';
-      input.type = reveal ? 'text' : 'password';
-      button.setAttribute('aria-pressed', String(reveal));
-    });
     UIShell.mount({
       elements,
       onDismissProfiles: () => UIProfiles.closeProfilesModal(false)
@@ -688,6 +653,14 @@
     });
     UICommandJobs.mount({ messagesList: elements.messagesList });
     UIConversation.mountScrollToBottomButton(elements.messagesList, elements.btnScrollBottom);
+    UIConversation.mountAskUserOptions(elements.messagesList, {
+      isBlocked: isTurnInteractionBlocked,
+      onSelectOption: label => {
+        // Lo que el usuario ya hubiera escrito acompaña a la opción como aclaración.
+        const typed = elements.userInput.value.trim();
+        submitComposerText(typed ? `${label}\n\n${typed}` : label);
+      }
+    });
 
     // Parada ordenada ante cierre de página o recarga durante generación
     const stopOnUnload = () => {
@@ -736,15 +709,12 @@
 
     // Razonamiento (Thinking)
     UIReasoning.mount(elements, {
+      getConfig: getRuntimeConfig,
       onSelectLevel: level => {
         Config.updateRuntime({ reasoningEffort: level });
         persistActiveSessionSettings({ reasoningEffort: level });
       },
       onToggleSubagents: enabled => Config.updateRuntime({ subagents: enabled })
-    });
-    elements.btnReasoning.addEventListener('click', event => {
-      event.stopPropagation();
-      UIReasoning.toggleReasoningMenu(elements, getRuntimeConfig());
     });
 
     // Proyecto (cabecera)
@@ -764,29 +734,11 @@
         submitComposerText
       })
     });
-    document.addEventListener('click', event => {
-      const modal = elements.reasoningModal;
-      if (!modal || modal.hidden) return;
-      if (!modal.contains(event.target) && !elements.btnReasoning.contains(event.target)) {
-        UIReasoning.closeReasoningMenu(elements);
-      }
-    });
 
     // Panel de Debug & Logs
-    elements.btnToggleDebug.addEventListener('click', () => Debug.togglePanel());
-    elements.btnCloseDebug.addEventListener('click', () => Debug.togglePanel(false));
-    elements.btnClearDebug.addEventListener('click', () => Debug.clearLogs());
-    elements.btnCopyDebug.addEventListener('click', () => Debug.copyLogs());
-    elements.debugTabs.forEach(tab => {
-      tab.addEventListener('click', () => {
-        elements.debugTabs.forEach(other => {
-          other.classList.toggle('active', other === tab);
-          other.setAttribute('aria-pressed', String(other === tab));
-        });
-        Debug.filterLogs(tab.getAttribute('data-debug-tab') || 'all');
-      });
+    Debug.mount(elements, {
+      onToggleDebugMessages: enabled => Config.updateRuntime({ enableDebugMessages: enabled })
     });
-    elements.chkEnableDebugMessages.addEventListener('change', () => syncDebugMessagesState(elements.chkEnableDebugMessages.checked));
 
     // Modal de Configuración & Perfiles
     UISettings.mount({
@@ -843,13 +795,6 @@
     bindPreference(elements.themeButtons, 'data-theme', applyTheme, 'theme');
     bindPreference(elements.langButtons, 'data-lang', applyLanguage, 'language');
 
-    // Al abrir el panel o cambiar el estado de la conversación se decide si hay turnos cerrados que compactar.
-    const syncCompactButton = () => {
-      elements.btnCompactContext.disabled = isBusy()
-        || ServerRun.isActiveSessionRunning()
-        || Boolean(activeAgentSession())
-        || !ContextManager.hasCompactableHistory(getChatHistory());
-    };
     UITelemetry.mount(elements, () => {
       updateConnectionTokensBadge(null, { forcePopover: true });
       syncCompactButton();
@@ -864,40 +809,9 @@
         syncCompactButton();
       }
     });
-    State.subscribe('streaming', syncCompactButton);
-    State.subscribe('messages', syncCompactButton);
-    State.subscribe(state => state.sessions.activeId, syncCompactButton);
-    State.subscribe(state => state.mcp.serverRuns, syncCompactButton);
-
-    elements.messagesList.addEventListener('click', event => {
-      const option = event.target.closest('[data-ask-option]');
-      if (option) handleAskUserOption(option);
-    });
   }
 
   function subscribeToState() {
-    State.subscribe('streaming', syncComposerBusyControls);
-    State.subscribe(state => state.sessions.activeId, () => {
-      syncComposerBusyControls();
-      syncLiveServerRun();
-      ServerRun.refreshLiveState().catch(() => { /* sin servidor no hay ejecuciones; la espera del estado vivo lo reintenta */ });
-    });
-    syncComposerBusyControls();
-
-    State.subscribe(state => state.mcp.status, syncServerRunControl);
-    State.subscribe(state => state.mcp.status, () => UIReasoning.syncSubagentsIndicator(elements, getRuntimeConfig()));
-    State.subscribe(state => state.ui.profileCheck, () => UIProfiles.syncActiveProfileTrigger());
-    State.subscribe(state => state.ui.generationStatus, status => UIGenerationStatus.render(elements.generationStatus, status));
-    syncServerRunControl();
-
-    // Lo que la ejecución va grabando se trae de SQLite: la página muestra siempre la conversación grabada.
-    State.subscribe(state => state.mcp.focusRun, focusRun => {
-      syncLiveServerRun();
-      if (!ServerRun.hasNewerSavedSteps(focusRun) || isBusy()) return;
-      ConversationService.reloadActiveSession(getConversationServiceOptions())
-        .catch(error => console.warn('[App] Could not reload the server conversation:', error));
-    });
-
     // La conversación se pinta tras actualizar el estado: se sincroniza una vez en la siguiente vuelta.
     let askUserSyncTimer = null;
     const scheduleAskUserSync = () => {
@@ -908,15 +822,51 @@
       }, 0);
     };
 
+    const syncTurnControls = () => {
+      syncComposerBusyControls();
+      syncCompactButton();
+      scheduleAskUserSync();
+    };
+    State.subscribe('streaming', syncTurnControls);
+    State.subscribe('messages', syncTurnControls);
+    State.subscribe(state => state.sessions.activeId, () => {
+      syncComposerBusyControls();
+      syncCompactButton();
+      syncLiveServerRun();
+      ServerRun.refreshLiveState().catch(() => { /* sin servidor no hay ejecuciones; la espera del estado vivo lo reintenta */ });
+    });
+    syncComposerBusyControls();
+    syncCompactButton();
+
+    const syncMcpStatus = status => {
+      syncServerRunControl();
+      UIReasoning.syncSubagentsIndicator(elements, getRuntimeConfig());
+      elements.btnSyncChats.hidden = status !== 'connected';
+      syncComposerBusyControls();
+      scheduleAskUserSync();
+    };
+    State.subscribe(state => state.mcp.status, syncMcpStatus);
+    syncMcpStatus(State.get('mcp').status);
+
+    State.subscribe(state => state.ui.profileCheck, () => UIProfiles.syncActiveProfileTrigger());
+    State.subscribe(state => state.ui.generationStatus, status => UIGenerationStatus.render(elements.generationStatus, status));
+
+    // Lo que la ejecución va grabando se trae de SQLite: la página muestra siempre la conversación grabada.
+    State.subscribe(state => state.mcp.focusRun, focusRun => {
+      syncLiveServerRun();
+      if (!ServerRun.hasNewerSavedSteps(focusRun) || isBusy()) return;
+      ConversationService.reloadActiveSession(getConversationServiceOptions())
+        .catch(error => console.warn('[App] Could not reload the server conversation:', error));
+    });
+
     State.subscribe(
       state => state.mcp.serverRuns,
       (serverRuns, previousRuns) => {
         const finishedIds = ServerRun.finishedRunIds(previousRuns, serverRuns);
 
         renderSidebarChats();
-        syncComposerBusyControls();
+        syncTurnControls();
         syncLiveServerRun();
-        scheduleAskUserSync();
 
         if (finishedIds.length === 0) return;
         const activeId = getCurrentSessionId();
@@ -940,9 +890,6 @@
       UISettings.syncProjectScopeLabels(elements);
       UISettings.refreshVisibleProjectSecrets(elements);
     });
-    const syncSidebarSyncButton = status => { elements.btnSyncChats.hidden = status !== 'connected'; };
-    State.subscribe(state => state.mcp.status, syncSidebarSyncButton);
-    syncSidebarSyncButton(State.get('mcp').status);
     // Cambios en SQLite fuera de esta pestaña (p. ej. zerochat --prompt u otra pestaña) refrescan el historial.
     State.subscribe(state => state.mcp.conversationsRev, (rev, previousRev) => {
       if (rev && previousRev && rev !== previousRev) {
@@ -950,15 +897,13 @@
           .catch(error => console.warn('[App] Could not refresh sessions from backend:', error));
       }
     });
+    State.subscribe(state => getAttentionCounts(state.sessions, state.mcp), syncAttention);
+    syncAttention(getAttentionCounts());
+    State.subscribe(state => {
+      const active = state.sessions.list.find(item => item.id === state.sessions.activeId);
+      return active?.title || active?.agent || '';
+    }, title => TabAlert.setChatTitle(title));
     UIProject.subscribe(elements);
-
-    State.subscribe('messages', scheduleAskUserSync);
-    State.subscribe('messages', syncComposerBusyControls);
-    State.subscribe(state => state.mcp.status, () => {
-      syncComposerBusyControls();
-      scheduleAskUserSync();
-    });
-    State.subscribe('streaming', scheduleAskUserSync);
 
     Config.subscribe((nextConfig, previousConfig) => {
       if (previousConfig.apiType !== nextConfig.apiType) {
@@ -983,6 +928,7 @@
     Debug.setElements(elements);
     Debug.setRawLogsEnabled(true);
     Debug.registerGlobalErrorHandlers(window);
+    TabAlert.mount();
 
     subscribeToState();
     loadCachedModels();
@@ -1046,17 +992,10 @@
       if (document.visibilityState !== 'visible') return;
       MCP.manager.onPageVisible();
     });
-    TabAlert.mount();
-    State.subscribe(state => getAttentionCounts(state.sessions, state.mcp), syncAttention);
-    syncAttention(getAttentionCounts());
-    State.subscribe(state => {
-      const active = state.sessions.list.find(item => item.id === state.sessions.activeId);
-      return active?.title || active?.agent || '';
-    }, title => TabAlert.setChatTitle(title));
     ProfileCheck.start();
     updateNewTabLink();
     // Registro del Service Worker para aceleración de arranque y soporte offline en móvil.
-    registerServiceWorker().then(async reloading => {
+    PwaInstall.mountServiceWorker().then(async reloading => {
       if (reloading) return;
       const connection = await startupMcpConnection;
       if (!connection.success) return;
@@ -1065,75 +1004,6 @@
 
     document.documentElement.classList.add('zerochat-ready');
     console.log('💬 ZeroChat initialized with autonomous tools and local Orama knowledge.');
-  }
-
-  let serviceWorkerUpdatePrompt = null;
-  let promptedWaitingWorker = null;
-
-  /** Con «Más tarde» la versión nueva sigue en espera y la pestaña conserva entera la que tiene. */
-  function promptServiceWorkerUpdate(registration) {
-    const waiting = registration.waiting || null;
-    if (serviceWorkerUpdatePrompt && waiting === promptedWaitingWorker) {
-      return serviceWorkerUpdatePrompt;
-    }
-    promptedWaitingWorker = waiting;
-    serviceWorkerUpdatePrompt = (async () => {
-      const accepted = await Dialogs.confirm(t('pwa_update_available'), {
-        type: 'info', title: t('pwa_update_title'), acceptText: t('pwa_update_reload'), cancelText: t('pwa_update_later')
-      });
-      if (accepted) activateWaitingWorker(registration);
-      return accepted;
-    })();
-    return serviceWorkerUpdatePrompt;
-  }
-
-  /** Activa el Service Worker en espera y recarga cuando toma el control de la página. */
-  function activateWaitingWorker(registration) {
-    const waiting = registration.waiting;
-    if (!waiting) {
-      location.reload();
-      return;
-    }
-    navigator.serviceWorker.addEventListener('controllerchange', () => location.reload(), { once: true });
-    waiting.postMessage({ type: 'zerochat-skip-waiting' });
-  }
-
-  /** Registra el Service Worker; devuelve true si el usuario eligió recargar para actualizar. */
-  async function registerServiceWorker() {
-    if (!('serviceWorker' in navigator) || !['http:', 'https:'].includes(location.protocol)) return false;
-    if (document.readyState !== 'complete') {
-      await new Promise(resolve => window.addEventListener('load', resolve, { once: true }));
-    }
-    const isSettled = w => ['installed', 'activated', 'redundant'].includes(w.state);
-    try {
-      const registration = await navigator.serviceWorker.register('./sw.js', { scope: './' });
-      registration.addEventListener('updatefound', () => {
-        const worker = registration.installing;
-        if (!worker) return;
-        worker.addEventListener('statechange', () => {
-          if (worker.state === 'installed' && navigator.serviceWorker.controller) promptServiceWorkerUpdate(registration);
-        });
-      });
-      if (registration.waiting) return await promptServiceWorkerUpdate(registration);
-      await registration.update().catch(() => { /* sin red se sigue con la versión instalada */ });
-      const worker = registration.installing;
-      if (worker && !isSettled(worker)) {
-        await new Promise(resolve => {
-          const onStateChange = () => {
-            if (!isSettled(worker)) return;
-            worker.removeEventListener('statechange', onStateChange);
-            resolve();
-          };
-          worker.addEventListener('statechange', onStateChange);
-        });
-      }
-      if (registration.waiting || (worker?.state === 'installed' && navigator.serviceWorker.controller)) {
-        return await promptServiceWorkerUpdate(registration);
-      }
-      return await (serviceWorkerUpdatePrompt || false);
-    } catch (_) {
-      return false;
-    }
   }
 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);

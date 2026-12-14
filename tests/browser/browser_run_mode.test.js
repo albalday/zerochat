@@ -254,7 +254,7 @@ describe('Browser UI - ejecución en servidor', { concurrency: 2 }, () => {
         role: 'tool',
         tool_call_id: 'call_ask_1',
         name: 'ask_user',
-        content: JSON.stringify({ success: true, endTurn: true, question: '¿Qué entorno usar?', options: [{ label: 'Producción' }, { label: 'Staging' }] })
+        content: JSON.stringify({ status: 'shown_to_user', note: 'The user\'s answer will arrive as the next user message.' })
       }
     );
     currentRuns = [{ conversation_id: activeConvId, run_id: 'srv_run_2', status: 'needs_input' }];

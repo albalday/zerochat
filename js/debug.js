@@ -284,15 +284,45 @@
     });
   }
 
+  function syncDebugMessagesState(enabled) {
+    const value = Boolean(enabled);
+    dom.chkEnableDebugMessages.checked = value;
+    dom.debugMessagesStatusBadge.textContent = value ? 'ON' : 'OFF';
+    dom.debugMessagesStatusBadge.classList.toggle('on', value);
+    dom.debugMessagesStatusBadge.classList.toggle('off', !value);
+  }
+
+  function mount(elements, { onToggleDebugMessages }) {
+    dom = elements;
+    dom.btnToggleDebug.addEventListener('click', () => togglePanel());
+    dom.btnCloseDebug.addEventListener('click', () => togglePanel(false));
+    dom.btnClearDebug.addEventListener('click', () => clearLogs());
+    dom.btnCopyDebug.addEventListener('click', () => copyLogs());
+    dom.debugTabs.forEach(tab => {
+      tab.addEventListener('click', () => {
+        dom.debugTabs.forEach(other => {
+          other.classList.toggle('active', other === tab);
+          other.setAttribute('aria-pressed', String(other === tab));
+        });
+        filterLogs(tab.getAttribute('data-debug-tab') || 'all');
+      });
+    });
+    dom.chkEnableDebugMessages.addEventListener('change', () => {
+      const enabled = dom.chkEnableDebugMessages.checked;
+      syncDebugMessagesState(enabled);
+      onToggleDebugMessages(enabled);
+    });
+  }
+
   return {
     setElements,
     setRawLogsEnabled,
+    mount,
+    syncDebugMessagesState,
     togglePanel,
     setStatus,
     clearLogs,
-    copyLogs,
     addLog,
-    filterLogs,
     openInterceptorModal,
     ensureDialogMarkup,
     registerGlobalErrorHandlers

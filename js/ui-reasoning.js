@@ -92,8 +92,12 @@
    * Conecta el panel modal: el control deslizante llama a `onSelectLevel` con el nivel elegido y el interruptor
    * «Subagentes» a `onToggleSubagents`.
    */
-  function mount(elements, { onSelectLevel, onToggleSubagents }) {
+  function mount(elements, { onSelectLevel, onToggleSubagents, getConfig }) {
     const modal = getModal(elements);
+    elements.btnReasoning.addEventListener('click', event => {
+      event.stopPropagation();
+      toggleReasoningMenu(elements, getConfig());
+    });
     elements.reasoningIntensity.addEventListener('input', event => {
       const level = getReasoningLevelFromIntensity(event.target.value);
       updateReasoningUI(elements, level);
@@ -101,6 +105,12 @@
     });
     elements.btnCloseReasoning.addEventListener('click', () => closeReasoningMenu(elements));
     elements.chkSubagents.addEventListener('change', event => onToggleSubagents(event.target.checked));
+    document.addEventListener('click', event => {
+      if (!modal || modal.hidden) return;
+      if (!modal.contains(event.target) && !elements.btnReasoning.contains(event.target)) {
+        closeReasoningMenu(elements);
+      }
+    });
     if (modal) {
       modal.addEventListener('cancel', event => {
         event.preventDefault();
@@ -123,7 +133,6 @@
     mount,
     getReasoningLevelLabel,
     closeReasoningMenu,
-    toggleReasoningMenu,
     updateReasoningUI,
     syncSubagentsIndicator,
     isSubagentsActive

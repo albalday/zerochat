@@ -69,10 +69,22 @@
     });
   }
 
+  function setupPasswordVisibilityToggle() {
+    listen(document, 'click', event => {
+      const button = event.target.closest('.btn-toggle-visibility');
+      const input = button?.closest('.input-password-wrapper')?.querySelector('input');
+      if (!input) return;
+      const reveal = input.type === 'password';
+      input.type = reveal ? 'text' : 'password';
+      button.setAttribute('aria-pressed', String(reveal));
+    });
+  }
+
   function mount({ elements, onDismissProfiles }) {
     listeners.dispose();
     setupViewportListeners(elements);
     setupLightDismissDialogs(onDismissProfiles);
+    setupPasswordVisibilityToggle();
   }
 
   return { mount };
