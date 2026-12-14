@@ -324,9 +324,10 @@
 
   const getActiveProfileId = () => getRuntimeConfig().activeProfile?.id || '';
 
+  const getActiveSession = () => State.get('sessions').list.find(s => s.id === getCurrentSessionId());
+
   function persistActiveSessionSettings(overrides) {
-    const activeId = getCurrentSessionId();
-    const existing = State.get('sessions')?.list?.find(s => s.id === activeId);
+    const existing = getActiveSession();
     if (!existing || ConversationService.isAgentConversation(existing)) return;
     const changed = Object.entries(overrides).some(([key, value]) => existing[key] !== value);
     if (changed) saveCurrentSession(overrides);
@@ -369,8 +370,7 @@
       RagUI.syncScope();
       return;
     }
-    const activeId = getCurrentSessionId();
-    const session = State.get('sessions')?.list?.find(s => s.id === activeId);
+    const session = getActiveSession();
     if (session) applySessionServerMode(session);
     else {
       UIProfiles.syncActiveProfileTrigger();
@@ -382,10 +382,11 @@
     elements.messagesList, elements.welcomeBanner, ServerRun.getActiveRun(), State.get('mcp').focusRun
   );
   const activeAgentSession = () => {
-    const session = State.get('sessions')?.list?.find(s => s.id === getCurrentSessionId());
+    const session = getActiveSession();
     return ConversationService.isAgentConversation(session) ? session : null;
   };
   const isAgentServerBlocked = () => Boolean(activeAgentSession()) && !ServerRun.isAvailable();
+  const isTurnInteractionBlocked = () => isBusy() || ServerRun.isActiveSessionRunning() || isAgentServerBlocked();
 
   /**
    * Una conversación de agente es de solo lectura: el compositor se oculta y solo aparece para contestar su ask_user
@@ -403,7 +404,7 @@
     // La pregunta del agente abre el compositor: el foco va a él para contestarla.
     if (agent && wasLocked && !locked) elements.userInput.focus();
     UIProfiles.syncHeaderReadOnly(elements, agent);
-    const focusRun = State.get('mcp')?.focusRun;
+    const focusRun = State.get('mcp').focusRun;
     const historyUsage = agent ? MessageTurns.summarizeHistoryUsage(getChatHistory()) : null;
     const liveRunUsage = agent && !historyUsage && focusRun && focusRun.conversation_id === agent.id && focusRun.status === 'running'
       ? focusRun.usage
@@ -420,7 +421,7 @@
   }
 
   function handleStopCurrentGeneration() {
-    if (GenerationController.cancelPendingServerRun?.()) return;
+    if (GenerationController.cancelPendingServerRun()) return;
     if (ServerRun.isActiveSessionRunning()) {
       ServerRun.cancelActive().catch(error => console.warn('[App] Could not cancel server run:', error));
       return;
@@ -429,7 +430,7 @@
   }
 
   async function handleHistoricalToolAuthorization(decision, { toolName, args }) {
-    if (isBusy() || ServerRun.isActiveSessionRunning() || isAgentServerBlocked()) return;
+    if (isTurnInteractionBlocked()) return;
     const decisionType = (typeof decision === 'object' && decision !== null) ? decision.decision : decision;
     const nextMessages = decisionType === 'deny'
       ? getChatHistory().map(msg => {
@@ -469,7 +470,7 @@
     syncLiveServerRun();
   }
 
-  /** Envía el compositor. Devuelve { text } o { error }. */
+  /** Envía el compositor. Devuelve { text }, { error } o null si no procede enviar. */
   function handleSendMessage(sendOptions = {}) {
     const agent = activeAgentSession();
     // Lo que se envía en una conversación de agente reanuda su ejecución en el servidor, con su perfil, nunca aquí.
@@ -525,12 +526,11 @@
   // Modelos y perfiles
   // ==========================================================================
 
-  function loadCachedModels(targetConfig) {
-    const config = targetConfig || {
+  function loadCachedModels() {
+    return UIModels.loadCachedModels(elements, {
       apiUrl: elements.settingApiUrl.value || getRuntimeConfig().apiUrl,
       apiType: elements.settingApiType.value || getRuntimeConfig().apiType
-    };
-    return UIModels.loadCachedModels(elements, config);
+    });
   }
 
   const isBusy = () => State.isConversationBusy();
@@ -544,7 +544,7 @@
   function syncAskUserCards() {
     const messages = getChatHistory();
     const last = messages[messages.length - 1];
-    const pending = last?.role === 'tool' && last.name === 'ask_user' && !isBusy() && !ServerRun.isActiveSessionRunning() && !isAgentServerBlocked();
+    const pending = last?.role === 'tool' && last.name === 'ask_user' && !isTurnInteractionBlocked();
     const cards = [...elements.messagesList.querySelectorAll('.ask-user-card')];
     cards.forEach((card, index) => {
       const active = pending && index === cards.length - 1;
@@ -554,7 +554,7 @@
   }
 
   async function handleAskUserOption(button) {
-    if (button.disabled || isBusy() || ServerRun.isActiveSessionRunning() || isAgentServerBlocked()) return;
+    if (button.disabled || isTurnInteractionBlocked()) return;
     const label = button.getAttribute('data-ask-option');
     if (!label) return;
     // Lo que el usuario ya hubiera escrito acompaña a la opción como aclaración.
@@ -571,7 +571,8 @@
     const value = Boolean(enabled);
     elements.chkEnableDebugMessages.checked = value;
     elements.debugMessagesStatusBadge.textContent = value ? 'ON' : 'OFF';
-    elements.debugMessagesStatusBadge.className = `debug-status-pill ${value ? 'on' : 'off'}`;
+    elements.debugMessagesStatusBadge.classList.toggle('on', value);
+    elements.debugMessagesStatusBadge.classList.toggle('off', !value);
     if (persist) Config.updateRuntime({ enableDebugMessages: value });
   }
 
@@ -908,6 +909,9 @@
         .catch(error => console.warn('[App] Could not reload the server conversation:', error));
     });
 
+    // La conversación se pinta tras actualizar el estado: se sincroniza en la siguiente vuelta.
+    const scheduleAskUserSync = () => setTimeout(syncAskUserCards, 0);
+
     State.subscribe(
       state => state.mcp.serverRuns,
       (serverRuns, previousRuns) => {
@@ -916,7 +920,7 @@
         renderSidebarChats();
         syncComposerBusyControls();
         syncLiveServerRun();
-        setTimeout(syncAskUserCards, 0);
+        scheduleAskUserSync();
 
         if (finishedIds.length === 0) return;
         const activeId = getCurrentSessionId();
@@ -950,8 +954,6 @@
     });
     UIProject.subscribe(elements);
 
-    // La conversación se pinta tras actualizar el estado: se sincroniza en la siguiente vuelta.
-    const scheduleAskUserSync = () => setTimeout(syncAskUserCards, 0);
     State.subscribe('messages', scheduleAskUserSync);
     State.subscribe('messages', syncComposerBusyControls);
     State.subscribe(state => state.mcp.status, () => {
