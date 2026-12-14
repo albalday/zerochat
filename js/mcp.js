@@ -704,7 +704,7 @@
       if (this.healthCheckPromise) return this.healthCheckPromise;
       const State = getState();
       const current = State.get('mcp');
-      if (current.status !== 'connected') return { success: false, skipped: true };
+      if (current.status !== 'connected' || !this.target) return { success: false, skipped: true };
       const run = (async () => {
         const probe = await this.probeTarget(timeoutMs);
         if (!probe.success) {
