@@ -212,4 +212,14 @@ test('Turns - pendingToolApproval y prepareConversationForContinuation detectan 
   assert.deepEqual(Turns.prepareConversationForContinuation([user, assistantCall, toolPending]), [user]);
   const normalHistory = [user, { role: 'assistant', content: 'respuesta' }];
   assert.deepEqual(Turns.prepareConversationForContinuation(normalHistory), normalHistory);
+
+  // denyPendingToolApproval reemplaza solo los mensajes tool pendientes del último turno sin mutar el original.
+  const toolOk = { role: 'tool', tool_call_id: 'c0', name: 'read_file', content: JSON.stringify({ success: true }) };
+  const pendingHistory = [user, assistantCall, toolOk, toolPending];
+  const original = structuredClone(pendingHistory);
+  const denied = Turns.denyPendingToolApproval(pendingHistory);
+  assert.deepEqual(pendingHistory, original);
+  assert.deepEqual(denied[2], toolOk);
+  assert.deepEqual(JSON.parse(denied[3].content), { success: false, error: 'Execution denied by the user.' });
+  assert.deepEqual(Turns.denyPendingToolApproval(normalHistory), normalHistory);
 });

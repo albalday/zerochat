@@ -293,6 +293,23 @@
     return lastAssistantIdx !== -1 ? messages.slice(0, lastAssistantIdx) : messages;
   }
 
+  /**
+   * Sustituye las respuestas de herramientas pendientes de autorización del último turno por un
+   * rechazo explícito del usuario para continuar la conversación sin ejecutarlas.
+   */
+  function denyPendingToolApproval(messages) {
+    if (!Array.isArray(messages) || !pendingToolApproval(messages)) return Array.isArray(messages) ? messages : [];
+    const next = messages.slice();
+    for (let i = next.length - 1; i >= 0 && next[i]?.role === 'tool'; i--) {
+      try {
+        if (JSON.parse(next[i].content || '{}')?.awaitingApproval) {
+          next[i] = { ...next[i], content: JSON.stringify({ success: false, error: 'Execution denied by the user.' }) };
+        }
+      } catch (_) { /* texto plano */ }
+    }
+    return next;
+  }
+
   return {
     extractBaseId,
     hasMatchingToolCall,
@@ -307,6 +324,7 @@
     normalizeUsageSummary,
     pendingAskUserQuestion,
     pendingToolApproval,
-    prepareConversationForContinuation
+    prepareConversationForContinuation,
+    denyPendingToolApproval
   };
 });

@@ -30,7 +30,7 @@
   const getRuntimeConfig = () => Config.getActive();
   const getChatHistory = () => State.get('messages');
   const getCurrentSessionId = () => State.get('sessions').activeId;
-  // Proyectos plegados o desplegados por el usuario en el historial ("Todos"), solo en este navegador.
+  const isBusy = () => State.isConversationBusy();
 
   const ELEMENT_IDS = {
     // Barra lateral de chats
@@ -277,6 +277,24 @@
   // Conversación
   // ==========================================================================
 
+  const buildNewTabUrl = (sessionId = '') => {
+    const params = new URLSearchParams(location.search);
+    params.delete('project');
+    params.delete('chat');
+    const session = sessionId ? State.get('sessions').list.find(item => item.id === sessionId) : null;
+    const mcp = State.get('mcp');
+    const currentCwd = mcp.status === 'connected' ? mcp.serverInfo?.cwd : '';
+    const project = session && !ConversationService.isAgentConversation(session) ? (session.project || '') : currentCwd;
+    if (project) params.append('project', project);
+    if (sessionId) params.append('chat', sessionId);
+    const query = params.toString();
+    return query ? `${location.pathname}?${query}` : location.pathname;
+  };
+
+  const updateNewTabLink = () => {
+    elements.btnSidebarNewTab.href = buildNewTabUrl();
+  };
+
   const resetComposerInput = (text = '') => UIComposer.setPromptValue(elements, text);
 
   function getConversationServiceOptions() {
@@ -392,12 +410,15 @@
    * Una conversación de agente es de solo lectura: el compositor se oculta y solo aparece para contestar su ask_user
    * pendiente, con el servidor conectado para reanudarla allí. Los retos de herramienta se responden en su tarjeta.
    */
-  const isAgentComposerLocked = () => Boolean(activeAgentSession())
-    && !(ServerRun.isAvailable() && MessageTurns.pendingAskUserQuestion(getChatHistory()));
+  const isAgentComposerLocked = (history = getChatHistory()) => Boolean(activeAgentSession())
+    && !(ServerRun.isAvailable() && MessageTurns.pendingAskUserQuestion(history));
 
   function syncComposerBusyControls() {
     const agent = activeAgentSession();
-    const locked = isAgentComposerLocked();
+    const history = getChatHistory();
+    const hasPendingAskUser = Boolean(agent && MessageTurns.pendingAskUserQuestion(history));
+    const serverAvailable = ServerRun.isAvailable();
+    const locked = Boolean(agent) && !(serverAvailable && hasPendingAskUser);
     const wasLocked = elements.chatContainer.classList.contains('composer-locked');
     elements.chatContainer.classList.toggle('agent-supervision', Boolean(agent));
     elements.chatContainer.classList.toggle('composer-locked', locked);
@@ -405,16 +426,16 @@
     if (agent && wasLocked && !locked) elements.userInput.focus();
     UIProfiles.syncHeaderReadOnly(elements, agent);
     const focusRun = State.get('mcp').focusRun;
-    const historyUsage = agent ? MessageTurns.summarizeHistoryUsage(getChatHistory()) : null;
+    const historyUsage = agent ? MessageTurns.summarizeHistoryUsage(history) : null;
     const liveRunUsage = agent && !historyUsage && focusRun && focusRun.conversation_id === agent.id && focusRun.status === 'running'
       ? focusRun.usage
       : null;
     UIComposer.renderAgentSupervisionNotice(elements, agent ? agent.agent : '', {
       usage: historyUsage || liveRunUsage,
       running: Boolean(agent) && ServerRun.isActiveSessionRunning(),
-      needsServer: Boolean(agent) && !ServerRun.isAvailable() && Boolean(MessageTurns.pendingAskUserQuestion(getChatHistory()))
+      needsServer: hasPendingAskUser && !serverAvailable
     });
-    UIComposer.renderPlanCard(elements, getChatHistory(), {
+    UIComposer.renderPlanCard(elements, history, {
       editable: GenerationController.isGenerating() && !agent
     });
     UIComposer.syncGenerationControls(elements, ServerRun.isComposerBusy());
@@ -433,15 +454,7 @@
     if (isTurnInteractionBlocked()) return;
     const decisionType = (typeof decision === 'object' && decision !== null) ? decision.decision : decision;
     const nextMessages = decisionType === 'deny'
-      ? getChatHistory().map(msg => {
-        if (msg.role !== 'tool') return msg;
-        try {
-          if (JSON.parse(msg.content || '{}')?.awaitingApproval) {
-            return { ...msg, content: JSON.stringify({ success: false, error: 'Execution denied by the user.' }) };
-          }
-        } catch (_) { /* texto plano */ }
-        return msg;
-      })
+      ? MessageTurns.denyPendingToolApproval(getChatHistory())
       : MessageTurns.prepareConversationForContinuation(getChatHistory());
     State.replaceMessages(nextMessages);
     renderSessionMessages(getChatHistory());
@@ -533,7 +546,6 @@
     });
   }
 
-  const isBusy = () => State.isConversationBusy();
   const renderProjectPanel = () => UIProject.renderProjectPanel(elements);
 
   // ==========================================================================
@@ -542,9 +554,7 @@
 
   /** Solo la última pregunta, sin respuesta posterior ni generación en curso, admite elegir opción. */
   function syncAskUserCards() {
-    const messages = getChatHistory();
-    const last = messages[messages.length - 1];
-    const pending = last?.role === 'tool' && last.name === 'ask_user' && !isTurnInteractionBlocked();
+    const pending = Boolean(MessageTurns.pendingAskUserQuestion(getChatHistory())) && !isTurnInteractionBlocked();
     const cards = [...elements.messagesList.querySelectorAll('.ask-user-card')];
     cards.forEach((card, index) => {
       const active = pending && index === cards.length - 1;
@@ -618,12 +628,9 @@
       elements.settingModel.value = config.model;
       if (config.model) elements.modelSelectHelper.value = config.model;
     }
-    UIReasoning.updateReasoningUI(elements, config.reasoningEffort);
-    UIReasoning.syncSubagentsIndicator(elements, config);
     syncServerRunControl();
     applyTheme(config.theme);
     applyLanguage(config.language);
-    syncComposerBusyControls();
     syncDebugMessagesState(config.enableDebugMessages, false);
     updateConnectionTokensBadge(null);
   }
@@ -657,24 +664,6 @@
   // ==========================================================================
   // Escuchadores de Eventos
   // ==========================================================================
-
-  const buildNewTabUrl = (sessionId = '') => {
-    const params = new URLSearchParams(location.search);
-    params.delete('project');
-    params.delete('chat');
-    const session = sessionId ? State.get('sessions').list.find(item => item.id === sessionId) : null;
-    const mcp = State.get('mcp');
-    const currentCwd = mcp.status === 'connected' ? mcp.serverInfo?.cwd : '';
-    const project = session && !ConversationService.isAgentConversation(session) ? (session.project || '') : currentCwd;
-    if (project) params.append('project', project);
-    if (sessionId) params.append('chat', sessionId);
-    const query = params.toString();
-    return query ? `${location.pathname}?${query}` : location.pathname;
-  };
-
-  const updateNewTabLink = () => {
-    elements.btnSidebarNewTab.href = buildNewTabUrl();
-  };
 
   function setupEventListeners() {
     // Ojo de los campos de clave: muestra u oculta el texto del campo que acompaña.
@@ -856,7 +845,7 @@
 
     // Al abrir el panel o cambiar el estado de la conversación se decide si hay turnos cerrados que compactar.
     const syncCompactButton = () => {
-      elements.btnCompactContext.disabled = State.isConversationBusy()
+      elements.btnCompactContext.disabled = isBusy()
         || ServerRun.isActiveSessionRunning()
         || Boolean(activeAgentSession())
         || !ContextManager.hasCompactableHistory(getChatHistory());
@@ -909,8 +898,15 @@
         .catch(error => console.warn('[App] Could not reload the server conversation:', error));
     });
 
-    // La conversación se pinta tras actualizar el estado: se sincroniza en la siguiente vuelta.
-    const scheduleAskUserSync = () => setTimeout(syncAskUserCards, 0);
+    // La conversación se pinta tras actualizar el estado: se sincroniza una vez en la siguiente vuelta.
+    let askUserSyncTimer = null;
+    const scheduleAskUserSync = () => {
+      if (askUserSyncTimer !== null) return;
+      askUserSyncTimer = setTimeout(() => {
+        askUserSyncTimer = null;
+        syncAskUserCards();
+      }, 0);
+    };
 
     State.subscribe(
       state => state.mcp.serverRuns,
@@ -932,7 +928,8 @@
             .catch(error => console.warn('[App] Could not reload completed server conversation:', error));
         }
         if (finishedIds.length === 1 && finishedIds[0] === activeId) return;
-        ConversationService.loadSessionsFromStorage(getConversationServiceOptions());
+        ConversationService.loadSessionsFromStorage(getConversationServiceOptions())
+          .catch(error => console.warn('[App] Could not refresh sessions after server run:', error));
       }
     );
 
@@ -949,7 +946,8 @@
     // Cambios en SQLite fuera de esta pestaña (p. ej. zerochat --prompt u otra pestaña) refrescan el historial.
     State.subscribe(state => state.mcp.conversationsRev, (rev, previousRev) => {
       if (rev && previousRev && rev !== previousRev) {
-        ConversationService.loadSessionsFromStorage(getConversationServiceOptions());
+        ConversationService.loadSessionsFromStorage(getConversationServiceOptions())
+          .catch(error => console.warn('[App] Could not refresh sessions from backend:', error));
       }
     });
     UIProject.subscribe(elements);
@@ -989,7 +987,8 @@
     subscribeToState();
     loadCachedModels();
     updateUIFromConfig();
-    const initialSessionsLoad = ConversationService.loadSessionsFromStorage(getConversationServiceOptions());
+    const initialSessionsLoad = ConversationService.loadSessionsFromStorage(getConversationServiceOptions())
+      .catch(error => console.warn('[App] Could not load initial sessions:', error));
     setupEventListeners();
     if (UISidebar.isMobile()) UISidebar.closeSidebar(elements);
 
@@ -1069,10 +1068,16 @@
   }
 
   let serviceWorkerUpdatePrompt = null;
+  let promptedWaitingWorker = null;
 
   /** Con «Más tarde» la versión nueva sigue en espera y la pestaña conserva entera la que tiene. */
   function promptServiceWorkerUpdate(registration) {
-    serviceWorkerUpdatePrompt ||= (async () => {
+    const waiting = registration.waiting || null;
+    if (serviceWorkerUpdatePrompt && waiting === promptedWaitingWorker) {
+      return serviceWorkerUpdatePrompt;
+    }
+    promptedWaitingWorker = waiting;
+    serviceWorkerUpdatePrompt = (async () => {
       const accepted = await Dialogs.confirm(t('pwa_update_available'), {
         type: 'info', title: t('pwa_update_title'), acceptText: t('pwa_update_reload'), cancelText: t('pwa_update_later')
       });
@@ -1104,6 +1109,7 @@
       const registration = await navigator.serviceWorker.register('./sw.js', { scope: './' });
       registration.addEventListener('updatefound', () => {
         const worker = registration.installing;
+        if (!worker) return;
         worker.addEventListener('statechange', () => {
           if (worker.state === 'installed' && navigator.serviceWorker.controller) promptServiceWorkerUpdate(registration);
         });
@@ -1112,7 +1118,14 @@
       await registration.update().catch(() => { /* sin red se sigue con la versión instalada */ });
       const worker = registration.installing;
       if (worker && !isSettled(worker)) {
-        await new Promise(resolve => worker.addEventListener('statechange', () => { if (isSettled(worker)) resolve(); }));
+        await new Promise(resolve => {
+          const onStateChange = () => {
+            if (!isSettled(worker)) return;
+            worker.removeEventListener('statechange', onStateChange);
+            resolve();
+          };
+          worker.addEventListener('statechange', onStateChange);
+        });
       }
       if (registration.waiting || (worker?.state === 'installed' && navigator.serviceWorker.controller)) {
         return await promptServiceWorkerUpdate(registration);
