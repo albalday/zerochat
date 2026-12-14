@@ -14,8 +14,16 @@
 })(typeof self !== 'undefined' ? self : this, function (Utils, I18n, Icons) {
   'use strict';
 
-  const { escapeHtml, joinPath, projectName, formatBytes, openTextInNewTab, downloadFile, NO_PROJECT_NAME, resolveDep } = Utils;
+  const { escapeHtml, projectName, formatBytes, downloadFile, NO_PROJECT_NAME, resolveDep } = Utils;
   const { t } = I18n;
+
+  /** Une a la carpeta `base` del servidor la ruta relativa `relativePath`, con el separador de `base`. */
+  function joinPath(base, relativePath) {
+    const text = String(base || '');
+    const separator = text.includes('\\') && !text.includes('/') ? '\\' : '/';
+    const trimmed = text.replace(/[\\/]+$/, '');
+    return `${trimmed}${separator}${relativePath.split('/').join(separator)}`;
+  }
 
   const getMCP = () => resolveDep('ChatMCP', './mcp.js');
   const request = (method, params) => getMCP().manager.request(method, params);
@@ -583,7 +591,7 @@
     try {
       let download = false;
       let expected = '';
-      await openTextInNewTab(async () => {
+      await resolveDep('ChatTextView', './text-view.js').openTextInNewTab(async () => {
         const result = await request('zerochat/files/read', { path: relPath });
         if (result.binary || result.too_large) {
           download = true;

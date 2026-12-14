@@ -9,7 +9,7 @@
 })(typeof self !== 'undefined' ? self : this, function (Utils, I18n, Icons, McpStatus) {
   'use strict';
 
-  const { resolveDep, escapeHtml, sanitizeUrl, clearElement, appendTextElement, copyToClipboard, setText } = Utils;
+  const { resolveDep, escapeHtml, sanitizeUrl, copyToClipboard, setText } = Utils;
   const { t } = I18n;
   const getState = () => resolveDep('ChatState', './state.js');
   const getMCP = () => resolveDep('ChatMCP', './mcp.js');
@@ -483,13 +483,16 @@
     elements.statusText.textContent = t(`mcp_status_${status}`);
 
     elements.serverDetails.hidden = !isConnected;
-    clearElement(elements.serverDetails);
+    elements.serverDetails.replaceChildren();
     if (isConnected) {
       const version = state.serverInfo?.version ? ` v${state.serverInfo.version}` : '';
       const latency = Number(state.latencyMs) > 0 ? ` · ${state.latencyMs}ms` : '';
       const count = getAllMcpTools(state).length;
       elements.serverDetails.title = `${state.serverInfo?.name || 'zerochat'}${version}${latency}`;
-      appendTextElement(elements.serverDetails, 'span', count > 0 ? t('mcp_tools_discovered', { count }) : t('mcp_no_tools'), { className: 'mcp-detail-item' });
+      const detail = elements.serverDetails.ownerDocument.createElement('span');
+      detail.className = 'mcp-detail-item';
+      detail.textContent = count > 0 ? t('mcp_tools_discovered', { count }) : t('mcp_no_tools');
+      elements.serverDetails.appendChild(detail);
     }
 
     elements.bootstrapCard.hidden = isConnected;

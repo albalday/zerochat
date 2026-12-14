@@ -47,6 +47,10 @@ Done when: un agente con notify avisa por ntfy/webhook o por correo con el enlac
 - [x] M111-T32 Extract leaked UI wiring, SW lifecycle and consolidate state subscriptions in js/app.js (2026-12-14)
 - [x] M111-T33 Clean up dead code, harden connect/applyLiveState concurrency and deduplicate project snapshots in js/mcp.js (2026-12-14)
 - [x] M111-T34 Simplify and harden js/context-manager.js (2026-12-14)
+- [x] M111-T35 Extract model catalog lookup from context-manager.js, remove test-only diagnostics, and cache block token counts (2026-12-14)
+- [x] M111-T36 Clean up js/utils.js internals (displaced JSDocs, unified rag-image validation, shared Blob tab helper, WeakMap clipboard feedback, fetchWithTimeout fast-path) (2026-12-14)
+- [x] M111-T37 Extract text viewer and editor from js/utils.js to js/text-view.js (2026-12-14)
+- [x] M111-T38 Move single-consumer helpers out of js/utils.js to their owning modules (2026-12-14)
 
 ## M112 Consolidación de la memoria privada de los agentes tras la compactación del 2026-12-09: closed 2026-12-09
 

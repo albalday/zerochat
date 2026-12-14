@@ -16,7 +16,10 @@
   const DEFAULT_SYSTEM_DATA_PROMPT = Defaults.DEFAULT_SYSTEM_DATA_PROMPT;
   const DEFAULTS = Defaults.CONFIG_DEFAULTS;
 
-  const { clone, projectEnvironmentKey, NO_PROJECT_NAME } = Utils;
+  const { clone, NO_PROJECT_NAME } = Utils;
+
+  /** Clave de entorno guardado de un proyecto: la carpeta, o NO_PROJECT_NAME para los chats sin proyecto. */
+  const projectEnvironmentKey = projectKey => String(projectKey || '').trim() || NO_PROJECT_NAME;
 
   function normalizeUniqueIdList(value) {
     if (!Array.isArray(value)) return [];

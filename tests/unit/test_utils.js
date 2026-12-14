@@ -18,6 +18,7 @@ test('ChatUtils - escapa HTML y sanea URLs y orígenes de imagen no confiables',
   assert.equal(ChatUtils.sanitizeImageUrl('data:text/html,<script>alert(1)</script>'), '');
   assert.equal(ChatUtils.sanitizeImageUrl('javascript:alert(1)'), '');
   assert.equal(ChatUtils.sanitizeImageUrl('data:image/png;base64,AAAA\n BBBB=='), 'data:image/png;base64,AAAABBBB==');
+  assert.equal(ChatUtils.sanitizeImageUrl('data:image/png;base64,AAAA.BBBB=='), '');
   assert.equal(ChatUtils.sanitizeImageUrl('data:image/png;base64,AAAA" onerror="alert(1)'), '');
   assert.equal(ChatUtils.sanitizeImageUrl('data:image/png;base64,AAAA<script>'), '');
   assert.equal(ChatUtils.sanitizeImageUrl('https://example.test/a.png" onerror="alert(1)'), '');
@@ -25,6 +26,8 @@ test('ChatUtils - escapa HTML y sanea URLs y orígenes de imagen no confiables',
   assert.equal(ChatUtils.sanitizeImageUrl('rag-image://doc_1:img.1-a'), 'rag-image://doc_1:img.1-a');
   assert.equal(ChatUtils.sanitizeImageUrl('rag-image://../bad:img_1'), '');
   assert.equal(ChatUtils.sanitizeImageUrl('rag-image://doc_only'), '');
+  assert.deepStrictEqual(ChatUtils.parseRagImageRef('RAG-IMAGE://doc_1:img.1-a'), { documentId: 'doc_1', imageId: 'img.1-a' });
+  assert.strictEqual(ChatUtils.parseRagImageRef('rag-image://../bad:img_1'), null);
 });
 
 test('ChatUtils - fetchWithTimeout combina la señal de quien llama con el plazo', async t => {

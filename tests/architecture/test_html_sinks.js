@@ -18,6 +18,7 @@ const REVIEWED_USES = {
   'js/debug.js': 5,
   'js/rag-ui.js': 5,
   'js/sandbox.js': 1,
+  'js/text-view.js': 1,
   'js/tool-cards.js': 18,
   'js/tools/builtin/ask-user.tool.js': 2,
   'js/tools/builtin/download-image.tool.js': 1,
@@ -41,7 +42,7 @@ const REVIEWED_USES = {
   'js/ui-settings.js': 2,
   'js/ui-sidebar.js': 2,
   'js/ui-transfer.js': 1,
-  'js/utils.js': 4
+  'js/utils.js': 3
 };
 
 test('HTML - solo se asigna HTML en los usos revisados de la lista cerrada', () => {

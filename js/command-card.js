@@ -16,7 +16,7 @@
 }(typeof self !== 'undefined' ? self : this, function (Utils, I18n, Icons) {
   'use strict';
 
-  const { resolveDep, escapeHtml, openTextInNewTab, delay, runLongPoll, formatDuration, LONG_POLL_WAIT_MS, LONG_POLL_MARGIN_MS } = Utils;
+  const { resolveDep, escapeHtml, delay, runLongPoll, formatDuration, LONG_POLL_WAIT_MS, LONG_POLL_MARGIN_MS } = Utils;
 
   // Solo una tarjeta desplegada sigue su log, con long-poll (wait_ms); si una lectura falla o vuelve
   // enseguida sin nada nuevo, esta pausa evita repetirla en vacío.
@@ -160,7 +160,7 @@
       return parts.join('');
     };
     try {
-      await openTextInNewTab(load, {
+      await resolveDep('ChatTextView', './text-view.js').openTextInNewTab(load, {
         title: t('command_action_full_log'),
         loading: t('command_log_loading')
       });

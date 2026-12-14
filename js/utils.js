@@ -48,25 +48,23 @@
     return url ? escapeHtml(url) : '#';
   }
 
-  /**
-   * Valida una URL no confiable como origen de imagen y la devuelve sin
-   * escapar; quien la interpole en HTML debe escaparla en ese punto.
-   */
+  const RAG_IMAGE_REF_PATTERN = /^rag-image:\/\/([a-zA-Z0-9_-]+):([a-zA-Z0-9_.-]+)$/i;
+
   /** Partes de una referencia rag-image://docId:imgId, o null si no lo es. */
   function parseRagImageRef(value) {
-    const match = String(value || '').trim().match(/^rag-image:\/\/([^:\s]+):([^\s:]+)$/i);
+    const match = String(value || '').trim().match(RAG_IMAGE_REF_PATTERN);
     return match ? { documentId: match[1], imageId: match[2] } : null;
   }
 
   /** Tipos MIME de imagen admitidos en el chat. */
-  const IMAGE_MIME_TYPES = {
+  const IMAGE_MIME_TYPES = Object.freeze({
     png: 'image/png',
     jpg: 'image/jpeg',
     jpeg: 'image/jpeg',
     gif: 'image/gif',
     webp: 'image/webp',
     svg: 'image/svg+xml'
-  };
+  });
 
   /** Tipos MIME de imagen ráster seguros admitidos para visión y capturas. */
   const SAFE_IMAGE_MIME_TYPES = Object.freeze(new Set([
@@ -140,23 +138,10 @@
     };
   }
 
-  /** Nombre de la carpeta de un proyecto ('/home/yo/app/' -> 'app'). */
   // Nombre de los chats sin proyecto: el de la carpeta ~/zerochat/general del servidor en la que trabajan.
   const NO_PROJECT_NAME = 'general';
 
-  /** Clave de entorno guardado de un proyecto: la carpeta, o NO_PROJECT_NAME para los chats sin proyecto. */
-  function projectEnvironmentKey(projectKey) {
-    return String(projectKey || '').trim() || NO_PROJECT_NAME;
-  }
-
-  /** Une a la carpeta `base` del servidor la ruta relativa `relativePath`, con el separador de `base`. */
-  function joinPath(base, relativePath) {
-    const text = String(base || '');
-    const separator = text.includes('\\') && !text.includes('/') ? '\\' : '/';
-    const trimmed = text.replace(/[\\/]+$/, '');
-    return `${trimmed}${separator}${relativePath.split('/').join(separator)}`;
-  }
-
+  /** Nombre de la carpeta de un proyecto ('/home/yo/app/' -> 'app'). */
   function projectName(path) {
     const parts = String(path || '').split(/[\\/]+/).filter(Boolean);
     return parts[parts.length - 1] || String(path || '');
@@ -167,13 +152,25 @@
     return new URLSearchParams(String(hash || '').replace(/^#/, ''));
   }
 
+  /**
+   * Valida una URL no confiable como origen de imagen y la devuelve sin
+   * escapar; quien la interpole en HTML debe escaparla en ese punto.
+   */
   function sanitizeImageUrl(rawUrl) {
     if (!rawUrl || typeof rawUrl !== 'string') return '';
     const trimmed = rawUrl.trim();
     if (/^https?:\/\/[^\s"'<>]+$/i.test(trimmed)) return trimmed;
-    if (/^data:image\/(?:png|jpeg|jpg|gif|webp|svg\+xml);base64,[A-Za-z0-9+/=\s.]+$/i.test(trimmed)) return trimmed.replace(/\s+/g, '');
-    if (/^blob:[^\s"'<>]+$/i.test(trimmed) || /^rag-image:\/\/[a-zA-Z0-9_-]+:[a-zA-Z0-9_.-]+$/i.test(trimmed)) return trimmed;
+    if (/^data:image\/(?:png|jpeg|jpg|gif|webp|svg\+xml);base64,[A-Za-z0-9+/=\s]+$/i.test(trimmed)) return trimmed.replace(/\s+/g, '');
+    if (/^blob:[^\s"'<>]+$/i.test(trimmed) || RAG_IMAGE_REF_PATTERN.test(trimmed)) return trimmed;
     return '';
+  }
+
+  /** Abre un documento HTML temporal mediante Blob URL en una nueva pestaña aislada. */
+  function openHtmlBlobInNewTab(html, revokeDelayMs) {
+    const blob = new Blob([html], { type: 'text/html;charset=utf-8' });
+    const blobUrl = URL.createObjectURL(blob);
+    setTimeout(() => URL.revokeObjectURL(blobUrl), revokeDelayMs);
+    window.open(blobUrl, '_blank', 'noopener,noreferrer');
   }
 
   /**
@@ -184,7 +181,7 @@
    */
   function openImageInNewTab(rawUrl, title) {
     const safeUrl = sanitizeImageUrl(rawUrl);
-    if (!safeUrl || safeUrl.startsWith('rag-image://')) return;
+    if (!safeUrl || parseRagImageRef(safeUrl)) return;
 
     const imgTitle = String(title || '').trim() || 'ZeroChat Image';
 
@@ -221,10 +218,7 @@
 </body>
 </html>`;
 
-      const blob = new Blob([viewerHtml], { type: 'text/html;charset=utf-8' });
-      const blobUrl = URL.createObjectURL(blob);
-      setTimeout(() => URL.revokeObjectURL(blobUrl), 60000);
-      window.open(blobUrl, '_blank', 'noopener,noreferrer');
+      openHtmlBlobInNewTab(viewerHtml, 60000);
       return;
     } catch (_) { /* Fallback a apertura directa si Blob o createObjectURL fallan */ }
 
@@ -256,291 +250,6 @@
     }
   }
 
-  const TEXT_VIEW_FONT = { min: 10, max: 28, step: 1, initial: 15 };
-
-  function createTextViewButton(doc, id, label, title = label) {
-    const button = doc.createElement('button');
-    button.type = 'button';
-    button.id = id;
-    button.className = 'text-view-btn';
-    button.textContent = label;
-    if (title) {
-      button.title = title;
-      button.setAttribute('aria-label', title);
-    }
-    return button;
-  }
-
-  /** Botón de solo icono de la cabecera: el nombre accesible y el tooltip van en `title`. */
-  function createTextViewIconButton(doc, id, icon, title) {
-    const button = createTextViewButton(doc, id, '', title);
-    button.classList.add('text-view-btn-icon');
-    setTextViewIcon(button, icon);
-    return button;
-  }
-
-  function setTextViewIcon(button, icon) {
-    setTrustedHtml(button, resolveDep('ChatIcons', './icons.js').get(icon, { size: 16 }));
-  }
-
-  const TEXT_VIEW_STYLE_TIMEOUT_MS = 500;
-
-  /** Oculta el cuerpo hasta que carguen las hojas externas (o venza el margen) para evitar el parpadeo sin estilo. */
-  function revealWhenStylesLoaded(doc, win, links) {
-    doc.body.hidden = true;
-    let pending = links.length;
-    let done = false;
-    const reveal = () => {
-      if (done) return;
-      done = true;
-      clearTimeout(timer);
-      if (!win.closed) doc.body.hidden = false;
-    };
-    const timer = setTimeout(reveal, TEXT_VIEW_STYLE_TIMEOUT_MS);
-    const step = () => {
-      if (--pending <= 0) reveal();
-    };
-    for (const link of links) {
-      if (link.sheet) {
-        step();
-        continue;
-      }
-      link.addEventListener('load', step, { once: true });
-      link.addEventListener('error', step, { once: true });
-    }
-  }
-
-  /**
-   * Abre una pestaña al pulsar, para que el navegador no la bloquee como ventana emergente, con una
-   * vista de texto (cabecera con tamaño de letra ajustable, copiar y descarga opcional) y lo que
-   * devuelva `load`. Se construye por DOM y hojas externas para cumplir la CSP sin inline.
-   * Si `load` devuelve null, la pestaña se cierra sin más; si falla, se cierra y el error sigue.
-   * Con `onSave(text)` ofrece editar: guarda con él y, si rechaza, muestra su mensaje y sigue editando;
-   * si el error trae `conflict`, ofrece recargar con `load` descartando lo editado.
-   */
-  async function openTextInNewTab(load, { title = '', loading = '', onDownload = null, onSave = null } = {}) {
-    const win = window.open('', '_blank');
-    if (!win) return false;
-    const { t } = resolveDep('ChatI18n', './i18n.js');
-    const doc = win.document;
-    const rootTheme = document.documentElement.getAttribute('data-theme');
-    if (rootTheme) doc.documentElement.setAttribute('data-theme', rootTheme);
-    if (document.documentElement.lang) doc.documentElement.lang = document.documentElement.lang;
-
-    const metaCharset = doc.createElement('meta');
-    metaCharset.setAttribute('charset', 'utf-8');
-    const metaViewport = doc.createElement('meta');
-    metaViewport.name = 'viewport';
-    metaViewport.content = 'width=device-width, initial-scale=1';
-    const titleEl = doc.createElement('title');
-    titleEl.textContent = title;
-    const tokensLink = doc.createElement('link');
-    tokensLink.rel = 'stylesheet';
-    tokensLink.href = new URL('css/tokens.css', location.href).href;
-    const viewLink = doc.createElement('link');
-    viewLink.rel = 'stylesheet';
-    viewLink.href = new URL('css/text-view.css', location.href).href;
-    doc.head.append(metaCharset, metaViewport, titleEl, tokensLink, viewLink);
-
-    doc.body.className = 'text-view-page';
-    revealWhenStylesLoaded(doc, win, [tokensLink, viewLink]);
-    const header = doc.createElement('header');
-    header.className = 'text-view-header';
-    const heading = doc.createElement('h1');
-    heading.className = 'text-view-title';
-    heading.textContent = title;
-    heading.title = title;
-
-    const actions = doc.createElement('div');
-    actions.className = 'text-view-actions';
-    const decreaseBtn = createTextViewButton(doc, 'tv-font-decrease', 'A−', t('text_view_font_decrease'));
-    const increaseBtn = createTextViewButton(doc, 'tv-font-increase', 'A+', t('text_view_font_increase'));
-    const copyLabel = t('text_view_copy');
-    const copyBtn = createTextViewIconButton(doc, 'tv-copy', 'copy', copyLabel);
-    copyBtn.disabled = true;
-    actions.append(decreaseBtn, increaseBtn, copyBtn);
-
-    const downloadBtn = onDownload ? createTextViewIconButton(doc, 'tv-download', 'download', t('text_view_download')) : null;
-    if (downloadBtn) {
-      downloadBtn.disabled = true;
-      actions.append(downloadBtn);
-    }
-
-    const content = doc.createElement('pre');
-    content.id = 'tv-content';
-    content.className = 'text-view-content';
-    content.textContent = loading;
-    const editor = onSave ? createTextEditor(doc, win, t, { content, actions, load }) : null;
-    header.append(heading, ...(editor ? [editor.status] : []), actions);
-    doc.body.append(header, content, ...(editor ? [editor.textarea] : []));
-
-    let fontSize = TEXT_VIEW_FONT.initial;
-    const applyFontSize = next => {
-      fontSize = Math.min(TEXT_VIEW_FONT.max, Math.max(TEXT_VIEW_FONT.min, next));
-      content.style.fontSize = `${fontSize}px`;
-      if (editor) editor.textarea.style.fontSize = `${fontSize}px`;
-      decreaseBtn.disabled = fontSize <= TEXT_VIEW_FONT.min;
-      increaseBtn.disabled = fontSize >= TEXT_VIEW_FONT.max;
-    };
-    applyFontSize(fontSize);
-
-    decreaseBtn.addEventListener('click', () => applyFontSize(fontSize - TEXT_VIEW_FONT.step));
-    increaseBtn.addEventListener('click', () => applyFontSize(fontSize + TEXT_VIEW_FONT.step));
-
-    let copyTimer = null;
-    copyBtn.addEventListener('click', () => {
-      const clipboard = win.navigator?.clipboard || navigator.clipboard;
-      if (!clipboard?.writeText) return;
-      clipboard.writeText(editor?.editing() ? editor.textarea.value : content.textContent).then(() => {
-        setTextViewIcon(copyBtn, 'check');
-        copyBtn.title = t('text_view_copied');
-        clearTimeout(copyTimer);
-        copyTimer = setTimeout(() => {
-          if (win.closed) return;
-          setTextViewIcon(copyBtn, 'copy');
-          copyBtn.title = copyLabel;
-        }, 1500);
-      }, () => { /* Clipboard access denied */ });
-    });
-
-    if (downloadBtn) {
-      downloadBtn.addEventListener('click', () => {
-        Promise.resolve(onDownload()).catch(() => { /* Caller reports download error */ });
-      });
-    }
-    editor?.bind(onSave);
-
-    try {
-      const text = await load();
-      if (text === null || win.closed) {
-        if (!win.closed) win.close();
-        return false;
-      }
-      content.textContent = text;
-      copyBtn.disabled = false;
-      if (downloadBtn) downloadBtn.disabled = false;
-      if (editor) editor.ready();
-      return true;
-    } catch (error) {
-      if (!win.closed) win.close();
-      throw error;
-    }
-  }
-
-  /**
-   * Modo edición de la vista de texto: Editar cambia el <pre> por un <textarea>; Guardar llama a `onSave`
-   * y Cancelar vuelve al texto guardado. Avisa al cerrar la pestaña o cancelar con cambios sin guardar.
-   */
-  function createTextEditor(doc, win, t, { content, actions, load }) {
-    const status = doc.createElement('span');
-    status.className = 'text-view-status';
-    status.setAttribute('role', 'status');
-    status.hidden = true;
-    const textarea = doc.createElement('textarea');
-    textarea.className = 'text-view-content text-view-editor';
-    textarea.spellcheck = false;
-    textarea.hidden = true;
-    textarea.setAttribute('aria-label', t('text_view_edit'));
-    const editBtn = createTextViewIconButton(doc, 'tv-edit', 'edit', t('text_view_edit'));
-    const saveBtn = createTextViewButton(doc, 'tv-save', t('btn_save_short'));
-    const cancelBtn = createTextViewButton(doc, 'tv-cancel', t('btn_cancel'));
-    const reloadBtn = createTextViewButton(doc, 'tv-reload', t('text_view_reload'));
-    editBtn.disabled = true;
-    saveBtn.hidden = true;
-    cancelBtn.hidden = true;
-    reloadBtn.hidden = true;
-    actions.append(editBtn, saveBtn, cancelBtn, reloadBtn);
-
-    let editing = false;
-    let saving = false;
-    // El textarea entrega los saltos de línea como LF: un fichero CRLF sin tocar no cuenta como cambiado.
-    const dirty = () => editing && textarea.value !== content.textContent.replace(/\r\n?/g, '\n');
-    const setStatus = (text, isError = false) => {
-      status.textContent = text;
-      status.classList.toggle('text-view-status-error', isError);
-      status.hidden = !text;
-    };
-    const setEditing = next => {
-      editing = next;
-      content.hidden = next;
-      textarea.hidden = !next;
-      editBtn.hidden = next;
-      saveBtn.hidden = !next;
-      cancelBtn.hidden = !next;
-      reloadBtn.hidden = true;
-      doc.body.classList.toggle('text-view-editing', next);
-      if (next) {
-        textarea.value = content.textContent;
-        // Al asignar el valor el cursor queda al final: se edita desde el principio, como se estaba leyendo.
-        textarea.setSelectionRange(0, 0);
-        textarea.focus();
-        textarea.scrollTop = 0;
-      }
-    };
-    const confirmDiscard = () => !dirty() || win.confirm(t('text_view_discard_confirm'));
-
-    win.addEventListener('beforeunload', event => {
-      if (!dirty()) return;
-      event.preventDefault();
-      event.returnValue = '';
-    });
-
-    return {
-      status,
-      textarea,
-      editing: () => editing,
-      ready: () => { editBtn.disabled = false; },
-      bind(onSave) {
-        editBtn.addEventListener('click', () => {
-          setStatus('');
-          setEditing(true);
-        });
-        cancelBtn.addEventListener('click', () => {
-          if (!confirmDiscard()) return;
-          setStatus('');
-          setEditing(false);
-        });
-        saveBtn.addEventListener('click', async () => {
-          if (saving) return;
-          saving = true;
-          saveBtn.disabled = true;
-          setStatus(t('text_view_saving'));
-          try {
-            const text = textarea.value;
-            await onSave(text);
-            if (win.closed) return;
-            content.textContent = text;
-            setEditing(false);
-            setStatus(t('text_view_saved'));
-          } catch (error) {
-            if (win.closed) return;
-            setStatus(error?.message || String(error), true);
-            reloadBtn.hidden = !error?.conflict;
-          } finally {
-            saving = false;
-            saveBtn.disabled = false;
-          }
-        });
-        reloadBtn.addEventListener('click', async () => {
-          if (!confirmDiscard()) return;
-          try {
-            const text = await load();
-            if (win.closed) return;
-            if (text === null) {
-              win.close();
-              return;
-            }
-            content.textContent = text;
-            setStatus('');
-            setEditing(false);
-          } catch (error) {
-            if (!win.closed) setStatus(error?.message || String(error), true);
-          }
-        });
-      }
-    };
-  }
-
   // Permisos del documento previsualizado: sin allow-same-origin su origen es opaco, así que sus
   // scripts no leen las cookies (token del servidor local) ni el almacenamiento de ZeroChat.
   const PREVIEW_SANDBOX = 'allow-scripts allow-forms allow-modals allow-popups';
@@ -564,10 +273,7 @@
 </body>
 </html>`;
     try {
-      const blob = new Blob([viewerHtml], { type: 'text/html;charset=utf-8' });
-      const blobUrl = URL.createObjectURL(blob);
-      setTimeout(() => URL.revokeObjectURL(blobUrl), 120000);
-      window.open(blobUrl, '_blank', 'noopener,noreferrer');
+      openHtmlBlobInNewTab(viewerHtml, 120000);
       return true;
     } catch (_) {
       return false;
@@ -585,8 +291,8 @@
     if (title) imgElement.title = title;
     const open = () => {
       const url = typeof urlOrGetter === 'function' ? urlOrGetter() : urlOrGetter;
-      if (url && !url.startsWith('data:image/svg+xml') && !url.startsWith('rag-image://')) {
-        api.openImageInNewTab(url, imgElement.alt || title);
+      if (url && !/^data:image\/svg\+xml/i.test(url) && !parseRagImageRef(url)) {
+        openImageInNewTab(url, imgElement.alt || title);
       }
     };
     imgElement.addEventListener('click', open);
@@ -598,12 +304,6 @@
     });
   }
 
-  /**
-   * Asigna contenido no confiable como texto, sin interpretarlo como HTML.
-   * @param {Element|Object|null|undefined} element
-   * @param {*} value
-   * @returns {Element|Object|null|undefined}
-   */
   /** Codifica bytes en base64 sin desbordar la pila con documentos grandes. */
   function bytesToBase64(uint8Array) {
     if (!uint8Array || uint8Array.length === 0) return '';
@@ -684,34 +384,14 @@
     }
   }
 
+  /**
+   * Asigna contenido no confiable como texto, sin interpretarlo como HTML.
+   * @param {Element|Object|null|undefined} element
+   * @param {*} value
+   * @returns {Element|Object|null|undefined}
+   */
   function setText(element, value) {
     if (element) element.textContent = value === null || value === undefined ? '' : String(value);
-    return element;
-  }
-
-  /**
-   * Elimina el contenido de un contenedor sin analizar HTML.
-   * @param {Element} element
-   * @returns {Element}
-   */
-  function clearElement(element) {
-    element.replaceChildren();
-    return element;
-  }
-
-  /**
-   * Añade un elemento cuyo contenido se asigna siempre mediante textContent.
-   * @param {Element} parent
-   * @param {string} tagName
-   * @param {*} value
-   * @param {{ className?: string }} [options]
-   * @returns {Element}
-   */
-  function appendTextElement(parent, tagName, value, options = {}) {
-    const element = parent.ownerDocument.createElement(tagName);
-    if (options.className) element.className = options.className;
-    setText(element, value);
-    parent.appendChild(element);
     return element;
   }
 
@@ -769,8 +449,9 @@
    * @returns {Promise<Response>}
    */
   async function fetchWithTimeout(resource, options = {}, timeoutMs = 8000) {
+    if (!(timeoutMs > 0)) return fetch(resource, options);
     const controller = new AbortController();
-    const timer = timeoutMs > 0 ? setTimeout(() => controller.abort(), timeoutMs) : null;
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
     const signal = options.signal ? AbortSignal.any([options.signal, controller.signal]) : controller.signal;
     try {
       return await fetch(resource, { ...options, signal });
@@ -859,6 +540,8 @@
     return prefix ? `${prefix}_${crypto.randomUUID()}` : crypto.randomUUID();
   }
 
+  const copyFeedbackState = new WeakMap();
+
   /**
    * Copia texto al portapapeles y, si se indica un botón, muestra `feedbackHtml` en él durante
    * dos segundos con la clase `copied`. Devuelve si se pudo copiar.
@@ -875,15 +558,16 @@
       return false;
     }
     if (button) {
-      clearTimeout(button._copyFeedbackTimer);
-      if (button._copyOriginalHtml === undefined) button._copyOriginalHtml = button.innerHTML;
-      button.innerHTML = feedbackHtml;
+      const state = copyFeedbackState.get(button) || { originalHtml: button.innerHTML, timer: null };
+      clearTimeout(state.timer);
+      setTrustedHtml(button, feedbackHtml);
       button.classList.add('copied');
-      button._copyFeedbackTimer = setTimeout(() => {
-        button.innerHTML = button._copyOriginalHtml;
-        button._copyOriginalHtml = undefined;
+      state.timer = setTimeout(() => {
+        setTrustedHtml(button, state.originalHtml);
         button.classList.remove('copied');
+        copyFeedbackState.delete(button);
       }, 2000);
+      copyFeedbackState.set(button, state);
     }
     return true;
   }
@@ -903,17 +587,6 @@
       index++;
     }
     return `${parseFloat(value.toFixed(1))} ${units[index]}`;
-  }
-
-  /**
-   * Formatea números de forma compacta (ej: 1500 -> 1.5k).
-   * @param {number} val 
-   * @returns {string|number}
-   */
-  function formatShortValue(val) {
-    const num = Number(val);
-    if (!Number.isFinite(num)) return '0';
-    return num >= 1000 ? (num / 1000).toFixed(1) + 'k' : num;
   }
 
   /**
@@ -967,9 +640,7 @@
     SAFE_IMAGE_MIME_TYPES,
     readLaunchFragment,
     projectName,
-    joinPath,
     NO_PROJECT_NAME,
-    projectEnvironmentKey,
     normalizeBackendUrl,
     normalizeConnectionSettings,
     canonicalJson,
@@ -978,13 +649,10 @@
     openImageInNewTab,
     isPreviewable,
     openDocumentInNewTab,
-    openTextInNewTab,
     downloadFile,
     makeImageOpenable,
     parseRagImageRef,
     setText,
-    clearElement,
-    appendTextElement,
     setTrustedHtml,
     showTimedStatus,
     createListenerGroup,
@@ -997,7 +665,6 @@
     clone,
     createId,
     copyToClipboard,
-    formatShortValue,
     formatBytes,
     formatTokenCount,
     formatEstimatedCount,

@@ -30,8 +30,15 @@
   // Colores que el modelo puede pedir para una serie: hexadecimales, rgb()/hsl() o un nombre.
   const SAFE_COLOR = /^(?:#[0-9a-f]{3,8}|(?:rgb|hsl)a?\([\d\s.,%]+\)|[a-z]{3,20})$/i;
 
-  const { escapeHtml, formatShortValue } = Utils;
+  const { escapeHtml } = Utils;
   const { t } = I18n;
+
+  /** Formatea valores numéricos del gráfico de forma compacta (ej: 1500 -> 1.5k). */
+  function formatShortValue(val) {
+    const num = Number(val);
+    if (!Number.isFinite(num)) return '0';
+    return num >= 1000 ? (num / 1000).toFixed(1) + 'k' : num;
+  }
 
   /** Calcula el rango vertical y la coordenada Y para gráficos de barras y líneas. */
   function createYScale(datasets, padding, chartHeight) {
