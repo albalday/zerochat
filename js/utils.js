@@ -56,8 +56,8 @@
     return match ? { documentId: match[1], imageId: match[2] } : null;
   }
 
-  /** Tipos MIME de imagen admitidos en el chat. */
-  const IMAGE_MIME_TYPES = Object.freeze({
+  /** Extensiones de imagen admitidas en el chat; IMAGE_MIME_TYPES y los sanitizadores derivan de aquí. */
+  const IMAGE_EXTENSIONS = Object.freeze({
     png: 'image/png',
     jpg: 'image/jpeg',
     jpeg: 'image/jpeg',
@@ -66,13 +66,25 @@
     svg: 'image/svg+xml'
   });
 
-  /** Tipos MIME de imagen ráster seguros admitidos para visión y capturas. */
-  const SAFE_IMAGE_MIME_TYPES = Object.freeze(new Set([
-    'image/png',
-    'image/jpeg',
-    'image/webp',
-    'image/gif'
-  ]));
+  /** Tipos MIME de imagen admitidos en el chat. */
+  const IMAGE_MIME_TYPES = Object.freeze({ ...IMAGE_EXTENSIONS });
+
+  /** Tipos MIME ráster admitidos: los seguros para visión y capturas (svg es texto, no ráster). */
+  const SAFE_IMAGE_MIME_TYPES = Object.freeze(new Set(
+    Object.values(IMAGE_MIME_TYPES).filter(mime => mime !== 'image/svg+xml')
+  ));
+
+  /**
+   * Alternancia de tipos para el regex de data URLs de imagen, derivada de IMAGE_MIME_TYPES:
+   * sin el prefijo `image/` (ya está fuera del patrón), con `+` escapado y `jpeg` como `jpe?g`
+   * para admitir el alias no estándar `image/jpg`, que los sanitizadores aceptan pero nunca se emite.
+   */
+  const IMAGE_MIME_ALTERNATIVE = Object.freeze(Object.values(IMAGE_MIME_TYPES)
+    .map(mime => mime.replace(/^image\//, '').replace(/\+/g, '\\+'))
+    .filter((mime, index, list) => list.indexOf(mime) === index)
+    .sort((a, b) => b.length - a.length)
+    .join('|')
+    .replace('jpeg', 'jpe?g'));
 
   /**
    * URL del backend (zerochat.py o el proxy inverso que lo publica): solo un origen http(s), sin ruta,
@@ -160,7 +172,7 @@
     if (!rawUrl || typeof rawUrl !== 'string') return '';
     const trimmed = rawUrl.trim();
     if (/^https?:\/\/[^\s"'<>]+$/i.test(trimmed)) return trimmed;
-    if (/^data:image\/(?:png|jpeg|jpg|gif|webp|svg\+xml);base64,[A-Za-z0-9+/=\s]+$/i.test(trimmed)) return trimmed.replace(/\s+/g, '');
+    if (new RegExp(`^data:image/(?:${IMAGE_MIME_ALTERNATIVE});base64,[A-Za-z0-9+/=\\s]+$`, 'i').test(trimmed)) return trimmed.replace(/\s+/g, '');
     if (/^blob:[^\s"'<>]+$/i.test(trimmed) || RAG_IMAGE_REF_PATTERN.test(trimmed)) return trimmed;
     return '';
   }
@@ -186,7 +198,18 @@
     const imgTitle = String(title || '').trim() || 'ZeroChat Image';
 
     try {
-      const viewerHtml = `<!DOCTYPE html>
+      openHtmlBlobInNewTab(buildImageViewerHtml(safeUrl, imgTitle), 60000);
+      return;
+    } catch (_) { /* Blob o createObjectURL no disponibles: se abre la URL directamente */ }
+
+    try {
+      window.open(safeUrl, '_blank', 'noopener,noreferrer');
+    } catch (_) { /* Ventana emergente bloqueada por el navegador */ }
+  }
+
+  /** Documento HTML aislado que muestra una imagen a pantalla completa sobre fondo oscuro. */
+  function buildImageViewerHtml(safeUrl, imgTitle) {
+    return `<!DOCTYPE html>
 <html>
 <head>
   <meta charset="utf-8">
@@ -217,14 +240,6 @@
   <img src="${escapeHtml(safeUrl)}" alt="${escapeHtml(imgTitle)}">
 </body>
 </html>`;
-
-      openHtmlBlobInNewTab(viewerHtml, 60000);
-      return;
-    } catch (_) { /* Fallback a apertura directa si Blob o createObjectURL fallan */ }
-
-    try {
-      window.open(safeUrl, '_blank', 'noopener,noreferrer');
-    } catch (_) { /* Ventana emergente bloqueada por el navegador */ }
   }
 
   /** Si un lenguaje o extensión (html, htm, svg) se puede previsualizar con openDocumentInNewTab. */
@@ -291,6 +306,8 @@
     if (title) imgElement.title = title;
     const open = () => {
       const url = typeof urlOrGetter === 'function' ? urlOrGetter() : urlOrGetter;
+      // El svg en data URL y las referencias rag-image:// ya se ven completas en la burbuja:
+      // su visor de pestaña sería redundante.
       if (url && !/^data:image\/svg\+xml/i.test(url) && !parseRagImageRef(url)) {
         openImageInNewTab(url, imgElement.alt || title);
       }

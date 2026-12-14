@@ -8,11 +8,11 @@
  */
 (function (root, factory) {
   if (typeof exports === 'object' && typeof module !== 'undefined') {
-    module.exports = factory();
+    module.exports = factory(require('./utils.js'));
   } else {
-    root.ChatIcons = factory();
+    root.ChatIcons = factory(root.ChatUtils);
   }
-})(typeof self !== 'undefined' ? self : this, function () {
+})(typeof self !== 'undefined' ? self : this, function (Utils) {
   'use strict';
 
   const GLYPHS = {
@@ -93,7 +93,7 @@
     const size = options.size || 16;
     const strokeWidth = options.strokeWidth || 2;
     const cls = ['ui-icon', options.className || ''].filter(Boolean).join(' ');
-    const safeTitle = options.title ? String(options.title).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;') : '';
+    const safeTitle = options.title ? Utils.escapeHtml(options.title) : '';
     const titleAttr = safeTitle ? `<title>${safeTitle}</title>` : '';
 
     return `<svg class="${cls}" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${strokeWidth}" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${titleAttr}${glyph}</svg>`;
