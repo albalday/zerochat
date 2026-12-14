@@ -56,8 +56,8 @@
     return match ? { documentId: match[1], imageId: match[2] } : null;
   }
 
-  /** Extensiones de imagen admitidas en el chat; IMAGE_MIME_TYPES y los sanitizadores derivan de aquí. */
-  const IMAGE_EXTENSIONS = Object.freeze({
+  /** Tipos MIME de imagen admitidos en el chat (fuente única para sanitizadores y visión). */
+  const IMAGE_MIME_TYPES = Object.freeze({
     png: 'image/png',
     jpg: 'image/jpeg',
     jpeg: 'image/jpeg',
@@ -66,25 +66,19 @@
     svg: 'image/svg+xml'
   });
 
-  /** Tipos MIME de imagen admitidos en el chat. */
-  const IMAGE_MIME_TYPES = Object.freeze({ ...IMAGE_EXTENSIONS });
-
-  /** Tipos MIME ráster admitidos: los seguros para visión y capturas (svg es texto, no ráster). */
+  /** Tipos MIME ráster seguros admitidos para visión y capturas (excluye SVG). */
   const SAFE_IMAGE_MIME_TYPES = Object.freeze(new Set(
     Object.values(IMAGE_MIME_TYPES).filter(mime => mime !== 'image/svg+xml')
   ));
 
-  /**
-   * Alternancia de tipos para el regex de data URLs de imagen, derivada de IMAGE_MIME_TYPES:
-   * sin el prefijo `image/` (ya está fuera del patrón), con `+` escapado y `jpeg` como `jpe?g`
-   * para admitir el alias no estándar `image/jpg`, que los sanitizadores aceptan pero nunca se emite.
-   */
-  const IMAGE_MIME_ALTERNATIVE = Object.freeze(Object.values(IMAGE_MIME_TYPES)
-    .map(mime => mime.replace(/^image\//, '').replace(/\+/g, '\\+'))
-    .filter((mime, index, list) => list.indexOf(mime) === index)
-    .sort((a, b) => b.length - a.length)
-    .join('|')
-    .replace('jpeg', 'jpe?g'));
+  /** Patrón de data URLs de imagen en base64 derivado de IMAGE_MIME_TYPES (incluye el alias no estándar image/jpg). */
+  const DATA_IMAGE_URL_PATTERN = new RegExp(
+    `^data:image/(?:${[...new Set([
+      ...Object.values(IMAGE_MIME_TYPES).map(mime => mime.slice('image/'.length).replace(/\+/g, '\\+')),
+      'jpg'
+    ])].join('|')});base64,[A-Za-z0-9+/=\\s]+$`,
+    'i'
+  );
 
   /**
    * URL del backend (zerochat.py o el proxy inverso que lo publica): solo un origen http(s), sin ruta,
@@ -172,7 +166,7 @@
     if (!rawUrl || typeof rawUrl !== 'string') return '';
     const trimmed = rawUrl.trim();
     if (/^https?:\/\/[^\s"'<>]+$/i.test(trimmed)) return trimmed;
-    if (new RegExp(`^data:image/(?:${IMAGE_MIME_ALTERNATIVE});base64,[A-Za-z0-9+/=\\s]+$`, 'i').test(trimmed)) return trimmed.replace(/\s+/g, '');
+    if (DATA_IMAGE_URL_PATTERN.test(trimmed)) return trimmed.replace(/\s+/g, '');
     if (/^blob:[^\s"'<>]+$/i.test(trimmed) || RAG_IMAGE_REF_PATTERN.test(trimmed)) return trimmed;
     return '';
   }
@@ -306,8 +300,7 @@
     if (title) imgElement.title = title;
     const open = () => {
       const url = typeof urlOrGetter === 'function' ? urlOrGetter() : urlOrGetter;
-      // El svg en data URL y las referencias rag-image:// ya se ven completas en la burbuja:
-      // su visor de pestaña sería redundante.
+      // No abrir marcadores SVG de carga ni referencias rag-image:// sin resolver.
       if (url && !/^data:image\/svg\+xml/i.test(url) && !parseRagImageRef(url)) {
         openImageInNewTab(url, imgElement.alt || title);
       }

@@ -52,6 +52,7 @@ Done when: un agente con notify avisa por ntfy/webhook o por correo con el enlac
 - [x] M111-T37 Extract text viewer and editor from js/utils.js to js/text-view.js (2026-12-14)
 - [x] M111-T38 Move single-consumer helpers out of js/utils.js to their owning modules (2026-12-14)
 - [x] M111-T39 Simplify js/utils.js: single source for image MIME types, scoped try in openImageInNewTab, icons.js uses ChatUtils.escapeHtml (2026-12-14)
+- [x] M111-T40 Clean up image MIME pattern and comment in js/utils.js (2026-12-14)
 
 ## M112 Consolidación de la memoria privada de los agentes tras la compactación del 2026-12-09: closed 2026-12-09
 
