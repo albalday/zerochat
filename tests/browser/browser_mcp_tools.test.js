@@ -105,7 +105,7 @@ test('Browser UI - autorización de comando concede la línea editable con alcan
       const cmdDecision = await pendingCmd;
       cardCmd.remove();
 
-      // 2. Tarjeta sin oferta de comando (lectura o herramienta genérica)
+      // 2. Herramienta local de ficheros (sin "siempre" global: se autoriza por carpeta) vs herramienta genérica
       const cardFile = window.ChatToolCards.createLiveToolCard('read_file', {});
       document.body.appendChild(cardFile);
       const pendingFile = window.ChatToolCards.promptToolAuthorization(cardFile, {
@@ -118,6 +118,18 @@ test('Browser UI - autorización de comando concede la línea editable con alcan
       await pendingFile;
       cardFile.remove();
 
+      const cardGeneric = window.ChatToolCards.createLiveToolCard('browser_fill_secret', {});
+      document.body.appendChild(cardGeneric);
+      const pendingGeneric = window.ChatToolCards.promptToolAuthorization(cardGeneric, {
+        function: { name: 'browser_fill_secret', arguments: JSON.stringify({ target: 'e1', secret: 'API' }) }
+      }, {
+        args: { target: 'e1', secret: 'API' }
+      });
+      const hasGenericAlwaysInGeneric = Boolean(cardGeneric.querySelector('.btn-auth-allow-always'));
+      cardGeneric.querySelector('.btn-auth-deny').click();
+      await pendingGeneric;
+      cardGeneric.remove();
+
       // 3. run_command compuesto, sin oferta: no hay "siempre" sin patrón
       const cardChained = window.ChatToolCards.createLiveToolCard('run_command', {});
       document.body.appendChild(cardChained);
@@ -129,7 +141,7 @@ test('Browser UI - autorización de comando concede la línea editable con alcan
       await pendingChained;
       cardChained.remove();
 
-      return { hasGenericAlwaysInChained, hasGenericAlwaysInCmd, hasGenericSessionInCmd, scopes, hasGenericAlwaysInFile, proposedPattern, rejected, stillPending, enabledAgain, cmdDecision };
+      return { hasGenericAlwaysInChained, hasGenericAlwaysInCmd, hasGenericSessionInCmd, scopes, hasGenericAlwaysInFile, hasGenericAlwaysInGeneric, proposedPattern, rejected, stillPending, enabledAgain, cmdDecision };
     });
     assert.deepEqual(result.scopes, ['allow_session', 'allow_project', 'allow_always']);
     assert.equal(result.hasGenericAlwaysInChained, false, 'run_command solo se permite para siempre con un patrón');
@@ -140,7 +152,8 @@ test('Browser UI - autorización de comando concede la línea editable con alcan
     assert.equal(result.enabledAgain, true);
     assert.deepEqual(result.cmdDecision, { decision: 'allow_project', commandPattern: 'ls -l *' });
     assert.equal(result.hasGenericAlwaysInCmd, false, 'El botón genérico permitir siempre no debe aparecer en comandos');
-    assert.equal(result.hasGenericAlwaysInFile, true, 'El botón genérico permitir siempre debe aparecer en herramientas no comando');
+    assert.equal(result.hasGenericAlwaysInFile, false, 'Las herramientas locales de ficheros se autorizan por carpeta, no con permitir siempre global');
+    assert.equal(result.hasGenericAlwaysInGeneric, true, 'El botón genérico permitir siempre debe aparecer en herramientas sin ruta ni patrón');
   } finally { await browser.close(); }
 });
 

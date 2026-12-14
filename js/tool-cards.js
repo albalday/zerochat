@@ -625,8 +625,10 @@
     const allowSessionButtonHtml = isCommandOffer
       ? ''
       : `<button type="button" class="btn-auth-action btn-auth-allow-session" title="${escapeHtml(t('tool_auth_allow_session'))}">${CLOCK_SVG} <span>${t('tool_auth_allow_session')}</span></button>`;
-    // run_command solo se permite para siempre con un patrón; un comando compuesto no admite ninguno.
-    const allowAlwaysButtonHtml = isCommandOffer || toolName === getMcp().LOCAL_COMMAND_TOOL
+    // run_command y las herramientas locales de ficheros se autorizan para siempre por patrón o carpeta, no de forma global.
+    const mcp = getMcp();
+    const isScopedLocalTool = !serverId && (toolName === mcp.LOCAL_COMMAND_TOOL || mcp.LOCAL_PATH_TOOLS.has(toolName));
+    const allowAlwaysButtonHtml = isCommandOffer || isScopedLocalTool
       ? ''
       : `<button type="button" class="btn-auth-action btn-auth-allow-always" title="${escapeHtml(t('tool_auth_allow_always'))}">${SHIELD_SVG} <span>${t('tool_auth_allow_always')}</span></button>`;
 

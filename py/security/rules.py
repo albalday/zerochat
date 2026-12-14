@@ -53,6 +53,12 @@ _CD_NAMES_POWERSHELL = frozenset(("cd", "set-location", "sl", "chdir", "push-loc
 WORKSPACE_TRUST_GLOBAL_COMMANDS = frozenset([
     "sudo", "su", "doas", "pkexec", "run0", "mkfs", "reboot", "shutdown", "poweroff", "halt", "systemctl"
 ])
+# Elevadores de privilegios que preceden al programa real al sugerir patrones acotados en tarjetas de confirmación.
+_PRIVILEGE_WRAPPERS = frozenset(("sudo", "doas", "pkexec", "run0", "gsudo"))
+_PRIVILEGE_VALUE_FLAGS = frozenset((
+    "-u", "-g", "-C", "-D", "-R", "-T", "-h", "-p", "-r", "-t",
+    "--user", "--group", "--chdir", "--chroot", "--other-user", "--prompt", "--role", "--type",
+))
 # Las de Windows solo cuentan con PowerShell: en sh, 'npm run format' no formatea ningún disco.
 POWERSHELL_GLOBAL_COMMANDS = WORKSPACE_TRUST_GLOBAL_COMMANDS | frozenset([
     "runas", "gsudo", "format", "diskpart", "bcdedit", "restart-computer", "stop-computer", "format-volume",
@@ -1405,25 +1411,52 @@ def check_command_pattern_limit(patterns: list[str], label: str = "commandPatter
         raise ValueError(f"{label} tiene {len(patterns)} patrones de comando; el máximo es {MAX_COMMAND_PATTERNS}.")
 
 
+def _base_executable(token: str) -> str:
+    base = token.rsplit("/", 1)[-1]
+    if COMMAND_SHELL == "powershell":
+        base = base.rsplit("\\", 1)[-1].removesuffix(".exe")
+    return base or token
+
+
+def _split_privilege_prefix(tokens: list[str]) -> tuple[str, list[str]]:
+    """Separa un elevador (`sudo`, `doas`…) y sus flags iniciales del programa real para no sugerir `sudo *`."""
+    head = _base_executable(tokens[0])
+    if head.lower() not in _PRIVILEGE_WRAPPERS:
+        return "", tokens
+    idx = 1
+    kept = [head]
+    while idx < len(tokens) and tokens[idx].startswith("-"):
+        flag = tokens[idx]
+        kept.append(flag)
+        idx += 1
+        if flag in _PRIVILEGE_VALUE_FLAGS and idx < len(tokens):
+            kept.append(tokens[idx])
+            idx += 1
+    if idx >= len(tokens):
+        return "", tokens
+    return " ".join(kept), tokens[idx:]
+
+
 def suggest_command_family(command: str) -> str:
-    """Nombre base del ejecutable del subcomando ('/usr/bin/git push origin' -> 'git')."""
+    """Familia del subcomando ('/usr/bin/git push origin' -> 'git', 'sudo -n systemctl restart x' -> 'sudo -n systemctl')."""
     tokens = command.split()
     if not tokens:
         return ""
-    first = tokens[0].rsplit("/", 1)[-1]
-    if COMMAND_SHELL == "powershell":
-        first = first.rsplit("\\", 1)[-1].removesuffix(".exe")
-    return first or tokens[0]
+    wrap, rest = _split_privilege_prefix(tokens)
+    if wrap:
+        return f"{wrap} {rest[0]}"
+    return _base_executable(rest[0])
 
 
 def suggest_command_prefix(command: str) -> str:
-    """Prefijo sugerido: ejecutable y, si lo hay, su subcomando ('git status --short' -> 'git status')."""
+    """Prefijo sugerido: familia y, si lo hay, su subcomando ('sudo systemctl restart x' -> 'sudo systemctl restart')."""
     tokens = command.split()
     if not tokens:
         return ""
-    head = suggest_command_family(command)
-    if len(tokens) > 1 and SUBCOMMAND_TOKEN.fullmatch(tokens[1]):
-        return f"{head} {tokens[1]}"
+    wrap, rest = _split_privilege_prefix(tokens)
+    head = f"{wrap} {rest[0]}" if wrap else _base_executable(rest[0])
+    if len(rest) > 1 and SUBCOMMAND_TOKEN.fullmatch(rest[1]):
+        return f"{head} {rest[1]}"
     return head
 
 
@@ -1451,18 +1484,19 @@ def command_rule_offer(commands: list[str]) -> dict | None:
     return offer
 
 
-def directory_rule_offer(tool_name: str, access: str, path: str) -> dict | None:
-    """Regla sugerida para la carpeta de la ruta (la propia ruta en list_directory)."""
-    if not normalize_directory_path(path):
+def directory_rule_offer(folder: Path, access: str) -> dict | None:
+    """Oferta `R:`/`W:`/`RW:` sobre `folder/**`, excluyendo solo la raíz del disco (`/`, `C:/`) y `~` entera."""
+    if folder.parent == folder:
         return None
-    clean_path = path.replace("\\", "/").rstrip("/")
-    if tool_name == "list_directory":
-        folder = clean_path
-    else:
-        folder = clean_path[:clean_path.rfind("/")] if "/" in clean_path else "."
-    dir_path = folder or "/"
-    rule = f"{access}:{dir_path}" if dir_path == "/" else f"{access}:{dir_path}/**"
-    return {"type": "directory", "access": access, "directoryRule": rule}
+    try:
+        if folder == Path.home().resolve():
+            return None
+    except (RuntimeError, OSError):
+        pass
+    norm = normalize_directory_path(str(folder))
+    if not norm or norm == "/":
+        return None
+    return {"type": "directory", "access": access, "directoryRule": f"{access}:{norm}/**"}
 
 
 @dataclasses.dataclass

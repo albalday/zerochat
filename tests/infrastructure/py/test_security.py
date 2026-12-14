@@ -423,14 +423,20 @@ class PolicyEvaluationTest(ControllerTestCase):
                    'git commit -m "a && b; c | d"', "python3 -c 'import math\nprint(math.factorial(5))'")
         for command in allowed:
             self.assertTrue(self.evaluate("run_command", {"command": command}).allowed, command)
-        for command, offer, family in (("sudo make; git status", "sudo make *", "sudo *"),):
+        for command, offer, family in (
+            ("sudo make; git status", "sudo make *", None),
+            ("sudo -n systemctl restart nginx", "sudo -n systemctl restart *", "sudo -n systemctl *"),
+        ):
             dec = self.evaluate("run_command", {"command": command})
             self.assertEqual((dec.reason, dec.rule_offer["command"], dec.rule_offer.get("family")),
                              ("command_requires_approval", offer, family), command)
-        # Rutas fuera de ~ no reciben oferta de patrón de comando (un patrón no se salta directoryRules)
+        # Rutas fuera de directoryRules reciben oferta de carpeta concreta (nunca patrón de comando genérico ni `/`)
         for command in ("git status && cat /etc/passwd", "ls -la /etc/hosts"):
             dec = self.evaluate("run_command", {"command": command})
-            self.assertEqual((dec.reason, dec.rule_offer), ("command_outside_directory_rules", None), command)
+            self.assertEqual((dec.reason, dec.rule_offer["type"]), ("command_outside_directory_rules", "directory"), command)
+        self.assertEqual((self.evaluate("run_command", {"command": "ls /"}).reason,
+                          self.evaluate("run_command", {"command": "ls /"}).rule_offer),
+                         ("command_outside_directory_rules", None))
         # Código inline entrecomillado se permite en modo fail-open (controlar python3 se hace con reglas de comando)
         self.assertTrue(self.evaluate("run_command", {"command": "python3 -c 'import pathlib\nprint(1 / 2)'"}).allowed)
         # Un comando envuelto en `bash -lc '…'` (como los manda Codex) se valida y se ofrece por lo que lleva dentro
@@ -524,44 +530,71 @@ class PolicyEvaluationTest(ControllerTestCase):
     def test_rule_offer_for_commands_and_directories(self):
         set_rules(self.controller, [f"RX:{self.norm_ws}/**"], self.ctx)
         offers = {
-            "sudo ./myui --port 8080": "sudo *",
-            f"cd {self.norm_ws} && sudo git status": "sudo git *",  # el cd no forma parte del patrón
-            "sudo npm a && sudo npm b": "sudo npm *",              # un patrón común a los subcomandos
+            "sudo ./myui --port 8080": ("sudo ./myui *", None),
+            f"cd {self.norm_ws} && sudo git status": ("sudo git status *", "sudo git *"),  # el cd no forma parte del patrón
+            "sudo npm a && sudo npm b": ("sudo npm *", None),                              # un patrón común a los subcomandos
+            "sudo -u postgres psql mydb": ("sudo -u postgres psql mydb *", "sudo -u postgres psql *"),
+            "sudo cp a.txt /etc/nginx/a.txt": ("sudo cp a.txt *", "sudo cp *"),            # sudo + ruta externa ofrece patrón
         }
-        for command, pattern in offers.items():
+        for command, (pattern, family) in offers.items():
             offer = self.evaluate("run_command", {"command": command}).rule_offer
-            self.assertEqual((offer["type"], offer["command"]), ("command", pattern), command)
+            self.assertEqual((offer["type"], offer["command"], offer.get("family")), ("command", pattern, family), command)
         # Sin patrón común a los subcomandos, o con un cd fuera de las reglas, no hay oferta
-        for command in ("sudo npm test && cat /etc/hosts", "cd /tmp && git status"):
+        for command in ("sudo npm test && cat /etc/hosts", "cd /tmp && git status", "sudo echo x > /etc/out.txt"):
             self.assertIsNone(self.evaluate("run_command", {"command": command}).rule_offer, command)
+
+        # En proyecto sin X (RW:), un comando interno ofrece su patrón, pero uno con rutas fuera no ofrece patrón amplio
+        set_rules(self.controller, [f"RW:{self.norm_ws}/**"], self.ctx)
+        no_x_dec = self.evaluate("run_command", {"command": "git status --short"})
+        self.assertEqual((no_x_dec.reason, no_x_dec.rule_offer),
+                         ("command_directory_without_execute", {"type": "command", "command": "git status *", "family": "git *"}))
+        self.assertIsNone(self.evaluate("run_command", {"command": "cat /etc/hosts"}).rule_offer)
+        set_rules(self.controller, [f"RX:{self.norm_ws}/**"], self.ctx)
 
         offer = self.evaluate("write_file", {"path": f"{self.norm_ws}/src/app.py"}).rule_offer
         self.assertEqual((offer["type"], offer["access"], offer["directoryRule"]), ("directory", "W", f"W:{self.norm_ws}/src/**"))
-        self.assertIsNone(self.evaluate("read_file", {"path": "~/.ssh/id_rsa"}).rule_offer)
+        # search_files sobre una carpeta ofrece esa carpeta, no la carpeta padre
+        ext_dir = self.base_dir / "ext_proj" / "app"
+        ext_dir.mkdir(parents=True)
+        norm_ext = zerochat.normalize_directory_path(str(ext_dir.resolve()))
+        search_offer = self.evaluate("search_files", {"path": str(ext_dir), "query": "todo"}).rule_offer
+        self.assertEqual(search_offer, {"type": "directory", "access": "R", "directoryRule": f"R:{norm_ext}/**"})
+        # Nunca ofrece `/` ni `~` enteras ni rutas con referencias sin resolver
+        home = self.base_dir.resolve()
+        with unittest.mock.patch.object(Path, "home", return_value=home):
+            for tool, bad_path in (("read_file", "~/.ssh/id_rsa"), ("write_file", "/a.txt"),
+                                   ("list_directory", "/"), ("read_file", str(home / ".bashrc")),
+                                   ("list_directory", str(home))):
+                self.assertIsNone(self.evaluate(tool, {"path": bad_path}).rule_offer, (tool, bad_path))
         # Las herramientas externas no se autorizan por carpeta
         dec = self.evaluate("srv__write_file", {"path": "/tmp/x.txt"}, server_id="srv")
         self.assertEqual((dec.status, dec.rule_offer), ("ask", None))
 
-    def test_folder_offer_for_commands_whose_only_gap_is_a_folder_inside_home(self):
+    def test_folder_offer_for_commands_excludes_only_root_and_entire_home(self):
         home = self.base_dir.resolve()
         outbox = home / "outbox"
         outbox.mkdir()
         (home / ".ssh").mkdir()
         norm_out = zerochat.normalize_directory_path(str(outbox))
+        norm_ssh = zerochat.normalize_directory_path(str((home / ".ssh").resolve()))
         with unittest.mock.patch.object(Path, "home", return_value=home):
-            # Oferta de lectura (R:) cuando el comando solo consulta una carpeta bajo ~
+            # Oferta de lectura (R:) o escritura (RW:) sobre la carpeta concreta (incluidas ocultas o fuera de ~)
             offer_ro = self.evaluate("run_command", {"command": f"ls -la {norm_out}/"}).rule_offer
             self.assertEqual(offer_ro, {"type": "directory", "access": "R", "directoryRule": f"R:{norm_out}/**"})
+            self.assertEqual(self.evaluate("run_command", {"command": f"cat {home}/.ssh/id_rsa"}).rule_offer,
+                             {"type": "directory", "access": "R", "directoryRule": f"R:{norm_ssh}/**"})
             for command in (f"cp informes/r.html {norm_out}/ && ls -la {norm_out}/", f"cp informes/r.html {norm_out}/nuevo.html",
                             f"{norm_out}/run.sh"):
                 offer = self.evaluate("run_command", {"command": command}).rule_offer
                 self.assertEqual(offer, {"type": "directory", "access": "RW", "directoryRule": f"RW:{norm_out}/**"}, command)
-            # Ni la carpeta personal entera, ni una oculta, ni fuera de ella, ni si con la regla seguiría preguntando
-            for command in (f"ls {home}", f"cat {home}/.ssh/id_rsa", "cat /etc/hosts",
-                            f"sudo ls {norm_out}", f"cp {norm_out}/a ~/b"):
+            # Con sudo + ruta externa ofrece el patrón de comando acotado, no carpeta (que por sí sola no bastaría)
+            with unittest.mock.patch.object(zerochat, "COMMAND_SHELL", "posix"):
+                self.assertEqual(self.evaluate("run_command", {"command": f"sudo ls {norm_out}"}).rule_offer,
+                                 {"type": "command", "command": "sudo ls *"})
+            # Nunca ofrece `/` ni la carpeta personal entera (`~`)
+            for command in (f"ls {home}", "ls /", f"cp {norm_out}/a ~/b"):
                 with unittest.mock.patch.object(zerochat, "COMMAND_SHELL", "posix"):
-                    offer = self.evaluate("run_command", {"command": command}).rule_offer
-                self.assertNotEqual((offer or {}).get("type"), "directory", command)
+                    self.assertIsNone(self.evaluate("run_command", {"command": command}).rule_offer, command)
 
     @unittest.skipIf(os.name == "nt", "~, $HOME y $PWD son de sh")
     def test_home_and_working_folder_expand_to_paths_checked_against_directory_rules(self):
@@ -1086,9 +1119,9 @@ class CommandPatternTest(HandlerTestCase):
     def test_command_grants_need_a_pattern_that_covers_the_challenge(self, execute_tool):
         gate = self.command_challenge("sudo echo hola mundo")
         cid = gate["challengeId"]
-        self.assertEqual(gate["ruleOffer"]["command"], "sudo echo *")
-        # Si el comando lleva una ruta externa y el * no la cubre, no se ofrece el literal de un solo uso
-        self.assertIsNone(self.command_challenge("cat /etc/hosts")["ruleOffer"])
+        self.assertEqual((gate["ruleOffer"]["command"], gate["ruleOffer"]["family"]), ("sudo echo hola *", "sudo echo *"))
+        # La raíz del disco no recibe oferta de carpeta ni de patrón de comando
+        self.assertIsNone(self.command_challenge("ls /")["ruleOffer"])
         # En un comando compuesto el patrón tiene que cubrir alguno de sus subcomandos
         chained = self.command_challenge("sudo npm test:unit && sudo npm test:integration")
         self.assertEqual(chained["ruleOffer"]["command"], "sudo npm *")

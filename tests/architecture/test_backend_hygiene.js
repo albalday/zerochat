@@ -133,6 +133,17 @@ test('Backend Higiene - paridad JS-Python de niveles de razonamiento, contexto d
     assert.ok(match, `${name} debe existir en tools/knowledge.py`);
     assert.equal(match[1].startsWith('"') ? JSON.parse(match[1]) : Number(match[1]), Defaults[name], name);
   }
+
+  // Paridad de herramientas locales con ruta entre Python (READ_PATH_TOOLS | WRITE_PATH_TOOLS) y JS (LOCAL_PATH_TOOLS).
+  const Mcp = require('../../js/mcp.js');
+  const secRules = fs.readFileSync(path.join(PY_DIR, 'security', 'rules.py'), 'utf8');
+  const parsePyTupleSet = name => {
+    const match = secRules.match(new RegExp(`^${name}\\s*=\\s*frozenset\\(\\(([^)]*)\\)\\)`, 'm'));
+    assert.ok(match, `${name} debe existir en security/rules.py`);
+    return match[1].split(',').map(item => item.trim().replace(/^"|"$/g, '')).filter(Boolean);
+  };
+  const pyPathTools = [...new Set([...parsePyTupleSet('READ_PATH_TOOLS'), ...parsePyTupleSet('WRITE_PATH_TOOLS')])].sort();
+  assert.deepEqual([...Mcp.LOCAL_PATH_TOOLS].sort(), pyPathTools);
 });
 
 test('Backend Higiene - paridad entre CLI_PROFILE_SPECS y CLI_ADAPTERS', () => {
