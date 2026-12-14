@@ -1341,9 +1341,10 @@ def evaluate_command_rules(
 ) -> tuple[str | None, str]:
     """
     Evalúa reglas de comando sobre `command_text`.
-    Gana la regla más específica; a igual especificidad, regla de usuario > freno base y deny > ask > allow.
+    Las reglas del usuario prevalecen sobre los frenos base; dentro de cada capa gana la más específica
+    y, a igual especificidad, deny > ask > allow.
     """
-    best_key: tuple[tuple[int, int, int], int, int] | None = None
+    best_key: tuple[int, tuple[int, int, int], int] | None = None
     best: tuple[str | None, str] = (None, "")
     for is_user, rules in ((1, user_patterns), (0, default_rules)):
         for raw in rules:
@@ -1353,7 +1354,7 @@ def evaluate_command_rules(
                 continue
             if not command_expr_matches(command_text, expr):
                 continue
-            key = (rule_specificity(expr), is_user, POLICY_PRIORITY[effect])
+            key = (is_user, rule_specificity(expr), POLICY_PRIORITY[effect])
             if best_key is None or key > best_key:
                 best_key = key
                 best = (effect, format_command_rule(effect, expr))

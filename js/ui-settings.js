@@ -598,11 +598,11 @@ zerochat</code></pre>
 
               <div class="setting-toggle-card">
                 <div class="toggle-card-info">
-                  <div class="toggle-card-title"><span data-i18n="mcp_security_allow_all">Permitir comandos y herramientas en carpetas autorizadas</span></div>
-                  <p class="toggle-card-desc" data-i18n="mcp_security_allow_all_hint">Ejecuta herramientas y comandos sin pedir confirmación dentro de las reglas de directorio del proyecto, respetando siempre las reglas explícitas de preguntar o denegar.</p>
+                  <div class="toggle-card-title"><span data-i18n="mcp_security_allow_all">Permitir todo en este proyecto</span></div>
+                  <p class="toggle-card-desc" data-i18n="mcp_security_allow_all_hint">Ejecuta herramientas, comandos y accesos a ficheros sin pedir confirmación, respetando solo las reglas explícitas de preguntar o denegar.</p>
                 </div>
                 <label class="switch">
-                  <input type="checkbox" id="mcp-allow-all" data-i18n-aria="mcp_security_allow_all" aria-label="Permitir comandos y herramientas en carpetas autorizadas">
+                  <input type="checkbox" id="mcp-allow-all" data-i18n-aria="mcp_security_allow_all" aria-label="Permitir todo en este proyecto">
                   <span class="slider"></span>
                 </label>
               </div>
@@ -622,7 +622,7 @@ zerochat</code></pre>
               ${Icons.get('chevron-right', { size: 16, className: 'settings-collapsible-chevron' })}
             </summary>
             <div class="settings-collapsible-body">
-              <p class="label-hint mcp-section-hint" data-i18n="mcp_directory_rules_hint">Una regla por línea: R: para leer, W: para modificar y X: para ejecutar comandos (RWX:/** da acceso completo). Usa * para un segmento y ** para subdirectorios.</p>
+              <p class="label-hint mcp-section-hint" data-i18n="mcp_directory_rules_hint">Reglas de este proyecto, una por línea: R: para leer, W: para modificar y X: para ejecutar comandos (p. ej. RWX:./**, R:./docs/**; RWX:/** da acceso completo a disco). Se aplican cuando «Permitir todo» está desactivado, salvo en subcomandos autorizados por regla explícita. Usa * para un segmento y ** para subdirectorios.</p>
               <div class="form-field">
                 <textarea id="mcp-directory-rules" rows="4" spellcheck="false" data-i18n-aria-label="mcp_directory_rules_title" aria-label="Directorios permitidos"></textarea>
               </div>

@@ -40,6 +40,7 @@ Done when: un agente con notify avisa por ntfy/webhook o por correo con el enlac
 - [x] M111-T25 Relocate and delete Playwright named browser sessions with project relocate/delete (2026-12-12)
 - [x] M111-T26 Instruct agy-cli in first-turn preamble to use zerochat MCP ask_user instead of native ask_question (2026-12-13)
 - [x] M111-T27 Grant session RWX on each CLI agent root directory (~/.gemini, ~/.codex, ~/.claude, copilot home) (2026-12-13)
+- [x] M111-T28 Elevate project allowAll to full access (bypassing directoryRules) and user command allow patterns to full subcommand exceptions (overriding default brakes, directoryRules on subcommand paths, and missing X) (2026-12-14)
 
 ## M112 Consolidación de la memoria privada de los agentes tras la compactación del 2026-12-09: closed 2026-12-09
 

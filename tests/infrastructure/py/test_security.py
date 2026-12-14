@@ -149,18 +149,29 @@ class PolicyEvaluationTest(ControllerTestCase):
         dec = self.evaluate("run_command", {"command": "cat /etc/passwd"})
         self.assertEqual((dec.status, dec.requires_approval), ("ask", True))
 
-        # allowAll permite herramientas sin regla y comandos locales (sin frenos base), pero mantiene directoryRules
+        # allowAll autoriza herramientas, comandos y rutas en el proyecto, respetando reglas explícitas ask/deny
         set_allow_all(self.controller, True)
         self.assertEqual((self.evaluate("custom_tool").status, self.evaluate("custom_tool").reason), ("allow", "project_allow_all"))
         self.assertTrue(self.evaluate("run_command", {"command": "sudo ls"}).allowed)
-        self.assertEqual(self.evaluate("run_command", {"command": "rm -rf /"}).status, "ask")
-        self.assertEqual(self.evaluate("write_file", {"path": "/etc/passwd"}).status, "ask")
+        self.assertEqual((self.evaluate("run_command", {"command": "rm -rf /"}).status,
+                          self.evaluate("run_command", {"command": "rm -rf /"}).reason), ("allow", "project_allow_all"))
+        self.assertEqual((self.evaluate("write_file", {"path": "/etc/passwd"}).status,
+                          self.evaluate("write_file", {"path": "/etc/passwd"}).reason), ("allow", "project_allow_all"))
+        self.assertTrue(self.controller.allows_path("X", "/etc", self.ctx))
 
         # allowAll es por proyecto: otro proyecto sigue gobernado por sus reglas RWX y confirmando fuera
         other_ctx = zerochat.SecurityContext(workspace_dir=(self.base_dir / "other").resolve())
         self.assertFalse(allow_all_of(self.controller, other_ctx))
+        self.assertFalse(self.controller.allows_path("X", "/etc", other_ctx))
         self.assertEqual(self.evaluate("custom_tool", ctx=other_ctx).status, "ask")
         self.assertEqual(self.evaluate("run_command", {"command": "cat /etc/passwd"}, other_ctx).status, "ask")
+
+        # Reglas explícitas ask y deny prevalecen sobre allowAll
+        set_tool(self.controller, "write_file", zerochat.POLICY_ASK)
+        set_patterns(self.controller, "ask: rm *")
+        self.assertEqual(self.evaluate("write_file", {"path": "/etc/passwd"}).status, "ask")
+        self.assertEqual(self.evaluate("run_command", {"command": "rm -rf /"}).status, "ask")
+        set_patterns(self.controller)
 
         # Una denegación concreta prevalece sobre allowAll
         set_tool(self.controller, "run_command", zerochat.POLICY_DENY)
@@ -284,20 +295,21 @@ class PolicyEvaluationTest(ControllerTestCase):
         self.assertEqual(self.evaluate("read_file", {"path": file_b}, ctx_b).status, "ask")
         self.assertTrue(self.evaluate("read_file", {"path": file_b}, ctx_a).allowed)
 
-        # Editar a R: deja el proyecto en solo lectura real incluso con patrones
+        # En R: o RW: (sin X), un patrón allow explícito autoriza su subcomando, mientras el resto sigue exigiendo X
         set_patterns(self.controller, "ls *")
         set_rules(self.controller, [f"R:{zerochat.normalize_directory_path(str(proj_b.resolve()))}/**"], ctx_b)
         self.assertTrue(self.evaluate("read_file", {"path": file_b}, ctx_b).allowed)
         self.assertEqual(self.evaluate("write_file", {"path": file_b}, ctx_b).status, "ask")
-        self.assertEqual(self.evaluate("run_command", {"command": "ls"}, ctx_b).reason, "command_directory_without_execute")
+        self.assertEqual(self.evaluate("run_command", {"command": "ls"}, ctx_b).reason, "command_pattern_allow")
+        self.assertEqual(self.evaluate("run_command", {"command": "pwd"}, ctx_b).reason, "command_directory_without_execute")
 
-        # Sin X (RW:) permite leer/escribir ficheros pero impide run_command; con RX: permite leer y ejecutar
+        # Sin X (RW:) permite leer/escribir ficheros e impide comandos sin patrón; con RX: permite leer y ejecutar
         set_rules(self.controller, [f"RW:{zerochat.normalize_directory_path(str(proj_b.resolve()))}/**"], ctx_b)
         self.assertTrue(self.evaluate("write_file", {"path": file_b}, ctx_b).allowed)
-        self.assertEqual(self.evaluate("run_command", {"command": "ls"}, ctx_b).reason, "command_directory_without_execute")
+        self.assertEqual(self.evaluate("run_command", {"command": "pwd"}, ctx_b).reason, "command_directory_without_execute")
         set_rules(self.controller, [f"RX:{zerochat.normalize_directory_path(str(proj_b.resolve()))}/**"], ctx_b)
         self.assertEqual(self.evaluate("write_file", {"path": file_b}, ctx_b).status, "ask")
-        self.assertTrue(self.evaluate("run_command", {"command": "ls"}, ctx_b).allowed)
+        self.assertTrue(self.evaluate("run_command", {"command": "pwd"}, ctx_b).allowed)
 
     def test_ask_with_rwx_allows_local_commands_and_paths_but_not_references_outside(self):
         self.assertFalse(allow_all_of(self.controller, self.ctx))
@@ -352,11 +364,16 @@ class PolicyEvaluationTest(ControllerTestCase):
                         "awk '{print $1}' datos.csv", "python3 -c \"print(1 / 2)\"",
                         "git show HEAD@{1}", "grep -E 'price: $5' a.txt"):
             self.assertTrue(self.evaluate("run_command", {"command": command}).allowed, command)
-        # Los patrones de comando ('git *', '*') nunca desactivan el control de rutas
-        set_patterns(self.controller, "git *", "*")
-        self.assertEqual(self.evaluate("run_command", {"command": "git diff --no-index /etc/passwd a.txt"}).status, "ask")
-        self.assertTrue(self.evaluate("run_command", {"command": f"git status {self.norm_ws}/a.txt"}).allowed)
+        # Un patrón allow específico autoriza ese subcomando con sus rutas (vigilando redirecciones >), y '*' abre run_command respetando ask:/deny:
+        set_patterns(self.controller, "git *")
+        self.assertEqual(self.evaluate("run_command", {"command": "git diff --no-index /etc/passwd a.txt"}).reason, "command_pattern_allow")
+        self.assertEqual(self.evaluate("run_command", {"command": "git diff --no-index /etc/passwd a.txt > /etc/out"}).status, "ask")
         self.assertEqual(self.evaluate("run_command", {"command": "sudo ls"}).status, "ask")
+        set_patterns(self.controller, "*", "ask: sudo rm *")
+        self.assertEqual(self.evaluate("run_command", {"command": "sudo ls"}).reason, "command_pattern_allow")
+        self.assertTrue(self.evaluate("run_command", {"command": "cat /etc/passwd > /etc/out"}).allowed)
+        self.assertEqual(self.evaluate("run_command", {"command": "sudo rm -rf /tmp/x"}).status, "ask")
+        self.assertEqual(self.evaluate("read_file", {"path": "/etc/passwd"}).status, "ask")
         set_patterns(self.controller)
         self.assertTrue(self.evaluate("run_command", {"command": f"ls {norm_rw}/../extra_ro"}).allowed)
         self.assertEqual(self.evaluate("run_command", {"command": f"rm {norm_rw}/../extra_ro/a.txt"}).status, "ask")
@@ -939,12 +956,13 @@ class CommandPatternTest(HandlerTestCase):
         # Empate de especificidad: deny > ask > allow
         self.assertEqual(zerochat.evaluate_command_rules("git push", ["git push *", "ask: git push *"])[0], "ask")
         self.assertEqual(zerochat.evaluate_command_rules("git push", ["ask: git push *", "deny: git push *"])[0], "deny")
-        # Freno base (is_user=0) frente a regla de usuario (is_user=1)
+        # Toda regla de usuario (is_user=1) prevalece sobre los frenos base (is_user=0), y dentro de usuario manda la especificidad
         defaults = ["ask: sudo *", "ask: systemctl *"]
-        self.assertEqual(zerochat.evaluate_command_rules("sudo ls", ["*"], defaults)[0], "ask")
+        self.assertEqual(zerochat.evaluate_command_rules("sudo ls", ["*"], defaults)[0], "allow")
+        self.assertEqual(zerochat.evaluate_command_rules("sudo rm x", ["*", "ask: sudo rm *"], defaults)[0], "ask")
         self.assertEqual(zerochat.evaluate_command_rules("sudo ls", ["sudo *"], defaults)[0], "allow")
-        self.assertEqual(zerochat.evaluate_command_rules("systemctl status nginx", ["systemctl status *"], defaults)[0], "allow")
-        self.assertEqual(zerochat.evaluate_command_rules("systemctl restart nginx", ["systemctl status *"], defaults)[0], "ask")
+        self.assertEqual(zerochat.evaluate_command_rules("systemctl status nginx", ["* nginx"], defaults)[0], "allow")
+        self.assertEqual(zerochat.evaluate_command_rules("systemctl status ssh", ["* nginx"], defaults)[0], "ask")
 
     def test_command_rules_apply_deny_and_ask_in_controller(self):
         set_patterns(self.controller, "git *", "ask: git push *", "deny: git reset --hard *")
@@ -977,13 +995,14 @@ class CommandPatternTest(HandlerTestCase):
         # clean_pattern_list normaliza y deduplica exactos sin podar reglas necesarias frente a frenos base u otros ámbitos
         set_patterns(self.controller, "allow: git status **", "git  status  *", "git status", "git diff *", "git diff --stat")
         self.assertEqual(saved_patterns()["global"], ["git status *", "git status", "git diff *", "git diff --stat"])
-        # '*' + 'sudo echo *' se conservan ambos para poder superar el freno base 'ask: sudo *'
+        # '*' levanta los frenos base, mientras reglas ask: más específicas (globales o de proyecto) siguen frenando
         self.controller.import_state({
-            "commandPatterns": {"global": ["ask: git push *"], "project": ["*", "sudo echo *", "git *", "git push origin dev"]}
+            "commandPatterns": {"global": ["ask: git push *", "ask: sudo rm *"], "project": ["*", "sudo echo *", "git *", "git push origin dev"]}
         }, self.ctx)
         self.assertEqual(self.controller.export_state(self.ctx)["commandPatterns"]["project"],
                          ["*", "sudo echo *", "git *", "git push origin dev"])
         self.assertEqual(self.status("sudo echo ok"), "allow")
+        self.assertEqual(self.status("sudo ls"), "allow")
         self.assertEqual(self.status("sudo rm -rf x"), "ask")
         self.assertEqual(self.status("git push origin dev"), "allow")
         self.assertEqual(self.status("git push origin main"), "ask")
@@ -1253,9 +1272,10 @@ class SessionLifecycleTest(HandlerTestCase):
         self.assertFalse(allow_all_of(self.controller))
         self.assertIsNone(tool_entry(self.controller, "custom_tool"))
 
-    def test_unattended_run_respects_project_allow_all_and_directory_rules(self):
+    def test_unattended_run_respects_project_allow_all_and_explicit_rules(self):
         set_allow_all(self.controller, True)
         set_tool(self.controller, "db_tool", zerochat.POLICY_DENY)
+        set_patterns(self.controller, "ask: rm *")
         self.addCleanup(setattr, zerochat, "RUN_SESSION", None)
         zerochat.RUN_SESSION = zerochat.RunSession(prompt="test")
         zerochat.reset_session_authorizations()
@@ -1263,8 +1283,8 @@ class SessionLifecycleTest(HandlerTestCase):
         self.assertTrue(allow_all_of(self.controller))
         self.assertTrue(self.evaluate("browser_session", {}).allowed)
         self.assertTrue(self.evaluate("run_command", {"command": "sudo ls"}).allowed)
-        # Incluso con allowAll, directoryRules sigue protegiendo rutas fuera del proyecto
-        self.assertEqual(self.evaluate("write_file", {"path": "/etc/passwd"}).status, zerochat.POLICY_ASK)
+        self.assertTrue(self.evaluate("write_file", {"path": "/etc/passwd"}).allowed)
+        # Reglas explícitas ask: y deny siguen activas con allowAll
         self.assertEqual(self.evaluate("run_command", {"command": "rm -rf /tmp/x"}).status, zerochat.POLICY_ASK)
         self.assertEqual(self.evaluate("db_tool", {}).status, zerochat.POLICY_DENY)
 
