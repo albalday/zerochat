@@ -12,11 +12,11 @@
 
 (function (root, factory) {
   if (typeof exports === 'object' && typeof module !== 'undefined') {
-    module.exports = factory(require('./utils.js'), require('./i18n.js'), require('./icons.js'), require('./defaults.js'), require('./mcp-status.js'), require('./mcp-results.js'));
+    module.exports = factory(require('./utils.js'), require('./icons.js'), require('./defaults.js'), require('./mcp-status.js'), require('./mcp-results.js'));
   } else {
-    root.ChatMCP = factory(root.ChatUtils, root.ChatI18n, root.ChatIcons, root.ChatDefaults, root.ChatMcpStatus, root.ChatMcpResults);
+    root.ChatMCP = factory(root.ChatUtils, root.ChatIcons, root.ChatDefaults, root.ChatMcpStatus, root.ChatMcpResults);
   }
-})(typeof self !== 'undefined' ? self : this, function (Utils, I18n, Icons, Defaults, McpStatus, McpResults) {
+})(typeof self !== 'undefined' ? self : this, function (Utils, Icons, Defaults, McpStatus, McpResults) {
   'use strict';
 
   const { fetchWithTimeout, resolveDep } = Utils;
@@ -128,7 +128,7 @@
    * Sondea de forma no destructiva un endpoint MCP para verificar conectividad y latencia.
    */
   async function probeConnection(url, options = {}) {
-    const timeoutMs = options.timeoutMs || 4000;
+    const timeoutMs = options.timeoutMs ?? 4000;
     const startTime = performance.now();
     const normalizedUrl = (url || '').trim();
     if (!normalizedUrl) return { success: false, error: 'Invalid or empty URL', latencyMs: 0 };
@@ -179,7 +179,7 @@
       this.name = config.name || 'MCP Server';
       this.url = (config.url || '').trim().replace(/\/+$/, '');
       this.headers = config.headers || {};
-      this.timeoutMs = config.timeoutMs || DEFAULT_TIMEOUT_MS;
+      this.timeoutMs = config.timeoutMs ?? DEFAULT_TIMEOUT_MS;
       this.token = config.token || null;
       this.requestId = 1;
       this.serverCapabilities = null;
@@ -204,10 +204,11 @@
         headers['Authorization'] = `Bearer ${this.token}`;
         headers['X-ZeroChat-Token'] = this.token;
       }
+      // Con proxy inverso, `this.headers` sobrescribe Authorization con la clave del proxy; el token sigue en X-ZeroChat-Token.
       return Object.assign(headers, this.headers, this.isLocalServer ? projectHeaders() : {});
     }
 
-    buildRequestHeaders(targetUrl, body, options) {
+    buildRequestHeaders(options) {
       const headers = this.buildHeaders();
       if (options?.headers) {
         Object.assign(headers, options.headers);
@@ -225,7 +226,7 @@
       // Con señal propia (las herramientas) cancela quien llama: un comando puede durar minutos.
       const res = await fetchWithTimeout(this.url, {
         method: 'POST',
-        headers: await this.buildRequestHeaders(this.url, body, options),
+        headers: this.buildRequestHeaders(options),
         body,
         signal: options.signal
       }, options.timeoutMs ?? (options.signal ? 0 : this.timeoutMs));
@@ -344,6 +345,7 @@
       const { Tool } = getAgentCore();
       const rawTools = Array.isArray(options.tools) ? options.tools : await this.client.listTools(options);
       const toolInstances = [];
+      const seenNames = new Set();
 
       for (const rt of rawTools) {
         const external = Boolean(rt.metadata?.mcpServerId);
@@ -363,7 +365,8 @@
         if (isLocal && rt.metadata?.knowledge === true) continue;
         const namespacedName = publicToolName(isLocal ? null : sourceServer, toolName);
         if (external && rt.name !== namespacedName) throw new Error('Invalid external MCP public name');
-        if (toolInstances.some(tool => tool.name === namespacedName)) throw new Error('Duplicate MCP public name');
+        if (seenNames.has(namespacedName)) throw new Error('Duplicate MCP public name');
+        seenNames.add(namespacedName);
 
         const replaces = external && Array.isArray(rt.metadata?.replaces) ? rt.metadata.replaces.filter(name => typeof name === 'string') : [];
         for (const name of replaces) {
@@ -406,7 +409,7 @@
                 meta: Object.keys(meta).length ? meta : undefined
               }), isLocalWait ? 'zerochat/jobs/end_wait' : undefined);
             } catch (error) {
-              if ((isLocal || external) && isTransportFailure(error)) await this.onTransportFailure?.(error);
+              if (isTransportFailure(error)) await this.onTransportFailure?.(error);
               throw error;
             }
           },
@@ -457,6 +460,9 @@
       this.liveStateSeq = 0;
       this.liveStateRev = '';
       this.serverLogSeq = 0;
+      this.connectSeq = 0;
+      this.connectInFlight = 0;
+      this.externalToolsSeq = 0;
       // Últimos servicios externos que informó el servidor, para no pisar en cada latido lo que la
       // interfaz muestra de una acción en curso, y cuáles estaban en marcha.
       this.liveServers = null;
@@ -483,6 +489,14 @@
     /** Instantánea del catálogo de skills entregada por initialize o set_directory para `cwd`, de un solo uso. */
     recordSkills(cwd, data) {
       this.skillsSnapshot = data ? { cwd: cwd || '', data } : null;
+    }
+
+    /** Aplica las instantáneas de proyecto entregadas por initialize o set_directory. */
+    applyProjectSnapshot(cwd, data = {}, { applyEnvironment = true } = {}) {
+      this.recordProjectContext(cwd, data.projectContext);
+      this.recordSkills(cwd, data.skills);
+      if (applyEnvironment) this.applyProjectEnvironment(cwd, data.projectEnvironment);
+      if (data.policies) getSecurity().manager.applyPolicies(data.policies);
     }
 
     /**
@@ -562,6 +576,7 @@
 
     /** Vuelve a registrar las herramientas de los servicios externos, o las retira si no hay ninguno en marcha. */
     async refreshExternalTools(anyRunning, rawTools) {
+      const seq = ++this.externalToolsSeq;
       const registry = getAgentCore().registry;
       registry.unregisterProvider(EXTERNAL_PROVIDER_ID);
       let tools = [];
@@ -569,11 +584,13 @@
         try {
           const provider = new McpToolProvider(this.client, { id: EXTERNAL_PROVIDER_ID, onTransportFailure: failure => this.markUnavailable(failure) });
           tools = (await provider.discoverTools({ tools: rawTools })).map(summarizeTool);
+          if (seq !== this.externalToolsSeq || !this.client) return;
           registry.registerProvider(provider);
         } catch (error) {
           console.warn('[MCP] Could not list the external MCP tools:', error);
         }
       }
+      if (seq !== this.externalToolsSeq) return;
       getState().set('mcp', { externalTools: tools });
     }
 
@@ -613,12 +630,13 @@
         next.serverInfo = { ...current.serverInfo, cwd };
       }
       if (Array.isArray(payload.jobs)) {
+        const prevJobsById = new Map((current.commandJobs || []).map(job => [job.id, job]));
         const jobs = payload.jobs
           .filter(job => job && Number.isInteger(job.id) && job.status === 'running' && job.background === true)
           .map(job => ({
             id: job.id,
             command: typeof job.command === 'string' ? job.command : '',
-            startedAt: Number.isFinite(job.started_at) ? job.started_at : Date.now(),
+            startedAt: Number.isFinite(job.started_at) ? job.started_at : (prevJobsById.get(job.id)?.startedAt ?? Date.now()),
             lastLine: typeof job.last_line === 'string' ? job.last_line : ''
           }));
         if (JSON.stringify(jobs) !== JSON.stringify(current.commandJobs)) next.commandJobs = jobs;
@@ -656,8 +674,9 @@
         if (JSON.stringify(playwright) !== JSON.stringify(current.playwright)) next.playwright = playwright;
       }
       let running = this.liveRunning;
-      if (Array.isArray(payload.servers) && JSON.stringify(payload.servers) !== this.liveServers) {
-        this.liveServers = JSON.stringify(payload.servers);
+      const serializedServers = Array.isArray(payload.servers) ? JSON.stringify(payload.servers) : null;
+      if (serializedServers !== null && serializedServers !== this.liveServers) {
+        this.liveServers = serializedServers;
         next.externalServers = payload.servers;
         running = payload.servers.filter(server => McpStatus.isRunning(server?.status)).map(server => `${server.id}:${server.toolCount}`).join();
       }
@@ -693,10 +712,8 @@
           return { success: false, probe };
         }
         this.tabProject = probe.serverInfo?.cwd || '';
-        this.recordProjectContext(probe.serverInfo?.cwd, probe.projectContext);
-        this.recordSkills(probe.serverInfo?.cwd, probe.skills);
+        this.applyProjectSnapshot(probe.serverInfo?.cwd, probe, { applyEnvironment: false });
         State.set('mcp', { status: 'connected', serverInfo: probe.serverInfo, latencyMs: probe.latencyMs, error: null });
-        if (probe.policies) getSecurity().manager.applyPolicies(probe.policies);
         await this.applyLiveState(probe.liveState);
         return { success: true, probe };
       })();
@@ -747,7 +764,7 @@
         }
         return;
       }
-      if (this.target && !this.reconnectTimer) {
+      if (this.target && !this.reconnectTimer && this.connectInFlight === 0) {
         this.reconnectTimer = setTimeout(() => {
           this.reconnectTimer = null;
           this.sendHeartbeat().finally(() => this.scheduleLiveWatch());
@@ -801,14 +818,9 @@
       if (this.isConnected() || this.target) await this.sendHeartbeat();
     }
 
-    /**
-     * Conecta con zerochat.py en el host y puerto indicados, registra sus herramientas y publica el
-     * estado vivo de initialize. Con silentOnFailure (la comprobación del arranque) un servidor apagado
-     * deja el estado en 'disconnected' en lugar de 'error'. Con sesión, el latido (o la vuelta a la
-     * pestaña) vigila este destino aunque falle: conecta en cuanto el servidor arranca o vuelve.
-     */
     /** Sondea el destino de la conexión con el token de la sesión. */
     probeTarget(timeoutMs = PROBE_TIMEOUT_MS, { reuseProject = true } = {}) {
+      if (!this.target) return Promise.resolve({ success: false, error: 'No MCP target configured', latencyMs: 0 });
       const project = reuseProject ? (this.tabProject || getState().get('mcp').serverInfo?.cwd || '') : '';
       const headers = {
         ...proxyHeaders(this.target.proxyKey),
@@ -825,65 +837,96 @@
      * aunque falle: conecta en cuanto el servidor arranca o vuelve.
      */
     async connect({ url, proxyKey = null, timeoutMs = PROBE_TIMEOUT_MS, silentOnFailure = false, token = null, reconcile = false }) {
-      if (token) this.setSessionToken(token);
-      const switchingServer = Boolean(this.target && this.target.url !== url);
-      if (switchingServer) this.tabProject = '';
-      this.target = { url, proxyKey };
-      this.setLiveStateWatch(true);
-      const State = getState();
-      if (!silentOnFailure) State.set('mcp', { status: 'connecting', endpoint: url, error: null });
-
-      const probe = await this.probeTarget(timeoutMs, { reuseProject: !switchingServer });
-      if (!probe.success) {
-        if (this.client) await this.disconnect();
-        const status = probe.status === 401 ? 'login_required' : silentOnFailure ? 'disconnected' : 'error';
-        State.set('mcp', {
-          status,
-          endpoint: url,
-          error: status === 'disconnected' ? null : probe.error,
-          latencyMs: status === 'disconnected' ? null : probe.latencyMs,
-          ...LIVE_RESET
-        });
-        return { success: false, available: false, probe, error: probe.error };
-      }
-
-      this.dropClient();
-      const client = new McpClient({ id: LOCAL_SERVER_ID, name: probe.serverInfo.name || 'zerochat', url, token: this.sessionToken, headers: proxyHeaders(proxyKey) });
-      let tools = [];
-      let error = null;
+      const seq = ++this.connectSeq;
+      this.connectInFlight += 1;
       try {
-        tools = await this.registerClient(client, probe.tools);
-        getSecurity().manager.setMcpClient(client);
-        getSecurity().manager.applyPolicies(probe.policies);
-      } catch (err) {
-        error = err.message;
-      }
+        if (token) this.setSessionToken(token);
+        const switchingServer = Boolean(this.target && this.target.url !== url);
+        if (switchingServer) this.tabProject = '';
+        this.target = { url, proxyKey };
+        clearTimeout(this.reconnectTimer);
+        this.reconnectTimer = null;
+        const State = getState();
+        if (!silentOnFailure) State.set('mcp', { status: 'connecting', endpoint: url, error: null });
 
-      this.recordProjectContext(probe.serverInfo?.cwd, probe.projectContext);
-      this.recordSkills(probe.serverInfo?.cwd, probe.skills);
-      this.applyProjectEnvironment(probe.serverInfo?.cwd, probe.projectEnvironment);
-      State.set('mcp', {
-        status: error ? 'error' : 'connected',
-        endpoint: url,
-        serverInfo: probe.serverInfo,
-        tools,
-        latencyMs: probe.latencyMs,
-        error
-      });
-      if (error) return { success: false, available: true, probe, error, tools };
-      this.tabProject = probe.serverInfo?.cwd || '';
+        const probe = await this.probeTarget(timeoutMs, { reuseProject: !switchingServer });
+        if (seq !== this.connectSeq) return { success: false, available: false, superseded: true };
+        if (!probe.success) {
+          if (this.client) await this.disconnect();
+          const status = probe.status === 401 ? 'login_required' : silentOnFailure ? 'disconnected' : 'error';
+          State.set('mcp', {
+            status,
+            endpoint: url,
+            error: status === 'disconnected' ? null : probe.error,
+            latencyMs: status === 'disconnected' ? null : probe.latencyMs,
+            ...LIVE_RESET
+          });
+          return { success: false, available: false, probe, error: probe.error };
+        }
 
-      // initialize trae los servicios externos y el resto del estado vivo.
-      this.liveServers = null;
-      this.liveRunning = null;
-      this.liveExternalTools = null;
-      await this.applyLiveState(probe.liveState);
-      this.scheduleLiveWatch();
-      if (reconcile) await this.reconcileProjectServers();
-      if (this.profileSyncHandler && probe.liveState?.serverId) {
-        await this.profileSyncHandler(probe.liveState.serverId);
+        this.dropClient();
+        const client = new McpClient({ id: LOCAL_SERVER_ID, name: probe.serverInfo.name || 'zerochat', url, token: this.sessionToken, headers: proxyHeaders(proxyKey) });
+        let tools = [];
+        let error = null;
+        try {
+          tools = await this.registerClient(client, probe.tools);
+          getSecurity().manager.setMcpClient(client);
+          getSecurity().manager.applyPolicies(probe.policies);
+        } catch (err) {
+          this.dropClient();
+          error = err.message;
+        }
+        if (seq !== this.connectSeq) {
+          if (this.client === client) this.dropClient();
+          return { success: false, available: true, superseded: true };
+        }
+        if (error) {
+          State.set('mcp', {
+            status: 'error',
+            endpoint: url,
+            serverInfo: probe.serverInfo,
+            tools: [],
+            latencyMs: probe.latencyMs,
+            error
+          });
+          return { success: false, available: true, probe, error, tools: [] };
+        }
+
+        this.applyProjectSnapshot(probe.serverInfo?.cwd, {
+          projectContext: probe.projectContext,
+          skills: probe.skills,
+          projectEnvironment: probe.projectEnvironment
+        });
+        State.set('mcp', {
+          status: 'connected',
+          endpoint: url,
+          serverInfo: probe.serverInfo,
+          tools,
+          latencyMs: probe.latencyMs,
+          error: null
+        });
+        this.tabProject = probe.serverInfo?.cwd || '';
+
+        // initialize trae los servicios externos y el resto del estado vivo.
+        this.liveServers = null;
+        this.liveRunning = null;
+        this.liveExternalTools = null;
+        await this.applyLiveState(probe.liveState);
+        if (seq !== this.connectSeq) return { success: false, available: true, superseded: true };
+        this.setLiveStateWatch(true);
+        this.scheduleLiveWatch();
+        if (reconcile) await this.reconcileProjectServers();
+        if (this.profileSyncHandler && probe.liveState?.serverId) {
+          await this.profileSyncHandler(probe.liveState.serverId);
+        }
+        return { success: true, available: true, probe, tools };
+      } finally {
+        this.connectInFlight -= 1;
+        if (seq === this.connectSeq && this.target) {
+          this.setLiveStateWatch(true);
+          this.scheduleLiveWatch();
+        }
       }
-      return { success: true, available: true, probe, tools };
     }
 
     /**
@@ -905,6 +948,7 @@
      * la pestaña no vuelva a conectar sola hasta el siguiente connect.
      */
     async stop() {
+      this.connectSeq += 1;
       this.target = null;
       this.setLiveStateWatch(false);
       return this.disconnect();
@@ -934,7 +978,7 @@
      * Sin conexión, sondea el destino y reconecta si responde.
      */
     async sendHeartbeat() {
-      if (this.heartbeatCheckInFlight) return;
+      if (this.heartbeatCheckInFlight || this.connectInFlight > 0) return;
       this.heartbeatCheckInFlight = true;
       let reconnect = false;
       try {
@@ -974,11 +1018,8 @@
           return false;
         }
         this.tabProject = probe.serverInfo?.cwd || '';
-        this.recordProjectContext(probe.serverInfo?.cwd, probe.projectContext);
-        this.recordSkills(probe.serverInfo?.cwd, probe.skills);
-        this.applyProjectEnvironment(probe.serverInfo?.cwd, probe.projectEnvironment);
+        this.applyProjectSnapshot(probe.serverInfo?.cwd, probe);
         getState().set('mcp', { serverInfo: probe.serverInfo });
-        getSecurity().manager.applyPolicies(probe.policies);
         await this.applyLiveState(probe.liveState);
         await this.reconcileProjectServers();
         this.onProjectLost?.({ project: lost, fallback: probe.serverInfo?.cwd || '' });
@@ -993,6 +1034,7 @@
      * guarda. Un error de identificación lleva en `rpcError` su código (-32001 fallo, -32002 bloqueo).
      */
     async login(user, password) {
+      if (!this.target) throw new Error('No MCP target configured.');
       const client = new McpClient({ url: this.target.url, headers: proxyHeaders(this.target.proxyKey) });
       const result = await client.request('zerochat/login', { user, password });
       if (typeof result?.token !== 'string' || !result.token) throw new Error('The local server did not return a session token.');
@@ -1059,9 +1101,11 @@
       const result = await this.request('zerochat/project/set_directory', { path });
       this.liveStateSeq += 1;
       this.restartLiveWait();
-      this.recordProjectContext(result?.cwd, result?.projectContext);
-      this.recordSkills(result?.cwd, result?.skills);
-      this.applyProjectEnvironment(result?.cwd, result?.projectEnvironment);
+      this.applyProjectSnapshot(result?.cwd, {
+        projectContext: result?.projectContext,
+        skills: result?.skills,
+        projectEnvironment: result?.projectEnvironment
+      });
       await this.applyLiveState({ cwd: result?.cwd, policies: result?.policies });
       await this.reconcileProjectServers();
       return result;

@@ -1259,3 +1259,118 @@ test('MCP - mantiene el proyecto de la pestaña tras desconectar y reconectar al
   assert.equal(ChatState.get('mcp').serverInfo.cwd, '/repo/remoto');
   assert.deepEqual(initProjects, [{ url: 'http://127.0.0.1:7777', project: null }]);
 });
+
+test('MCP - connect descarta conexiones obsoletas, limpia el cliente si falla el registro y guarda probeTarget/login sin destino', async (t) => {
+  const originalFetch = global.fetch;
+  const previousMcp = ChatState.get('mcp');
+  const manager = new MCP.McpManager();
+
+  // Sin destino configurado, probeTarget y login fallan de forma controlada
+  const emptyProbe = await manager.probeTarget();
+  assert.equal(emptyProbe.success, false);
+  await assert.rejects(() => manager.login('user', 'pass'), /No MCP target configured/);
+
+  let releaseFirst;
+  const firstPending = new Promise(resolve => { releaseFirst = resolve; });
+  global.fetch = async (url, options = {}) => {
+    const body = JSON.parse(options.body || '{}');
+    if (body.method === 'initialize') {
+      if (url.includes('6388')) await firstPending;
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          jsonrpc: '2.0',
+          id: body.id,
+          result: {
+            protocolVersion: '2024-11-05',
+            serverInfo: { name: url.includes('7777') ? 'Second' : 'First', cwd: url.includes('7777') ? '/repo/b' : '/repo/a' },
+            capabilities: { tools: {} },
+            tools: [{ name: 'read_file', description: 'Read', inputSchema: { type: 'object', properties: {} } }]
+          }
+        })
+      };
+    }
+    return { ok: true, status: 200, json: async () => ({ jsonrpc: '2.0', id: body.id, result: {} }) };
+  };
+
+  t.after(() => {
+    manager.setLiveStateWatch(false);
+    manager.dropClient();
+    global.fetch = originalFetch;
+    ChatState.set('mcp', previousMcp);
+  });
+
+  // Una conexión anterior que resuelve tarde no pisa la más reciente ni el estado
+  const firstPromise = manager.connect({ url: 'http://127.0.0.1:6388', timeoutMs: 500 });
+  const secondResult = await manager.connect({ url: 'http://127.0.0.1:7777', timeoutMs: 500 });
+  assert.equal(secondResult.success, true);
+  assert.equal(ChatState.get('mcp').serverInfo.name, 'Second');
+
+  releaseFirst();
+  const firstResult = await firstPromise;
+  assert.equal(firstResult.superseded, true);
+  assert.equal(ChatState.get('mcp').serverInfo.name, 'Second');
+  assert.equal(manager.client.url, 'http://127.0.0.1:7777');
+
+  // Si falla applyPolicies tras registerClient, el cliente y sus herramientas se retiran
+  const ToolSecurity = require('../../js/tool-security.js');
+  t.mock.method(ToolSecurity.manager, 'applyPolicies', () => { throw new Error('broken policies'); });
+  const failed = await manager.connect({ url: 'http://127.0.0.1:7777', timeoutMs: 500 });
+  assert.equal(failed.success, false);
+  assert.equal(ChatState.get('mcp').status, 'error');
+  assert.equal(manager.client, null);
+  assert.equal(AgentCore.registry.getTool('read_file'), null);
+});
+
+test('MCP - applyLiveState estabiliza startedAt sin marca de tiempo y descarta refreshExternalTools obsoleto', async (t) => {
+  const previousMcp = ChatState.get('mcp');
+  const manager = new MCP.McpManager();
+  ChatState.set('mcp', { ...previousMcp, status: 'connected', commandJobs: [], externalTools: [] });
+
+  t.after(() => {
+    manager.setLiveStateWatch(false);
+    manager.dropClient();
+    ChatState.set('mcp', previousMcp);
+  });
+
+  // Un trabajo sin started_at finito conserva su startedAt inicial en latidos posteriores
+  const firstChanged = await manager.applyLiveState({
+    jobs: [{ id: 7, status: 'running', background: true, command: 'npm test', last_line: 'ok' }]
+  });
+  assert.equal(firstChanged, true);
+  const initialStartedAt = ChatState.get('mcp').commandJobs[0].startedAt;
+  assert.equal(Number.isFinite(initialStartedAt), true);
+
+  const secondChanged = await manager.applyLiveState({
+    jobs: [{ id: 7, status: 'running', background: true, command: 'npm test', last_line: 'ok' }]
+  });
+  assert.equal(secondChanged, false);
+  assert.equal(ChatState.get('mcp').commandJobs[0].startedAt, initialStartedAt);
+
+  // Dos llamadas concurrentes a refreshExternalTools: la primera (lenta) no pisa a la segunda
+  let resolveSlow;
+  let calls = 0;
+  manager.client = {
+    name: 'zerochat',
+    listTools: async () => {
+      calls += 1;
+      if (calls === 1) {
+        await new Promise(resolve => { resolveSlow = resolve; });
+        return [{ name: 'srv_old_tool', description: 'Old', inputSchema: { type: 'object', properties: {} }, metadata: { mcpServerId: 'srv', originalName: 'old_tool' } }];
+      }
+      return [{ name: 'srv_new_tool', description: 'New', inputSchema: { type: 'object', properties: {} }, metadata: { mcpServerId: 'srv', originalName: 'new_tool' } }];
+    }
+  };
+
+  const slowRefresh = manager.refreshExternalTools(true);
+  const fastRefresh = manager.refreshExternalTools(true);
+  await fastRefresh;
+  assert.deepEqual(ChatState.get('mcp').externalTools.map(tool => tool.name), ['srv_new_tool']);
+
+  resolveSlow();
+  await slowRefresh;
+  assert.deepEqual(ChatState.get('mcp').externalTools.map(tool => tool.name), ['srv_new_tool']);
+  assert.ok(AgentCore.registry.getTool('srv_new_tool'));
+  assert.equal(AgentCore.registry.getTool('srv_old_tool'), null);
+});
