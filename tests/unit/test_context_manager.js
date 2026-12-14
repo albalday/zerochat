@@ -40,4 +40,27 @@ test('ContextManager - findModelInCatalog localiza el modelo por id, sin prefijo
     const found = ChatContextManager.findModelInCatalog(catalog, requested);
     assert.equal(found === null ? null : (found.id || found), expected, requested);
   }
+  assert.equal(ChatContextManager.findModelInCatalog(null, 'llama3.2'), null);
+});
+
+test('ContextManager - findActiveTurnStartIndex ignora evidencia visual y notas de continuacion de turno', () => {
+  const history = [
+    { role: 'system', content: 'sys' },
+    { role: 'user', content: 'Turno anterior' },
+    { role: 'assistant', content: 'Respuesta anterior' },
+    { role: 'user', content: 'Turno en curso' },
+    { role: 'assistant', tool_calls: [{ id: '1', function: { name: 'read_file', arguments: '{}' } }] },
+    { role: 'tool', tool_call_id: '1', name: 'read_file', content: 'ok' },
+    { role: 'user', content: 'evidencia', [ChatContextManager.TOOL_EVIDENCE_FLAG]: true },
+    { role: 'user', content: 'Nota de cambio de modelo', [ChatContextManager.TURN_CONTINUATION_FLAG]: true }
+  ];
+  assert.equal(ChatContextManager.findActiveTurnStartIndex(history), 3);
+  assert.equal(ChatContextManager.findActiveTurnStartIndex([]), -1);
+});
+
+test('ContextManager - truncateToolContent no duplica el texto completo con maxChars muy pequenos', () => {
+  const longText = '0123456789'.repeat(20);
+  const truncated = ChatContextManager.truncateToolContent(longText, 4, 'read_file');
+  assert.ok(!truncated.includes(longText), 'No debe devolver el texto completo por slice(-0)');
+  assert.ok(truncated.includes('Truncated by ChatContextManager'));
 });

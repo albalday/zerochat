@@ -46,6 +46,7 @@ Done when: un agente con notify avisa por ntfy/webhook o por correo con el enlac
 - [x] M111-T31 Fix ask_user sync, SW update bugs, unhandled rejections and redundant clones/renders in js/app.js (2026-12-14)
 - [x] M111-T32 Extract leaked UI wiring, SW lifecycle and consolidate state subscriptions in js/app.js (2026-12-14)
 - [x] M111-T33 Clean up dead code, harden connect/applyLiveState concurrency and deduplicate project snapshots in js/mcp.js (2026-12-14)
+- [x] M111-T34 Simplify and harden js/context-manager.js (2026-12-14)
 
 ## M112 Consolidación de la memoria privada de los agentes tras la compactación del 2026-12-09: closed 2026-12-09
 

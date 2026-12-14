@@ -57,8 +57,6 @@
     const managesOwnContext = getProviders().registry.resolve(config.apiUrl, config.apiType).getCapabilities().contextWindow === false;
     const livePromptTokens = stats?.promptTokens || 0;
     const diag = getContextManager().getContextDiagnostics(chatHistory, {
-      model: config.model || '',
-      providerType: config.apiType || 'openai',
       totalContextLimit: agentContext ? agentContext.contextLimit : config.modelContextLimit,
       usedTokens: agentContext ? agentContext.contextTokens || 0 : (livePromptTokens > 0 ? livePromptTokens : null)
     });

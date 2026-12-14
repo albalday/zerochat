@@ -34,13 +34,14 @@
   /** Entrada del catálogo para un modelo: por id exacto, sin `models/` ni `:latest`, o por sufijo de ruta. */
   function findModelInCatalog(models, targetModel) {
     const target = String(targetModel || '').trim().toLowerCase();
-    if (!target) return null;
-    const idOf = model => catalogModelId(model).toLowerCase();
+    if (!Array.isArray(models) || !target) return null;
     const base = id => id.replace(/^models\//, '').replace(/:latest$/, '');
-    return models.find(model => idOf(model) === target)
-      || models.find(model => base(idOf(model)) === base(target))
-      || models.find(model => idOf(model).endsWith(`/${target}`) || target.endsWith(`/${idOf(model)}`))
-      || null;
+    const targetBase = base(target);
+    const entries = models.map(model => ({ model, id: catalogModelId(model).toLowerCase() }));
+    const match = entries.find(e => e.id === target)
+      || entries.find(e => base(e.id) === targetBase)
+      || entries.find(e => e.id.endsWith(`/${target}`) || target.endsWith(`/${e.id}`));
+    return match ? match.model : null;
   }
 
   /**
@@ -90,6 +91,28 @@
   // Caracteres por token que asume el estimador para código o JSON y para texto.
   const CODE_CHARS_PER_TOKEN = 2.9;
   const TEXT_CHARS_PER_TOKEN = 3.6;
+  // Tokens por imagen: el peor caso medido con un modelo local multimodal (llama.cpp reescala toda imagen grande a unos
+  // 4150; una pequeña cuesta ~1100). Un tamaño medio dejaría el contexto corto con capturas grandes.
+  const IMAGE_TOKENS = 4200;
+  const REASONING_FIELDS = ['reasoning_content', 'reasoning', 'thinking'];
+
+  const { serializeContent } = Utils;
+
+  /**
+   * Extrae `{ name, argsText }` de un `tool_call`: los argumentos tal como llegaron o, con `canonical`, en el texto
+   * canónico que también usa el control de bucles (Utils.canonicalToolArguments).
+   */
+  function readToolCallSpec(tc, { canonical = false } = {}) {
+    const name = tc?.function?.name || tc?.name || 'tool';
+    const rawArgs = tc?.function?.arguments ?? tc?.arguments;
+    if (canonical) return { name, argsText: Utils.canonicalToolArguments(rawArgs) };
+    if (typeof rawArgs === 'string') return { name, argsText: rawArgs };
+    let argsText = '';
+    if (rawArgs && typeof rawArgs === 'object') {
+      try { argsText = JSON.stringify(rawArgs); } catch (_) { argsText = ''; }
+    }
+    return { name, argsText };
+  }
 
   /**
    * Estimador genérico y tolerante para cadenas de texto.
@@ -97,21 +120,19 @@
    */
   function estimateTextTokens(text = '') {
     if (!text || typeof text !== 'string') return 0;
-    const len = text.length;
-    if (len === 0) return 0;
 
     // Código o JSON (densidad de caracteres de puntuación alta)
     const isCodeOrJson = text.includes('{') || text.includes('function') || text.includes('const ') || text.includes('```');
     const ratio = isCodeOrJson ? CODE_CHARS_PER_TOKEN : TEXT_CHARS_PER_TOKEN;
 
-    return Math.max(1, Math.ceil(len / ratio));
+    return Math.max(1, Math.ceil(text.length / ratio));
   }
 
   /**
    * Estima los tokens de un único mensaje (incluyendo multimodales, tool_calls, tool results,
    * imágenes adjuntas antes de convertirse en image_url, commandNotes y reasoningReplay).
    */
-  function estimateMessageTokens(message, model = '') {
+  function estimateMessageTokens(message) {
     if (!message || typeof message !== 'object') return 0;
 
     let tokens = 4; // Overhead por mensaje (role, estructura)
@@ -120,21 +141,21 @@
     if (typeof message.content === 'string') {
       tokens += estimateTextTokens(message.content);
     } else if (Array.isArray(message.content)) {
-      message.content.forEach(part => {
-        if (!part) return;
+      for (const part of message.content) {
+        if (!part) continue;
         if (part.type === 'text' && part.text) {
           tokens += estimateTextTokens(part.text);
         } else if (part.type === 'image_url' || part.type === 'image') {
           tokens += IMAGE_TOKENS;
         }
-      });
+      }
     }
 
     // Imágenes adjuntas en el historial antes de expandirse a bloques image_url (user y tool)
     if (Array.isArray(message.images) && message.images.length > 0 && !Array.isArray(message.content)) {
-      message.images.forEach(img => {
+      for (const img of message.images) {
         if (img && img.dataUrl) tokens += IMAGE_TOKENS;
-      });
+      }
     }
 
     // Notas internas de comandos en segundo plano terminados
@@ -144,28 +165,25 @@
 
     // Razonamiento reenviado dentro del turno en curso (buildEffectiveMessages o workingMessages)
     let hasInlineReasoning = false;
-    ['reasoning_content', 'reasoning', 'thinking'].forEach(field => {
+    for (const field of REASONING_FIELDS) {
       if (typeof message[field] === 'string' && message[field]) {
         tokens += estimateTextTokens(message[field]);
         hasInlineReasoning = true;
       }
-    });
+    }
     if (!hasInlineReasoning && typeof message.reasoningReplay?.text === 'string' && message.reasoningReplay.text) {
       tokens += estimateTextTokens(message.reasoningReplay.text);
     }
 
     // Tool calls emitidas por el asistente
     if (Array.isArray(message.tool_calls)) {
-      message.tool_calls.forEach(tc => {
+      for (const tc of message.tool_calls) {
         tokens += 10; // Overhead de tool call
-        if (tc.function) {
-          tokens += estimateTextTokens(tc.function.name || '');
-          const args = typeof tc.function.arguments === 'object'
-            ? JSON.stringify(tc.function.arguments)
-            : String(tc.function.arguments || '');
-          tokens += estimateTextTokens(args);
+        if (tc && tc.function) {
+          const { name, argsText } = readToolCallSpec(tc);
+          tokens += estimateTextTokens(name) + estimateTextTokens(argsText);
         }
-      });
+      }
     }
 
     return tokens;
@@ -190,18 +208,15 @@
   /**
    * Estima los tokens totales de una lista de mensajes.
    */
-  function estimateHistoryTokens(messages = [], model = '') {
+  function estimateHistoryTokens(messages = []) {
     if (!Array.isArray(messages)) return 0;
-    return messages.reduce((acc, m) => acc + estimateMessageTokens(m, model), 0);
+    return messages.reduce((acc, m) => acc + estimateMessageTokens(m), 0);
   }
 
   // ==========================================================================
   // 3. Control y Poda de Resultados de Herramientas (Tool Results)
   // ==========================================================================
 
-  // Tokens por imagen: el peor caso medido con un modelo local multimodal (llama.cpp reescala toda imagen grande a unos
-  // 4150; una pequeña cuesta ~1100). Un tamaño medio dejaría el contexto corto con capturas grandes.
-  const IMAGE_TOKENS = 4200;
   const DEFAULT_MAX_ACTIVE_TOOL_CHARS = 64000;      // Red de seguridad del turno en curso (por encima de los 60.000 de web, MCP y read_file)
   const DEFAULT_MAX_HISTORICAL_TOOL_CHARS = 4000;   // Poda para herramientas de turnos pasados ya cerrados
   const ACTIVE_BATCH_BUDGET_RATIO = 0.30;           // Fracción máxima de inputBudget para la suma de resultados tool de un mismo paso
@@ -212,24 +227,6 @@
   // La nota lleva argumentos JSON: se reserva lo que el estimador cuenta para una nota del tope con su separador.
   const EXCLUDED_STEPS_NOTE_RESERVE_TOKENS = Math.ceil((EXCLUDED_STEPS_NOTE_MAX_CHARS + 2) / CODE_CHARS_PER_TOKEN);
   const EXCLUDED_CALL_ARG_MAX_CHARS = 160;          // Tope por argumento canónico en la nota sintética de pasos excluidos
-
-  const { serializeContent } = Utils;
-
-  /**
-   * Extrae `{ name, argsText }` de un `tool_call`: los argumentos tal como llegaron o, con `canonical`, en el texto
-   * canónico que también usa el control de bucles (Utils.canonicalToolArguments).
-   */
-  function readToolCallSpec(tc, { canonical = false } = {}) {
-    const name = tc?.function?.name || tc?.name || 'tool';
-    const rawArgs = tc?.function?.arguments ?? tc?.arguments;
-    if (canonical) return { name, argsText: Utils.canonicalToolArguments(rawArgs) };
-    if (typeof rawArgs === 'string') return { name, argsText: rawArgs };
-    let argsText = '';
-    if (rawArgs && typeof rawArgs === 'object') {
-      try { argsText = JSON.stringify(rawArgs); } catch (_) { argsText = ''; }
-    }
-    return { name, argsText };
-  }
 
   /**
    * Reparte un presupuesto total de caracteres entre varios elementos: los que caben en la cuota
@@ -315,17 +312,14 @@
     const totalAfterIndividual = cappedLengths.reduce((acc, len) => acc + len, 0);
 
     // Si el lote completo cabe en maxBatchChars (o solo hay una herramienta), basta el techo individual.
-    if (toolIndices.length === 1 || !maxBatchChars || totalAfterIndividual <= maxBatchChars) {
-      return block.map((m, idx) => (serialized.has(idx)
-        ? { ...m, content: truncateToolContent(serialized.get(idx), maxPerToolChars, m.name) }
-        : m));
+    let limitByIdx = null;
+    if (toolIndices.length > 1 && maxBatchChars && totalAfterIndividual > maxBatchChars) {
+      const { limits } = allocateProportionalLimits(cappedLengths, maxBatchChars, { minShare: 200, maxPerItem: maxPerToolChars });
+      limitByIdx = new Map(toolIndices.map((idx, pos) => [idx, limits[pos]]));
     }
 
-    const { limits } = allocateProportionalLimits(cappedLengths, maxBatchChars, { minShare: 200, maxPerItem: maxPerToolChars });
-    const limitByIdx = new Map(toolIndices.map((idx, pos) => [idx, limits[pos]]));
-
     return block.map((m, idx) => (serialized.has(idx)
-      ? { ...m, content: truncateToolContent(serialized.get(idx), limitByIdx.get(idx), m.name) }
+      ? { ...m, content: truncateToolContent(serialized.get(idx), limitByIdx ? limitByIdx.get(idx) : maxPerToolChars, m.name) }
       : m));
   }
 
@@ -356,8 +350,10 @@
    * `notice(caracteresOmitidos)` en medio.
    */
   function truncateMiddle(str, maxChars, notice) {
-    const head = str.slice(0, Math.floor(maxChars * 0.7));
-    const tail = str.slice(-Math.floor(maxChars * 0.2));
+    const headLen = Math.max(0, Math.floor(maxChars * 0.7));
+    const tailLen = Math.max(0, Math.floor(maxChars * 0.2));
+    const head = str.slice(0, headLen);
+    const tail = tailLen > 0 ? str.slice(-tailLen) : '';
     return `${head}\n\n${notice(str.length - head.length - tail.length)}\n\n${tail}`;
   }
 
@@ -409,6 +405,12 @@
   // Marca del mensaje user que no abre turno (la nota de cambio de modelo de AgentRuntime): el turno en curso sigue
   // siendo el del último mensaje de la persona, que no se poda ni queda fuera de la ventana. No viaja al proveedor.
   const TURN_CONTINUATION_FLAG = '_turnContinuation';
+  const isTurnStartMessage = m => Boolean(m && m.role === 'user' && !m[TOOL_EVIDENCE_FLAG] && !m[TURN_CONTINUATION_FLAG]);
+  const normalizeExtraInputTokens = options => (
+    Number.isFinite(options?.extraInputTokens) && options.extraInputTokens > 0
+      ? Math.round(options.extraInputTokens)
+      : 0
+  );
   function stripInternalFlags(message) {
     if (!message[TOOL_EVIDENCE_FLAG] && !message[TURN_CONTINUATION_FLAG]) return message;
     const { [TOOL_EVIDENCE_FLAG]: _evidence, [TURN_CONTINUATION_FLAG]: _continuation, ...rest } = message;
@@ -418,7 +420,7 @@
   /**
    * Agrupa los mensajes en bloques atómicos indivisibles para no romper sintaxis de Function Calling.
    * Un bloque puede ser:
-   * - Un mensaje regular de usuario o asistente.
+   * - Un mensaje regular de usuario, asistente, sistema o un mensaje `tool` huérfano.
    * - Un par asistente (con tool_calls) + sus correspondientes mensajes tool (role: 'tool') y, si la
    *   hay, la evidencia visual de esos resultados.
    */
@@ -429,16 +431,14 @@
     while (i < messages.length) {
       const current = messages[i];
 
-      // Caso 1: Asistente con llamadas a herramientas
+      // Asistente con llamadas a herramientas + sus respuestas tool + su evidencia visual
       if (current.role === 'assistant' && Array.isArray(current.tool_calls) && current.tool_calls.length > 0) {
         const block = [current];
         i++;
-        // Recoger todos los mensajes 'tool' consecutivos que responden a este assistant
         while (i < messages.length && messages[i].role === 'tool') {
           block.push(messages[i]);
           i++;
         }
-        // y la evidencia visual de sus resultados, que no tiene sentido sin ellos
         if (i < messages.length && messages[i][TOOL_EVIDENCE_FLAG]) {
           block.push(messages[i]);
           i++;
@@ -447,14 +447,7 @@
         continue;
       }
 
-      // Caso 2: Mensaje tool huérfano (se protege en un bloque individual)
-      if (current.role === 'tool') {
-        blocks.push([current]);
-        i++;
-        continue;
-      }
-
-      // Caso 3: Mensaje regular de usuario, asistente o sistema
+      // Mensaje regular (user, assistant, system) o mensaje tool huérfano en bloque individual
       blocks.push([current]);
       i++;
     }
@@ -487,15 +480,14 @@
    * se supera, poda también los recientes hasta el objetivo de histéresis. Modifica `blocks` y devuelve el nuevo
    * corte de poda y si la ventana debe avanzar también el de exclusión porque la poda no bajó al objetivo.
    */
-  function pruneActiveTurn(blocks, { lastUserBlockIdx, pruneEndIdx: previousPruneEndIdx, excludeEndIdx, fixedTokens, lastBlockTokens, inputBudget, model, pruneBlock }) {
-    const tokensOf = block => estimateHistoryTokens(block, model);
+  function pruneActiveTurn(blocks, { lastUserBlockIdx, pruneEndIdx: previousPruneEndIdx, excludeEndIdx, fixedTokens, lastBlockTokens, inputBudget, pruneBlock }) {
     let pruneEndIdx = previousPruneEndIdx;
     for (let bIdx = lastUserBlockIdx + 1; bIdx <= pruneEndIdx; bIdx++) blocks[bIdx] = pruneBlock(blocks[bIdx]);
 
     const firstKeptIdx = Math.max(lastUserBlockIdx + 1, excludeEndIdx + 1);
-    const userBlockTokens = tokensOf(blocks[lastUserBlockIdx]);
+    const userBlockTokens = estimateHistoryTokens(blocks[lastUserBlockIdx]);
     const activeTurnTokens = () => fixedTokens + userBlockTokens
-      + blocks.slice(firstKeptIdx).reduce((acc, block) => acc + tokensOf(block), 0);
+      + blocks.slice(firstKeptIdx).reduce((acc, block) => acc + estimateHistoryTokens(block), 0);
     if (activeTurnTokens() <= inputBudget) return { pruneEndIdx, exclusionCutDue: false };
 
     // Pasos recientes completos hasta la reserva (contando el último bloque); los anteriores se podan.
@@ -507,7 +499,7 @@
         newPruneEndIdx = Math.max(newPruneEndIdx, bIdx);
         break;
       }
-      const blockTokens = tokensOf(blocks[bIdx]);
+      const blockTokens = estimateHistoryTokens(blocks[bIdx]);
       if (recentUsed + blockTokens > recentCapTokens) {
         newPruneEndIdx = bIdx;
         break;
@@ -522,9 +514,9 @@
     let total = activeTurnTokens();
     if (total > inputBudget) {
       for (let bIdx = pruneEndIdx + 1; bIdx < blocks.length; bIdx++) {
-        const before = tokensOf(blocks[bIdx]);
+        const before = estimateHistoryTokens(blocks[bIdx]);
         blocks[bIdx] = pruneBlock(blocks[bIdx]);
-        total -= before - tokensOf(blocks[bIdx]);
+        total -= before - estimateHistoryTokens(blocks[bIdx]);
         pruneEndIdx = bIdx;
         if (total <= targetTokens) break;
       }
@@ -537,15 +529,14 @@
    * respeta el corte de exclusión recordado y conserva siempre el `user` del turno en curso, al que adjunta la nota de
    * los pasos del turno que quedan fuera. Si hace falta un corte nuevo, abre margen hasta el objetivo de histéresis.
    */
-  function slideWindow(blocks, { lastUserBlockIdx, excludeEndIdx, exclusionCutDue, fixedTokens, inputBudget, model }) {
-    const tokensOf = block => estimateHistoryTokens(block, model);
+  function slideWindow(blocks, { lastUserBlockIdx, excludeEndIdx, exclusionCutDue, fixedTokens, inputBudget }) {
     const hasActiveTurn = lastUserBlockIdx !== -1;
     const userBlock = hasActiveTurn ? blocks[lastUserBlockIdx] : null;
-    const userTokens = userBlock ? tokensOf(userBlock) : 0;
+    const userTokens = userBlock ? estimateHistoryTokens(userBlock) : 0;
     const hadExcludedActive = hasActiveTurn && excludeEndIdx > lastUserBlockIdx;
 
     const keptWithPreviousCut = blocks.reduce((acc, block, bIdx) => (
-      bIdx === lastUserBlockIdx || bIdx <= excludeEndIdx ? acc : acc + tokensOf(block)
+      bIdx === lastUserBlockIdx || bIdx <= excludeEndIdx ? acc : acc + estimateHistoryTokens(block)
     ), 0);
     const needsNewCut = exclusionCutDue
       || fixedTokens + userTokens + (hadExcludedActive ? EXCLUDED_STEPS_NOTE_RESERVE_TOKENS : 0) + keptWithPreviousCut > inputBudget;
@@ -570,7 +561,7 @@
         cutIdx = bIdx;
         break;
       }
-      const blockTokens = tokensOf(blocks[bIdx]);
+      const blockTokens = estimateHistoryTokens(blocks[bIdx]);
       if (blockTokens > remaining) {
         newExcludeEndIdx = Math.max(newExcludeEndIdx, bIdx);
         cutIdx = bIdx;
@@ -595,72 +586,91 @@
   }
 
   /**
+   * Si la última llamada válida a update_plan del turno activo (o pausado por ask_user) quedó fuera
+   * de la ventana o del corte de exclusión, la adjunta al user activo (nunca al prompt de sistema).
+   */
+  function preserveExcludedPlan(conversationMessages, includedBlocks, finalLastBlock, hasActiveTurn, opensTurn) {
+    const planMeta = getUpdatePlanMeta();
+    const latestPlan = planMeta.extractLatestPlan(conversationMessages);
+    if (!latestPlan || latestPlan.items.length === 0) return { includedBlocks, finalLastBlock };
+
+    const planMsg = conversationMessages[latestPlan.assistantIndex];
+    const planIncluded = includedBlocks.some(block => block.includes(planMsg)) || finalLastBlock.includes(planMsg);
+    if (planIncluded) return { includedBlocks, finalLastBlock };
+
+    const planNote = planMeta.formatPlanNote(latestPlan.items, latestPlan.goal);
+    if (hasActiveTurn) {
+      const userIdx = includedBlocks.findLastIndex(opensTurn);
+      if (userIdx !== -1) {
+        return {
+          includedBlocks: includedBlocks.map((block, idx) => (
+            idx === userIdx ? [appendTextToMessage(block[0], planNote), ...block.slice(1)] : block
+          )),
+          finalLastBlock
+        };
+      }
+    } else if (opensTurn(finalLastBlock)) {
+      return {
+        includedBlocks,
+        finalLastBlock: [appendTextToMessage(finalLastBlock[0], planNote), ...finalLastBlock.slice(1)]
+      };
+    }
+    return { includedBlocks, finalLastBlock };
+  }
+
+  /**
    * Construye el contexto optimizado aplicando presupuesto, poda y ventana deslizante.
    * `options.activeTurnCut` (`{ cut: null }`, uno por ejecución del bucle) guarda entre pasos el corte de poda y
    * exclusión del turno en curso para que el prefijo enviado no cambie en cada paso; sin él no hay histéresis.
    */
   function buildOptimizedContext(rawMessages = [], options = {}) {
-    const model = options.model || '';
     const inputBudget = calculateInputBudget(options);
+    const buildEmptyResult = (messages, systemTokens = 0) => ({
+      messages,
+      diagnostics: {
+        budget: inputBudget,
+        totalTokens: systemTokens,
+        systemTokens,
+        includedCount: messages.length,
+        excludedCount: 0,
+        prunedToolsCount: 0,
+        strategy: 'full_history'
+      }
+    });
 
     if (!Array.isArray(rawMessages) || rawMessages.length === 0) {
-      return {
-        messages: [],
-        diagnostics: {
-          budget: inputBudget,
-          totalTokens: 0,
-          includedCount: 0,
-          excludedCount: 0,
-          prunedToolsCount: 0
-        }
-      };
+      return buildEmptyResult([]);
     }
 
     // 1. Separar mensajes del Sistema (Header crítico) y bloques de Memoria
     const systemMessages = [];
     const conversationMessages = [];
-
-    rawMessages.forEach(m => {
-      if (m && m.role === 'system') {
-        systemMessages.push(m);
-      } else if (m && m.role) {
-        conversationMessages.push(m);
-      }
-    });
-
-    // 2. Si no hay conversación, retornar solo el sistema
-    if (conversationMessages.length === 0) {
-      const systemTokens = estimateHistoryTokens(systemMessages, model);
-      return {
-        messages: systemMessages,
-        diagnostics: {
-          budget: inputBudget,
-          totalTokens: systemTokens,
-          systemTokens,
-          includedCount: systemMessages.length,
-          excludedCount: 0,
-          prunedToolsCount: 0
-        }
-      };
+    for (const m of rawMessages) {
+      if (m && m.role === 'system') systemMessages.push(m);
+      else if (m && m.role) conversationMessages.push(m);
     }
 
-    // 3. El último bloque atómico (último user o paso en curso) se envía siempre, con el techo activo.
+    const systemTokens = estimateHistoryTokens(systemMessages);
+    if (conversationMessages.length === 0) {
+      return buildEmptyResult(systemMessages, systemTokens);
+    }
+
+    // 2. El último bloque atómico (último user o paso en curso) se envía siempre, con el techo activo.
     const atomicBlocks = groupIntoAtomicBlocks(conversationMessages);
     const lastBlock = atomicBlocks.pop();
     const capActiveBlock = createActiveBlockCap(inputBudget);
     const processedLastBlock = capActiveBlock(lastBlock);
 
-    const systemTokens = estimateHistoryTokens(systemMessages, model);
-    const extraInputTokens = Number.isFinite(options.extraInputTokens) && options.extraInputTokens > 0
-      ? Math.round(options.extraInputTokens)
-      : 0;
-    const lastBlockTokens = estimateHistoryTokens(processedLastBlock, model);
+    const lastBlockTokens = estimateHistoryTokens(processedLastBlock);
     // Lo que se envía siempre: sistema, definiciones de herramientas, calibración y último bloque.
-    const fixedTokens = systemTokens + estimateToolDefinitionsTokens(options.toolDefinitions) + extraInputTokens + lastBlockTokens;
+    const fixedTokens = systemTokens
+      + estimateToolDefinitionsTokens(options.toolDefinitions)
+      + normalizeExtraInputTokens(options)
+      + lastBlockTokens;
 
-    // 4. Los turnos cerrados (antes del último user) se podan; los pasos del turno en curso llevan el techo activo y
+    // 3. Los turnos cerrados (antes del último user) se podan; los pasos del turno en curso llevan el techo activo y
     // solo se podan si el turno no cabe. Sin un user en curso (el último bloque es el user) no hay turno activo.
-    const opensTurn = block => block[0]?.role === 'user' && !block[0][TURN_CONTINUATION_FLAG];
+    const opensTurn = block => isTurnStartMessage(block[0]);
     const lastTurnStartsAtLastBlock = opensTurn(lastBlock);
     const lastUserBlockIdx = lastTurnStartsAtLastBlock ? -1 : atomicBlocks.findLastIndex(opensTurn);
     const hasActiveTurn = lastUserBlockIdx !== -1;
@@ -690,44 +700,23 @@
     let exclusionCutDue = false;
     if (hasActiveTurn) {
       ({ pruneEndIdx, exclusionCutDue } = pruneActiveTurn(blocks, {
-        lastUserBlockIdx, pruneEndIdx, excludeEndIdx, fixedTokens, lastBlockTokens, inputBudget, model, pruneBlock
+        lastUserBlockIdx, pruneEndIdx, excludeEndIdx, fixedTokens, lastBlockTokens, inputBudget, pruneBlock
       }));
     }
 
-    // 5. Ventana deslizante contigua
-    const window = slideWindow(blocks, { lastUserBlockIdx, excludeEndIdx, exclusionCutDue, fixedTokens, inputBudget, model });
-
+    // 4. Ventana deslizante contigua y preservación del plan activo si quedó fuera
+    const window = slideWindow(blocks, { lastUserBlockIdx, excludeEndIdx, exclusionCutDue, fixedTokens, inputBudget });
     if (activeTurnCut) {
       activeTurnCut.cut = hasActiveTurn && (pruneEndIdx > lastUserBlockIdx || window.excludeEndIdx >= 0)
         ? { budget: inputBudget, userBlockIdx: lastUserBlockIdx, pruneEndIdx, excludeEndIdx: window.excludeEndIdx }
         : null;
     }
 
-    // Si la última llamada válida a update_plan del turno activo (o pausado por ask_user) quedó fuera
-    // de la ventana o del corte de exclusión, se adjunta al user activo (nunca al prompt de sistema).
-    let includedBlocks = window.included;
-    let finalLastBlock = processedLastBlock;
-    const planMeta = getUpdatePlanMeta();
-    const latestPlan = planMeta.extractLatestPlan(conversationMessages);
-    if (latestPlan && latestPlan.items.length > 0) {
-      const planMsg = conversationMessages[latestPlan.assistantIndex];
-      const planIncluded = includedBlocks.some(block => block.includes(planMsg)) || finalLastBlock.includes(planMsg);
-      if (!planIncluded) {
-        const planNote = planMeta.formatPlanNote(latestPlan.items, latestPlan.goal);
-        if (hasActiveTurn) {
-          const userIdx = includedBlocks.findLastIndex(opensTurn);
-          if (userIdx !== -1) {
-            includedBlocks = includedBlocks.map((block, idx) => (
-              idx === userIdx ? [appendTextToMessage(block[0], planNote), ...block.slice(1)] : block
-            ));
-          }
-        } else if (opensTurn(finalLastBlock)) {
-          finalLastBlock = [appendTextToMessage(finalLastBlock[0], planNote), ...finalLastBlock.slice(1)];
-        }
-      }
-    }
+    const { includedBlocks, finalLastBlock } = preserveExcludedPlan(
+      conversationMessages, window.included, processedLastBlock, hasActiveTurn, opensTurn
+    );
 
-    // 6. Ensamblado final de la lista de mensajes, sin la marca interna de la evidencia visual
+    // 5. Ensamblado final de la lista de mensajes, sin las marcas internas
     const finalMessages = [
       ...systemMessages,
       ...includedBlocks.flat(),
@@ -738,7 +727,7 @@
       messages: finalMessages,
       diagnostics: {
         budget: inputBudget,
-        totalTokens: estimateHistoryTokens(finalMessages, model),
+        totalTokens: estimateHistoryTokens(finalMessages),
         systemTokens,
         includedCount: finalMessages.length,
         excludedCount: window.excludedCount,
@@ -753,50 +742,49 @@
   // ==========================================================================
 
   const SUMMARIZER_SYSTEM_PROMPT = `You consolidate a conversation checkpoint. Create one concise, cumulative summary of the checkpoint supplied, if any, and every subsequent message supplied. Preserve user goals, decisions, verified facts, tool calls and their results, open questions, and details needed to continue. Do not mention this instruction or omit relevant information merely because of its source.`;
-  // Se compacta cuando lo que se enviaría alcanza esta fracción del presupuesto de entrada,
+  // Se compacta cuando hay historial suficiente y lo que se enviaría alcanza esta fracción del presupuesto de entrada,
+  const MIN_HISTORY_LENGTH_TO_COMPRESS = 8;
   const COMPRESSION_THRESHOLD_RATIO = 0.70;
   // con al menos estos mensajes de turnos cerrados desde el último checkpoint
   const MIN_MESSAGES_TO_COMPRESS = 2;
   // y si esos turnos cerrados ocupan al menos esta fracción del presupuesto.
   const MIN_COMPRESSIBLE_BUDGET_RATIO = 0.20;
+  // Tope de caracteres de la transcripción para el resumidor: 80 % del presupuesto de entrada × 2,5 chars/token (mínimo 2000).
+  const TRANSCRIPT_MIN_CHARS = 2000;
+  const TRANSCRIPT_BUDGET_CHARS_FACTOR = 0.8 * 2.5;
 
   /**
-   * Índice del mensaje `user` que abre el turno en curso si no es un mensaje de evidencia visual; -1 si no hay ninguno.
+   * Índice del mensaje `user` que abre el turno en curso (descartando evidencia visual y notas de continuación); -1 si no hay ninguno.
    */
   function findActiveTurnStartIndex(messages = []) {
-    for (let i = messages.length - 1; i >= 0; i--) {
-      const m = messages[i];
-      if (m && m.role === 'user' && !m[TOOL_EVIDENCE_FLAG]) return i;
-    }
-    return -1;
+    return Array.isArray(messages) ? messages.findLastIndex(isTurnStartMessage) : -1;
+  }
+
+  /**
+   * Lo que compressHistory resumiría: el diálogo entre el último checkpoint y el turno en curso (si se conserva).
+   */
+  function compressibleDialogue(messages, keepActiveTurn = true) {
+    const lastCheckpointIndex = messages.findLastIndex(m => m && m._isSummaryBlock);
+    const activeTurnStart = keepActiveTurn ? findActiveTurnStartIndex(messages) : -1;
+    const compressibleEnd = activeTurnStart !== -1 ? activeTurnStart : messages.length;
+    const dialogue = messages.slice(lastCheckpointIndex + 1, compressibleEnd).filter(m => m && m.role && m.role !== 'system');
+    return { activeTurnStart, compressibleEnd, dialogue };
   }
 
   /**
    * Evalúa si una conversación amerita compresión según presupuesto y volumen real de turnos cerrados.
    */
   function shouldCompress(messages = [], options = {}) {
-    if (!Array.isArray(messages) || messages.length < 8) {
+    if (!Array.isArray(messages) || messages.length < MIN_HISTORY_LENGTH_TO_COMPRESS) {
       return false;
     }
 
-    const lastCheckpointIndex = messages.reduce((lastIndex, message, index) => (
-      message && message._isSummaryBlock ? index : lastIndex
-    ), -1);
-    const keepActiveTurn = options.keepActiveTurn !== false;
-    const activeTurnStart = keepActiveTurn ? findActiveTurnStartIndex(messages) : -1;
-    const compressibleEnd = activeTurnStart !== -1 ? activeTurnStart : messages.length;
-    const messagesSinceCheckpoint = messages.slice(lastCheckpointIndex + 1, compressibleEnd)
-      .filter(message => message && message.role && message.role !== 'system');
-
-    if (messagesSinceCheckpoint.length < MIN_MESSAGES_TO_COMPRESS) {
+    const { compressibleEnd, dialogue } = compressibleDialogue(messages, options.keepActiveTurn !== false);
+    if (dialogue.length < MIN_MESSAGES_TO_COMPRESS) {
       return false;
     }
 
-    const model = options.model || '';
     const inputBudget = calculateInputBudget(options);
-    const extraInputTokens = Number.isFinite(options.extraInputTokens) && options.extraInputTokens > 0
-      ? Math.round(options.extraInputTokens)
-      : 0;
     // Se mide lo que buildOptimizedContext enviaría, no el historial crudo: los resultados de turnos cerrados van podados
     // y sin sus imágenes, y los del turno en curso con su techo individual y por lote.
     const asSentClosed = m => {
@@ -807,21 +795,17 @@
     const closedSent = messages.slice(0, compressibleEnd).map(asSentClosed);
     const capActiveBlock = createActiveBlockCap(inputBudget);
     const activeSent = groupIntoAtomicBlocks(messages.slice(compressibleEnd)).flatMap(capActiveBlock);
-    const totalTokens = estimateHistoryTokens(closedSent, model)
-      + estimateHistoryTokens(activeSent, model)
+    const totalTokens = estimateHistoryTokens(closedSent)
+      + estimateHistoryTokens(activeSent)
       + estimateToolDefinitionsTokens(options.toolDefinitions)
-      + extraInputTokens;
+      + normalizeExtraInputTokens(options);
     if (totalTokens < (inputBudget * COMPRESSION_THRESHOLD_RATIO)) {
       return false;
     }
 
     // Evitar gastar una llamada al resumidor e invalidar la caché cuando los turnos cerrados apenas ocupan contexto.
-    const compressibleTokens = estimateHistoryTokens(messagesSinceCheckpoint.map(asSentClosed), model);
-    if (compressibleTokens < (inputBudget * MIN_COMPRESSIBLE_BUDGET_RATIO)) {
-      return false;
-    }
-
-    return true;
+    const compressibleTokens = estimateHistoryTokens(dialogue.map(asSentClosed));
+    return compressibleTokens >= (inputBudget * MIN_COMPRESSIBLE_BUDGET_RATIO);
   }
 
   /**
@@ -834,11 +818,11 @@
     if (!Array.isArray(messages) || messages.length === 0) return '';
     const lines = [];
 
-    messages.forEach(m => {
-      if (!m || !m.role) return;
+    for (const m of messages) {
+      if (!m || !m.role) continue;
       if (m._isSummaryBlock) {
         lines.push(`[Previous Checkpoint Summary]:\n${m.content || ''}`);
-        return;
+        continue;
       }
       if (m.role === 'user') {
         let text = '';
@@ -855,50 +839,31 @@
         const parts = [];
         if (text) parts.push(text);
         if (toolCalls.length > 0) {
+          const updatePlanToolName = getUpdatePlanMeta().TOOL_NAME;
           const callDescs = toolCalls.map(tc => {
             const { name, argsText } = readToolCallSpec(tc);
             // Los argumentos (p. ej. el contenido de write_file) tienen el mismo tope que los resultados,
             // salvo update_plan, cuya lista se conserva entera para que el resumen no la recorte.
             if (!argsText) return name;
-            const text = name === getUpdatePlanMeta().TOOL_NAME
+            const argSummary = name === updatePlanToolName
               ? argsText
               : truncateToolContent(argsText, DEFAULT_MAX_HISTORICAL_TOOL_CHARS, name);
-            return `${name}(${text})`;
+            return `${name}(${argSummary})`;
           });
           parts.push(`[Called tools: ${callDescs.join(', ')}]`);
         }
         if (parts.length > 0) lines.push(`Assistant: ${parts.join('\n')}`);
       } else if (m.role === 'tool') {
         const name = m.name || 'tool';
-        const rawContent = typeof m.content === 'string' ? m.content : (m.content ? JSON.stringify(m.content) : '');
-        const contentStr = rawContent.length > DEFAULT_MAX_HISTORICAL_TOOL_CHARS
-          ? truncateToolContent(rawContent, DEFAULT_MAX_HISTORICAL_TOOL_CHARS, name)
-          : rawContent;
-        lines.push(`Tool (${name}): ${contentStr}`);
+        lines.push(`Tool (${name}): ${truncateToolContent(m.content, DEFAULT_MAX_HISTORICAL_TOOL_CHARS, name)}`);
       }
-    });
+    }
 
     const transcript = lines.join('\n\n');
-    const maxTranscriptChars = Math.max(2000, Math.floor(calculateInputBudget(options) * 0.8 * 2.5));
+    const maxTranscriptChars = Math.max(TRANSCRIPT_MIN_CHARS, Math.floor(calculateInputBudget(options) * TRANSCRIPT_BUDGET_CHARS_FACTOR));
     // Corte simple, sin el reparto por secciones de truncateToolContent: un `---` dentro de un resultado no divide la transcripción.
     if (transcript.length <= maxTranscriptChars) return transcript;
     return truncateMiddle(transcript, maxTranscriptChars, omitted => `[... Transcript truncated: ${omitted} characters omitted to fit the summarizer budget ...]`);
-  }
-
-  /**
-   * Comprime y consolida de forma segura los turnos antiguos de una conversación.
-   * Por defecto (`keepActiveTurn: true`) resume solo los turnos cerrados anteriores al último mensaje `user`
-   * y conserva intactos ese mensaje `user` y los pasos del turno en curso.
-   */
-  /**
-   * Lo que compressHistory resumiría: el diálogo entre el último checkpoint y el turno en curso (si se conserva).
-   */
-  function compressibleDialogue(messages, keepActiveTurn = true) {
-    const lastCheckpointIndex = messages.findLastIndex(m => m && m._isSummaryBlock);
-    const activeTurnStart = keepActiveTurn ? findActiveTurnStartIndex(messages) : -1;
-    const compressibleEnd = activeTurnStart !== -1 ? activeTurnStart : messages.length;
-    const dialogue = messages.slice(lastCheckpointIndex + 1, compressibleEnd).filter(m => m && m.role && m.role !== 'system');
-    return { activeTurnStart, compressibleEnd, dialogue };
   }
 
   /** Hay diálogo tras el último checkpoint que resumir a petición del usuario (fuera de un turno en marcha). */
@@ -906,6 +871,38 @@
     return Array.isArray(messages) && compressibleDialogue(messages, false).dialogue.length > 0;
   }
 
+  /** Detecta si el texto del resumidor es una llamada a herramienta serializada en JSON en lugar de un resumen. */
+  function isSerializedToolCall(text) {
+    try {
+      const parsed = JSON.parse(text);
+      if (!parsed || typeof parsed !== 'object') return false;
+      if (parsed.name && (parsed.arguments !== undefined || parsed.parameters !== undefined)) return true;
+      return Array.isArray(parsed.tool_calls) && parsed.tool_calls.length > 0;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /**
+   * Plan activo que vivía en turnos compactados sin una llamada más reciente en el turno activo,
+   * para conservarlo dentro del checkpoint.
+   */
+  function resolvePreservedPlan(activeTurnMessages, messages) {
+    const planMeta = getUpdatePlanMeta();
+    if (planMeta.extractLatestPlan(activeTurnMessages)) return null;
+    const latestPlan = planMeta.extractLatestPlan(messages);
+    if (!latestPlan || latestPlan.items.length === 0) return null;
+    return {
+      plan: { ...(latestPlan.goal ? { goal: latestPlan.goal } : {}), items: latestPlan.items },
+      note: planMeta.formatPlanNote(latestPlan.items, latestPlan.goal)
+    };
+  }
+
+  /**
+   * Comprime y consolida de forma segura los turnos antiguos de una conversación.
+   * Por defecto (`keepActiveTurn: true`) resume solo los turnos cerrados anteriores al último mensaje `user`
+   * y conserva intactos ese mensaje `user` y los pasos del turno en curso.
+   */
   async function compressHistory(params = {}) {
     const {
       messages = [],
@@ -921,14 +918,10 @@
     // memory passed to the summarizer; every later closed-turn message is passed verbatim.
     const systemMessages = [];
     let checkpoint = null;
-
-    messages.forEach(m => {
-      if (m && m._isSummaryBlock) {
-        checkpoint = m;
-      } else if (m && m.role === 'system') {
-        systemMessages.push(m);
-      }
-    });
+    for (const m of messages) {
+      if (m && m._isSummaryBlock) checkpoint = m;
+      else if (m && m.role === 'system') systemMessages.push(m);
+    }
 
     const { activeTurnStart, compressibleEnd, dialogue } = compressibleDialogue(messages, options.keepActiveTurn !== false);
     const activeTurnMessages = activeTurnStart !== -1
@@ -939,7 +932,8 @@
       return { messages, compressed: false, reason: dialogue.length === 0 ? 'no_new_dialogue' : 'summarizer_unavailable' };
     }
 
-    const originalTokens = estimateHistoryTokens([...(checkpoint ? [checkpoint] : []), ...dialogue], options.model);
+    const toSummarize = checkpoint ? [checkpoint, ...dialogue] : dialogue;
+    const originalTokens = estimateHistoryTokens(toSummarize);
     let summaryContent = '';
     try {
       const addendum = typeof options.summarizerAddendum === 'string' ? options.summarizerAddendum.trim() : '';
@@ -947,7 +941,7 @@
         systemPrompt: addendum ? `${SUMMARIZER_SYSTEM_PROMPT}\n\n${addendum}` : SUMMARIZER_SYSTEM_PROMPT,
         checkpoint,
         dialogue,
-        messages: [...(checkpoint ? [checkpoint] : []), ...dialogue],
+        messages: toSummarize,
         options
       });
     } catch (err) {
@@ -958,56 +952,31 @@
     if (!trimmedSummary) {
       return { messages, compressed: false, reason: 'empty_summary' };
     }
-
-    try {
-      const parsed = JSON.parse(trimmedSummary);
-      if (parsed && typeof parsed === 'object') {
-        if (parsed.name && (parsed.arguments !== undefined || parsed.parameters !== undefined)) {
-          return { messages, compressed: false, reason: 'invalid_summary' };
-        }
-        if (Array.isArray(parsed.tool_calls) && parsed.tool_calls.length > 0) {
-          return { messages, compressed: false, reason: 'invalid_summary' };
-        }
-      }
-    } catch (_) {
-      // Si no es un JSON válido, el texto no representa una llamada a herramienta serializada.
+    if (isSerializedToolCall(trimmedSummary)) {
+      return { messages, compressed: false, reason: 'invalid_summary' };
     }
 
-    // 5. Construir el bloque de memoria sintético.
-    // Si el plan activo (por ejemplo, puenteado por una pausa de ask_user) vivía en los turnos
-    // compactados sin una llamada más reciente en el turno activo, se conserva en el checkpoint.
-    const planMeta = getUpdatePlanMeta();
-    const activeTurnPlan = planMeta.extractLatestPlan(activeTurnMessages);
-    const latestPlan = activeTurnPlan ? null : planMeta.extractLatestPlan(messages);
-    const preservedPlan = latestPlan && latestPlan.items.length > 0
-      ? { ...(latestPlan.goal ? { goal: latestPlan.goal } : {}), items: latestPlan.items }
-      : null;
-    const summaryWithPlan = preservedPlan
-      ? `${trimmedSummary}\n\n${planMeta.formatPlanNote(preservedPlan.items, preservedPlan.goal)}`
-      : trimmedSummary;
-
+    const preserved = resolvePreservedPlan(activeTurnMessages, messages);
+    const now = Date.now();
     const memoryBlock = {
-      id: `summary_${Date.now()}`,
+      id: `summary_${now}`,
       role: 'system',
-      content: summaryWithPlan,
+      content: preserved ? `${trimmedSummary}\n\n${preserved.note}` : trimmedSummary,
       _isSummaryBlock: true,
-      ...(preservedPlan ? { _plan: preservedPlan } : {}),
+      ...(preserved ? { _plan: preserved.plan } : {}),
       _compressedMetadata: {
-        timestamp: Date.now(),
-        originalMessagesCount: (checkpoint ? 1 : 0) + dialogue.length,
+        timestamp: now,
+        originalMessagesCount: toSummarize.length,
         originalEstimatedTokens: originalTokens,
         replacesThroughIndex: compressibleEnd - 1
       }
     };
 
-    // 6. Ensamblar la nueva historia comprimida conservando el turno en curso
     const newMessages = [
       ...systemMessages,
       memoryBlock,
       ...activeTurnMessages
     ];
-
-    const compressedTokens = estimateHistoryTokens(newMessages, options.model);
 
     return {
       messages: newMessages,
@@ -1017,41 +986,26 @@
         originalMessagesCount: messages.length,
         newMessagesCount: newMessages.length,
         originalTokens,
-        compressedTokens,
-        savedTokens: Math.max(0, originalTokens - estimateMessageTokens(memoryBlock, options.model))
+        compressedTokens: estimateHistoryTokens(newMessages),
+        savedTokens: Math.max(0, originalTokens - estimateMessageTokens(memoryBlock))
       }
     };
   }
 
   /**
-   * Calcula diagnósticos del estado del contexto para telemetría e interfaz de usuario.
-   * @param {Array} messages - Historial de mensajes.
-   * @param {Object} [options={}] - Parámetros de modelo, proveedor y tokens informados.
-   * @returns {Object} Diagnósticos normalizados.
+   * Calcula el estado de ocupación del contexto para el indicador de telemetría.
    */
   function getContextDiagnostics(messages = [], options = {}) {
-    const model = options.model || '';
-    const providerType = options.providerType || 'openai';
     const totalLimit = options.totalContextLimit || DEFAULT_CONTEXT_LIMIT;
-    const budget = calculateInputBudget({ ...options, totalContextLimit: totalLimit });
-
     const isEstimated = options.usedTokens === undefined || options.usedTokens === null;
-    const usedTokens = !isEstimated ? Number(options.usedTokens) : estimateHistoryTokens(messages, model);
+    const usedTokens = !isEstimated ? Number(options.usedTokens) : estimateHistoryTokens(messages);
     const percentUsed = totalLimit > 0 ? Math.min(100, (usedTokens / totalLimit) * 100) : 0;
-    const remainingTokens = Math.max(0, totalLimit - usedTokens);
 
     return {
-      model,
-      providerType,
       totalLimit,
-      budget,
       usedTokens,
-      remainingTokens,
       percentUsed: Number(percentUsed.toFixed(1)),
-      isEstimated,
-      prunedCount: options.prunedCount || 0,
-      excludedCount: options.excludedCount || 0,
-      strategy: options.strategy || (options.excludedCount > 0 ? 'sliding_window_truncated' : 'full_history')
+      isEstimated
     };
   }
 
