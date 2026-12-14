@@ -321,7 +321,7 @@
     return resolveDep('ChatContextManager', './context-manager.js').compressHistory({
       messages,
       summarizeFn: compaction.summarizeFn,
-      options: { model: config.model, ...compaction.options, ...extraOptions }
+      options: { ...compaction.options, ...extraOptions }
     });
   }
 

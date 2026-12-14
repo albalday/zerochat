@@ -21,65 +21,18 @@
 
   // Respaldo prudente cuando el proveedor no publica el límite de contexto del modelo.
   const DEFAULT_CONTEXT_LIMIT = 128000;
-  // Contexto que se asume para un modelo WebLLM sin dato propio.
-  const WEBLLM_DEFAULT_CONTEXT = 4096;
   // Presupuesto de entrada: el contexto menos la salida reservada y un margen de seguridad, con un mínimo.
   const RESERVED_OUTPUT_TOKENS = 4096;
   const SAFETY_MARGIN_RATIO = 0.10;
   const MIN_INPUT_BUDGET = 1024;
 
-  /** Id de una entrada del catálogo de modelos: la cadena misma o su id o nombre. */
-  const catalogModelId = model => (typeof model === 'string' ? model : (model?.id || model?.name || '')).trim();
-
-  /** Entrada del catálogo para un modelo: por id exacto, sin `models/` ni `:latest`, o por sufijo de ruta. */
-  function findModelInCatalog(models, targetModel) {
-    const target = String(targetModel || '').trim().toLowerCase();
-    if (!Array.isArray(models) || !target) return null;
-    const base = id => id.replace(/^models\//, '').replace(/:latest$/, '');
-    const targetBase = base(target);
-    const entries = models.map(model => ({ model, id: catalogModelId(model).toLowerCase() }));
-    const match = entries.find(e => e.id === target)
-      || entries.find(e => base(e.id) === targetBase)
-      || entries.find(e => e.id.endsWith(`/${target}`) || target.endsWith(`/${e.id}`));
-    return match ? match.model : null;
-  }
-
-  /**
-   * Contexto de un modelo según su entrada del catálogo del proveedor: primero el cargado en el
-   * servidor, luego el nominal y por último los tokens máximos declarados; null si no lo publica.
-   */
-  function getModelContextLimit(model, catalog) {
-    const selected = String(model || '').trim();
-    if (!selected) return null;
-    const entry = findModelInCatalog(catalog, selected);
-    const details = entry?.details || entry || {};
-    const meta = details.meta || entry?.meta || {};
-    const smallest = values => {
-      const valid = values.map(Number).filter(value => Number.isFinite(value) && value > 0);
-      return valid.length ? Math.floor(Math.min(...valid)) : null;
-    };
-
-    const active = smallest([details.loaded_context_length, meta.n_ctx]);
-    if (active) return active;
-    const nominal = smallest([
-      details.max_context_length,
-      meta.n_ctx_train,
-      details.context_length ?? entry?.context_length,
-      details.context_window ?? entry?.context_window,
-      details.max_model_len ?? entry?.max_model_len,
-      details.inputTokenLimit ?? entry?.inputTokenLimit
-    ]);
-    if (nominal) return nominal;
-    const declared = smallest([details.max_context_tokens ?? details.max_tokens]);
-    if (declared) return declared;
-    return details.webllmCache || selected.includes('-MLC') ? WEBLLM_DEFAULT_CONTEXT : null;
-  }
+  const resolveTotalLimit = options => options?.totalContextLimit || DEFAULT_CONTEXT_LIMIT;
 
   /**
    * Calcula el presupuesto de entrada disponible deduciendo salida máxima y margen de seguridad.
    */
   function calculateInputBudget(options = {}) {
-    const totalLimit = options.totalContextLimit || DEFAULT_CONTEXT_LIMIT;
+    const totalLimit = resolveTotalLimit(options);
     const safetyMargin = Math.ceil(totalLimit * SAFETY_MARGIN_RATIO);
     return Math.max(MIN_INPUT_BUDGET, totalLimit - RESERVED_OUTPUT_TOKENS - safetyMargin);
   }
@@ -179,7 +132,7 @@
     if (Array.isArray(message.tool_calls)) {
       for (const tc of message.tool_calls) {
         tokens += 10; // Overhead de tool call
-        if (tc && tc.function) {
+        if (tc) {
           const { name, argsText } = readToolCallSpec(tc);
           tokens += estimateTextTokens(name) + estimateTextTokens(argsText);
         }
@@ -298,29 +251,26 @@
    * Los resultados cortos se conservan íntegros y su sobrante se reparte entre los más largos.
    */
   function capToolBatchBlock(block, maxPerToolChars, maxBatchChars) {
-    const toolIndices = [];
-    const serialized = new Map();
+    const toolEntries = [];
     block.forEach((m, idx) => {
-      if (m && m.role === 'tool') {
-        toolIndices.push(idx);
-        serialized.set(idx, serializeContent(m.content));
-      }
+      if (m && m.role === 'tool') toolEntries.push({ idx, text: serializeContent(m.content) });
     });
-    if (toolIndices.length === 0) return block;
+    if (toolEntries.length === 0) return block;
 
-    const cappedLengths = toolIndices.map(idx => Math.min(serialized.get(idx).length, maxPerToolChars));
+    const cappedLengths = toolEntries.map(({ text }) => Math.min(text.length, maxPerToolChars));
     const totalAfterIndividual = cappedLengths.reduce((acc, len) => acc + len, 0);
 
     // Si el lote completo cabe en maxBatchChars (o solo hay una herramienta), basta el techo individual.
-    let limitByIdx = null;
-    if (toolIndices.length > 1 && maxBatchChars && totalAfterIndividual > maxBatchChars) {
-      const { limits } = allocateProportionalLimits(cappedLengths, maxBatchChars, { minShare: 200, maxPerItem: maxPerToolChars });
-      limitByIdx = new Map(toolIndices.map((idx, pos) => [idx, limits[pos]]));
+    let limits = null;
+    if (toolEntries.length > 1 && maxBatchChars && totalAfterIndividual > maxBatchChars) {
+      ({ limits } = allocateProportionalLimits(cappedLengths, maxBatchChars, { minShare: 200, maxPerItem: maxPerToolChars }));
     }
 
-    return block.map((m, idx) => (serialized.has(idx)
-      ? { ...m, content: truncateToolContent(serialized.get(idx), limitByIdx ? limitByIdx.get(idx) : maxPerToolChars, m.name) }
-      : m));
+    const byIdx = new Map(toolEntries.map((entry, pos) => [entry.idx, { text: entry.text, limit: limits ? limits[pos] : maxPerToolChars }]));
+    return block.map((m, idx) => {
+      const entry = byIdx.get(idx);
+      return entry ? { ...m, content: truncateToolContent(entry.text, entry.limit, m.name) } : m;
+    });
   }
 
   /**
@@ -383,17 +333,8 @@
   function pruneHistoricalToolMessage(m) {
     if (!m || m.role !== 'tool') return m;
     const contentStr = serializeContent(m.content);
-
-    if (contentStr.length <= DEFAULT_MAX_HISTORICAL_TOOL_CHARS) {
-      return m;
-    }
-
-    const truncated = truncateToolContent(contentStr, DEFAULT_MAX_HISTORICAL_TOOL_CHARS, m.name || 'tool');
-    return {
-      ...m,
-      content: truncated,
-      _prunedByContextManager: true
-    };
+    if (contentStr.length <= DEFAULT_MAX_HISTORICAL_TOOL_CHARS) return m;
+    return { ...m, content: truncateToolContent(contentStr, DEFAULT_MAX_HISTORICAL_TOOL_CHARS, m.name || 'tool') };
   }
 
   // ==========================================================================
@@ -474,21 +415,34 @@
     return { ...message, content: message.content ? `${message.content}\n\n${text}` : text };
   }
 
+  /** Adjunta una nota textual al primer mensaje de un bloque atómico. */
+  const appendNoteToBlock = (block, note) => [appendTextToMessage(block[0], note), ...block.slice(1)];
+
   /**
    * Poda los pasos del turno en curso (`blocks` desde `lastUserBlockIdx + 1`) cuando no caben en el presupuesto:
    * reaplica el corte recordado, reserva ACTIVE_RECENT_BUDGET_RATIO para los pasos recientes completos y, si aun así
-   * se supera, poda también los recientes hasta el objetivo de histéresis. Modifica `blocks` y devuelve el nuevo
-   * corte de poda y si la ventana debe avanzar también el de exclusión porque la poda no bajó al objetivo.
+   * se supera, poda también los recientes hasta el objetivo de histéresis. Actualiza `blocks` y `blockTokens` y
+   * devuelve el nuevo corte de poda y si la ventana debe avanzar también el de exclusión.
    */
-  function pruneActiveTurn(blocks, { lastUserBlockIdx, pruneEndIdx: previousPruneEndIdx, excludeEndIdx, fixedTokens, lastBlockTokens, inputBudget, pruneBlock }) {
+  function pruneActiveTurn(blocks, blockTokens, { lastUserBlockIdx, pruneEndIdx: previousPruneEndIdx, excludeEndIdx, fixedTokens, lastBlockTokens, inputBudget, pruneBlock }) {
     let pruneEndIdx = previousPruneEndIdx;
-    for (let bIdx = lastUserBlockIdx + 1; bIdx <= pruneEndIdx; bIdx++) blocks[bIdx] = pruneBlock(blocks[bIdx]);
-
     const firstKeptIdx = Math.max(lastUserBlockIdx + 1, excludeEndIdx + 1);
-    const userBlockTokens = estimateHistoryTokens(blocks[lastUserBlockIdx]);
-    const activeTurnTokens = () => fixedTokens + userBlockTokens
-      + blocks.slice(firstKeptIdx).reduce((acc, block) => acc + estimateHistoryTokens(block), 0);
-    if (activeTurnTokens() <= inputBudget) return { pruneEndIdx, exclusionCutDue: false };
+    const applyPrune = bIdx => {
+      blocks[bIdx] = pruneBlock(blocks[bIdx]);
+      blockTokens[bIdx] = estimateHistoryTokens(blocks[bIdx]);
+    };
+
+    for (let bIdx = lastUserBlockIdx + 1; bIdx <= pruneEndIdx; bIdx++) applyPrune(bIdx);
+
+    let total = fixedTokens + blockTokens[lastUserBlockIdx];
+    for (let bIdx = firstKeptIdx; bIdx < blocks.length; bIdx++) total += blockTokens[bIdx];
+    if (total <= inputBudget) return { pruneEndIdx, exclusionCutDue: false };
+
+    const pruneAt = bIdx => {
+      const before = blockTokens[bIdx];
+      applyPrune(bIdx);
+      if (bIdx >= firstKeptIdx) total -= before - blockTokens[bIdx];
+    };
 
     // Pasos recientes completos hasta la reserva (contando el último bloque); los anteriores se podan.
     const recentCapTokens = Math.max(lastBlockTokens, Math.floor(inputBudget * ACTIVE_RECENT_BUDGET_RATIO));
@@ -499,24 +453,20 @@
         newPruneEndIdx = Math.max(newPruneEndIdx, bIdx);
         break;
       }
-      const blockTokens = estimateHistoryTokens(blocks[bIdx]);
-      if (recentUsed + blockTokens > recentCapTokens) {
+      if (recentUsed + blockTokens[bIdx] > recentCapTokens) {
         newPruneEndIdx = bIdx;
         break;
       }
-      recentUsed += blockTokens;
+      recentUsed += blockTokens[bIdx];
     }
-    for (let bIdx = pruneEndIdx + 1; bIdx <= newPruneEndIdx; bIdx++) blocks[bIdx] = pruneBlock(blocks[bIdx]);
+    for (let bIdx = pruneEndIdx + 1; bIdx <= newPruneEndIdx; bIdx++) pruneAt(bIdx);
     pruneEndIdx = Math.max(pruneEndIdx, newPruneEndIdx);
 
     // Si sigue sin caber, se podan también los recientes (nunca el último bloque) hasta el objetivo de histéresis.
     const targetTokens = Math.floor(inputBudget * WINDOW_HYSTERESIS_TARGET_RATIO);
-    let total = activeTurnTokens();
     if (total > inputBudget) {
       for (let bIdx = pruneEndIdx + 1; bIdx < blocks.length; bIdx++) {
-        const before = estimateHistoryTokens(blocks[bIdx]);
-        blocks[bIdx] = pruneBlock(blocks[bIdx]);
-        total -= before - estimateHistoryTokens(blocks[bIdx]);
+        pruneAt(bIdx);
         pruneEndIdx = bIdx;
         if (total <= targetTokens) break;
       }
@@ -529,15 +479,16 @@
    * respeta el corte de exclusión recordado y conserva siempre el `user` del turno en curso, al que adjunta la nota de
    * los pasos del turno que quedan fuera. Si hace falta un corte nuevo, abre margen hasta el objetivo de histéresis.
    */
-  function slideWindow(blocks, { lastUserBlockIdx, excludeEndIdx, exclusionCutDue, fixedTokens, inputBudget }) {
+  function slideWindow(blocks, blockTokens, { lastUserBlockIdx, excludeEndIdx, exclusionCutDue, fixedTokens, inputBudget }) {
     const hasActiveTurn = lastUserBlockIdx !== -1;
     const userBlock = hasActiveTurn ? blocks[lastUserBlockIdx] : null;
-    const userTokens = userBlock ? estimateHistoryTokens(userBlock) : 0;
+    const userTokens = hasActiveTurn ? blockTokens[lastUserBlockIdx] : 0;
     const hadExcludedActive = hasActiveTurn && excludeEndIdx > lastUserBlockIdx;
 
-    const keptWithPreviousCut = blocks.reduce((acc, block, bIdx) => (
-      bIdx === lastUserBlockIdx || bIdx <= excludeEndIdx ? acc : acc + estimateHistoryTokens(block)
-    ), 0);
+    let keptWithPreviousCut = 0;
+    for (let bIdx = 0; bIdx < blocks.length; bIdx++) {
+      if (bIdx !== lastUserBlockIdx && bIdx > excludeEndIdx) keptWithPreviousCut += blockTokens[bIdx];
+    }
     const needsNewCut = exclusionCutDue
       || fixedTokens + userTokens + (hadExcludedActive ? EXCLUDED_STEPS_NOTE_RESERVE_TOKENS : 0) + keptWithPreviousCut > inputBudget;
     const noteReserve = hadExcludedActive || (needsNewCut && hasActiveTurn) ? EXCLUDED_STEPS_NOTE_RESERVE_TOKENS : 0;
@@ -561,28 +512,21 @@
         cutIdx = bIdx;
         break;
       }
-      const blockTokens = estimateHistoryTokens(blocks[bIdx]);
-      if (blockTokens > remaining) {
+      if (blockTokens[bIdx] > remaining) {
         newExcludeEndIdx = Math.max(newExcludeEndIdx, bIdx);
         cutIdx = bIdx;
         break;
       }
       included.unshift(blocks[bIdx]);
-      remaining -= blockTokens;
+      remaining -= blockTokens[bIdx];
     }
 
-    // Queda fuera todo lo anterior al corte salvo el `user` del turno en curso.
-    const excluded = blocks.slice(0, cutIdx + 1).filter((_, bIdx) => bIdx !== lastUserBlockIdx);
     if (userBlock && !reachedUser) {
       const excludedActive = blocks.slice(lastUserBlockIdx + 1, cutIdx + 1);
       const note = excludedActive.length > 0 ? buildExcludedStepsNote(excludedActive) : null;
-      included.unshift(note ? [appendTextToMessage(userBlock[0], note), ...userBlock.slice(1)] : userBlock);
+      included.unshift(note ? appendNoteToBlock(userBlock, note) : userBlock);
     }
-    return {
-      included,
-      excludedCount: excluded.reduce((acc, block) => acc + block.length, 0),
-      excludeEndIdx: newExcludeEndIdx
-    };
+    return { included, excludeEndIdx: newExcludeEndIdx };
   }
 
   /**
@@ -603,17 +547,12 @@
       const userIdx = includedBlocks.findLastIndex(opensTurn);
       if (userIdx !== -1) {
         return {
-          includedBlocks: includedBlocks.map((block, idx) => (
-            idx === userIdx ? [appendTextToMessage(block[0], planNote), ...block.slice(1)] : block
-          )),
+          includedBlocks: includedBlocks.map((block, idx) => (idx === userIdx ? appendNoteToBlock(block, planNote) : block)),
           finalLastBlock
         };
       }
     } else if (opensTurn(finalLastBlock)) {
-      return {
-        includedBlocks,
-        finalLastBlock: [appendTextToMessage(finalLastBlock[0], planNote), ...finalLastBlock.slice(1)]
-      };
+      return { includedBlocks, finalLastBlock: appendNoteToBlock(finalLastBlock, planNote) };
     }
     return { includedBlocks, finalLastBlock };
   }
@@ -624,23 +563,7 @@
    * exclusión del turno en curso para que el prefijo enviado no cambie en cada paso; sin él no hay histéresis.
    */
   function buildOptimizedContext(rawMessages = [], options = {}) {
-    const inputBudget = calculateInputBudget(options);
-    const buildEmptyResult = (messages, systemTokens = 0) => ({
-      messages,
-      diagnostics: {
-        budget: inputBudget,
-        totalTokens: systemTokens,
-        systemTokens,
-        includedCount: messages.length,
-        excludedCount: 0,
-        prunedToolsCount: 0,
-        strategy: 'full_history'
-      }
-    });
-
-    if (!Array.isArray(rawMessages) || rawMessages.length === 0) {
-      return buildEmptyResult([]);
-    }
+    if (!Array.isArray(rawMessages) || rawMessages.length === 0) return [];
 
     // 1. Separar mensajes del Sistema (Header crítico) y bloques de Memoria
     const systemMessages = [];
@@ -649,11 +572,9 @@
       if (m && m.role === 'system') systemMessages.push(m);
       else if (m && m.role) conversationMessages.push(m);
     }
+    if (conversationMessages.length === 0) return systemMessages;
 
-    const systemTokens = estimateHistoryTokens(systemMessages);
-    if (conversationMessages.length === 0) {
-      return buildEmptyResult(systemMessages, systemTokens);
-    }
+    const inputBudget = calculateInputBudget(options);
 
     // 2. El último bloque atómico (último user o paso en curso) se envía siempre, con el techo activo.
     const atomicBlocks = groupIntoAtomicBlocks(conversationMessages);
@@ -663,7 +584,7 @@
 
     const lastBlockTokens = estimateHistoryTokens(processedLastBlock);
     // Lo que se envía siempre: sistema, definiciones de herramientas, calibración y último bloque.
-    const fixedTokens = systemTokens
+    const fixedTokens = estimateHistoryTokens(systemMessages)
       + estimateToolDefinitionsTokens(options.toolDefinitions)
       + normalizeExtraInputTokens(options)
       + lastBlockTokens;
@@ -675,19 +596,14 @@
     const lastUserBlockIdx = lastTurnStartsAtLastBlock ? -1 : atomicBlocks.findLastIndex(opensTurn);
     const hasActiveTurn = lastUserBlockIdx !== -1;
 
-    let prunedToolsCount = 0;
+    // Al podar un bloque se retira también su evidencia visual: el resultado textual ya describe la imagen.
     const pruneBlock = block => block
-      // Al podar un bloque se retira también su evidencia visual: el resultado textual ya describe la imagen.
       .filter(m => !m?.[TOOL_EVIDENCE_FLAG])
-      .map(m => {
-        if (m.role !== 'tool') return m;
-        const pruned = pruneHistoricalToolMessage(m);
-        if (pruned._prunedByContextManager) prunedToolsCount++;
-        return pruned;
-      });
+      .map(m => (m.role === 'tool' ? pruneHistoricalToolMessage(m) : m));
     const blocks = atomicBlocks.map((block, bIdx) => (
       lastTurnStartsAtLastBlock || bIdx < lastUserBlockIdx ? pruneBlock(block) : capActiveBlock(block)
     ));
+    const blockTokens = blocks.map(estimateHistoryTokens);
 
     // Histéresis: el corte de poda y exclusión de la ejecución avanza de una vez y se mantiene mientras los pasos
     // nuevos quepan, preservando el prefijo de la caché KV. Solo vale para el mismo presupuesto y turno.
@@ -699,13 +615,13 @@
     let pruneEndIdx = previousCut ? Math.min(previousCut.pruneEndIdx, lastIdx) : lastUserBlockIdx;
     let exclusionCutDue = false;
     if (hasActiveTurn) {
-      ({ pruneEndIdx, exclusionCutDue } = pruneActiveTurn(blocks, {
+      ({ pruneEndIdx, exclusionCutDue } = pruneActiveTurn(blocks, blockTokens, {
         lastUserBlockIdx, pruneEndIdx, excludeEndIdx, fixedTokens, lastBlockTokens, inputBudget, pruneBlock
       }));
     }
 
     // 4. Ventana deslizante contigua y preservación del plan activo si quedó fuera
-    const window = slideWindow(blocks, { lastUserBlockIdx, excludeEndIdx, exclusionCutDue, fixedTokens, inputBudget });
+    const window = slideWindow(blocks, blockTokens, { lastUserBlockIdx, excludeEndIdx, exclusionCutDue, fixedTokens, inputBudget });
     if (activeTurnCut) {
       activeTurnCut.cut = hasActiveTurn && (pruneEndIdx > lastUserBlockIdx || window.excludeEndIdx >= 0)
         ? { budget: inputBudget, userBlockIdx: lastUserBlockIdx, pruneEndIdx, excludeEndIdx: window.excludeEndIdx }
@@ -717,24 +633,11 @@
     );
 
     // 5. Ensamblado final de la lista de mensajes, sin las marcas internas
-    const finalMessages = [
+    return [
       ...systemMessages,
       ...includedBlocks.flat(),
       ...finalLastBlock
     ].map(stripInternalFlags);
-
-    return {
-      messages: finalMessages,
-      diagnostics: {
-        budget: inputBudget,
-        totalTokens: estimateHistoryTokens(finalMessages),
-        systemTokens,
-        includedCount: finalMessages.length,
-        excludedCount: window.excludedCount,
-        prunedToolsCount,
-        strategy: window.excludedCount > 0 ? 'sliding_window_truncated' : 'full_history'
-      }
-    };
   }
 
   // ==========================================================================
@@ -761,14 +664,15 @@
   }
 
   /**
-   * Lo que compressHistory resumiría: el diálogo entre el último checkpoint y el turno en curso (si se conserva).
+   * Lo que compressHistory resumiría: el checkpoint previo y el diálogo hasta el turno en curso (si se conserva).
    */
   function compressibleDialogue(messages, keepActiveTurn = true) {
     const lastCheckpointIndex = messages.findLastIndex(m => m && m._isSummaryBlock);
+    const checkpoint = lastCheckpointIndex !== -1 ? messages[lastCheckpointIndex] : null;
     const activeTurnStart = keepActiveTurn ? findActiveTurnStartIndex(messages) : -1;
     const compressibleEnd = activeTurnStart !== -1 ? activeTurnStart : messages.length;
     const dialogue = messages.slice(lastCheckpointIndex + 1, compressibleEnd).filter(m => m && m.role && m.role !== 'system');
-    return { activeTurnStart, compressibleEnd, dialogue };
+    return { checkpoint, activeTurnStart, compressibleEnd, dialogue };
   }
 
   /**
@@ -903,59 +807,32 @@
    * Por defecto (`keepActiveTurn: true`) resume solo los turnos cerrados anteriores al último mensaje `user`
    * y conserva intactos ese mensaje `user` y los pasos del turno en curso.
    */
-  async function compressHistory(params = {}) {
-    const {
-      messages = [],
-      summarizeFn = null,
-      options = {}
-    } = params;
+  async function compressHistory({ messages = [], summarizeFn = null, options = {} } = {}) {
+    if (!Array.isArray(messages) || messages.length === 0) return { messages: [], compressed: false };
 
-    if (!Array.isArray(messages) || messages.length === 0) {
-      return { messages: [], compressed: false, reason: 'empty_messages' };
-    }
-
-    // Preserve permanent system messages. A checkpoint is the only historical
-    // memory passed to the summarizer; every later closed-turn message is passed verbatim.
-    const systemMessages = [];
-    let checkpoint = null;
-    for (const m of messages) {
-      if (m && m._isSummaryBlock) checkpoint = m;
-      else if (m && m.role === 'system') systemMessages.push(m);
-    }
-
-    const { activeTurnStart, compressibleEnd, dialogue } = compressibleDialogue(messages, options.keepActiveTurn !== false);
-    const activeTurnMessages = activeTurnStart !== -1
-      ? messages.slice(activeTurnStart).filter(m => m && m.role && m.role !== 'system')
-      : [];
-
-    if (dialogue.length === 0 || typeof summarizeFn !== 'function') {
-      return { messages, compressed: false, reason: dialogue.length === 0 ? 'no_new_dialogue' : 'summarizer_unavailable' };
-    }
+    const { checkpoint, activeTurnStart, compressibleEnd, dialogue } = compressibleDialogue(messages, options.keepActiveTurn !== false);
+    if (dialogue.length === 0 || typeof summarizeFn !== 'function') return { messages, compressed: false };
 
     const toSummarize = checkpoint ? [checkpoint, ...dialogue] : dialogue;
-    const originalTokens = estimateHistoryTokens(toSummarize);
     let summaryContent = '';
     try {
       const addendum = typeof options.summarizerAddendum === 'string' ? options.summarizerAddendum.trim() : '';
       summaryContent = await summarizeFn({
         systemPrompt: addendum ? `${SUMMARIZER_SYSTEM_PROMPT}\n\n${addendum}` : SUMMARIZER_SYSTEM_PROMPT,
-        checkpoint,
-        dialogue,
         messages: toSummarize,
         options
       });
-    } catch (err) {
-      return { messages, compressed: false, reason: 'summarization_failed', error: err };
+    } catch (_) {
+      return { messages, compressed: false };
     }
 
     const trimmedSummary = typeof summaryContent === 'string' ? summaryContent.trim() : '';
-    if (!trimmedSummary) {
-      return { messages, compressed: false, reason: 'empty_summary' };
-    }
-    if (isSerializedToolCall(trimmedSummary)) {
-      return { messages, compressed: false, reason: 'invalid_summary' };
-    }
+    if (!trimmedSummary || isSerializedToolCall(trimmedSummary)) return { messages, compressed: false };
 
+    const systemMessages = messages.filter(m => m && m.role === 'system' && !m._isSummaryBlock);
+    const activeTurnMessages = activeTurnStart !== -1
+      ? messages.slice(activeTurnStart).filter(m => m && m.role && m.role !== 'system')
+      : [];
     const preserved = resolvePreservedPlan(activeTurnMessages, messages);
     const now = Date.now();
     const memoryBlock = {
@@ -967,28 +844,14 @@
       _compressedMetadata: {
         timestamp: now,
         originalMessagesCount: toSummarize.length,
-        originalEstimatedTokens: originalTokens,
+        originalEstimatedTokens: estimateHistoryTokens(toSummarize),
         replacesThroughIndex: compressibleEnd - 1
       }
     };
 
-    const newMessages = [
-      ...systemMessages,
-      memoryBlock,
-      ...activeTurnMessages
-    ];
-
     return {
-      messages: newMessages,
-      compressed: true,
-      memoryBlock,
-      diagnostics: {
-        originalMessagesCount: messages.length,
-        newMessagesCount: newMessages.length,
-        originalTokens,
-        compressedTokens: estimateHistoryTokens(newMessages),
-        savedTokens: Math.max(0, originalTokens - estimateMessageTokens(memoryBlock))
-      }
+      messages: [...systemMessages, memoryBlock, ...activeTurnMessages],
+      compressed: true
     };
   }
 
@@ -996,7 +859,7 @@
    * Calcula el estado de ocupación del contexto para el indicador de telemetría.
    */
   function getContextDiagnostics(messages = [], options = {}) {
-    const totalLimit = options.totalContextLimit || DEFAULT_CONTEXT_LIMIT;
+    const totalLimit = resolveTotalLimit(options);
     const isEstimated = options.usedTokens === undefined || options.usedTokens === null;
     const usedTokens = !isEstimated ? Number(options.usedTokens) : estimateHistoryTokens(messages);
     const percentUsed = totalLimit > 0 ? Math.min(100, (usedTokens / totalLimit) * 100) : 0;
@@ -1010,10 +873,6 @@
   }
 
   return {
-    WEBLLM_DEFAULT_CONTEXT,
-    catalogModelId,
-    findModelInCatalog,
-    getModelContextLimit,
     calculateInputBudget,
     estimateTextTokens,
     estimateMessageTokens,

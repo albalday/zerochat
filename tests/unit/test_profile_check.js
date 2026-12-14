@@ -52,7 +52,7 @@ test('ProfileCheck - servidor caído, clave rechazada, error del servidor o mode
     assert.deepEqual(checkState(), { status: 'error', reason, message }, reason);
     assert.equal(limit(), null, reason);
   }
-  t.mock.method(require('../../js/context-manager.js'), 'findModelInCatalog', () => { throw new Error('catalog broke'); });
+  t.mock.method(require('../../js/model-catalog.js'), 'findModelInCatalog', () => { throw new Error('catalog broke'); });
   await checkWith(t, OPENAI, { success: true, models: [{ id: 'gemma' }] });
   assert.deepEqual(checkState(), { status: 'error', reason: 'unreachable', message: 'catalog broke' });
 });

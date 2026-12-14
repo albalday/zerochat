@@ -21,7 +21,7 @@
   const getProfiles = () => resolveDep('ChatProfileRepository', './profile-repository.js');
   const getApi = () => resolveDep('ChatAPI', './api.js');
   const getProviders = () => resolveDep('ChatProviders', './providers.js');
-  const getContextManager = () => resolveDep('ChatContextManager', './context-manager.js');
+  const getModelCatalog = () => resolveDep('ChatModelCatalog', './model-catalog.js');
 
   let sequence = 0;
   let latest = Promise.resolve();
@@ -52,7 +52,7 @@
     const manualNum = Number(config.contextWindow);
     const manualLimit = Number.isFinite(manualNum) && manualNum > 0 ? Math.floor(manualNum) : null;
     if (config.apiType === 'webllm') {
-      const size = manualLimit || Number(config.webllmConfig?.context_window_size) || getContextManager().WEBLLM_DEFAULT_CONTEXT;
+      const size = manualLimit || Number(config.webllmConfig?.context_window_size) || getModelCatalog().WEBLLM_DEFAULT_CONTEXT;
       return { status: 'unchecked', reason: '', message: '', contextLimit: size };
     }
     const unchecked = reason => ({ status: 'unchecked', reason, message: '', contextLimit: manualLimit });
@@ -72,11 +72,11 @@
       return { status: 'error', reason: failureReason(message), message, contextLimit: manualLimit };
     }
     const models = Array.isArray(listing.models) ? listing.models : [];
-    const ContextManager = getContextManager();
-    if (!ContextManager.findModelInCatalog(models, config.model)) {
+    const ModelCatalog = getModelCatalog();
+    if (!ModelCatalog.findModelInCatalog(models, config.model)) {
       return { status: 'error', reason: 'model_not_found', message: config.model, contextLimit: manualLimit };
     }
-    return { status: 'ready', reason: '', message: '', contextLimit: manualLimit || ContextManager.getModelContextLimit(config.model, models) };
+    return { status: 'ready', reason: '', message: '', contextLimit: manualLimit || ModelCatalog.getModelContextLimit(config.model, models) };
   }
 
   /** Comprueba la configuración dada y publica el resultado, salvo que otra comprobación posterior la haya relevado. */

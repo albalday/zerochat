@@ -230,12 +230,10 @@
     }
 
     // Optimización dinámica de contexto, presupuesto de tokens y ventana deslizante
-    const optimization = getContextManager().buildOptimizedContext(messages, {
-      model: appConfig.model,
+    return getContextManager().buildOptimizedContext(messages, {
       totalContextLimit: appConfig.modelContextLimit,
       ...options
     });
-    return optimization.messages;
   }
 
   /**

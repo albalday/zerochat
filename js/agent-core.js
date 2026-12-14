@@ -799,18 +799,15 @@
           // del prompt de sistema efectivo, las definiciones de herramientas y la calibración con promptTokens.
           let preparedMessages = await prepareStepMessages(workingMessages);
           const effectiveSystemTokens = ContextManager.estimateHistoryTokens(
-            preparedMessages.filter(m => m && m.role === 'system' && !m._isSummaryBlock),
-            connection.model
+            preparedMessages.filter(m => m && m.role === 'system' && !m._isSummaryBlock)
           );
           const workingSystemTokens = ContextManager.estimateHistoryTokens(
-            workingMessages.filter(m => m && m.role === 'system' && !m._isSummaryBlock),
-            connection.model
+            workingMessages.filter(m => m && m.role === 'system' && !m._isSummaryBlock)
           );
           const extraSystemTokens = Math.max(0, effectiveSystemTokens - workingSystemTokens);
 
           const compactionOptions = {
             ...connection.contextOptions,
-            model: connection.model,
             toolDefinitions: stepToolDefinitions,
             extraInputTokens: calibratedInputOffset + extraSystemTokens
           };
@@ -832,7 +829,7 @@
             }
           }
 
-          const estimatedStepInput = ContextManager.estimateHistoryTokens(preparedMessages, connection.model)
+          const estimatedStepInput = ContextManager.estimateHistoryTokens(preparedMessages)
             + ContextManager.estimateToolDefinitionsTokens(stepToolDefinitions);
 
           const step = await this.requestStep({

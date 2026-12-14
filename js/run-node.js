@@ -24,6 +24,9 @@
     const ContextManager = require('./context-manager.js');
     globalThis.ChatContextManager = ContextManager;
 
+    const ModelCatalog = require('./model-catalog.js');
+    globalThis.ChatModelCatalog = ModelCatalog;
+
     const Config = require('./config-store.js');
     globalThis.ChatConfig = Config;
 

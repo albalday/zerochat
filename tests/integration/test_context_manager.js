@@ -110,12 +110,11 @@ test('ContextManager - Preservación obligatoria de System Prompt y Último Mens
   const result = ChatContextManager.buildOptimizedContext(messages, SMALLEST_CONTEXT);
 
   // Debe contener el System Prompt y la Pregunta Actual
-  const roles = result.messages.map(m => m.role);
+  const roles = result.map(m => m.role);
   assert.ok(roles.includes('system'), 'Debe preservar el System Prompt');
-  assert.equal(result.messages[0].content, 'INSTRUCCIÓN CRÍTICA DE SISTEMA');
-  assert.equal(result.messages[result.messages.length - 1].content, 'PREGUNTA ACTUAL DEL USUARIO');
-  assert.ok(result.diagnostics.excludedCount > 0, 'Debe haber excluido mensajes antiguos');
-  assert.equal(result.diagnostics.strategy, 'sliding_window_truncated');
+  assert.equal(result[0].content, 'INSTRUCCIÓN CRÍTICA DE SISTEMA');
+  assert.equal(result.at(-1).content, 'PREGUNTA ACTUAL DEL USUARIO');
+  assert.ok(result.length < messages.length, 'Debe haber excluido mensajes antiguos');
 });
 
 test('ContextManager - buildOptimizedContext preserva pares atómicos, poda tools históricas y da margen al turno activo RAG', () => {
@@ -128,10 +127,10 @@ test('ContextManager - buildOptimizedContext preserva pares atómicos, poda tool
     { role: 'user', content: 'Segundo mensaje' }
   ];
   const atomic = ChatContextManager.buildOptimizedContext(atomicMessages, { totalContextLimit: 150000 });
-  const toolIdx = atomic.messages.findIndex(m => m.role === 'tool');
+  const toolIdx = atomic.findIndex(m => m.role === 'tool');
   assert.ok(toolIdx > 0);
-  assert.equal(atomic.messages[toolIdx - 1].role, 'assistant');
-  assert.ok(atomic.messages[toolIdx - 1].tool_calls);
+  assert.equal(atomic[toolIdx - 1].role, 'assistant');
+  assert.ok(atomic[toolIdx - 1].tool_calls);
 
   const hugeMessages = [
     { role: 'system', content: 'Sistema' },
@@ -142,10 +141,10 @@ test('ContextManager - buildOptimizedContext preserva pares atómicos, poda tool
     { role: 'user', content: '¿Qué más dice?' }
   ];
   const pruned = ChatContextManager.buildOptimizedContext(hugeMessages, { totalContextLimit: 150000 });
-  const prunedTool = pruned.messages.find(m => m.role === 'tool');
+  const prunedTool = pruned.find(m => m.role === 'tool');
   assert.ok(prunedTool.content.length <= 4000);
   assert.ok(prunedTool.content.includes('Truncated by ChatContextManager'));
-  assert.equal(pruned.diagnostics.prunedToolsCount, 1);
+  assert.equal('_prunedByContextManager' in prunedTool, false, 'No debe filtrar marcas internas a los mensajes salientes');
 
   const tableContent = '### Financials\n\n' + 'FILA_CONTABLE_'.repeat(2000);
   const activeRag = ChatContextManager.buildOptimizedContext([
@@ -153,8 +152,8 @@ test('ContextManager - buildOptimizedContext preserva pares atómicos, poda tool
     { role: 'user', content: 'Dame el EBITDA de Walmart.' },
     { role: 'assistant', content: null, tool_calls: [{ id: 'call_read', function: { name: 'knowledge_read', arguments: '{"chunkIds":["c1"]}' } }] },
     { role: 'tool', tool_call_id: 'call_read', name: 'knowledge_read', content: tableContent }
-  ], { model: 'configured-model', totalContextLimit: 150000 });
-  const ragTool = activeRag.messages.find(m => m.role === 'tool');
+  ], { totalContextLimit: 150000 });
+  const ragTool = activeRag.find(m => m.role === 'tool');
   assert.ok(!ragTool.content.includes('Truncated by ChatContextManager'));
   assert.equal(ragTool.content.length, tableContent.length);
 });
@@ -187,11 +186,10 @@ test('ContextManager - preserva salidas intactas entre pasos del turno activo y 
     { role: 'tool', tool_call_id: 'c4', name: 'check_agents', content: step3Over }
   ], { totalContextLimit: 150000 });
 
-  const byId = Object.fromEntries(multiStep.messages.filter(m => m.role === 'tool').map(m => [m.tool_call_id, m.content]));
+  const byId = Object.fromEntries(multiStep.filter(m => m.role === 'tool').map(m => [m.tool_call_id, m.content]));
   // Turno pasado cerrado: borde exacto N=4000 intacto, N+1=4001 truncado
   assert.match(byId.c0, /Truncated by ChatContextManager/);
   assert.equal(byId.c0b, closedTurnExact);
-  assert.equal(multiStep.diagnostics.prunedToolsCount, 1);
   // Turno en curso: pasos previos (c1, c2) intactos y paso activo en borde exacto N=64000 intacto, N+1=64001 truncado
   assert.equal(byId.c1, step1Output);
   assert.equal(byId.c2, step2Output);
@@ -206,7 +204,7 @@ test('ContextManager - preserva salidas intactas entre pasos del turno activo y 
     { role: 'assistant', content: null, tool_calls: [{ id: 'cs', function: { name: 'read_file', arguments: '{}' } }] },
     { role: 'tool', tool_call_id: 'cs', name: 'read_file', content: 'X'.repeat(10000) }
   ], SMALLEST_CONTEXT);
-  const smallTool = smallModel.messages.find(m => m.role === 'tool');
+  const smallTool = smallModel.find(m => m.role === 'tool');
   assert.match(smallTool.content, /Truncated by ChatContextManager/);
 });
 
@@ -223,10 +221,10 @@ test('ContextManager - ventana deslizante contigua sin huecos y tope agregado po
     { role: 'assistant', content: null, tool_calls: [{ id: 'small', function: { name: 'read_file', arguments: '{}' } }] },
     { role: 'tool', tool_call_id: 'small', name: 'read_file', content: 'reciente' }
   ], SMALLEST_CONTEXT);
-  const contents = contiguous.messages.map(m => m.content);
+  const contents = contiguous.map(m => m.content);
   assert.equal(contents.includes('Antiguo pequeño'), false, 'No debe saltar el bloque grande para colar turnos más antiguos');
   assert.equal(contents.some(c => typeof c === 'string' && c.startsWith('Petición actual')), true, 'Debe preservar siempre el mensaje user del turno en curso');
-  assert.equal(contiguous.messages.at(-1).content, 'reciente');
+  assert.equal(contiguous.at(-1).content, 'reciente');
 
   // La nota de cambio de modelo no abre turno: el user del turno en curso sigue siendo la petición de la persona.
   const afterSwitch = ChatContextManager.buildOptimizedContext([
@@ -238,8 +236,8 @@ test('ContextManager - ventana deslizante contigua sin huecos y tope agregado po
     { role: 'assistant', content: null, tool_calls: [{ id: 'small', function: { name: 'read_file', arguments: '{}' } }] },
     { role: 'tool', tool_call_id: 'small', name: 'read_file', content: 'reciente' }
   ], SMALLEST_CONTEXT);
-  assert.equal(afterSwitch.messages.some(m => typeof m.content === 'string' && m.content.startsWith('Petición actual')), true);
-  assert.equal(afterSwitch.messages.some(m => ChatContextManager.TURN_CONTINUATION_FLAG in m), false, 'La marca no viaja al proveedor');
+  assert.equal(afterSwitch.some(m => typeof m.content === 'string' && m.content.startsWith('Petición actual')), true);
+  assert.equal(afterSwitch.some(m => ChatContextManager.TURN_CONTINUATION_FLAG in m), false, 'La marca no viaja al proveedor');
 
   // 2. Tope agregado por lote de herramientas paralelas en borde exacto N y N+1 (en 150K: inputBudget=130904 -> batchMax=117813)
   const makeBatch = (len1, len2) => ChatContextManager.buildOptimizedContext([
@@ -256,19 +254,19 @@ test('ContextManager - ventana deslizante contigua sin huecos y tope agregado po
   // Presupuesto de lote para 150K: floor(130904 * 0.30 * 3) = 117813 chars.
   // Borde exacto N = 58906 + 58907 = 117813 -> ambos intactos.
   const atLimit = makeBatch(58906, 58907);
-  const atLimitTools = atLimit.messages.filter(m => m.role === 'tool');
+  const atLimitTools = atLimit.filter(m => m.role === 'tool');
   assert.equal(atLimitTools[0].content.length, 58906);
   assert.equal(atLimitTools[1].content.length, 58907);
 
   // Borde N+1 = 58907 + 58907 = 117814 -> ambos se truncan al reparto proporcional (58906) con aviso.
   const overLimit = makeBatch(58907, 58907);
-  const overLimitTools = overLimit.messages.filter(m => m.role === 'tool');
+  const overLimitTools = overLimit.filter(m => m.role === 'tool');
   assert.match(overLimitTools[0].content, /Truncated by ChatContextManager/);
   assert.match(overLimitTools[1].content, /Truncated by ChatContextManager/);
 
   // Un resultado corto en el mismo lote se conserva entero y cede su cuota al grande.
   const uneven = makeBatch(1000, 64000);
-  const unevenTools = uneven.messages.filter(m => m.role === 'tool');
+  const unevenTools = uneven.filter(m => m.role === 'tool');
   assert.equal(unevenTools[0].content.length, 1000);
   assert.equal(unevenTools[1].content.length, 64000);
 });
@@ -296,27 +294,28 @@ test('ContextManager - poda intra-turno con histéresis, presupuesto de pasos re
     );
     const out = ChatContextManager.buildOptimizedContext(messages, { totalContextLimit: 150000, activeTurnCut });
     // El prefijo se conserva si lo enviado en el paso anterior sigue siendo el principio de lo que se envía ahora.
-    const sent = JSON.stringify(out.messages);
+    const sent = JSON.stringify(out);
     if (prevSent !== null && !sent.startsWith(prevSent.slice(0, -1))) changedSteps.push(step);
     prevSent = sent;
     if (step === 14) step14Result = out;
     lastResult = out;
   }
+  const budget150k = ChatContextManager.calculateInputBudget({ totalContextLimit: 150000 });
   // En el paso 14 (~15 pasos de 60 KB), todos los pasos siguen presentes gracias a la poda (0 excluidos).
-  assert.equal(step14Result.diagnostics.excludedCount, 0);
-  assert.ok(step14Result.diagnostics.prunedToolsCount >= 10);
+  assert.equal(step14Result.length, 2 + 15 * 2);
+  assert.ok(step14Result.filter(m => m.role === 'tool' && m.content.includes('Truncated by ChatContextManager')).length >= 10);
   // Tras cada corte el prefijo se mantiene al menos un paso: nunca cambia en dos pasos seguidos.
   const consecutive = changedSteps.filter((step, i) => i > 0 && step === changedSteps[i - 1] + 1);
   assert.deepEqual(consecutive, [], `Cambios de prefijo en pasos seguidos: ${changedSteps.join(',')}`);
-  assert.ok(lastResult.diagnostics.excludedCount > 0, 'Con 60 pasos el corte de exclusión ha avanzado');
-  assert.ok(lastResult.diagnostics.totalTokens <= lastResult.diagnostics.budget);
+  assert.ok(lastResult.length < messages.length, 'Con 60 pasos el corte de exclusión ha avanzado');
+  assert.ok(ChatContextManager.estimateHistoryTokens(lastResult) <= budget150k);
   assert.ok(activeTurnCut.cut, 'El corte del turno queda en el estado de la ejecución');
 
   // El corte es de la ejecución que lo guardó: otra con el mismo mensaje y sus primeros pasos no lo hereda.
   const retry = messages.slice(0, 2 + 3 * 2);
   const retryOut = ChatContextManager.buildOptimizedContext(retry, { totalContextLimit: 150000, activeTurnCut: { cut: null } });
-  assert.equal(retryOut.diagnostics.excludedCount, 0);
-  assert.equal(retryOut.diagnostics.prunedToolsCount, 0);
+  assert.equal(retryOut.length, retry.length);
+  assert.equal(retryOut.filter(m => m.role === 'tool' && m.content.includes('Truncated by ChatContextManager')).length, 0);
 
   // Nota sintética determinista cuando la ventana excluye pasos del turno activo (presupuesto estrecho)
   // y prueba en borde exacto N / N+1 sobre el tope real (EXCLUDED_STEPS_NOTE_MAX_CHARS = 4000).
@@ -331,10 +330,10 @@ test('ContextManager - poda intra-turno con histéresis, presupuesto de pasos re
     );
   }
   const withNote = ChatContextManager.buildOptimizedContext(tightMessages, SMALLEST_CONTEXT);
-  assert.ok(withNote.diagnostics.excludedCount > 0);
-  assert.equal(withNote.messages[1].role, 'user');
-  assert.match(withNote.messages[1].content, /Earlier tool calls in this turn omitted/);
-  assert.match(withNote.messages[1].content, /read_file\(\{"path":"f0\.js"\}\)/);
+  assert.ok(withNote.length < tightMessages.length);
+  assert.equal(withNote[1].role, 'user');
+  assert.match(withNote[1].content, /Earlier tool calls in this turn omitted/);
+  assert.match(withNote[1].content, /read_file\(\{"path":"f0\.js"\}\)/);
 
   // Borde exacto N=4000 y N+1=4001 sobre el tope real de la nota sintética (EXCLUDED_STEPS_NOTE_MAX_CHARS).
   // Los argumentos de las primeras llamadas (siempre excluidas) se alargan hasta que la nota mide justo el tope.
@@ -348,7 +347,7 @@ test('ContextManager - poda intra-turno con histéresis, presupuesto de pasos re
       );
     }
     const out = ChatContextManager.buildOptimizedContext(msgs, { totalContextLimit: limitForBudget(6000) });
-    return out.messages[1].content.slice('Analiza.\n\n'.length);
+    return out[1].content.slice('Analiza.\n\n'.length);
   };
   const padsFor = extra => {
     const pads = [];
@@ -455,9 +454,7 @@ test('ContextManager - compressHistory encadena checkpoints acumulativos conserv
   });
   assert.equal(firstRes.compressed, true);
   assert.ok(firstInput.systemPrompt.includes('cumulative'));
-  assert.equal(firstInput.checkpoint, null);
-  assert.equal(firstInput.dialogue.length, 2);
-  assert.deepEqual(firstInput.messages, firstInput.dialogue);
+  assert.deepEqual(firstInput.messages, history.slice(1, 3));
   assert.equal(firstRes.messages.length, 3);
   assert.equal(firstRes.messages[1]._isSummaryBlock, true);
   assert.equal(firstRes.messages[2].role, 'user');
@@ -481,10 +478,8 @@ test('ContextManager - compressHistory encadena checkpoints acumulativos conserv
     messages: nextHistory,
     summarizeFn: async input => { secondInput = input; return 'Checkpoint 2'; }
   });
-  assert.equal(secondInput.checkpoint, checkpoint);
-  assert.deepEqual(secondInput.dialogue, nextHistory.slice(2, 6));
-  assert.equal(secondInput.dialogue[2].content, toolResult);
   assert.deepEqual(secondInput.messages, [checkpoint, ...nextHistory.slice(2, 6)]);
+  assert.equal(secondInput.messages[3].content, toolResult);
   assert.equal(secondRes.messages[1].content, 'Checkpoint 2');
   assert.deepEqual(secondRes.messages.slice(2), nextHistory.slice(6));
 
@@ -515,7 +510,6 @@ test('ContextManager - compressHistory rechaza summarizeFn nulo, vacíos o llama
 
   const noFn = await ChatContextManager.compressHistory({ messages, summarizeFn: null });
   assert.equal(noFn.compressed, false);
-  assert.equal(noFn.reason, 'summarizer_unavailable');
   assert.equal(noFn.messages, messages);
 
   const jsonResult = await ChatContextManager.compressHistory({
@@ -523,21 +517,19 @@ test('ContextManager - compressHistory rechaza summarizeFn nulo, vacíos o llama
     summarizeFn: async () => '{"name": "run_command", "arguments": {"command": "git status"}}'
   });
   assert.equal(jsonResult.compressed, false);
-  assert.equal(jsonResult.reason, 'invalid_summary');
 
   const emptyResult = await ChatContextManager.compressHistory({
     messages,
     summarizeFn: async () => '   \n  '
   });
   assert.equal(emptyResult.compressed, false);
-  assert.equal(emptyResult.reason, 'empty_summary');
 
   const okResult = await ChatContextManager.compressHistory({
     messages,
     summarizeFn: async () => 'Resumen consolidado válido.'
   });
   assert.equal(okResult.compressed, true);
-  assert.equal(okResult.memoryBlock.content, 'Resumen consolidado válido.');
+  assert.equal(okResult.messages.find(m => m._isSummaryBlock).content, 'Resumen consolidado válido.');
   assert.equal(okResult.messages.at(-1).content, 'turno actual');
 
   // Poda progresiva intra-turno: cuando el turno activo supera inputBudget por sí solo, poda pasos antiguos del turno
@@ -552,12 +544,11 @@ test('ContextManager - compressHistory rechaza summarizeFn nulo, vacíos o llama
     { role: 'assistant', content: null, tool_calls: [{ id: 't5', function: { name: 'read_file', arguments: '{"p":"5"}' } }] },
     { role: 'tool', tool_call_id: 't5', name: 'read_file', content: 'D'.repeat(6000) }
   ], { totalContextLimit: limitForBudget(8000) });
-  const activeTools = activeOverflow.messages.filter(m => m.role === 'tool');
+  const activeTools = activeOverflow.filter(m => m.role === 'tool');
   // Los pasos antiguos (t1-t3) se podan y, al no bajar al objetivo de histéresis, salen con su nota tras el user; los
   // recientes que caben en la reserva siguen con el techo activo (7200 con este presupuesto) y el último, intacto.
-  assert.equal(activeOverflow.diagnostics.prunedToolsCount, 3);
-  assert.equal(activeOverflow.messages[1].role, 'user');
-  assert.match(activeOverflow.messages[1].content, /3 steps, 3 calls[\s\S]*read_file\(\{"p":"1"\}\)[\s\S]*read_file\(\{"p":"3"\}\)/);
+  assert.equal(activeOverflow[1].role, 'user');
+  assert.match(activeOverflow[1].content, /3 steps, 3 calls[\s\S]*read_file\(\{"p":"1"\}\)[\s\S]*read_file\(\{"p":"3"\}\)/);
   assert.deepEqual(activeTools.map(m => m.tool_call_id), ['t4', 't5']);
   assert.ok(activeTools[0].content.length > 4000 && activeTools[0].content.length <= 7200);
   assert.equal(activeTools[1].content, 'D'.repeat(6000));

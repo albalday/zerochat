@@ -199,8 +199,8 @@ test('ContextManager - protege el plan del turno activo (y pausas ask_user), no 
     { role: 'user', content: 'Turno 3: tema distinto' }
   ];
   const builtClosed = ContextManager.buildOptimizedContext(closedThenNew, { totalContextLimit: 7000 });
-  assert.equal(builtClosed.messages[0].content, systemMsg.content);
-  assert.ok(!builtClosed.messages.at(-1).content.includes('Current turn plan'));
+  assert.equal(builtClosed[0].content, systemMsg.content);
+  assert.ok(!builtClosed.at(-1).content.includes('Current turn plan'));
 
   // 2. Corte de exclusión intra-turno (M89): conserva goal e ítems en el user activo sin tocar system.
   const activeTurn = [
@@ -218,8 +218,8 @@ test('ContextManager - protege el plan del turno activo (y pausas ask_user), no 
     activeTurn.push({ role: 'tool', tool_call_id: `t_${i}`, name: 'read_file', content: filler });
   }
   const cutIntraTurn = ContextManager.buildOptimizedContext(activeTurn, { totalContextLimit: 8000 });
-  assert.equal(cutIntraTurn.messages[0].content, systemMsg.content);
-  const activeUserMsg = cutIntraTurn.messages.find(m => m.role === 'user');
+  assert.equal(cutIntraTurn[0].content, systemMsg.content);
+  const activeUserMsg = cutIntraTurn.find(m => m.role === 'user');
   assert.ok(activeUserMsg.content.includes('Goal: Cerrar incidencia #42'));
   assert.ok(activeUserMsg.content.includes('Pasar pruebas'));
 
@@ -237,14 +237,15 @@ test('ContextManager - protege el plan del turno activo (y pausas ask_user), no 
     summarizeFn: async () => 'Resumen previo.'
   });
   assert.equal(compressed.compressed, true);
-  assert.equal(compressed.memoryBlock._plan.goal, 'Meta global');
-  assert.equal(compressed.memoryBlock._plan.items.length, 2);
-  assert.ok(compressed.memoryBlock.content.includes('Goal: Meta global'));
+  const checkpoint = compressed.messages.find(m => m._isSummaryBlock);
+  assert.equal(checkpoint._plan.goal, 'Meta global');
+  assert.equal(checkpoint._plan.items.length, 2);
+  assert.ok(checkpoint.content.includes('Goal: Meta global'));
   assert.equal(UpdatePlanMeta.extractLatestPlan(compressed.messages)?.goal, 'Meta global');
 
   const builtAfterCompact = ContextManager.buildOptimizedContext(compressed.messages, { totalContextLimit: 128000 });
-  assert.equal(builtAfterCompact.messages[0].content, systemMsg.content);
-  assert.ok(!builtAfterCompact.messages.at(-1).content.includes('Current turn plan'));
+  assert.equal(builtAfterCompact[0].content, systemMsg.content);
+  assert.ok(!builtAfterCompact.at(-1).content.includes('Current turn plan'));
 
   // 4. Compactación de un turno cerrado NO arrastra el plan antiguo al checkpoint.
   const closedCompressed = await ContextManager.compressHistory({
@@ -258,7 +259,7 @@ test('ContextManager - protege el plan del turno activo (y pausas ask_user), no 
     ],
     summarizeFn: async () => 'Resumen.'
   });
-  assert.equal(closedCompressed.memoryBlock._plan, undefined);
+  assert.equal(closedCompressed.messages.find(m => m._isSummaryBlock)._plan, undefined);
 });
 
 test('AgentRuntime - consumeTurnNotices envía el aviso de ítem eliminado en la siguiente vuelta sin tocar system ni persistirlo', async () => {
