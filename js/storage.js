@@ -20,7 +20,10 @@
   const BACKEND_SESSION_COOKIE_PREFIX = 'zerochat_backend_session_v2_';
   const BACKEND_SESSION_MAX_AGE_SECONDS = 26 * 60 * 60;
   // Campos opcionales de un mensaje que se guardan cuando están presentes.
-  const OPTIONAL_MESSAGE_FIELDS = ['tool_calls', 'tool_call_id', 'name', 'stats', 'contextDateAnchor', 'images', 'commandNotes', '_isSummaryBlock', '_compressedMetadata'];
+  const OPTIONAL_MESSAGE_FIELDS = ['tool_calls', 'tool_call_id', 'name', 'stats', 'contextDateAnchor', 'images', 'commandNotes', '_isSummaryBlock', '_plan', '_compressedMetadata'];
+  // Tope de tamaño de un blob en bytes: coincide con MAX_BLOB_SIZE en py/storage/db.py.
+  const MAX_BLOB_SIZE = 50 * 1024 * 1024;
+  const BLOB_ID_PATTERN = /^[0-9a-f]{64}$/;
   let lastClearAllStorageError = '';
   const memoryStorageFallback = new Map();
   const syncedBlobIds = new Set();
@@ -510,7 +513,7 @@
     return requestBackend('zerochat/conversations/save', { conversation: sessionMeta, messages: list });
   }
 
-  /** Sube al servidor una conversación (usando append si el prefijo ya sincronizado no cambió) y la marca sincronizada. */
+  /** Sube al servidor una conversación (usando append si el prefijo ya sincronizado no cambió). */
   async function uploadConversation(sessionMeta, preparedMessages) {
     ensureBlobSyncCache();
     const prev = syncedPrefixByConv.get(sessionMeta.id);
@@ -543,7 +546,6 @@
     const nextPrefix = buildSyncedPrefix(preparedMessages);
     if (nextPrefix) syncedPrefixByConv.set(sessionMeta.id, nextPrefix);
     else syncedPrefixByConv.delete(sessionMeta.id);
-    await markSynced(sessionMeta.id, sessionMeta.updatedAt);
   }
 
   /**
@@ -555,6 +557,7 @@
       try {
         const { history, ...header } = await readLocalConversation(record.id);
         await uploadConversation(header, history);
+        await markSynced(header.id, header.updatedAt);
       } catch (error) {
         console.warn(`[ChatStorage] Could not upload conversation ${record.id}:`, error);
       }
@@ -797,10 +800,18 @@
     const localWrite = writeLocalConversation(meta, preparedMessages);
     if (isBackendConnected()) {
       if (deferLocal) {
-        localWrite.catch(error => console.warn('[Storage] Background local save failed:', error));
+        const backgroundWrite = localWrite.then(
+          () => true,
+          error => { console.warn('[ChatStorage] Background local save failed:', error); return false; }
+        );
         await uploadConversation(meta, preparedMessages);
+        // markSynced espera a que localWrite escriba meta.updatedAt en IndexedDB para evitar la carrera.
+        backgroundWrite
+          .then(ok => (ok ? markSynced(meta.id, meta.updatedAt) : null))
+          .catch(error => console.warn('[ChatStorage] Background markSynced failed:', error));
       } else {
         await Promise.all([localWrite, uploadConversation(meta, preparedMessages)]);
+        await markSynced(meta.id, meta.updatedAt);
       }
     } else {
       await localWrite;
@@ -916,8 +927,14 @@
     }
 
     if (!bytes || bytes.length === 0) throw new Error('Blob data cannot be empty');
+    if (bytes.length > MAX_BLOB_SIZE) {
+      throw new Error(`Blob size (${bytes.length} bytes) exceeds maximum allowed (${MAX_BLOB_SIZE} bytes)`);
+    }
 
-    const id = (blob.id || (await computeBlobId(bytes))).trim().toLowerCase();
+    const id = (blob.id ? String(blob.id) : (await computeBlobId(bytes))).trim().toLowerCase();
+    if (!BLOB_ID_PATTERN.test(id)) {
+      throw new Error('Invalid blob id (must be a 64-character SHA-256 hex digest)');
+    }
     const size = typeof blob.size === 'number' ? blob.size : bytes.length;
     const now = Date.now();
     const record = {
@@ -1027,6 +1044,7 @@
     deleteConversation,
     deleteConversations,
     CONVERSATION_NOT_DOWNLOADED,
+    MAX_BLOB_SIZE,
     renameConversation,
     saveBlob,
     getBlob

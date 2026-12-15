@@ -146,6 +146,7 @@ describe('Servidor local zerochat.py', () => {
     // En el tope llegan al método (que rechaza los parámetros con un error JSON-RPC, HTTP 200); un byte más es 413.
     assert.deepEqual([await statusAt('tools/list', MiB), await statusAt('tools/list', MiB + 1)], [200, 413]);
     assert.deepEqual([await statusAt('zerochat/conversations/save', 64 * MiB), await statusAt('zerochat/conversations/save', 64 * MiB + 1)], [200, 413]);
+    assert.deepEqual([await statusAt('zerochat/conversations/append', 64 * MiB), await statusAt('zerochat/conversations/append', 64 * MiB + 1)], [200, 413]);
     // El de los blobs es el mayor: por encima ni se lee el cuerpo.
     assert.deepEqual([await statusAt('zerochat/blobs/put', 72 * MiB), await statusAt('zerochat/blobs/put', 72 * MiB + 1)], [200, 413]);
   });

@@ -144,6 +144,14 @@ test('Backend Higiene - paridad JS-Python de niveles de razonamiento, contexto d
   };
   const pyPathTools = [...new Set([...parsePyTupleSet('READ_PATH_TOOLS'), ...parsePyTupleSet('WRITE_PATH_TOOLS')])].sort();
   assert.deepEqual([...Mcp.LOCAL_PATH_TOOLS].sort(), pyPathTools);
+
+  // Paridad de MAX_BLOB_SIZE entre py/storage/db.py y js/storage.js.
+  const Storage = require('../../js/storage.js');
+  const dbSource = fs.readFileSync(path.join(PY_DIR, 'storage', 'db.py'), 'utf8');
+  const maxBlobMatch = dbSource.match(/^MAX_BLOB_SIZE\s*=\s*([^\n#]+)/m);
+  assert.ok(maxBlobMatch, 'MAX_BLOB_SIZE debe existir en storage/db.py');
+  const pyMaxBlob = maxBlobMatch[1].trim().split('*').reduce((acc, part) => acc * Number(part.trim()), 1);
+  assert.equal(Storage.MAX_BLOB_SIZE, pyMaxBlob);
 });
 
 test('Backend Higiene - paridad entre CLI_PROFILE_SPECS y CLI_ADAPTERS', () => {

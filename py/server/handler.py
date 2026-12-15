@@ -105,6 +105,7 @@ CLIENT_DETAIL_HEADERS = ("Host", "Origin", "User-Agent")
 LARGE_BODY_LIMITS = {
     "zerochat/blobs/put": MAX_BLOB_HTTP_BYTES,
     "zerochat/conversations/save": MAX_CONVERSATION_SAVE_BYTES,
+    "zerochat/conversations/append": MAX_CONVERSATION_SAVE_BYTES,
     "zerochat/run/export": RUN_EXPORT_MAX_BODY_BYTES,
     "zerochat/files/write": MAX_FILE_WRITE_BODY_BYTES,
     "zerochat/rag/documents/part": RAG_PART_MAX_BYTES,

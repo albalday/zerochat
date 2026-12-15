@@ -144,6 +144,7 @@ test('Storage IndexedDB - preserva el orden, los metadatos de sesión e imágene
   // 1. Conversación agéntica + perfil + serverRun
   const agenticId = 'test_agentic_turn_session';
   const agenticHistory = [
+    { id: 'sum_1', role: 'system', content: 'Resumen previo', _isSummaryBlock: true, _plan: { goal: 'Migrar', items: [{ text: 'Paso 1', status: 'done' }] } },
     { id: 'u1', role: 'user', content: 'Grafica esto', commandNotes: 'Background commands that finished since your last turn: ...' },
     {
       id: 'a1_turn_0_assistant',
@@ -163,16 +164,17 @@ test('Storage IndexedDB - preserva el orden, los metadatos de sesión e imágene
   ];
   await Storage.saveConversation({ id: agenticId, title: 'Chat con herramientas', profileId: 'deepseek', reasoningEffort: 'high', serverRun: true, agent: 'informes.diario' }, agenticHistory);
   const loaded = await Storage.getConversation(agenticId);
-  assert.equal(loaded.history.length, 4);
+  assert.equal(loaded.history.length, 5);
   assert.equal(loaded.profileId, 'deepseek');
   assert.equal(loaded.reasoningEffort, 'high');
   assert.equal(loaded.serverRun, true);
   assert.equal(loaded.agent, 'informes.diario');
-  assert.equal(loaded.history[0].commandNotes, 'Background commands that finished since your last turn: ...');
-  assert.equal('commandNotes' in loaded.history[3], false);
-  assert.equal(loaded.history[2].images[0].action, 'screenshot');
-  assert.equal(loaded.history[2].images[0].url, 'http://example.com');
-  assert.ok(loaded.history[2].images[0].blobId);
+  assert.deepEqual(loaded.history[0]._plan, { goal: 'Migrar', items: [{ text: 'Paso 1', status: 'done' }] });
+  assert.equal(loaded.history[1].commandNotes, 'Background commands that finished since your last turn: ...');
+  assert.equal('commandNotes' in loaded.history[4], false);
+  assert.equal(loaded.history[3].images[0].action, 'screenshot');
+  assert.equal(loaded.history[3].images[0].url, 'http://example.com');
+  assert.ok(loaded.history[3].images[0].blobId);
   const listItem = (await Storage.getConversationsList()).find(c => c.id === agenticId);
   assert.equal(listItem.profileId, 'deepseek');
   assert.equal(listItem.reasoningEffort, 'high');
@@ -471,6 +473,58 @@ test('Storage IndexedDB - gestión, deduplicación y validación de bordes en bl
   await assert.rejects(Storage.saveBlob(null), /Blob data is required/);
   await assert.rejects(Storage.saveBlob({}), /Blob data cannot be empty/);
   await assert.rejects(Storage.saveBlob({ bytes: new Uint8Array(0) }), /Blob data cannot be empty/);
+  await assert.rejects(Storage.saveBlob({ bytes, id: 'not-a-sha256' }), /Invalid blob id/);
+  // Borde exacto N y N+1 en MAX_BLOB_SIZE.
+  const atLimit = await Storage.saveBlob({
+    bytes: new Uint8Array(Storage.MAX_BLOB_SIZE),
+    dataUrl: 'data:application/octet-stream;base64,AA==',
+    id: 'a'.repeat(64)
+  });
+  assert.equal(atLimit.size, Storage.MAX_BLOB_SIZE);
+  await assert.rejects(
+    Storage.saveBlob({ bytes: new Uint8Array(Storage.MAX_BLOB_SIZE + 1), dataUrl: 'data:application/octet-stream;base64,AA==' }),
+    /exceeds maximum allowed/
+  );
+});
+
+test('Storage.saveConversation marca synced incluso si el backend responde antes que la escritura local', async t => {
+  const MCP = require('../../js/mcp.js');
+  await clearConversations(Storage);
+  let connected = true;
+  const rpcCalls = [];
+  const remoteRecord = { id: 'race_conv', title: 'Race', createdAt: 100, updatedAt: 500, messageCount: 1 };
+  t.mock.method(MCP.manager, 'isConnected', () => connected);
+  t.mock.method(MCP.manager, 'request', async (method, params) => {
+    rpcCalls.push(method);
+    if (method === 'zerochat/conversations/save') return { conversation: params.conversation, conversationsRev: 'rev-race' };
+    if (method === 'zerochat/conversations/list') return { conversations: [remoteRecord] };
+    throw new Error(`Unexpected RPC ${method}`);
+  });
+
+  // Retrasa solo la apertura de IndexedDB de writeLocalConversation para que uploadConversation acabe primero.
+  const originalOpen = Database.openDatabase;
+  let delayedOnce = false;
+  Database.openDatabase = async () => {
+    if (!delayedOnce) {
+      delayedOnce = true;
+      await new Promise(resolve => setTimeout(resolve, 25));
+    }
+    return originalOpen();
+  };
+  try {
+    await Storage.saveConversation(
+      { id: 'race_conv', title: 'Race', createdAt: 100, updatedAt: 500 },
+      [{ id: 'm1', role: 'user', content: 'hola' }]
+    );
+  } finally {
+    Database.openDatabase = originalOpen;
+  }
+
+  rpcCalls.length = 0;
+  await Storage.getConversationsList();
+  assert.deepEqual(rpcCalls, ['zerochat/conversations/list'], 'La copia local quedó synced y no se re-sube');
+  connected = false;
+  await clearConversations(Storage);
 });
 
 test('Storage.searchConversations busca en servidor sin descargar pendientes y combina locales sin sincronizar', async t => {
