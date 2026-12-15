@@ -764,3 +764,92 @@ class AgentPurgeTest(unittest.TestCase):
         self.assertEqual(self.remaining(), {"ok_old2"})
         with unittest.mock.patch.object(zerochat.time, "time", return_value=self.now / 1000 + 24 * 3600):
             self.assertEqual(zerochat.purge_agent_conversations(), ["ok_old2"])
+
+
+class ConversationTrafficRpcTest(unittest.TestCase):
+    def setUp(self):
+        use_data_dir(self)
+
+    def test_conditional_get_search_y_conversations_rev(self):
+        saved, err, _ = zerochat.dispatch_conversations("zerochat/conversations/save", {
+            "conversation": {"id": "c1", "title": "Informe Anual", "updatedAt": 1000},
+            "messages": [{"id": "m1", "role": "user", "content": "Texto con acento: canción"}],
+        })
+        self.assertIsNone(err)
+        self.assertEqual(saved["conversationsRev"], zerochat.conversations_revision())
+
+        # knownUpdatedAt coincidente devuelve unchanged sin leer mensajes.
+        unchanged, err, _ = zerochat.dispatch_conversations("zerochat/conversations/get", {"id": "c1", "knownUpdatedAt": 1000})
+        self.assertIsNone(err)
+        self.assertEqual(unchanged, {"unchanged": True, "updatedAt": 1000})
+
+        # knownUpdatedAt distinto devuelve la conversación completa.
+        fetched, err, _ = zerochat.dispatch_conversations("zerochat/conversations/get", {"id": "c1", "knownUpdatedAt": 999})
+        self.assertIsNone(err)
+        self.assertEqual(len(fetched["conversation"]["history"]), 1)
+
+        # Búsqueda por título y por contenido (insensible a mayúsculas con Unicode).
+        by_title, err, _ = zerochat.dispatch_conversations("zerochat/conversations/search", {"query": "anual"})
+        self.assertIsNone(err)
+        self.assertEqual(by_title["ids"], ["c1"])
+        by_body, err, _ = zerochat.dispatch_conversations("zerochat/conversations/search", {"query": "CANCIÓN"})
+        self.assertIsNone(err)
+        self.assertEqual(by_body["ids"], ["c1"])
+
+        # rename y delete devuelven la nueva conversationsRev.
+        renamed, err, _ = zerochat.dispatch_conversations("zerochat/conversations/rename", {"id": "c1", "title": "Nuevo"})
+        self.assertIsNone(err)
+        self.assertEqual(renamed["conversationsRev"], zerochat.conversations_revision())
+        deleted, err, _ = zerochat.dispatch_conversations("zerochat/conversations/delete", {"id": "c1"})
+        self.assertIsNone(err)
+        self.assertEqual(deleted["conversationsRev"], zerochat.conversations_revision())
+
+    def test_guardado_y_lectura_incremental_con_fallback_seguro(self):
+        # 1. Guardado inicial de 2 mensajes.
+        res1, err, _ = zerochat.dispatch_conversations("zerochat/conversations/save", {
+            "conversation": {"id": "inc_1", "title": "Chat largo", "updatedAt": 1000},
+            "messages": [
+                {"id": "m1", "role": "user", "content": "uno"},
+                {"id": "m2", "role": "assistant", "content": "dos"},
+            ],
+        })
+        self.assertIsNone(err)
+        self.assertEqual(res1["conversation"]["messageCount"], 2)
+
+        # 2. Guardado incremental añade el tercer mensaje verificando prevMessageId.
+        res2, err, _ = zerochat.dispatch_conversations("zerochat/conversations/append", {
+            "conversation": {"id": "inc_1", "title": "Chat largo", "updatedAt": 2000},
+            "messages": [{"id": "m3", "role": "user", "content": "tres"}],
+            "appendFrom": 2,
+            "prevMessageId": "m2",
+        })
+        self.assertIsNone(err)
+        self.assertNotIn("fullSaveRequired", res2)
+        self.assertEqual(res2["conversation"]["messageCount"], 3)
+
+        # 3. Si prevMessageId o appendFrom no coinciden, pide guardado completo sin tocar SQLite.
+        mismatch, err, _ = zerochat.dispatch_conversations("zerochat/conversations/append", {
+            "conversation": {"id": "inc_1", "title": "Chat largo", "updatedAt": 3000},
+            "messages": [{"id": "m4", "role": "assistant", "content": "cuatro"}],
+            "appendFrom": 3,
+            "prevMessageId": "otro_id",
+        })
+        self.assertIsNone(err)
+        self.assertEqual(mismatch, {"fullSaveRequired": True})
+
+        # 4. Lectura incremental con afterPosition=2 y expectedPrevId=m2 devuelve solo m3.
+        inc_get, err, _ = zerochat.dispatch_conversations("zerochat/conversations/get", {
+            "id": "inc_1", "afterPosition": 2, "expectedPrevId": "m2",
+        })
+        self.assertIsNone(err)
+        self.assertTrue(inc_get["conversation"]["incremental"])
+        self.assertEqual(inc_get["conversation"]["afterPosition"], 2)
+        self.assertEqual([m["id"] for m in inc_get["conversation"]["history"]], ["m3"])
+
+        # 5. Con expectedPrevId distinto hace fallback a la conversación completa.
+        full_get, err, _ = zerochat.dispatch_conversations("zerochat/conversations/get", {
+            "id": "inc_1", "afterPosition": 2, "expectedPrevId": "desfasado",
+        })
+        self.assertIsNone(err)
+        self.assertNotIn("incremental", full_get["conversation"])
+        self.assertEqual([m["id"] for m in full_get["conversation"]["history"]], ["m1", "m2", "m3"])

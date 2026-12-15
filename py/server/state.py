@@ -136,6 +136,11 @@ def mark_browser_active():
         _WATCHDOG_COND.notify_all()
 
 
+def _external_tools_rev(tools: list[dict]) -> str:
+    encoded = json.dumps(tools, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    return hashlib.sha256(encoded).hexdigest()[:16]
+
+
 def _live_state_rev(state: dict) -> str:
     stable = {
         **state,
@@ -157,6 +162,7 @@ def live_state(ctx: SecurityContext, focus_conversation_id: str | None = None, l
     (avisos y errores nuevos del servidor cuando se indica log_seq).
     """
     runs, focus_run = list_server_runs(focus_conversation_id)
+    external_tools = GLOBAL_MCP_MANAGER.tools()
     state: dict = {
         "serverId": get_server_id(),
         "cwd": str(ctx.workspace_dir),
@@ -164,7 +170,8 @@ def live_state(ctx: SecurityContext, focus_conversation_id: str | None = None, l
         "exit_on_close": EXIT_ON_CLOSE,
         "playwright": playwright_status(),
         "servers": GLOBAL_MCP_MANAGER.list_servers(),
-        "externalTools": GLOBAL_MCP_MANAGER.tools(),
+        "externalTools": external_tools,
+        "externalToolsRev": _external_tools_rev(external_tools),
         "runs": runs,
         "focus_run": focus_run,
         "conversations_rev": conversations_revision(),
@@ -179,12 +186,29 @@ def live_state(ctx: SecurityContext, focus_conversation_id: str | None = None, l
     return state
 
 
+def _trim_live_state(state: dict, since_rev: str | None, since_tools_rev: str | None) -> dict:
+    """Reduce el payload del latido: si rev no cambió devuelve solo rev/unchanged (+ jobs activos y logs);
+    si rev cambió pero externalToolsRev coincide, omite los esquemas pesados de externalTools."""
+    if since_rev and state["rev"] == since_rev:
+        slim: dict = {"rev": state["rev"], "unchanged": True}
+        if state.get("jobs"):
+            slim["jobs"] = state["jobs"]
+        if state.get("server_logs"):
+            slim["server_logs"] = state["server_logs"]
+            slim["server_log_seq"] = state["server_log_seq"]
+        return slim
+    if since_tools_rev and state.get("externalToolsRev") == since_tools_rev:
+        state.pop("externalTools", None)
+    return state
+
+
 def wait_live_state(
     ctx: SecurityContext,
     focus_conversation_id: str | None = None,
     since_rev: str | None = None,
     wait_ms: int = 0,
     log_seq: int | None = None,
+    since_tools_rev: str | None = None,
 ) -> dict:
     """Devuelve el estado vivo; con since_rev y wait_ms espera a que cambie su firma sin sondeo activo."""
     deadline = time.monotonic() + min(max(0, wait_ms), LONG_POLL_MAX_WAIT_MS) / 1000.0
@@ -193,10 +217,10 @@ def wait_live_state(
             seq = _LIVE_STATE_SEQ
         state = live_state(ctx, focus_conversation_id, log_seq=log_seq)
         if not since_rev or state["rev"] != since_rev or state.get("server_logs") or _SERVER_SHUTTING_DOWN.is_set():
-            return state
+            return _trim_live_state(state, since_rev, since_tools_rev)
         remaining = deadline - time.monotonic()
         if remaining <= 0:
-            return state
+            return _trim_live_state(state, since_rev, since_tools_rev)
         slice_s = min(remaining, _EXTERNAL_RUN_POLL_SECONDS) if _rereads_runs(state) else remaining
         with _LIVE_STATE_COND:
             if _LIVE_STATE_SEQ == seq and not _SERVER_SHUTTING_DOWN.is_set():

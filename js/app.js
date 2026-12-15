@@ -892,7 +892,7 @@
     });
     // Cambios en SQLite fuera de esta pestaña (p. ej. zerochat --prompt u otra pestaña) refrescan el historial.
     State.subscribe(state => state.mcp.conversationsRev, (rev, previousRev) => {
-      if (rev && previousRev && rev !== previousRev) {
+      if (rev && previousRev && rev !== previousRev && !MCP.manager.consumeLocalConversationsRev(rev)) {
         ConversationService.loadSessionsFromStorage(getConversationServiceOptions())
           .catch(error => console.warn('[App] Could not refresh sessions from backend:', error));
       }

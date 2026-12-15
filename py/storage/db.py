@@ -506,14 +506,47 @@ def get_conversation_updated_at(session_id: str) -> int | None:
         return int(row["updated_at"]) if row else None
 
 
-def get_conversation(session_id: str) -> dict | None:
-    """Recupera una conversación completa con sus mensajes ordenados por posición."""
+def search_conversations(query: str) -> list[str]:
+    """IDs de conversaciones cuyo título o contenido de algún mensaje contiene `query` (sin distinguir mayúsculas)."""
+    if not isinstance(query, str):
+        raise ValueError("query debe ser texto")
+    needle = query.strip().lower()
+    if not needle:
+        return []
+    with open_storage() as conn:
+        matches: set[str] = {
+            row["id"]
+            for row in conn.execute("SELECT id, title FROM conversations;")
+            if needle in (row["title"] or "").lower()
+        }
+        for row in conn.execute("SELECT conversation_id, content FROM messages;"):
+            cid = row["conversation_id"]
+            if cid not in matches and needle in (row["content"] or "").lower():
+                matches.add(cid)
+        return sorted(matches)
+
+
+def get_conversation(session_id: str, after_position: int | None = None, expected_prev_id: str | None = None) -> dict | None:
+    """Recupera una conversación con sus mensajes ordenados por posición.
+    Con after_position > 0 y expected_prev_id coincidente con el mensaje en after_position - 1,
+    devuelve solo los mensajes nuevos (incremental=True); si el prefijo cambió, devuelve la conversación completa."""
     clean_id = _validate_conversation_id(session_id)
     with open_storage() as conn:
         conv_row = conn.execute("SELECT * FROM conversations WHERE id = ?;", (clean_id,)).fetchone()
         if not conv_row:
             return None
         header = _row_to_conversation_header(conv_row)
+        if isinstance(after_position, int) and not isinstance(after_position, bool) and after_position > 0 and isinstance(expected_prev_id, str) and expected_prev_id:
+            prev_row = conn.execute(
+                "SELECT id FROM messages WHERE conversation_id = ? AND position = ?;",
+                (clean_id, after_position - 1),
+            ).fetchone()
+            if prev_row and prev_row["id"] == expected_prev_id and header["messageCount"] >= after_position:
+                msg_rows = conn.execute(
+                    "SELECT * FROM messages WHERE conversation_id = ? AND position >= ? ORDER BY position ASC;",
+                    (clean_id, after_position),
+                ).fetchall()
+                return {**header, "history": [_row_to_message(row) for row in msg_rows], "incremental": True, "afterPosition": after_position}
         msg_rows = conn.execute(
             "SELECT * FROM messages WHERE conversation_id = ? ORDER BY position ASC;",
             (clean_id,)
@@ -607,9 +640,9 @@ def _merge_saved_header(existing, session_meta: dict, created_at: int, title: st
     return created_at, title, extra
 
 
-def _replace_messages(conn: sqlite3.Connection, session_id: str, messages: list[dict]):
-    conn.execute("DELETE FROM messages WHERE conversation_id = ?;", (session_id,))
-    for pos, msg in enumerate(messages):
+def _insert_messages(conn: sqlite3.Connection, session_id: str, messages: list[dict], start_pos: int = 0):
+    for offset, msg in enumerate(messages):
+        pos = start_pos + offset
         msg_id = str(msg.get("id") or "").strip() or f"msg_{session_id}_{pos}"
         role = str(msg.get("role") or "user").strip()
         content = "" if msg.get("content") is None else str(msg.get("content"))
@@ -618,6 +651,11 @@ def _replace_messages(conn: sqlite3.Connection, session_id: str, messages: list[
             INSERT INTO messages (conversation_id, position, id, role, content, extra_json)
             VALUES (?, ?, ?, ?, ?, ?);
         """, (session_id, pos, msg_id, role, content, json.dumps(extra) if extra else "{}"))
+
+
+def _replace_messages(conn: sqlite3.Connection, session_id: str, messages: list[dict]):
+    conn.execute("DELETE FROM messages WHERE conversation_id = ?;", (session_id,))
+    _insert_messages(conn, session_id, messages, start_pos=0)
 
 
 def _replace_conversation_blobs(conn: sqlite3.Connection, session_id: str, blob_ids: set[str]):
@@ -675,6 +713,66 @@ def save_conversation(session_meta: dict, messages: list[dict] | None = None) ->
             """, (session_id, title, created_at, updated_at, len(messages), json.dumps(extra, ensure_ascii=False) if extra else "{}"))
             _replace_messages(conn, session_id, messages)
             _replace_conversation_blobs(conn, session_id, new_blob_ids)
+        row = conn.execute("SELECT * FROM conversations WHERE id = ?;", (session_id,)).fetchone()
+        saved = _row_to_conversation_header(row)
+    notify_live_change()
+    return saved
+
+
+def append_conversation_messages(
+    session_meta: dict,
+    new_messages: list[dict] | None,
+    append_from: int,
+    prev_message_id: str,
+) -> dict | None:
+    """Añade mensajes al final de una conversación existente si su prefijo (message_count == append_from y
+    mensaje en append_from - 1 con id == prev_message_id) coincide; devuelve None si hace falta guardado completo."""
+    if not isinstance(session_meta, dict):
+        raise ValueError("Los metadatos de la conversación deben ser un objeto")
+    if new_messages is None:
+        new_messages = []
+    if not isinstance(new_messages, list) or not all(isinstance(msg, dict) for msg in new_messages):
+        raise ValueError("Los mensajes de la conversación deben ser una lista de objetos")
+    if not isinstance(append_from, int) or isinstance(append_from, bool) or append_from <= 0:
+        return None
+    if not isinstance(prev_message_id, str) or not prev_message_id:
+        return None
+
+    session_id = _validate_conversation_id(session_meta.get("id"))
+    raw_title = session_meta.get("title")
+    title = _validate_conversation_title("" if raw_title is None else raw_title, allow_empty=True)
+    now = int(time.time() * 1000)
+    created_at = int(session_meta.get("createdAt") or now)
+    updated_at = int(session_meta.get("updatedAt") or now)
+    extra = _conversation_extra(session_meta)
+    new_blob_ids = _extract_message_blob_ids(new_messages)
+
+    with open_storage() as conn:
+        with _immediate_transaction(conn):
+            existing = conn.execute(
+                "SELECT created_at, extra_json, title, message_count FROM conversations WHERE id = ?;",
+                (session_id,),
+            ).fetchone()
+            if not existing or int(existing["message_count"]) != append_from:
+                return None
+            prev_row = conn.execute(
+                "SELECT id FROM messages WHERE conversation_id = ? AND position = ?;",
+                (session_id, append_from - 1),
+            ).fetchone()
+            if not prev_row or prev_row["id"] != prev_message_id:
+                return None
+            created_at, title, extra = _merge_saved_header(existing, session_meta, created_at, title, extra)
+            conn.execute("""
+                UPDATE conversations
+                SET title = ?, updated_at = ?, message_count = ?, extra_json = ?
+                WHERE id = ?;
+            """, (title, updated_at, append_from + len(new_messages), json.dumps(extra, ensure_ascii=False) if extra else "{}", session_id))
+            _insert_messages(conn, session_id, new_messages, start_pos=append_from)
+            if new_blob_ids:
+                conn.executemany(
+                    "INSERT OR IGNORE INTO conversation_blobs (conversation_id, blob_id) VALUES (?, ?);",
+                    [(session_id, blob_id) for blob_id in new_blob_ids],
+                )
         row = conn.execute("SELECT * FROM conversations WHERE id = ?;", (session_id,)).fetchone()
         saved = _row_to_conversation_header(row)
     notify_live_change()

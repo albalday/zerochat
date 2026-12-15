@@ -46,6 +46,7 @@
   const LOCAL_PROVIDER_ID = 'mcp_prov_mcp_proxy';
   const EXTERNAL_PROVIDER_ID = 'mcp_prov_mcp_external';
   const DEFAULT_TIMEOUT_MS = 15000;
+  const REQUEST_GZIP_MIN_BYTES = 8192;
   const LOCAL_COMMAND_TOOL = 'run_command';
   const LOCAL_WAIT_TOOL = 'check_command';
 
@@ -81,15 +82,16 @@
 
   /** Playwright del servicio instalado según el último latido; null mientras no se sabe. */
   const playwrightInstalled = () => getState().get('mcp').playwright?.installed ?? null;
-  // Lo que el servidor retiene cada latido sin cambios. La firma `rev` no cuenta lo que cambia sin parar
-  // (tiempo y última línea de cada comando), así que esta espera es también cada cuánto se refresca.
-  const HEARTBEAT_WAIT_MS = 10000;
-  const HEARTBEAT_TIMEOUT_MS = HEARTBEAT_WAIT_MS + Utils.LONG_POLL_MARGIN_MS;
+  // Lo que el servidor retiene cada latido sin cambios: 25 s en reposo (por debajo del watchdog de 60 s) y 10 s
+  // con comandos en marcha, para refrescar su tiempo y última línea (excluidos de la firma `rev`).
+  const HEARTBEAT_IDLE_WAIT_MS = 25000;
+  const HEARTBEAT_BUSY_WAIT_MS = 10000;
+  const HEARTBEAT_TIMEOUT_MS = HEARTBEAT_IDLE_WAIT_MS + Utils.LONG_POLL_MARGIN_MS;
   const RECONNECT_INTERVAL_MS = 10000;
   // Código con el que el servidor avisa de que la carpeta del proyecto de la pestaña ya no existe.
   const PROJECT_GONE_CODE = -32003;
-  // Plazo de los sondeos al servidor local (conexión, comprobación y reconexión).
-  const PROBE_TIMEOUT_MS = 1500;
+  // Plazo de los sondeos al servidor local (conexión, comprobación y reconexión), holgado para túneles y redes lentas.
+  const PROBE_TIMEOUT_MS = 4500;
   // Lo que el servidor local informa en vivo, vacío mientras no hay conexión.
   const LIVE_RESET = Object.freeze({ serverInfo: null, tools: [], externalServers: [], externalTools: [], commandJobs: [], exitOnClose: false, playwright: null, serverRuns: [], focusRun: null, conversationsRev: '' });
   const UNREACHABLE_SERVER_ERROR = 'Cannot reach the local server at that address and port. Make sure zerochat is running in your terminal.';
@@ -170,6 +172,19 @@
   /** Motivo de un error para el usuario: el mensaje del servidor JSON-RPC sin el prefijo técnico del cliente. */
   const errorReason = error => String(error?.rpcError?.message || error?.message || error);
 
+  /** Comprime con gzip un cuerpo JSON grande si CompressionStream está disponible y reduce su tamaño. */
+  async function compressRequestBody(text) {
+    if (typeof CompressionStream !== 'function' || typeof Response !== 'function' || typeof Blob !== 'function') return null;
+    try {
+      const raw = new TextEncoder().encode(text);
+      const stream = new Blob([raw]).stream().pipeThrough(new CompressionStream('gzip'));
+      const compressed = new Uint8Array(await new Response(stream).arrayBuffer());
+      return compressed.byteLength < raw.byteLength ? compressed : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
   /**
    * Cliente de Protocolo MCP (Model Context Protocol) basado en JSON-RPC 2.0 sobre HTTP.
    */
@@ -222,11 +237,20 @@
     async request(method, params = {}, options = {}) {
       if (!this.url) throw new Error(`MCP server '${this.name}' has no URL.`);
       const id = this.requestId++;
-      const body = JSON.stringify({ jsonrpc: '2.0', id, method, params });
+      const jsonBody = JSON.stringify({ jsonrpc: '2.0', id, method, params });
+      const headers = this.buildRequestHeaders(options);
+      let body = jsonBody;
+      if (method !== 'zerochat/login' && jsonBody.length >= REQUEST_GZIP_MIN_BYTES) {
+        const compressed = await compressRequestBody(jsonBody);
+        if (compressed) {
+          body = compressed;
+          headers['Content-Encoding'] = 'gzip';
+        }
+      }
       // Con señal propia (las herramientas) cancela quien llama: un comando puede durar minutos.
       const res = await fetchWithTimeout(this.url, {
         method: 'POST',
-        headers: this.buildRequestHeaders(options),
+        headers,
         body,
         signal: options.signal
       }, options.timeoutMs ?? (options.signal ? 0 : this.timeoutMs));
@@ -261,7 +285,7 @@
         serverInfo: this.serverInfo,
         capabilities: this.serverCapabilities,
         tools: Array.isArray(result?.tools) ? result.tools : null,
-        policies: result?.policies || null,
+        policies: result?.policies || result?.liveState?.policies || null,
         projectContext: result?.projectContext || null,
         skills: result?.skills || null,
         projectEnvironment: result?.projectEnvironment || null,
@@ -459,6 +483,8 @@
       this.heartbeatCheckInFlight = false;
       this.liveStateSeq = 0;
       this.liveStateRev = '';
+      this.liveToolsRev = '';
+      this.localConversationsRev = '';
       this.serverLogSeq = 0;
       this.connectSeq = 0;
       this.connectInFlight = 0;
@@ -474,6 +500,18 @@
       this.profileSyncPromise = null;
       // Proyecto de esta pestaña (?project= inicial o último cwd confirmado): se reenvía al reconectar al mismo servidor.
       this.tabProject = '';
+    }
+
+    /** Registra la revisión devuelta por una mutación propia para que el siguiente latido no recargue la lista entera. */
+    recordLocalConversationsRev(rev) {
+      if (typeof rev === 'string' && rev) this.localConversationsRev = rev;
+    }
+
+    /** Devuelve true si `rev` corresponde a la última mutación de esta misma pestaña y la consume. */
+    consumeLocalConversationsRev(rev) {
+      if (!rev || rev !== this.localConversationsRev) return false;
+      this.localConversationsRev = '';
+      return true;
     }
 
     /** Proyecto pedido en la URL de la pestaña al abrirla, antes de conectar con el servidor. */
@@ -609,6 +647,9 @@
       if (typeof payload.rev === 'string') {
         this.liveStateRev = payload.rev;
       }
+      if (typeof payload.externalToolsRev === 'string') {
+        this.liveToolsRev = payload.externalToolsRev;
+      }
       if (Number.isInteger(payload.server_log_seq) && payload.server_log_seq < this.serverLogSeq) {
         this.serverLogSeq = 0;
       }
@@ -734,6 +775,7 @@
         this.liveWatchAbort?.abort();
         this.liveWatchAbort = null;
         this.liveStateRev = '';
+        this.liveToolsRev = '';
         clearTimeout(this.reconnectTimer);
         this.reconnectTimer = null;
         return;
@@ -747,6 +789,7 @@
     /** Corta la espera del latido en curso para que la siguiente lectura empiece sin `since_rev`. */
     restartLiveWait() {
       this.liveStateRev = '';
+      this.liveToolsRev = '';
       this.heartbeatRequestAbort?.abort();
     }
 
@@ -792,19 +835,22 @@
       this.heartbeatRequestAbort = request;
       const prevRev = this.liveStateRev;
       const seq = ++this.liveStateSeq;
-      const focusId = getState().get('sessions')?.activeId || null;
+      const state = getState().get();
+      const focusId = state.sessions?.activeId || null;
+      const waitMs = (state.mcp?.commandJobs?.length || 0) > 0 ? HEARTBEAT_BUSY_WAIT_MS : HEARTBEAT_IDLE_WAIT_MS;
       const params = {
         log_seq: this.serverLogSeq,
         ...(focusId ? { focus_conversation_id: focusId } : {}),
-        ...(prevRev ? { since_rev: prevRev, wait_ms: HEARTBEAT_WAIT_MS } : {})
+        ...(this.liveToolsRev ? { since_tools_rev: this.liveToolsRev } : {}),
+        ...(prevRev ? { since_rev: prevRev, wait_ms: waitMs } : {})
       };
       try {
         const payload = await this.request('zerochat/heartbeat', params, {
-          timeoutMs: HEARTBEAT_TIMEOUT_MS,
+          timeoutMs: waitMs + Utils.LONG_POLL_MARGIN_MS,
           signal: AbortSignal.any([signal, request.signal])
         });
         if (seq === this.liveStateSeq && !request.signal.aborted && !signal.aborted) await this.applyLiveState(payload);
-        return { changed: typeof payload?.rev === 'string' && payload.rev !== prevRev };
+        return { changed: !payload?.unchanged && typeof payload?.rev === 'string' && payload.rev !== prevRev };
       } catch (error) {
         if (request.signal.aborted && !signal.aborted) return { changed: true };
         throw error;
@@ -836,7 +882,7 @@
      * 'disconnected' en lugar de 'error'. El latido (o la vuelta a la pestaña) vigila este destino
      * aunque falle: conecta en cuanto el servidor arranca o vuelve.
      */
-    async connect({ url, proxyKey = null, timeoutMs = PROBE_TIMEOUT_MS, silentOnFailure = false, token = null, reconcile = false }) {
+    async connect({ url, proxyKey = null, timeoutMs = PROBE_TIMEOUT_MS, silentOnFailure = false, token = null, reconcile = false, initialProbe = null }) {
       const seq = ++this.connectSeq;
       this.connectInFlight += 1;
       try {
@@ -849,7 +895,7 @@
         const State = getState();
         if (!silentOnFailure) State.set('mcp', { status: 'connecting', endpoint: url, error: null });
 
-        const probe = await this.probeTarget(timeoutMs, { reuseProject: !switchingServer });
+        const probe = initialProbe || await this.probeTarget(timeoutMs, { reuseProject: !switchingServer });
         if (seq !== this.connectSeq) return { success: false, available: false, superseded: true };
         if (!probe.success) {
           if (this.client) await this.disconnect();
@@ -935,6 +981,7 @@
     async disconnect() {
       this.dropClient();
       this.restartLiveWait();
+      this.localConversationsRev = '';
       this.serverLogSeq = 0;
       this.projectSnapshot = null;
       this.skillsSnapshot = null;
@@ -963,7 +1010,8 @@
       const focusId = getState().get('sessions')?.activeId || null;
       const params = {
         log_seq: this.serverLogSeq,
-        ...(focusId ? { focus_conversation_id: focusId } : {})
+        ...(focusId ? { focus_conversation_id: focusId } : {}),
+        ...(this.liveToolsRev ? { since_tools_rev: this.liveToolsRev } : {})
       };
       const payload = await this.request('zerochat/heartbeat', params, { timeoutMs: HEARTBEAT_TIMEOUT_MS });
       if (seq !== this.liveStateSeq) return payload;
@@ -980,7 +1028,7 @@
     async sendHeartbeat() {
       if (this.heartbeatCheckInFlight || this.connectInFlight > 0) return;
       this.heartbeatCheckInFlight = true;
-      let reconnect = false;
+      let reconnectProbe = null;
       try {
         if (this.isConnected()) {
           try {
@@ -990,7 +1038,7 @@
           }
         } else if (this.target) {
           const probe = await this.probeTarget();
-          reconnect = probe.success;
+          if (probe.success) reconnectProbe = probe;
           // Muestra la causa actual: tras un reinicio otro día, el 401 del token caducado y no el fallo de red anterior.
           const status = failureStatus(probe);
           const current = getState().get('mcp');
@@ -999,8 +1047,8 @@
       } finally {
         this.heartbeatCheckInFlight = false;
       }
-      // Fuera del bloqueo, para que connect publique el estado vivo de la nueva conexión.
-      if (reconnect) await this.connect({ ...this.target, silentOnFailure: true, reconcile: true });
+      // Fuera del bloqueo, para que connect publique el estado vivo de la nueva conexión sin repetir initialize.
+      if (reconnectProbe) await this.connect({ ...this.target, silentOnFailure: true, reconcile: true, initialProbe: reconnectProbe });
     }
 
     /**

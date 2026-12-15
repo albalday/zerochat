@@ -24,6 +24,7 @@ import datetime
 import fnmatch
 import functools
 import getpass
+import gzip
 import hashlib
 import hmac
 import http.client
@@ -4964,14 +4965,47 @@ def get_conversation_updated_at(session_id: str) -> int | None:
         return int(row["updated_at"]) if row else None
 
 
-def get_conversation(session_id: str) -> dict | None:
-    """Recupera una conversación completa con sus mensajes ordenados por posición."""
+def search_conversations(query: str) -> list[str]:
+    """IDs de conversaciones cuyo título o contenido de algún mensaje contiene `query` (sin distinguir mayúsculas)."""
+    if not isinstance(query, str):
+        raise ValueError("query debe ser texto")
+    needle = query.strip().lower()
+    if not needle:
+        return []
+    with open_storage() as conn:
+        matches: set[str] = {
+            row["id"]
+            for row in conn.execute("SELECT id, title FROM conversations;")
+            if needle in (row["title"] or "").lower()
+        }
+        for row in conn.execute("SELECT conversation_id, content FROM messages;"):
+            cid = row["conversation_id"]
+            if cid not in matches and needle in (row["content"] or "").lower():
+                matches.add(cid)
+        return sorted(matches)
+
+
+def get_conversation(session_id: str, after_position: int | None = None, expected_prev_id: str | None = None) -> dict | None:
+    """Recupera una conversación con sus mensajes ordenados por posición.
+    Con after_position > 0 y expected_prev_id coincidente con el mensaje en after_position - 1,
+    devuelve solo los mensajes nuevos (incremental=True); si el prefijo cambió, devuelve la conversación completa."""
     clean_id = _validate_conversation_id(session_id)
     with open_storage() as conn:
         conv_row = conn.execute("SELECT * FROM conversations WHERE id = ?;", (clean_id,)).fetchone()
         if not conv_row:
             return None
         header = _row_to_conversation_header(conv_row)
+        if isinstance(after_position, int) and not isinstance(after_position, bool) and after_position > 0 and isinstance(expected_prev_id, str) and expected_prev_id:
+            prev_row = conn.execute(
+                "SELECT id FROM messages WHERE conversation_id = ? AND position = ?;",
+                (clean_id, after_position - 1),
+            ).fetchone()
+            if prev_row and prev_row["id"] == expected_prev_id and header["messageCount"] >= after_position:
+                msg_rows = conn.execute(
+                    "SELECT * FROM messages WHERE conversation_id = ? AND position >= ? ORDER BY position ASC;",
+                    (clean_id, after_position),
+                ).fetchall()
+                return {**header, "history": [_row_to_message(row) for row in msg_rows], "incremental": True, "afterPosition": after_position}
         msg_rows = conn.execute(
             "SELECT * FROM messages WHERE conversation_id = ? ORDER BY position ASC;",
             (clean_id,)
@@ -5065,9 +5099,9 @@ def _merge_saved_header(existing, session_meta: dict, created_at: int, title: st
     return created_at, title, extra
 
 
-def _replace_messages(conn: sqlite3.Connection, session_id: str, messages: list[dict]):
-    conn.execute("DELETE FROM messages WHERE conversation_id = ?;", (session_id,))
-    for pos, msg in enumerate(messages):
+def _insert_messages(conn: sqlite3.Connection, session_id: str, messages: list[dict], start_pos: int = 0):
+    for offset, msg in enumerate(messages):
+        pos = start_pos + offset
         msg_id = str(msg.get("id") or "").strip() or f"msg_{session_id}_{pos}"
         role = str(msg.get("role") or "user").strip()
         content = "" if msg.get("content") is None else str(msg.get("content"))
@@ -5076,6 +5110,11 @@ def _replace_messages(conn: sqlite3.Connection, session_id: str, messages: list[
             INSERT INTO messages (conversation_id, position, id, role, content, extra_json)
             VALUES (?, ?, ?, ?, ?, ?);
         """, (session_id, pos, msg_id, role, content, json.dumps(extra) if extra else "{}"))
+
+
+def _replace_messages(conn: sqlite3.Connection, session_id: str, messages: list[dict]):
+    conn.execute("DELETE FROM messages WHERE conversation_id = ?;", (session_id,))
+    _insert_messages(conn, session_id, messages, start_pos=0)
 
 
 def _replace_conversation_blobs(conn: sqlite3.Connection, session_id: str, blob_ids: set[str]):
@@ -5133,6 +5172,66 @@ def save_conversation(session_meta: dict, messages: list[dict] | None = None) ->
             """, (session_id, title, created_at, updated_at, len(messages), json.dumps(extra, ensure_ascii=False) if extra else "{}"))
             _replace_messages(conn, session_id, messages)
             _replace_conversation_blobs(conn, session_id, new_blob_ids)
+        row = conn.execute("SELECT * FROM conversations WHERE id = ?;", (session_id,)).fetchone()
+        saved = _row_to_conversation_header(row)
+    notify_live_change()
+    return saved
+
+
+def append_conversation_messages(
+    session_meta: dict,
+    new_messages: list[dict] | None,
+    append_from: int,
+    prev_message_id: str,
+) -> dict | None:
+    """Añade mensajes al final de una conversación existente si su prefijo (message_count == append_from y
+    mensaje en append_from - 1 con id == prev_message_id) coincide; devuelve None si hace falta guardado completo."""
+    if not isinstance(session_meta, dict):
+        raise ValueError("Los metadatos de la conversación deben ser un objeto")
+    if new_messages is None:
+        new_messages = []
+    if not isinstance(new_messages, list) or not all(isinstance(msg, dict) for msg in new_messages):
+        raise ValueError("Los mensajes de la conversación deben ser una lista de objetos")
+    if not isinstance(append_from, int) or isinstance(append_from, bool) or append_from <= 0:
+        return None
+    if not isinstance(prev_message_id, str) or not prev_message_id:
+        return None
+
+    session_id = _validate_conversation_id(session_meta.get("id"))
+    raw_title = session_meta.get("title")
+    title = _validate_conversation_title("" if raw_title is None else raw_title, allow_empty=True)
+    now = int(time.time() * 1000)
+    created_at = int(session_meta.get("createdAt") or now)
+    updated_at = int(session_meta.get("updatedAt") or now)
+    extra = _conversation_extra(session_meta)
+    new_blob_ids = _extract_message_blob_ids(new_messages)
+
+    with open_storage() as conn:
+        with _immediate_transaction(conn):
+            existing = conn.execute(
+                "SELECT created_at, extra_json, title, message_count FROM conversations WHERE id = ?;",
+                (session_id,),
+            ).fetchone()
+            if not existing or int(existing["message_count"]) != append_from:
+                return None
+            prev_row = conn.execute(
+                "SELECT id FROM messages WHERE conversation_id = ? AND position = ?;",
+                (session_id, append_from - 1),
+            ).fetchone()
+            if not prev_row or prev_row["id"] != prev_message_id:
+                return None
+            created_at, title, extra = _merge_saved_header(existing, session_meta, created_at, title, extra)
+            conn.execute("""
+                UPDATE conversations
+                SET title = ?, updated_at = ?, message_count = ?, extra_json = ?
+                WHERE id = ?;
+            """, (title, updated_at, append_from + len(new_messages), json.dumps(extra, ensure_ascii=False) if extra else "{}", session_id))
+            _insert_messages(conn, session_id, new_messages, start_pos=append_from)
+            if new_blob_ids:
+                conn.executemany(
+                    "INSERT OR IGNORE INTO conversation_blobs (conversation_id, blob_id) VALUES (?, ?);",
+                    [(session_id, blob_id) for blob_id in new_blob_ids],
+                )
         row = conn.execute("SELECT * FROM conversations WHERE id = ?;", (session_id,)).fetchone()
         saved = _row_to_conversation_header(row)
     notify_live_change()
@@ -9861,14 +9960,27 @@ def _rpc_delete_conversations(params: dict) -> RpcOutcome:
     if params.get("all") is True or "project" in params:
         deleted_ids = delete_conversations(None if params.get("all") is True else params.get("project"), params.get("agents"),
                                            stop_runs=_cancel_runs)
-        return rpc_result({"deleted": True, "count": len(deleted_ids)})
+        return rpc_result({"deleted": True, "count": len(deleted_ids), "conversationsRev": conversations_revision()})
     conv_id = params.get("id")
     if isinstance(conv_id, str) and conv_id.strip():
         _cancel_runs([conv_id])
-    return rpc_result({"deleted": delete_conversation(params.get("id"))})
+    return rpc_result({"deleted": delete_conversation(params.get("id")), "conversationsRev": conversations_revision()})
 
 
-def _rpc_save_conversation(params: dict) -> RpcOutcome:
+def _rpc_get_conversation(params: dict) -> RpcOutcome:
+    conv_id = params.get("id")
+    known = params.get("knownUpdatedAt")
+    if isinstance(known, int) and not isinstance(known, bool) and isinstance(conv_id, str) and conv_id.strip():
+        current = get_conversation_updated_at(conv_id)
+        if current is not None and current == known:
+            return rpc_result({"unchanged": True, "updatedAt": current})
+    after_pos = params.get("afterPosition")
+    expected_prev_id = params.get("expectedPrevId")
+    return rpc_result({"conversation": get_conversation(conv_id, after_position=after_pos, expected_prev_id=expected_prev_id)})
+
+
+def _prepare_save_conversation(params: dict) -> dict | None:
+    """Valida el sobre de guardado, limpia metadatos internos y comprueba que no haya una ejecución activa."""
     if not isinstance(params, dict):
         raise ValueError("Los parámetros deben ser un objeto")
     raw_conv = params.get("conversation")
@@ -9881,14 +9993,32 @@ def _rpc_save_conversation(params: dict) -> RpcOutcome:
     if isinstance(conv_id, str) and conv_id:
         session = current_run_session()
         check_no_active_run(conv_id, session.run_id if session else None)
-    return rpc_result({"conversation": save_conversation(conversation, params.get("messages"))})
+    return conversation
+
+
+def _rpc_save_conversation(params: dict) -> RpcOutcome:
+    conversation = _prepare_save_conversation(params)
+    saved = save_conversation(conversation, params.get("messages"))
+    return rpc_result({"conversation": saved, "conversationsRev": conversations_revision()})
+
+
+def _rpc_append_conversation(params: dict) -> RpcOutcome:
+    conversation = _prepare_save_conversation(params)
+    saved = append_conversation_messages(conversation, params.get("messages"), params.get("appendFrom"), params.get("prevMessageId"))
+    if saved is None:
+        return rpc_result({"fullSaveRequired": True})
+    return rpc_result({"conversation": saved, "conversationsRev": conversations_revision()})
 
 
 def _rpc_rename_conversation(params: dict) -> RpcOutcome:
     conv_id = params.get("id")
     renamed = rename_conversation(conv_id, params.get("title"))
     updated_at = get_conversation_updated_at(conv_id) if renamed and isinstance(conv_id, str) else None
-    return rpc_result({"renamed": renamed, **({"updatedAt": updated_at} if updated_at is not None else {})})
+    return rpc_result({
+        "renamed": renamed,
+        **({"updatedAt": updated_at} if updated_at is not None else {}),
+        **({"conversationsRev": conversations_revision()} if renamed else {}),
+    })
 
 
 def _rpc_list_conversations(_params: dict) -> RpcOutcome:
@@ -9903,8 +10033,10 @@ def _rpc_list_conversations(_params: dict) -> RpcOutcome:
 
 CONVERSATION_METHODS = {
     "zerochat/conversations/list": _rpc_list_conversations,
-    "zerochat/conversations/get": lambda params: rpc_result({"conversation": get_conversation(params.get("id"))}),
+    "zerochat/conversations/get": _rpc_get_conversation,
+    "zerochat/conversations/search": lambda params: rpc_result({"ids": search_conversations(params.get("query") or "")}),
     "zerochat/conversations/save": _rpc_save_conversation,
+    "zerochat/conversations/append": _rpc_append_conversation,
     "zerochat/conversations/rename": _rpc_rename_conversation,
     "zerochat/conversations/delete": _rpc_delete_conversations,
 }
@@ -12156,6 +12288,11 @@ def mark_browser_active():
         _WATCHDOG_COND.notify_all()
 
 
+def _external_tools_rev(tools: list[dict]) -> str:
+    encoded = json.dumps(tools, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    return hashlib.sha256(encoded).hexdigest()[:16]
+
+
 def _live_state_rev(state: dict) -> str:
     stable = {
         **state,
@@ -12177,6 +12314,7 @@ def live_state(ctx: SecurityContext, focus_conversation_id: str | None = None, l
     (avisos y errores nuevos del servidor cuando se indica log_seq).
     """
     runs, focus_run = list_server_runs(focus_conversation_id)
+    external_tools = GLOBAL_MCP_MANAGER.tools()
     state: dict = {
         "serverId": get_server_id(),
         "cwd": str(ctx.workspace_dir),
@@ -12184,7 +12322,8 @@ def live_state(ctx: SecurityContext, focus_conversation_id: str | None = None, l
         "exit_on_close": EXIT_ON_CLOSE,
         "playwright": playwright_status(),
         "servers": GLOBAL_MCP_MANAGER.list_servers(),
-        "externalTools": GLOBAL_MCP_MANAGER.tools(),
+        "externalTools": external_tools,
+        "externalToolsRev": _external_tools_rev(external_tools),
         "runs": runs,
         "focus_run": focus_run,
         "conversations_rev": conversations_revision(),
@@ -12199,12 +12338,29 @@ def live_state(ctx: SecurityContext, focus_conversation_id: str | None = None, l
     return state
 
 
+def _trim_live_state(state: dict, since_rev: str | None, since_tools_rev: str | None) -> dict:
+    """Reduce el payload del latido: si rev no cambió devuelve solo rev/unchanged (+ jobs activos y logs);
+    si rev cambió pero externalToolsRev coincide, omite los esquemas pesados de externalTools."""
+    if since_rev and state["rev"] == since_rev:
+        slim: dict = {"rev": state["rev"], "unchanged": True}
+        if state.get("jobs"):
+            slim["jobs"] = state["jobs"]
+        if state.get("server_logs"):
+            slim["server_logs"] = state["server_logs"]
+            slim["server_log_seq"] = state["server_log_seq"]
+        return slim
+    if since_tools_rev and state.get("externalToolsRev") == since_tools_rev:
+        state.pop("externalTools", None)
+    return state
+
+
 def wait_live_state(
     ctx: SecurityContext,
     focus_conversation_id: str | None = None,
     since_rev: str | None = None,
     wait_ms: int = 0,
     log_seq: int | None = None,
+    since_tools_rev: str | None = None,
 ) -> dict:
     """Devuelve el estado vivo; con since_rev y wait_ms espera a que cambie su firma sin sondeo activo."""
     deadline = time.monotonic() + min(max(0, wait_ms), LONG_POLL_MAX_WAIT_MS) / 1000.0
@@ -12213,10 +12369,10 @@ def wait_live_state(
             seq = _LIVE_STATE_SEQ
         state = live_state(ctx, focus_conversation_id, log_seq=log_seq)
         if not since_rev or state["rev"] != since_rev or state.get("server_logs") or _SERVER_SHUTTING_DOWN.is_set():
-            return state
+            return _trim_live_state(state, since_rev, since_tools_rev)
         remaining = deadline - time.monotonic()
         if remaining <= 0:
-            return state
+            return _trim_live_state(state, since_rev, since_tools_rev)
         slice_s = min(remaining, _EXTERNAL_RUN_POLL_SECONDS) if _rereads_runs(state) else remaining
         with _LIVE_STATE_COND:
             if _LIVE_STATE_SEQ == seq and not _SERVER_SHUTTING_DOWN.is_set():
@@ -17740,7 +17896,6 @@ def _initialize(_params: dict, ctx: SecurityContext) -> RpcOutcome:
             "tools": {"listChanged": True},
         },
         "tools": _local_tools(),
-        "policies": ACCESS_CONTROLLER.export_state(ctx),
         "projectContext": read_project_context(ctx),
         "skills": discover_skills(ctx),
         "projectEnvironment": env,
@@ -17752,13 +17907,23 @@ def _heartbeat(params: dict, ctx: SecurityContext) -> RpcOutcome:
     since_rev = params.get("since_rev")
     if since_rev is not None and not isinstance(since_rev, str):
         return rpc_error(INVALID_PARAMS, "since_rev debe ser texto")
+    since_tools_rev = params.get("since_tools_rev")
+    if since_tools_rev is not None and not isinstance(since_tools_rev, str):
+        return rpc_error(INVALID_PARAMS, "since_tools_rev debe ser texto")
     try:
         wait_ms = parse_nonneg_int(params.get("wait_ms"), "wait_ms")
         raw_log_seq = params.get("log_seq")
         log_seq = parse_nonneg_int(raw_log_seq, "log_seq") if raw_log_seq is not None else None
     except ValueError as exc:
         return rpc_error(INVALID_PARAMS, str(exc))
-    return rpc_result(wait_live_state(ctx, params.get("focus_conversation_id"), since_rev=since_rev, wait_ms=wait_ms, log_seq=log_seq))
+    return rpc_result(wait_live_state(
+        ctx,
+        params.get("focus_conversation_id"),
+        since_rev=since_rev,
+        wait_ms=wait_ms,
+        log_seq=log_seq,
+        since_tools_rev=since_tools_rev,
+    ))
 
 
 def _set_project_directory(params: dict, ctx: SecurityContext) -> RpcOutcome:
@@ -18107,7 +18272,45 @@ DEV_CONTENT_TYPES = {
 }
 
 
+CORS_MAX_AGE_SECONDS = 7200
+GZIP_MIN_BYTES = 1024
+
+
+def _accepts_gzip(header: str | None) -> bool:
+    """Indica si Accept-Encoding admite gzip (excluyendo explícitamente gzip;q=0)."""
+    if not header:
+        return False
+    for raw_part in header.split(","):
+        pieces = [p.strip().lower() for p in raw_part.split(";") if p.strip()]
+        if not pieces or pieces[0] != "gzip":
+            continue
+        q = 1.0
+        for param in pieces[1:]:
+            if param.startswith("q="):
+                try:
+                    q = float(param[2:])
+                except ValueError:
+                    q = 0.0
+        return q > 0.0
+    return False
+
+
+def _decompress_gzip_bounded(raw: bytes, max_bytes: int) -> bytes:
+    """Descomprime gzip sin superar max_bytes en memoria; lanza OverflowError si excede o zlib.error si es inválido."""
+    decomp = zlib.decompressobj(16 + zlib.MAX_WBITS)
+    out = decomp.decompress(raw, max_bytes + 1)
+    if len(out) > max_bytes or decomp.unconsumed_tail:
+        raise OverflowError("Compressed request body exceeds size limit")
+    tail = decomp.flush()
+    if len(out) + len(tail) > max_bytes:
+        raise OverflowError("Compressed request body exceeds size limit")
+    if not decomp.eof:
+        raise zlib.error("Truncated gzip stream")
+    return out + tail
+
+
 class ZeroChatServerHandler(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
     server_version = f"ZeroChatServer/{VERSION}"
 
     def _client_label(self) -> str:
@@ -18131,6 +18334,8 @@ class ZeroChatServerHandler(BaseHTTPRequestHandler):
             401: "401 Unauthorized",
             403: "403 Forbidden",
             404: "404 Not Found",
+            413: "413 Payload Too Large",
+            415: "415 Unsupported Media Type",
             500: "500 Internal Server Error",
         }.get(status, str(status))
         client = self._client_label()
@@ -18175,7 +18380,7 @@ class ZeroChatServerHandler(BaseHTTPRequestHandler):
             return
         self.send_header("Access-Control-Allow-Origin", origin)
         self.send_header("Access-Control-Allow-Methods", "POST, GET, OPTIONS")
-        self.send_header("Access-Control-Allow-Headers", "Content-Type, Accept, Authorization, X-ZeroChat-Token, X-ZeroChat-Client, X-ZeroChat-Proxy, X-ZeroChat-Project")
+        self.send_header("Access-Control-Allow-Headers", "Content-Type, Content-Encoding, Accept, Authorization, X-ZeroChat-Token, X-ZeroChat-Client, X-ZeroChat-Proxy, X-ZeroChat-Project")
         self.send_header("Access-Control-Allow-Private-Network", "true")
 
     def _sent_token(self) -> str:
@@ -18212,19 +18417,34 @@ class ZeroChatServerHandler(BaseHTTPRequestHandler):
         if not is_allowed_origin(self.headers.get("Origin"), self.headers.get("Host"), require_origin=True):
             self._log_req("OPTIONS", safe_path)
             self.send_response(403)
+            self.send_header("Content-Length", "0")
             self.end_headers()
             self._log_res(403, safe_path, (time.monotonic() - t0) * 1000, "Origen no permitido")
             return
-        # La comprobación previa precede a cada POST con cabeceras propias, también al latido: no se registra.
+        # La comprobación previa precede a cada POST con cabeceras propias; Access-Control-Max-Age evita repetirla.
         self.send_response(204)
         self.send_cors_headers()
+        self.send_header("Access-Control-Max-Age", str(CORS_MAX_AGE_SECONDS))
+        self.send_header("Content-Length", "0")
         self.end_headers()
 
     def _send_json_response(self, status: int, data: dict) -> bool:
-        """Envía JSON con cabeceras CORS; devuelve False si el cliente ya cerró la conexión."""
-        body = json.dumps(data, ensure_ascii=False).encode("utf-8")
+        """Envía JSON compacto (con gzip cuando el cliente lo acepta y reduce tamaño) y cabeceras CORS."""
+        body = json.dumps(data, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+        use_gzip = False
+        if len(body) >= GZIP_MIN_BYTES and _accepts_gzip(self.headers.get("Accept-Encoding")):
+            compressed = gzip.compress(body, compresslevel=6)
+            if len(compressed) < len(body):
+                body = compressed
+                use_gzip = True
         self.send_response(status)
         self.send_header("Content-Type", "application/json; charset=utf-8")
+        if use_gzip:
+            self.send_header("Content-Encoding", "gzip")
+        if use_gzip or len(body) >= GZIP_MIN_BYTES:
+            self.send_header("Vary", "Accept-Encoding")
+        if self.close_connection:
+            self.send_header("Connection", "close")
         self.send_header("Content-Length", str(len(body)))
         self.send_cors_headers()
         try:
@@ -18246,6 +18466,7 @@ class ZeroChatServerHandler(BaseHTTPRequestHandler):
 
         if not is_allowed_origin(self.headers.get("Origin"), self.headers.get("Host")):
             self.send_response(403)
+            self.send_header("Content-Length", "0")
             self.end_headers()
             self._log_res(403, safe_path, (time.monotonic() - t0) * 1000, "Origen no permitido")
             return
@@ -18267,6 +18488,26 @@ class ZeroChatServerHandler(BaseHTTPRequestHandler):
     def _reject(self, status: int, data: dict, safe_path: str, t0: float, log_message: str):
         self._send_json_response(status, data)
         self._log_res(status, safe_path, (time.monotonic() - t0) * 1000, log_message)
+
+    def _decode_request_body(self, post_data: bytes, safe_path: str, t0: float) -> bytes | None:
+        """Aplica Content-Encoding (solo vacío/identity o gzip acotado) o responde el error HTTP."""
+        content_encoding = (self.headers.get("Content-Encoding") or "").strip().lower()
+        if content_encoding in ("", "identity"):
+            return post_data
+        if content_encoding != "gzip":
+            self._log_req("POST", safe_path)
+            self._reject(415, {"error": "Unsupported Content-Encoding"}, safe_path, t0, f"Content-Encoding no admitido: {content_encoding}")
+            return None
+        try:
+            return _decompress_gzip_bounded(post_data, MAX_LARGE_BODY_BYTES)
+        except OverflowError:
+            self._log_req("POST", safe_path)
+            self._reject(413, {"error": "Request body too large"}, safe_path, t0, "Cuerpo gzip descomprimido excede el límite")
+            return None
+        except zlib.error as err:
+            self._log_req("POST", safe_path)
+            self._reject(400, {"error": f"Invalid gzip body: {err}"}, safe_path, t0, f"Error descomprimiendo gzip: {err}")
+            return None
 
     def _read_rpc_request(self, safe_path: str, t0: float) -> dict | None:
         """Lee y valida el cuerpo JSON-RPC; si no es válido responde y devuelve None."""
@@ -18291,7 +18532,9 @@ class ZeroChatServerHandler(BaseHTTPRequestHandler):
             self.close_connection = True
             self._reject(413, {"error": "Request body too large"}, safe_path, t0, "Cuerpo HTTP excede el límite")
             return None
-        post_data = self.rfile.read(content_len)
+        post_data = self._decode_request_body(self.rfile.read(content_len), safe_path, t0)
+        if post_data is None:
+            return None
 
         try:
             req = json.loads(post_data.decode("utf-8"))
@@ -18301,7 +18544,7 @@ class ZeroChatServerHandler(BaseHTTPRequestHandler):
                          safe_path, t0, f"Error parseando JSON: {err}")
             return None
         method = req.get("method") if isinstance(req, dict) else None
-        if content_len > LARGE_BODY_LIMITS.get(method if isinstance(method, str) else "", MAX_HTTP_BODY_BYTES):
+        if len(post_data) > LARGE_BODY_LIMITS.get(method if isinstance(method, str) else "", MAX_HTTP_BODY_BYTES):
             self._log_req("POST", safe_path)
             self._reject(413, {"error": "Request body too large"}, safe_path, t0, "Cuerpo HTTP excede el límite")
             return None
@@ -18419,6 +18662,7 @@ class ZeroChatServerHandler(BaseHTTPRequestHandler):
             reason = f"Token ({grant.log_label()}) no admitido durante una ejecución"
         else:
             reason = "Token de sesión inválido o caducado" if self._sent_token() else "Token de sesión ausente"
+        self.close_connection = True
         self._log_req("POST", safe_path)
         self._reject(401, {
             "jsonrpc": "2.0",
@@ -18433,8 +18677,11 @@ class ZeroChatServerHandler(BaseHTTPRequestHandler):
         if self._reject_dot_segment("POST", safe_path, t0):
             return
         if not is_allowed_origin(self.headers.get("Origin"), self.headers.get("Host")):
+            self.close_connection = True
             self._log_req("POST", safe_path)
             self.send_response(403)
+            self.send_header("Connection", "close")
+            self.send_header("Content-Length", "0")
             self.end_headers()
             self._log_res(403, safe_path, (time.monotonic() - t0) * 1000, "Origen no permitido")
             return
@@ -18474,6 +18721,7 @@ class ZeroChatServerHandler(BaseHTTPRequestHandler):
         if req_id is None and method.startswith("notifications/"):
             self.send_response(204)
             self.send_cors_headers()
+            self.send_header("Content-Length", "0")
             self.end_headers()
             self._log_res(204, log_detail, (time.monotonic() - t0) * 1000)
             return

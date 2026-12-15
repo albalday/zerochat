@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import gzip
 import json
 import re
 import socketserver
@@ -9,6 +10,7 @@ import sys
 import time
 import traceback
 import urllib.parse
+import zlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -136,7 +138,45 @@ DEV_CONTENT_TYPES = {
 }
 
 
+CORS_MAX_AGE_SECONDS = 7200
+GZIP_MIN_BYTES = 1024
+
+
+def _accepts_gzip(header: str | None) -> bool:
+    """Indica si Accept-Encoding admite gzip (excluyendo explícitamente gzip;q=0)."""
+    if not header:
+        return False
+    for raw_part in header.split(","):
+        pieces = [p.strip().lower() for p in raw_part.split(";") if p.strip()]
+        if not pieces or pieces[0] != "gzip":
+            continue
+        q = 1.0
+        for param in pieces[1:]:
+            if param.startswith("q="):
+                try:
+                    q = float(param[2:])
+                except ValueError:
+                    q = 0.0
+        return q > 0.0
+    return False
+
+
+def _decompress_gzip_bounded(raw: bytes, max_bytes: int) -> bytes:
+    """Descomprime gzip sin superar max_bytes en memoria; lanza OverflowError si excede o zlib.error si es inválido."""
+    decomp = zlib.decompressobj(16 + zlib.MAX_WBITS)
+    out = decomp.decompress(raw, max_bytes + 1)
+    if len(out) > max_bytes or decomp.unconsumed_tail:
+        raise OverflowError("Compressed request body exceeds size limit")
+    tail = decomp.flush()
+    if len(out) + len(tail) > max_bytes:
+        raise OverflowError("Compressed request body exceeds size limit")
+    if not decomp.eof:
+        raise zlib.error("Truncated gzip stream")
+    return out + tail
+
+
 class ZeroChatServerHandler(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
     server_version = f"ZeroChatServer/{VERSION}"
 
     def _client_label(self) -> str:
@@ -160,6 +200,8 @@ class ZeroChatServerHandler(BaseHTTPRequestHandler):
             401: "401 Unauthorized",
             403: "403 Forbidden",
             404: "404 Not Found",
+            413: "413 Payload Too Large",
+            415: "415 Unsupported Media Type",
             500: "500 Internal Server Error",
         }.get(status, str(status))
         client = self._client_label()
@@ -204,7 +246,7 @@ class ZeroChatServerHandler(BaseHTTPRequestHandler):
             return
         self.send_header("Access-Control-Allow-Origin", origin)
         self.send_header("Access-Control-Allow-Methods", "POST, GET, OPTIONS")
-        self.send_header("Access-Control-Allow-Headers", "Content-Type, Accept, Authorization, X-ZeroChat-Token, X-ZeroChat-Client, X-ZeroChat-Proxy, X-ZeroChat-Project")
+        self.send_header("Access-Control-Allow-Headers", "Content-Type, Content-Encoding, Accept, Authorization, X-ZeroChat-Token, X-ZeroChat-Client, X-ZeroChat-Proxy, X-ZeroChat-Project")
         self.send_header("Access-Control-Allow-Private-Network", "true")
 
     def _sent_token(self) -> str:
@@ -241,19 +283,34 @@ class ZeroChatServerHandler(BaseHTTPRequestHandler):
         if not is_allowed_origin(self.headers.get("Origin"), self.headers.get("Host"), require_origin=True):
             self._log_req("OPTIONS", safe_path)
             self.send_response(403)
+            self.send_header("Content-Length", "0")
             self.end_headers()
             self._log_res(403, safe_path, (time.monotonic() - t0) * 1000, "Origen no permitido")
             return
-        # La comprobación previa precede a cada POST con cabeceras propias, también al latido: no se registra.
+        # La comprobación previa precede a cada POST con cabeceras propias; Access-Control-Max-Age evita repetirla.
         self.send_response(204)
         self.send_cors_headers()
+        self.send_header("Access-Control-Max-Age", str(CORS_MAX_AGE_SECONDS))
+        self.send_header("Content-Length", "0")
         self.end_headers()
 
     def _send_json_response(self, status: int, data: dict) -> bool:
-        """Envía JSON con cabeceras CORS; devuelve False si el cliente ya cerró la conexión."""
-        body = json.dumps(data, ensure_ascii=False).encode("utf-8")
+        """Envía JSON compacto (con gzip cuando el cliente lo acepta y reduce tamaño) y cabeceras CORS."""
+        body = json.dumps(data, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+        use_gzip = False
+        if len(body) >= GZIP_MIN_BYTES and _accepts_gzip(self.headers.get("Accept-Encoding")):
+            compressed = gzip.compress(body, compresslevel=6)
+            if len(compressed) < len(body):
+                body = compressed
+                use_gzip = True
         self.send_response(status)
         self.send_header("Content-Type", "application/json; charset=utf-8")
+        if use_gzip:
+            self.send_header("Content-Encoding", "gzip")
+        if use_gzip or len(body) >= GZIP_MIN_BYTES:
+            self.send_header("Vary", "Accept-Encoding")
+        if self.close_connection:
+            self.send_header("Connection", "close")
         self.send_header("Content-Length", str(len(body)))
         self.send_cors_headers()
         try:
@@ -275,6 +332,7 @@ class ZeroChatServerHandler(BaseHTTPRequestHandler):
 
         if not is_allowed_origin(self.headers.get("Origin"), self.headers.get("Host")):
             self.send_response(403)
+            self.send_header("Content-Length", "0")
             self.end_headers()
             self._log_res(403, safe_path, (time.monotonic() - t0) * 1000, "Origen no permitido")
             return
@@ -296,6 +354,26 @@ class ZeroChatServerHandler(BaseHTTPRequestHandler):
     def _reject(self, status: int, data: dict, safe_path: str, t0: float, log_message: str):
         self._send_json_response(status, data)
         self._log_res(status, safe_path, (time.monotonic() - t0) * 1000, log_message)
+
+    def _decode_request_body(self, post_data: bytes, safe_path: str, t0: float) -> bytes | None:
+        """Aplica Content-Encoding (solo vacío/identity o gzip acotado) o responde el error HTTP."""
+        content_encoding = (self.headers.get("Content-Encoding") or "").strip().lower()
+        if content_encoding in ("", "identity"):
+            return post_data
+        if content_encoding != "gzip":
+            self._log_req("POST", safe_path)
+            self._reject(415, {"error": "Unsupported Content-Encoding"}, safe_path, t0, f"Content-Encoding no admitido: {content_encoding}")
+            return None
+        try:
+            return _decompress_gzip_bounded(post_data, MAX_LARGE_BODY_BYTES)
+        except OverflowError:
+            self._log_req("POST", safe_path)
+            self._reject(413, {"error": "Request body too large"}, safe_path, t0, "Cuerpo gzip descomprimido excede el límite")
+            return None
+        except zlib.error as err:
+            self._log_req("POST", safe_path)
+            self._reject(400, {"error": f"Invalid gzip body: {err}"}, safe_path, t0, f"Error descomprimiendo gzip: {err}")
+            return None
 
     def _read_rpc_request(self, safe_path: str, t0: float) -> dict | None:
         """Lee y valida el cuerpo JSON-RPC; si no es válido responde y devuelve None."""
@@ -320,7 +398,9 @@ class ZeroChatServerHandler(BaseHTTPRequestHandler):
             self.close_connection = True
             self._reject(413, {"error": "Request body too large"}, safe_path, t0, "Cuerpo HTTP excede el límite")
             return None
-        post_data = self.rfile.read(content_len)
+        post_data = self._decode_request_body(self.rfile.read(content_len), safe_path, t0)
+        if post_data is None:
+            return None
 
         try:
             req = json.loads(post_data.decode("utf-8"))
@@ -330,7 +410,7 @@ class ZeroChatServerHandler(BaseHTTPRequestHandler):
                          safe_path, t0, f"Error parseando JSON: {err}")
             return None
         method = req.get("method") if isinstance(req, dict) else None
-        if content_len > LARGE_BODY_LIMITS.get(method if isinstance(method, str) else "", MAX_HTTP_BODY_BYTES):
+        if len(post_data) > LARGE_BODY_LIMITS.get(method if isinstance(method, str) else "", MAX_HTTP_BODY_BYTES):
             self._log_req("POST", safe_path)
             self._reject(413, {"error": "Request body too large"}, safe_path, t0, "Cuerpo HTTP excede el límite")
             return None
@@ -448,6 +528,7 @@ class ZeroChatServerHandler(BaseHTTPRequestHandler):
             reason = f"Token ({grant.log_label()}) no admitido durante una ejecución"
         else:
             reason = "Token de sesión inválido o caducado" if self._sent_token() else "Token de sesión ausente"
+        self.close_connection = True
         self._log_req("POST", safe_path)
         self._reject(401, {
             "jsonrpc": "2.0",
@@ -462,8 +543,11 @@ class ZeroChatServerHandler(BaseHTTPRequestHandler):
         if self._reject_dot_segment("POST", safe_path, t0):
             return
         if not is_allowed_origin(self.headers.get("Origin"), self.headers.get("Host")):
+            self.close_connection = True
             self._log_req("POST", safe_path)
             self.send_response(403)
+            self.send_header("Connection", "close")
+            self.send_header("Content-Length", "0")
             self.end_headers()
             self._log_res(403, safe_path, (time.monotonic() - t0) * 1000, "Origen no permitido")
             return
@@ -503,6 +587,7 @@ class ZeroChatServerHandler(BaseHTTPRequestHandler):
         if req_id is None and method.startswith("notifications/"):
             self.send_response(204)
             self.send_cors_headers()
+            self.send_header("Content-Length", "0")
             self.end_headers()
             self._log_res(204, log_detail, (time.monotonic() - t0) * 1000)
             return

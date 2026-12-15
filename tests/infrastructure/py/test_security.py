@@ -650,7 +650,7 @@ class PolicyStateTest(ControllerTestCase):
         self.assertEqual(set(rpc["policies"]["tools"]), {"t2", "t3", "t4"})
         init, err, _ = zerochat.dispatch_local("initialize", {}, cwd())
         self.assertIsNone(err)
-        self.assertEqual(init["policies"]["tools"].keys(), rpc["policies"]["tools"].keys())
+        self.assertEqual(init["liveState"]["policies"]["tools"].keys(), rpc["policies"]["tools"].keys())
 
     def test_invalid_patch_changes_nothing(self):
         set_rules(self.controller, [f"RW:{self.norm_ws}/**"], self.ctx)

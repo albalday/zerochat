@@ -118,7 +118,7 @@ describe('Servidor local zerochat.py', () => {
     });
     assert.equal(preflight.status, 204);
     assert.deepEqual(preflight.headers.get('access-control-allow-headers').split(', '), [
-      'Content-Type', 'Accept', 'Authorization', 'X-ZeroChat-Token', 'X-ZeroChat-Client', 'X-ZeroChat-Proxy', 'X-ZeroChat-Project'
+      'Content-Type', 'Content-Encoding', 'Accept', 'Authorization', 'X-ZeroChat-Token', 'X-ZeroChat-Client', 'X-ZeroChat-Proxy', 'X-ZeroChat-Project'
     ]);
     const client = new McpClient({ url: baseUrl, token: testToken });
     assert.ok(Array.isArray((await client.request('tools/list')).tools));
@@ -347,7 +347,7 @@ describe('Servidor local zerochat.py', () => {
     for (const [method, rawPath] of [['GET', '/js/../package.json'], ['GET', '/js/%2e%2e/package.json'], ['GET', '/js\\..\\package.json'],
       ['POST', '/mcp/../mcp/external'], ['OPTIONS', '/js/../x']]) {
       const res = await raw(method, rawPath, { Origin: 'http://evil.example', 'Content-Type': 'application/json', 'X-ZeroChat-Token': testToken });
-      assert.deepEqual([res.status, res.body], [400, '{"error": "Invalid path"}'], `${method} ${rawPath}`);
+      assert.deepEqual([res.status, res.body], [400, '{"error":"Invalid path"}'], `${method} ${rawPath}`);
     }
     // Un .. en la consulta no es una ruta.
     assert.equal((await raw('GET', '/zerochat.html?project=../x')).status, 200);

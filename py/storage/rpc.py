@@ -8,6 +8,8 @@ from core.logging import log_event
 from core.rpc import INTERNAL_ERROR, INVALID_PARAMS, RpcOutcome, dispatch_table, rpc_error, rpc_result
 from run_mode.state import cancel_server_run, check_no_active_run, current_run_session, forget_conversations, run_conversation_meta
 from storage.db import (
+    append_conversation_messages,
+    conversations_revision,
     delete_conversation,
     delete_conversations,
     delete_general_profile,
@@ -23,6 +25,7 @@ from storage.db import (
     rename_conversation,
     save_conversation,
     save_general_profile,
+    search_conversations,
 )
 
 
@@ -96,14 +99,27 @@ def _rpc_delete_conversations(params: dict) -> RpcOutcome:
     if params.get("all") is True or "project" in params:
         deleted_ids = delete_conversations(None if params.get("all") is True else params.get("project"), params.get("agents"),
                                            stop_runs=_cancel_runs)
-        return rpc_result({"deleted": True, "count": len(deleted_ids)})
+        return rpc_result({"deleted": True, "count": len(deleted_ids), "conversationsRev": conversations_revision()})
     conv_id = params.get("id")
     if isinstance(conv_id, str) and conv_id.strip():
         _cancel_runs([conv_id])
-    return rpc_result({"deleted": delete_conversation(params.get("id"))})
+    return rpc_result({"deleted": delete_conversation(params.get("id")), "conversationsRev": conversations_revision()})
 
 
-def _rpc_save_conversation(params: dict) -> RpcOutcome:
+def _rpc_get_conversation(params: dict) -> RpcOutcome:
+    conv_id = params.get("id")
+    known = params.get("knownUpdatedAt")
+    if isinstance(known, int) and not isinstance(known, bool) and isinstance(conv_id, str) and conv_id.strip():
+        current = get_conversation_updated_at(conv_id)
+        if current is not None and current == known:
+            return rpc_result({"unchanged": True, "updatedAt": current})
+    after_pos = params.get("afterPosition")
+    expected_prev_id = params.get("expectedPrevId")
+    return rpc_result({"conversation": get_conversation(conv_id, after_position=after_pos, expected_prev_id=expected_prev_id)})
+
+
+def _prepare_save_conversation(params: dict) -> dict | None:
+    """Valida el sobre de guardado, limpia metadatos internos y comprueba que no haya una ejecución activa."""
     if not isinstance(params, dict):
         raise ValueError("Los parámetros deben ser un objeto")
     raw_conv = params.get("conversation")
@@ -116,14 +132,32 @@ def _rpc_save_conversation(params: dict) -> RpcOutcome:
     if isinstance(conv_id, str) and conv_id:
         session = current_run_session()
         check_no_active_run(conv_id, session.run_id if session else None)
-    return rpc_result({"conversation": save_conversation(conversation, params.get("messages"))})
+    return conversation
+
+
+def _rpc_save_conversation(params: dict) -> RpcOutcome:
+    conversation = _prepare_save_conversation(params)
+    saved = save_conversation(conversation, params.get("messages"))
+    return rpc_result({"conversation": saved, "conversationsRev": conversations_revision()})
+
+
+def _rpc_append_conversation(params: dict) -> RpcOutcome:
+    conversation = _prepare_save_conversation(params)
+    saved = append_conversation_messages(conversation, params.get("messages"), params.get("appendFrom"), params.get("prevMessageId"))
+    if saved is None:
+        return rpc_result({"fullSaveRequired": True})
+    return rpc_result({"conversation": saved, "conversationsRev": conversations_revision()})
 
 
 def _rpc_rename_conversation(params: dict) -> RpcOutcome:
     conv_id = params.get("id")
     renamed = rename_conversation(conv_id, params.get("title"))
     updated_at = get_conversation_updated_at(conv_id) if renamed and isinstance(conv_id, str) else None
-    return rpc_result({"renamed": renamed, **({"updatedAt": updated_at} if updated_at is not None else {})})
+    return rpc_result({
+        "renamed": renamed,
+        **({"updatedAt": updated_at} if updated_at is not None else {}),
+        **({"conversationsRev": conversations_revision()} if renamed else {}),
+    })
 
 
 def _rpc_list_conversations(_params: dict) -> RpcOutcome:
@@ -138,8 +172,10 @@ def _rpc_list_conversations(_params: dict) -> RpcOutcome:
 
 CONVERSATION_METHODS = {
     "zerochat/conversations/list": _rpc_list_conversations,
-    "zerochat/conversations/get": lambda params: rpc_result({"conversation": get_conversation(params.get("id"))}),
+    "zerochat/conversations/get": _rpc_get_conversation,
+    "zerochat/conversations/search": lambda params: rpc_result({"ids": search_conversations(params.get("query") or "")}),
     "zerochat/conversations/save": _rpc_save_conversation,
+    "zerochat/conversations/append": _rpc_append_conversation,
     "zerochat/conversations/rename": _rpc_rename_conversation,
     "zerochat/conversations/delete": _rpc_delete_conversations,
 }

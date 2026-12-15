@@ -24,8 +24,10 @@
   let lastClearAllStorageError = '';
   const memoryStorageFallback = new Map();
   const syncedBlobIds = new Set();
+  const syncedPrefixByConv = new Map();
   // IDs por consulta de zerochat/blobs/has: el tope de has_blobs en py/storage/db.py.
   const MAX_BLOB_IDS_PER_CHECK = 1000;
+  const BLOB_TRANSFER_CONCURRENCY = 4;
   let syncedBlobClient;
 
   function ensureBlobSyncCache() {
@@ -33,7 +35,31 @@
     const client = mcp?.manager?.client || null;
     if (client !== syncedBlobClient) {
       syncedBlobIds.clear();
+      syncedPrefixByConv.clear();
       syncedBlobClient = client;
+    }
+  }
+
+  /** Firma determinista de un mensaje para detectar si el prefijo ya sincronizado cambió antes de un guardado incremental. */
+  function messageFingerprint(msg) {
+    return JSON.stringify(msg);
+  }
+
+  function buildSyncedPrefix(messages) {
+    if (!Array.isArray(messages) || messages.length === 0) return null;
+    const lastId = messages[messages.length - 1]?.id;
+    if (typeof lastId !== 'string' || !lastId) return null;
+    return {
+      count: messages.length,
+      lastId,
+      fingerprints: messages.map(messageFingerprint)
+    };
+  }
+
+  /** Ejecuta `worker` sobre `items` con concurrencia acotada para evitar round-trips en serie sobre redes lentas. */
+  async function runBounded(items, concurrency, worker) {
+    for (let i = 0; i < items.length; i += concurrency) {
+      await Promise.all(items.slice(i, i + concurrency).map(worker));
     }
   }
 
@@ -271,6 +297,11 @@
   const getMCP = () => resolveDep('ChatMCP', './mcp.js');
   const isBackendConnected = () => getMCP().manager.isConnected();
   const requestBackend = (method, params = {}, options = {}) => getMCP().manager.request(method, params, options);
+  const ackConversationsRev = res => {
+    if (typeof res?.conversationsRev === 'string' && res.conversationsRev) {
+      getMCP().manager.recordLocalConversationsRev?.(res.conversationsRev);
+    }
+  };
 
   const conversationRange = id => IDBKeyRange.bound([id, -Infinity], [id, Infinity]);
 
@@ -479,10 +510,39 @@
     return requestBackend('zerochat/conversations/save', { conversation: sessionMeta, messages: list });
   }
 
-  /** Sube al servidor una conversación con sus blobs y marca sincronizada la copia local. */
+  /** Sube al servidor una conversación (usando append si el prefijo ya sincronizado no cambió) y la marca sincronizada. */
   async function uploadConversation(sessionMeta, preparedMessages) {
-    await syncPendingBlobs(preparedMessages);
-    await saveRemoteConversation(requestBackend, sessionMeta, preparedMessages);
+    ensureBlobSyncCache();
+    const prev = syncedPrefixByConv.get(sessionMeta.id);
+    const canAppend = Boolean(
+      prev && prev.count > 0 && preparedMessages.length > prev.count
+      && prev.fingerprints.every((fp, idx) => messageFingerprint(preparedMessages[idx]) === fp)
+    );
+    let saved = null;
+    if (canAppend) {
+      const tail = preparedMessages.slice(prev.count);
+      await syncPendingBlobs(tail);
+      const list = await externalizeInlineImages(requestBackend, tail);
+      try {
+        saved = await requestBackend('zerochat/conversations/append', {
+          conversation: sessionMeta,
+          messages: list,
+          appendFrom: prev.count,
+          prevMessageId: prev.lastId
+        });
+      } catch (error) {
+        // Si el backend es anterior y no implementa append (-32601), caemos al guardado completo sin perder datos.
+        if (error?.rpcError?.code !== -32601) throw error;
+      }
+    }
+    if (!saved || saved.fullSaveRequired) {
+      await syncPendingBlobs(preparedMessages);
+      saved = await saveRemoteConversation(requestBackend, sessionMeta, preparedMessages);
+    }
+    ackConversationsRev(saved);
+    const nextPrefix = buildSyncedPrefix(preparedMessages);
+    if (nextPrefix) syncedPrefixByConv.set(sessionMeta.id, nextPrefix);
+    else syncedPrefixByConv.delete(sessionMeta.id);
     await markSynced(sessionMeta.id, sessionMeta.updatedAt);
   }
 
@@ -551,14 +611,52 @@
    * antigua que la del servidor; si no, la del servidor, que se guarda aquí si aquí faltaba o era otra.
    */
   async function readConversation(sessionId) {
+    const local = await readLocalConversationRecord(sessionId);
     if (isBackendConnected()) {
-      const remote = (await requestBackend('zerochat/conversations/get', { id: sessionId }))?.conversation;
+      const canSkipUnchanged = Boolean(local && local.synced && !local.messagesPending && Number.isFinite(local.updatedAt));
+      let localHistory = null;
+      const params = { id: sessionId };
+      if (canSkipUnchanged) {
+        params.knownUpdatedAt = local.updatedAt;
+      } else if (local && local.messageCount > 0) {
+        try {
+          const localConv = await readLocalConversation(sessionId);
+          if (localConv?.history?.length > 0) {
+            const lastId = localConv.history[localConv.history.length - 1]?.id;
+            if (typeof lastId === 'string' && lastId) {
+              localHistory = localConv.history;
+              params.afterPosition = localHistory.length;
+              params.expectedPrevId = lastId;
+            }
+          }
+        } catch (_) {
+          // Sin mensajes locales descargados (CONVERSATION_NOT_DOWNLOADED): se pide completa.
+        }
+      }
+      const res = await requestBackend('zerochat/conversations/get', params);
+      if (res?.unchanged === true && canSkipUnchanged) {
+        const loaded = await readLocalConversation(sessionId);
+        if (loaded) {
+          ensureBlobSyncCache();
+          const prefix = buildSyncedPrefix(loaded.history || []);
+          if (prefix) syncedPrefixByConv.set(sessionId, prefix);
+        }
+        return loaded;
+      }
+      let remote = res?.conversation;
       if (remote) {
-        const local = await readLocalConversationRecord(sessionId);
-        if (local && localWins(local, remote)) return readLocalConversation(sessionId);
-        if (!local || local.messagesPending || local.updatedAt !== remote.updatedAt) {
+        if (remote.incremental === true && localHistory && remote.afterPosition === localHistory.length) {
+          const { incremental: _inc, afterPosition: _pos, ...rest } = remote;
+          remote = { ...rest, history: [...localHistory, ...(remote.history || [])] };
+        }
+        const latestLocal = await readLocalConversationRecord(sessionId);
+        if (latestLocal && localWins(latestLocal, remote)) return readLocalConversation(sessionId);
+        if (!latestLocal || latestLocal.messagesPending || latestLocal.updatedAt !== remote.updatedAt) {
           await writeLocalConversation(remote, remote.history || [], { synced: true });
         }
+        ensureBlobSyncCache();
+        const prefix = buildSyncedPrefix(remote.history || []);
+        if (prefix) syncedPrefixByConv.set(sessionId, prefix);
         return remote;
       }
     }
@@ -607,39 +705,48 @@
     return prepared;
   }
 
-  /** Hidrata las imágenes de los mensajes recuperando su dataUrl desde el store de blobs o el backend. */
+  /** Hidrata las imágenes de los mensajes recuperando su dataUrl desde IndexedDB o el backend (deduplicado y en paralelo). */
   async function hydrateMessageImages(messages) {
     if (!Array.isArray(messages)) return messages;
+    const refsByBlobId = new Map();
     for (const msg of messages) {
-      if (Array.isArray(msg?.images)) {
-        for (const img of msg.images) {
-          if (img?.blobId && !img.dataUrl) {
-            let blob = await getBlob(img.blobId);
-            if (!blob && isBackendConnected()) {
-              try {
-                const res = await requestBackend('zerochat/blobs/get', { id: img.blobId });
-                if (res?.blob?.data) {
-                  ensureBlobSyncCache();
-                  syncedBlobIds.add(img.blobId);
-                  blob = await saveBlob({
-                    id: res.blob.id,
-                    mimeType: res.blob.mimeType,
-                    size: res.blob.size,
-                    dataUrl: `data:${res.blob.mimeType};base64,${res.blob.data}`
-                  });
-                }
-              } catch (error) {
-                // Si el servidor falla o no tiene el blob, se continúa sin interrumpir la carga del mensaje.
-                console.warn('[ChatStorage] Could not fetch remote blob:', error);
-              }
-            }
-            if (blob?.dataUrl) {
-              img.dataUrl = blob.dataUrl;
-            }
-          }
+      if (!Array.isArray(msg?.images)) continue;
+      for (const img of msg.images) {
+        if (!img?.blobId || img.dataUrl) continue;
+        let refs = refsByBlobId.get(img.blobId);
+        if (!refs) {
+          refs = [];
+          refsByBlobId.set(img.blobId, refs);
         }
+        refs.push(img);
       }
     }
+    if (refsByBlobId.size === 0) return messages;
+    const connected = isBackendConnected();
+    await runBounded(Array.from(refsByBlobId.entries()), BLOB_TRANSFER_CONCURRENCY, async ([blobId, refs]) => {
+      let blob = await getBlob(blobId);
+      if (!blob && connected) {
+        try {
+          const res = await requestBackend('zerochat/blobs/get', { id: blobId });
+          if (res?.blob?.data) {
+            ensureBlobSyncCache();
+            syncedBlobIds.add(blobId);
+            blob = await saveBlob({
+              id: res.blob.id,
+              mimeType: res.blob.mimeType,
+              size: res.blob.size,
+              dataUrl: `data:${res.blob.mimeType};base64,${res.blob.data}`
+            });
+          }
+        } catch (error) {
+          // Si el servidor falla o no tiene el blob, se continúa sin interrumpir la carga del mensaje.
+          console.warn('[ChatStorage] Could not fetch remote blob:', error);
+        }
+      }
+      if (blob?.dataUrl) {
+        for (const img of refs) img.dataUrl = blob.dataUrl;
+      }
+    });
     return messages;
   }
 
@@ -666,7 +773,7 @@
     for (const id of uniqueIds) {
       if (!missingSet.has(id)) syncedBlobIds.add(id);
     }
-    for (const blobId of missing) {
+    await runBounded(missing, BLOB_TRANSFER_CONCURRENCY, async blobId => {
       const blob = await getBlob(blobId);
       if (blob?.dataUrl) {
         await requestBackend('zerochat/blobs/put', {
@@ -676,7 +783,7 @@
         });
         syncedBlobIds.add(blobId);
       }
-    }
+    });
   }
 
   /**
@@ -727,10 +834,11 @@
    */
   async function removeConversations(action, ids, params) {
     if (isBackendConnected()) {
-      await requestBackend('zerochat/conversations/delete', params);
+      ackConversationsRev(await requestBackend('zerochat/conversations/delete', params));
       // El servidor borra los blobs que solo usaban estas conversaciones: hay que volver a comprobarlos.
       syncedBlobIds.clear();
     }
+    for (const id of ids) syncedPrefixByConv.delete(id);
     await deleteLocalConversations(action, ids);
   }
 
@@ -757,6 +865,7 @@
     const remoteResult = isBackendConnected()
       ? await requestBackend('zerochat/conversations/rename', { id: sessionId, title })
       : null;
+    ackConversationsRev(remoteResult);
     const updatedAt = Number(remoteResult?.updatedAt) || Date.now();
     return attempt('rename the conversation', async db => {
       const tx = db.transaction(STORES.conversations, 'readwrite');
@@ -838,49 +947,22 @@
     });
   }
 
-  const SEARCH_SYNC_CONCURRENCY = 4;
-
   function messageText(record) {
     if (typeof record?.content === 'string') return record.content;
     if (!Array.isArray(record?.content)) return '';
     return record.content.map(part => (typeof part?.text === 'string' ? part.text : '')).join('\n');
   }
 
-  /** Descarga las conversaciones pendientes (`messagesPending`) para que la búsqueda incluya las de otros dispositivos o CLI. */
-  async function syncPendingConversations(onProgress = null) {
-    if (!isBackendConnected()) return;
-    const pending = (await readLocalConversationRecords()).filter(record => record.messagesPending);
-    if (pending.length === 0) return;
-    let done = 0;
-    onProgress?.({ phase: 'syncing', done, total: pending.length });
-    for (let i = 0; i < pending.length; i += SEARCH_SYNC_CONCURRENCY) {
-      await Promise.all(pending.slice(i, i + SEARCH_SYNC_CONCURRENCY).map(async record => {
-        try {
-          await readConversation(record.id);
-        } catch (error) {
-          console.warn(`[ChatStorage] Could not sync conversation ${record.id} for search:`, error);
-        } finally {
-          done += 1;
-        }
-      }));
-      onProgress?.({ phase: 'syncing', done, total: pending.length });
-    }
-  }
-
-  /**
-   * IDs de conversaciones cuyo título o contenido de mensajes coincide con `query`.
-   * Si el backend está conectado, descarga primero las conversaciones pendientes de mensajes.
-   */
-  async function searchConversations(query, { syncPending = true, onProgress = null } = {}) {
-    const needle = String(query || '').toLowerCase().trim();
-    if (!needle) return new Set();
-    if (syncPending) await syncPendingConversations(onProgress);
-    onProgress?.({ phase: 'searching' });
+  /** Busca en IndexedDB; con `onlyUnsynced`, solo en conversaciones locales aún no subidas al servidor. */
+  function searchLocalConversations(needle, { onlyUnsynced = false } = {}) {
     return attempt('search conversations', db => new Promise((resolve, reject) => {
       const tx = db.transaction([STORES.conversations, STORES.messages], 'readonly');
       const matches = new Set();
+      const scopeIds = onlyUnsynced ? new Set() : null;
       tx.objectStore(STORES.conversations).getAll().onsuccess = event => {
         for (const conv of event.target.result || []) {
+          if (onlyUnsynced && (conv.synced || conv.messagesPending)) continue;
+          if (scopeIds) scopeIds.add(conv.id);
           if (conv.title?.toLowerCase().includes(needle)) matches.add(conv.id);
         }
       };
@@ -888,8 +970,9 @@
         const cursor = event.target.result;
         if (!cursor) return;
         const record = cursor.value;
-        if (record?.conversationId && !matches.has(record.conversationId) && messageText(record).toLowerCase().includes(needle)) {
-          matches.add(record.conversationId);
+        const cid = record?.conversationId;
+        if (cid && (!scopeIds || scopeIds.has(cid)) && !matches.has(cid) && messageText(record).toLowerCase().includes(needle)) {
+          matches.add(cid);
         }
         cursor.continue();
       };
@@ -897,6 +980,27 @@
       tx.onerror = () => reject(tx.error);
       tx.onabort = () => reject(tx.error);
     }));
+  }
+
+  /**
+   * IDs de conversaciones cuyo título o contenido de mensajes coincide con `query`.
+   * Con el backend conectado busca en SQLite en el servidor (sin descargar conversaciones pendientes)
+   * y añade los resultados de conversaciones locales todavía sin sincronizar.
+   */
+  async function searchConversations(query, { onProgress = null } = {}) {
+    const needle = String(query || '').toLowerCase().trim();
+    if (!needle) return new Set();
+    onProgress?.({ phase: 'searching' });
+    if (isBackendConnected()) {
+      const [remoteRes, localMatches] = await Promise.all([
+        requestBackend('zerochat/conversations/search', { query: needle }),
+        searchLocalConversations(needle, { onlyUnsynced: true })
+      ]);
+      const matches = new Set(Array.isArray(remoteRes?.ids) ? remoteRes.ids : []);
+      for (const id of localMatches) matches.add(id);
+      return matches;
+    }
+    return searchLocalConversations(needle);
   }
 
   return {

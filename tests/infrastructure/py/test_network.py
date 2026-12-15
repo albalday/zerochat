@@ -1,7 +1,9 @@
 import email.message
 import gzip
+import http.client
 from http.server import BaseHTTPRequestHandler
 import io
+import json
 import os
 from pathlib import Path
 import tempfile
@@ -10,6 +12,7 @@ import time
 import unittest
 from unittest.mock import patch
 import urllib.request
+import zlib
 
 from backend import use_data_dir, zerochat
 
@@ -287,3 +290,108 @@ class WebFetchTest(unittest.TestCase):
         finally:
             zerochat.ACTIVE_USER_AGENT = original
             zerochat.set_service_user_agent(original_service, from_frontend=original_captured)
+
+
+class HttpTransportOptimizationTest(unittest.TestCase):
+    """Compresión gzip (respuestas y peticiones acotadas), Access-Control-Max-Age y HTTP/1.1 keep-alive."""
+
+    def _start_server(self):
+        use_data_dir(self)
+        server = zerochat.ZeroChatHTTPServer(("127.0.0.1", 0), zerochat.ZeroChatServerHandler)
+        thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True)
+        thread.start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        return server.server_address[1], zerochat.get_daily_token()
+
+    def test_decompress_gzip_bounded_respeta_borde_exacto(self):
+        exact = b"a" * 64
+        self.assertEqual(zerochat._decompress_gzip_bounded(gzip.compress(exact), 64), exact)
+        with self.assertRaises(OverflowError):
+            zerochat._decompress_gzip_bounded(gzip.compress(b"a" * 65), 64)
+        with self.assertRaises(zlib.error):
+            zerochat._decompress_gzip_bounded(b"not-gzip", 64)
+
+    def test_cors_max_age_keep_alive_y_gzip_en_respuesta_y_peticion(self):
+        port, token = self._start_server()
+        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+        self.addCleanup(conn.close)
+
+        # 1. OPTIONS devuelve Access-Control-Max-Age, Content-Encoding en Allow-Headers y Content-Length: 0.
+        conn.request("OPTIONS", "/", headers={"Origin": "https://albalday.github.io"})
+        res_opt = conn.getresponse()
+        res_opt.read()
+        self.assertEqual(res_opt.status, 204)
+        self.assertEqual(res_opt.getheader("Access-Control-Max-Age"), str(zerochat.CORS_MAX_AGE_SECONDS))
+        self.assertIn("Content-Encoding", res_opt.getheader("Access-Control-Allow-Headers") or "")
+        self.assertEqual(res_opt.getheader("Content-Length"), "0")
+        first_sock = conn.sock
+
+        # 2. Misma conexión TCP (HTTP/1.1 keep-alive) para POST initialize con Accept-Encoding: gzip.
+        payload = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}}).encode("utf-8")
+        conn.request("POST", "/", body=payload, headers={
+            "Content-Type": "application/json",
+            "Accept-Encoding": "gzip",
+            "X-ZeroChat-Token": token,
+        })
+        res_init = conn.getresponse()
+        raw_init = res_init.read()
+        self.assertEqual(res_init.status, 200)
+        self.assertIs(conn.sock, first_sock)
+        self.assertEqual(res_init.getheader("Content-Encoding"), "gzip")
+        self.assertIn("Accept-Encoding", res_init.getheader("Vary") or "")
+        decoded = json.loads(gzip.decompress(raw_init).decode("utf-8"))
+        self.assertIn("serverInfo", decoded["result"])
+
+        # 3. Petición con Content-Encoding: gzip (y rechazo 413 si excede el límite descomprimido).
+        req_gz = gzip.compress(json.dumps({
+            "jsonrpc": "2.0", "id": 2, "method": "zerochat/profiles/list", "params": {},
+        }).encode("utf-8"))
+        conn.request("POST", "/", body=req_gz, headers={
+            "Content-Type": "application/json",
+            "Content-Encoding": "gzip",
+            "Accept-Encoding": "identity",
+            "X-ZeroChat-Token": token,
+        })
+        res_gz = conn.getresponse()
+        raw_gz = res_gz.read()
+        self.assertEqual(res_gz.status, 200)
+        self.assertIsNone(res_gz.getheader("Content-Encoding"))
+        self.assertIn("profiles", json.loads(raw_gz.decode("utf-8"))["result"])
+
+        # 4. Cuerpo gzip pequeño en wire pero mayor que MAX_HTTP_BODY_BYTES descomprimido -> 413.
+        bomb = gzip.compress(json.dumps({
+            "jsonrpc": "2.0", "id": 3, "method": "zerochat/profiles/list",
+            "params": {"pad": "x" * (zerochat.MAX_HTTP_BODY_BYTES + 100)},
+        }).encode("utf-8"))
+        conn.request("POST", "/", body=bomb, headers={
+            "Content-Type": "application/json",
+            "Content-Encoding": "gzip",
+            "X-ZeroChat-Token": token,
+        })
+        res_bomb = conn.getresponse()
+        res_bomb.read()
+        self.assertEqual(res_bomb.status, 413)
+
+    def test_wait_live_state_devuelve_unchanged_y_omite_external_tools_sin_cambios(self):
+        use_data_dir(self)
+        with tempfile.TemporaryDirectory() as tmp:
+            ctx = zerochat.SecurityContext(workspace_dir=Path(tmp).resolve())
+            full = zerochat.wait_live_state(ctx)
+            self.assertIn("externalTools", full)
+            self.assertIn("externalToolsRev", full)
+            self.assertNotIn("unchanged", full)
+
+            # Con since_rev coincidente al vencer wait_ms=0 devuelve respuesta mínima unchanged.
+            same = zerochat.wait_live_state(ctx, since_rev=full["rev"], wait_ms=0, since_tools_rev=full["externalToolsRev"])
+            self.assertEqual(same, {"rev": full["rev"], "unchanged": True})
+
+            # Con since_rev distinto pero since_tools_rev igual, omite externalTools.
+            delta = zerochat.wait_live_state(ctx, since_rev="otro-rev", wait_ms=0, since_tools_rev=full["externalToolsRev"])
+            self.assertNotIn("unchanged", delta)
+            self.assertNotIn("externalTools", delta)
+            self.assertEqual(delta["externalToolsRev"], full["externalToolsRev"])
+
+            # Con since_tools_rev distinto, vuelve a incluir externalTools.
+            refreshed = zerochat.wait_live_state(ctx, since_rev="otro-rev", wait_ms=0, since_tools_rev="otro-tools-rev")
+            self.assertIn("externalTools", refreshed)

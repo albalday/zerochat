@@ -245,6 +245,9 @@ test('Storage Backend - sincroniza en los dos sentidos con la copia más recient
     if (method === 'zerochat/conversations/get') {
       return { conversation: backendStore.get(params.id) || null };
     }
+    if (method === 'zerochat/conversations/append') {
+      throw Object.assign(new Error('Method not found'), { rpcError: { code: -32601, message: 'Method not found' } });
+    }
     if (method === 'zerochat/conversations/save') {
       if (refuseSave) throw new Error('Run in progress');
       const history = params.messages || [];
@@ -470,7 +473,7 @@ test('Storage IndexedDB - gestión, deduplicación y validación de bordes en bl
   await assert.rejects(Storage.saveBlob({ bytes: new Uint8Array(0) }), /Blob data cannot be empty/);
 });
 
-test('Storage.searchConversations busca en títulos y mensajes y descarga pendientes si hay servidor', async t => {
+test('Storage.searchConversations busca en servidor sin descargar pendientes y combina locales sin sincronizar', async t => {
   const MCP = require('../../js/mcp.js');
   await clearConversations(Storage);
   await Storage.saveConversation(
@@ -486,37 +489,121 @@ test('Storage.searchConversations busca en títulos y mensajes y descarga pendie
     [{ id: 'm3', role: 'user', content: [{ type: 'text', text: 'Fragmento multimodal secreto' }] }]
   );
 
-  // Pendiente remota que solo tiene cabecera local hasta buscar conectado.
-  let connected = true;
-  const remoteConv = {
-    id: 's_remote',
-    title: 'Desde CLI',
-    createdAt: 400,
-    updatedAt: 400,
-    history: [{ id: 'mr1', role: 'assistant', content: 'Resultado remoto con palabra clave Caddyfile' }]
-  };
+  // Sin conexión busca en IndexedDB (títulos, texto y contenido multimodal).
+  let connected = false;
+  let getCalls = 0;
   t.mock.method(MCP.manager, 'isConnected', () => connected);
   t.mock.method(MCP.manager, 'request', async (method, params) => {
-    if (method === 'zerochat/conversations/list') return { conversations: [{ id: 's_remote', title: 'Desde CLI', createdAt: 400, updatedAt: 400, messageCount: 1 }] };
-    if (method === 'zerochat/conversations/get' && params.id === 's_remote') return { conversation: remoteConv };
-    if (method === 'zerochat/conversations/save') return { ok: true };
+    if (method === 'zerochat/conversations/search') {
+      if (params.query === 'caddyfile') return { ids: ['s_remote'] };
+      return { ids: [] };
+    }
+    if (method === 'zerochat/conversations/get') {
+      getCalls += 1;
+      if (params.id === 's_text' && params.knownUpdatedAt === 200) return { unchanged: true, updatedAt: 200 };
+      return { conversation: null };
+    }
+    if (method === 'zerochat/conversations/save') return { conversation: params.conversation, conversationsRev: 'rev-1' };
     throw new Error(`Unexpected RPC ${method}`);
   });
 
-  await Storage.getConversationsList();
-  connected = false;
   assert.deepEqual(Array.from(await Storage.searchConversations('caddyfile')).sort(), ['s_text']);
+  assert.deepEqual(Array.from(await Storage.searchConversations('secreto')), ['s_parts']);
+  assert.deepEqual(Array.from(await Storage.searchConversations('financiero')), ['s_title']);
 
+  // Con servidor conectado consulta zerochat/conversations/search sin descargar conversaciones pendientes
+  // y combina las coincidencias locales aún sin sincronizar (`s_text`).
   connected = true;
   const phases = [];
   assert.deepEqual(Array.from(await Storage.searchConversations('caddyfile', { onProgress: p => phases.push(p) })).sort(), ['s_remote', 's_text']);
-  assert.deepEqual(phases, [
-    { phase: 'syncing', done: 0, total: 1 },
-    { phase: 'syncing', done: 1, total: 1 },
-    { phase: 'searching' }
-  ]);
-  assert.deepEqual(Array.from(await Storage.searchConversations('secreto')), ['s_parts']);
-  assert.deepEqual(Array.from(await Storage.searchConversations('financiero')), ['s_title']);
+  assert.deepEqual(phases, [{ phase: 'searching' }]);
+  assert.equal(getCalls, 0);
+
+  // Al abrir una conversación ya sincronizada envía knownUpdatedAt y reutiliza la copia local ante unchanged.
+  await Storage.saveConversation(
+    { id: 's_text', title: 'Charla general', createdAt: 200, updatedAt: 200 },
+    [{ id: 'm2', role: 'assistant', content: 'Revisar el archivo Caddyfile del proxy' }]
+  );
+  const loaded = await Storage.getConversation('s_text');
+  assert.equal(getCalls, 1);
+  assert.equal(loaded.history[0].content, 'Revisar el archivo Caddyfile del proxy');
+
+  connected = false;
+  await clearConversations(Storage);
+});
+
+test('Storage guarda y recarga incrementalmente cuando el prefijo coincide y hace fallback si cambia', async t => {
+  const MCP = require('../../js/mcp.js');
+  await clearConversations(Storage);
+  const saveCalls = [];
+  const getCalls = [];
+  let connected = true;
+  let forceFullSave = false;
+  t.mock.method(MCP.manager, 'isConnected', () => connected);
+  t.mock.method(MCP.manager, 'request', async (method, params) => {
+    if (method === 'zerochat/conversations/save' || method === 'zerochat/conversations/append') {
+      saveCalls.push({ method, ...params });
+      if (method === 'zerochat/conversations/append' && forceFullSave) {
+        forceFullSave = false;
+        return { fullSaveRequired: true };
+      }
+      return { conversation: params.conversation, conversationsRev: `rev-${saveCalls.length}` };
+    }
+    if (method === 'zerochat/conversations/get') {
+      getCalls.push(params);
+      if (params.afterPosition === 3 && params.expectedPrevId === 'm3') {
+        return {
+          conversation: {
+            id: 'inc_chat', title: 'Inc', createdAt: 100, updatedAt: 400, messageCount: 4,
+            incremental: true, afterPosition: 3,
+            history: [{ id: 'm4', role: 'assistant', content: 'cuatro' }]
+          }
+        };
+      }
+      return { conversation: null };
+    }
+    if (method === 'zerochat/conversations/list') {
+      return { conversations: [{ id: 'inc_chat', title: 'Inc', createdAt: 100, updatedAt: 400, messageCount: 4 }] };
+    }
+    throw new Error(`Unexpected RPC ${method}`);
+  });
+
+  const m1 = { id: 'm1', role: 'user', content: 'uno' };
+  const m2 = { id: 'm2', role: 'assistant', content: 'dos' };
+  const m3 = { id: 'm3', role: 'user', content: 'tres' };
+  await Storage.saveConversation({ id: 'inc_chat', title: 'Inc', createdAt: 100, updatedAt: 100 }, [m1, m2]);
+  assert.equal(saveCalls.length, 1);
+  assert.equal(saveCalls[0].method, 'zerochat/conversations/save');
+  assert.equal(saveCalls[0].messages.length, 2);
+
+  // Añadir m3 usa zerochat/conversations/append enviando solo [m3] con appendFrom=2 y prevMessageId='m2'.
+  await Storage.saveConversation({ id: 'inc_chat', title: 'Inc', createdAt: 100, updatedAt: 200 }, [m1, m2, m3]);
+  assert.equal(saveCalls.length, 2);
+  assert.equal(saveCalls[1].method, 'zerochat/conversations/append');
+  assert.equal(saveCalls[1].appendFrom, 2);
+  assert.equal(saveCalls[1].prevMessageId, 'm2');
+  assert.deepEqual(saveCalls[1].messages.map(m => m.id), ['m3']);
+
+  // Si el servidor pide fullSaveRequired, reintenta con zerochat/conversations/save completo.
+  forceFullSave = true;
+  await Storage.saveConversation({ id: 'inc_chat', title: 'Inc', createdAt: 100, updatedAt: 250 }, [m1, m2, m3, { id: 'm3b', role: 'assistant', content: '3b' }]);
+  assert.equal(saveCalls.length, 4);
+  assert.equal(saveCalls[2].method, 'zerochat/conversations/append');
+  assert.equal(saveCalls[3].method, 'zerochat/conversations/save');
+  assert.equal(saveCalls[3].messages.length, 4);
+
+  // Editar un mensaje anterior (m1) envía el historial completo directamente.
+  await Storage.saveConversation({ id: 'inc_chat', title: 'Inc', createdAt: 100, updatedAt: 300 }, [{ ...m1, content: 'uno editado' }, m2, m3]);
+  assert.equal(saveCalls.length, 5);
+  assert.equal(saveCalls[4].method, 'zerochat/conversations/save');
+
+  // Tras marcarla pendiente (updatedAt remota 400), getConversation pide afterPosition=3 y concatena m4.
+  await Storage.getConversationsList();
+  const reloaded = await Storage.getConversation('inc_chat');
+  assert.equal(getCalls.length, 1);
+  assert.equal(getCalls[0].afterPosition, 3);
+  assert.equal(getCalls[0].expectedPrevId, 'm3');
+  assert.deepEqual(reloaded.history.map(m => m.id), ['m1', 'm2', 'm3', 'm4']);
 
   connected = false;
   await clearConversations(Storage);

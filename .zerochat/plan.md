@@ -53,6 +53,10 @@ Done when: un agente con notify avisa por ntfy/webhook o por correo con el enlac
 - [x] M111-T38 Move single-consumer helpers out of js/utils.js to their owning modules (2026-12-14)
 - [x] M111-T39 Simplify js/utils.js: single source for image MIME types, scoped try in openImageInNewTab, icons.js uses ChatUtils.escapeHtml (2026-12-14)
 - [x] M111-T40 Clean up image MIME pattern and comment in js/utils.js (2026-12-14)
+- [x] M111-T41 HTTP transport optimizations: gzip compression, CORS Access-Control-Max-Age, and HTTP/1.1 keep-alive (2026-12-15)
+- [x] M111-T42 Slim live state and heartbeat: unchanged payload, delta externalTools, longer idle wait, deduplicated reconnect and probe timeout (2026-12-15)
+- [x] M111-T43 Avoid redundant conversation fetches (conditional get, conversationsRev on mutations) and add server-side conversation search (2026-12-15)
+- [x] M111-T44 Incremental conversation save/reload and concurrent image blob hydration (2026-12-15)
 
 ## M112 Consolidación de la memoria privada de los agentes tras la compactación del 2026-12-09: closed 2026-12-09
 
