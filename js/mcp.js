@@ -835,9 +835,8 @@
       this.heartbeatRequestAbort = request;
       const prevRev = this.liveStateRev;
       const seq = ++this.liveStateSeq;
-      const state = getState().get();
-      const focusId = state.sessions?.activeId || null;
-      const waitMs = (state.mcp?.commandJobs?.length || 0) > 0 ? HEARTBEAT_BUSY_WAIT_MS : HEARTBEAT_IDLE_WAIT_MS;
+      const focusId = getState().get('sessions')?.activeId || null;
+      const waitMs = (getState().get('mcp')?.commandJobs?.length || 0) > 0 ? HEARTBEAT_BUSY_WAIT_MS : HEARTBEAT_IDLE_WAIT_MS;
       const params = {
         log_seq: this.serverLogSeq,
         ...(focusId ? { focus_conversation_id: focusId } : {}),
