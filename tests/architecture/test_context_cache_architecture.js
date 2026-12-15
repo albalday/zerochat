@@ -2,7 +2,6 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const {
   ClaudeProviderAdapter,
-  GeminiProviderAdapter,
   OpenRouterProviderAdapter
 } = require('../../js/providers.js');
 const ChatEngine = require('../../js/chat-engine.js');

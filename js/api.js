@@ -561,7 +561,7 @@
     }
 
     function applyChunk(parsed) {
-      const chunkData = adapter.parseStreamChunk(parsed, { firstTokenTime, accumulatedReasoning, accumulatedText });
+      const chunkData = adapter.parseStreamChunk(parsed);
       if (chunkData.thoughtSignature && !stepSignature) stepSignature = chunkData.thoughtSignature;
 
       if (chunkData.cachedTokens > 0) serverCachedTokens = chunkData.cachedTokens;

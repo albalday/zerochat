@@ -154,7 +154,7 @@ test('Backend Higiene - paridad JS-Python de niveles de razonamiento, contexto d
   assert.equal(Storage.MAX_BLOB_SIZE, pyMaxBlob);
 });
 
-test('Backend Higiene - paridad entre CLI_PROFILE_SPECS y CLI_ADAPTERS', () => {
+test('Backend Higiene - paridad entre CLI_PROFILE_SPECS, CLI_ADAPTERS y ChatProviders', () => {
   const dbSource = fs.readFileSync(path.join(PY_DIR, 'storage', 'db.py'), 'utf8');
   const acpRunSource = fs.readFileSync(path.join(PY_DIR, 'run_mode', 'acp_run.py'), 'utf8');
   const specsBlock = dbSource.match(/CLI_PROFILE_SPECS\s*=\s*\{([\s\S]*?)\n\}/);
@@ -163,6 +163,27 @@ test('Backend Higiene - paridad entre CLI_PROFILE_SPECS y CLI_ADAPTERS', () => {
   assert.ok(adaptersBlock, 'CLI_ADAPTERS debe existir en run_mode/acp_run.py');
   const extractKeys = block => [...block.matchAll(/^\s*([A-Z0-9_]+)\s*:/gm)].map(m => m[1]).sort();
   assert.deepEqual(extractKeys(adaptersBlock[1]), extractKeys(specsBlock[1]));
+
+  // Paridad JS <-> Python: ids, endpoint y requiresProjectWrite de cada agente CLI.
+  const Providers = require('../../js/providers.js');
+  const pyConsts = Object.fromEntries(
+    [...dbSource.matchAll(/^([A-Z0-9_]+_CLI_(?:TYPE|URL))\s*=\s*"([^"]+)"/gm)].map(m => [m[1], m[2]])
+  );
+  const pySpecs = [...specsBlock[1].matchAll(/^\s*([A-Z0-9_]+)\s*:\s*\{[^}]*"url"\s*:\s*([A-Z0-9_]+)/gm)]
+    .map(([, typeKey, urlKey]) => [pyConsts[typeKey], pyConsts[urlKey]])
+    .sort(([a], [b]) => a.localeCompare(b));
+  const pyWrites = Object.fromEntries(
+    [...adaptersBlock[1].matchAll(/^\s*([A-Z0-9_]+)\s*:\s*CliAdapter\([\s\S]*?requires_project_write=(True|False)/gm)]
+      .map(([, typeKey, flag]) => [pyConsts[typeKey], flag === 'True'])
+  );
+  const jsCliAdapters = [...Providers.registry.adapters.values()]
+    .filter(adapter => adapter.getCapabilities().serverOnly === true)
+    .sort((a, b) => a.id.localeCompare(b.id));
+  assert.deepEqual(jsCliAdapters.map(a => [a.id, a.getConnectionConfig().endpoint]), pySpecs);
+  assert.deepEqual(
+    Object.fromEntries(jsCliAdapters.map(a => [a.id, a.getCapabilities().requiresProjectWrite === true])),
+    pyWrites
+  );
 });
 
 // Una definición de nivel superior de py/ que solo aparece en su propia definición no tiene consumidor: está muerta

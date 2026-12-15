@@ -17,11 +17,12 @@ test('ProviderRegistry - Detección, resolución y herencia de BaseProviderAdapt
   assert.equal(registry.detect('https://openrouter.ai/api/v1'), 'openrouter');
   assert.equal(registry.detect('https://generativelanguage.googleapis.com/v1beta/openai'), 'gemini');
   assert.equal(registry.detect('http://localhost:1234/v1'), 'openai');
-  assert.equal(registry.detect('https://mi-servidor.local', 'custom'), 'custom');
+  assert.equal(registry.detect('https://mi-servidor.local', 'claude'), 'claude');
 
   assert.equal(registry.resolve('https://api.anthropic.com/v1').id, 'claude');
   assert.equal(registry.resolve('http://localhost:11434').id, 'ollama');
   assert.equal(registry.resolve('http://localhost:1234/v1').id, 'openai');
+  assert.equal(registry.defaultAdapter, registry.get('openai'));
 
   const ids = [...registry.adapters.keys()];
   assert.ok(ids.includes('webllm'));

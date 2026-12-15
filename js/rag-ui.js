@@ -131,7 +131,7 @@
     const { registry } = getProviders();
     return getProfiles().list().filter(({ settings = {} }) => settings.apiType !== 'webllm' && !registry.isServerOnly(settings)
       && !registry.isMirror(settings)
-      && registry.resolve(settings.apiUrl, settings.apiType).getCapabilities(settings.model).vision !== false);
+      && registry.resolve(settings.apiUrl, settings.apiType).getCapabilities().vision !== false);
   }
 
   /** Topes de la descripción a partir de los campos (lado en px, megapíxeles y KB), o null si alguno no vale. */

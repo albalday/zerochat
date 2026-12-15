@@ -1,6 +1,6 @@
 /**
  * Módulo de Adaptadores y Capacidades de Proveedores LLM (ChatProviders).
- * Separa la lógica específica de cada proveedor (OpenAI, Claude, Gemini, Ollama, OpenRouter, Custom)
+ * Separa la lógica específica de cada proveedor (OpenAI, Claude, Gemini, Ollama, OpenRouter, Mirror y agentes CLI)
  * de la capa común de transporte HTTP/SSE mediante un sistema declarativo de capacidades (Capabilities).
  * Compatible con file://, http:// y Node.js.
  */
@@ -98,6 +98,14 @@
     return messages.findLastIndex(m => m.role === 'user' || m.role === 'tool');
   }
 
+  function stripTrailingSlash(url) {
+    return url.endsWith('/') ? url.slice(0, -1) : url;
+  }
+
+  function v1Url(cleanUrl) {
+    return cleanUrl.endsWith('/v1') ? cleanUrl : `${cleanUrl}/v1`;
+  }
+
   /**
    * Adaptador Base genérico (compatible con OpenAI, LM Studio, vLLM, LocalAI, DeepSeek).
    */
@@ -105,7 +113,6 @@
     constructor(options = {}) {
       this.id = options.id || 'openai';
       this.label = options.label || 'OpenAI / LM Studio';
-      this.reasoningLevels = options.reasoningLevels || [...REASONING_LEVELS];
       this.connection = {
         endpoint: options.connection?.endpoint || 'http://localhost:1234/v1',
         knownEndpoints: Array.isArray(options.connection?.knownEndpoints) ? [...options.connection.knownEndpoints] : [],
@@ -120,9 +127,9 @@
     }
 
     /**
-     * Obtiene el conjunto de capacidades del adaptador, permitiendo ajustes según el modelo.
+     * Obtiene el conjunto de capacidades del adaptador.
      */
-    getCapabilities(model) {
+    getCapabilities() {
       return { ...this.capabilities };
     }
 
@@ -136,11 +143,9 @@
      * Normaliza la URL base al endpoint de chat del proveedor.
      */
     normalizeEndpoint(rawUrl) {
-      let url = (rawUrl || 'http://localhost:1234/v1').trim();
-      if (url.endsWith('/')) url = url.slice(0, -1);
+      const url = stripTrailingSlash((rawUrl || this.connection.endpoint).trim());
       if (url.endsWith('/chat/completions')) return url;
-      if (url.endsWith('/v1')) return `${url}/chat/completions`;
-      return `${url}/v1/chat/completions`;
+      return `${v1Url(url)}/chat/completions`;
     }
 
     /**
@@ -199,27 +204,14 @@
     }
 
     supportsUsageStatistics() {
-      const id = String(this.id || '').toLowerCase();
-      return id !== 'ollama' && id !== 'gemini' && id !== 'claude';
-    }
-
-    /**
-     * Aplica la solicitud de métricas detalladas de tokens si se trata de streaming.
-     */
-    requestUsageStatistics(payload, stream = true) {
-      if (stream !== false && this.supportsUsageStatistics()) {
-        payload.stream_options = { include_usage: true };
-      }
+      return true;
     }
 
     /**
      * Aplica opciones específicas de caché de contexto (Prompt / KV Caching).
-     * En OpenAI/v1 compatible, la caché es gestionada automáticamente por el servidor según el prefijo,
-     * y las métricas se obtienen a través de requestUsageStatistics.
+     * En OpenAI/v1 compatible, la caché es gestionada automáticamente por el servidor según el prefijo.
      */
-    applyContextCache(payload, options = {}) {
-      this.requestUsageStatistics(payload, options.stream !== false);
-    }
+    applyContextCache() {}
 
     /**
      * Inyecta las definiciones de herramientas agénticas.
@@ -245,7 +237,7 @@
         stream = true
       } = params;
 
-      const capabilities = this.getCapabilities(model);
+      const capabilities = this.getCapabilities();
       const usesTextTools = !capabilities.tools && capabilities.textTools && TextToolCalls;
       const formattedMessages = usesTextTools
         ? TextToolCalls.prepareMessages(this.formatMessages(messages, capabilities), toolsList)
@@ -262,7 +254,7 @@
       if (capabilities.streaming && stream !== false) {
         payload.stream = true;
         if (this.supportsUsageStatistics()) {
-          this.requestUsageStatistics(payload, true);
+          payload.stream_options = { include_usage: true };
         }
       }
 
@@ -273,7 +265,7 @@
       }
 
       if (capabilities.promptCaching) {
-        this.applyContextCache(payload, { toolsList, messages: formattedMessages, stream: stream !== false });
+        this.applyContextCache(payload, { messages: formattedMessages });
       }
 
       return payload;
@@ -282,7 +274,7 @@
     /**
      * Parsea un evento SSE (data JSON) para extraer deltas de texto, pensamiento, tools y usage.
      */
-    parseStreamChunk(parsed, state) {
+    parseStreamChunk(parsed) {
       const result = {
         textChunk: '',
         reasoningChunk: '',
@@ -400,10 +392,9 @@
      * Devuelve endpoints candidatos para consultar modelos disponibles.
      */
     getModelEndpoints(cleanUrl) {
-      const v1Url = cleanUrl.endsWith('/v1') ? cleanUrl : `${cleanUrl}/v1`;
       const baseWithoutV1 = cleanUrl.replace(/\/v1$/, '');
       // LM Studio exposes the active context length only through /api/v0/models.
-      return [`${baseWithoutV1}/api/v0/models`, `${v1Url}/models`];
+      return [`${baseWithoutV1}/api/v0/models`, `${v1Url(cleanUrl)}/models`];
     }
 
     /**
@@ -498,11 +489,13 @@
     }
 
     normalizeEndpoint(rawUrl) {
-      let url = (rawUrl || 'https://api.anthropic.com/v1').trim();
-      if (url.endsWith('/')) url = url.slice(0, -1);
+      const url = stripTrailingSlash((rawUrl || this.connection.endpoint).trim());
       if (url.endsWith('/v1/messages') || url.endsWith('/messages') || url.endsWith('/chat/completions')) return url;
-      if (url.endsWith('/v1')) return `${url}/messages`;
-      return `${url}/v1/messages`;
+      return `${v1Url(url)}/messages`;
+    }
+
+    supportsUsageStatistics() {
+      return false;
     }
 
     /**
@@ -606,7 +599,7 @@
         stream = true
       } = params;
 
-      const capabilities = this.getCapabilities(model);
+      const capabilities = this.getCapabilities();
       const formattedMessages = this.formatMessages(messages, capabilities);
 
       // Separar system prompt (requerido a nivel raíz en Claude Messages API)
@@ -733,9 +726,9 @@
       return recovery;
     }
 
-    parseStreamChunk(parsed, state) {
+    parseStreamChunk(parsed) {
       // Los eventos de la Messages API llevan type; sin él es Claude servido en formato OpenAI (OpenRouter).
-      if (!parsed.type) return super.parseStreamChunk(parsed, state);
+      if (!parsed.type) return super.parseStreamChunk(parsed);
 
       const result = {
         textChunk: '',
@@ -781,8 +774,7 @@
     }
 
     getModelEndpoints(cleanUrl) {
-      const v1Url = cleanUrl.endsWith('/v1') ? cleanUrl : `${cleanUrl}/v1`;
-      return [`${v1Url}/models`];
+      return [`${v1Url(cleanUrl)}/models`];
     }
   }
 
@@ -795,7 +787,6 @@
         id: 'gemini',
         label: 'Google Gemini',
         connection: { endpoint: 'https://generativelanguage.googleapis.com/v1beta/openai' },
-        reasoningLevels: ['none', 'low', 'medium', 'high'],
         capabilities: {
           streaming: true,
           vision: true,
@@ -813,30 +804,23 @@
       super.applyReasoning(payload, effort === 'xhigh' ? 'high' : effort);
     }
 
-    /**
-     * En el endpoint OpenAI de Gemini (/v1beta/openai), la caché es implícita en servidor.
-     * No se inyecta stream_options para no causar rechazos con stream: false o endpoints estrictos.
-     */
-    applyContextCache(payload, options = {}) {
-      // Gemini maneja context caching automáticamente a nivel de servidor.
+    supportsUsageStatistics() {
+      return false;
     }
 
     normalizeEndpoint(rawUrl) {
-      let url = (rawUrl || 'https://generativelanguage.googleapis.com/v1beta/openai').trim();
-      if (url.endsWith('/')) url = url.slice(0, -1);
+      const url = stripTrailingSlash((rawUrl || this.connection.endpoint).trim());
       if (url.endsWith('/chat/completions')) return url;
-      if (url.endsWith('/v1')) return `${url}/chat/completions`;
       return `${url}/chat/completions`;
     }
 
     getModelEndpoints(cleanUrl) {
-      const v1Url = cleanUrl.endsWith('/v1') ? cleanUrl : `${cleanUrl}/v1`;
       const endpoints = [];
       if (/googleapis\.com/i.test(cleanUrl)) {
         const nativeBase = cleanUrl.replace(/\/openai\/?$/i, '').replace(/\/v1beta\/?$/i, '');
         endpoints.push(`${nativeBase}/v1beta/models`);
       }
-      for (const url of [`${v1Url}/models`, `${cleanUrl}/models`]) {
+      for (const url of [`${v1Url(cleanUrl)}/models`, `${cleanUrl}/models`]) {
         if (!endpoints.includes(url)) endpoints.push(url);
       }
       return endpoints;
@@ -1015,18 +999,19 @@
       });
     }
 
+    supportsUsageStatistics() {
+      return false;
+    }
+
     normalizeEndpoint(rawUrl) {
-      let url = (rawUrl || 'http://localhost:11434').trim();
-      if (url.endsWith('/')) url = url.slice(0, -1);
-      if (url.endsWith('/api/chat') || url.endsWith('/chat/completions')) return url;
-      if (url.endsWith('/v1')) return `${url}/chat/completions`;
-      return `${url}/v1/chat/completions`;
+      const url = stripTrailingSlash((rawUrl || this.connection.endpoint).trim());
+      if (url.endsWith('/api/chat')) return url;
+      return super.normalizeEndpoint(url);
     }
 
     getModelEndpoints(cleanUrl) {
       const baseWithoutV1 = cleanUrl.replace(/\/v1$/, '');
-      const v1Url = cleanUrl.endsWith('/v1') ? cleanUrl : `${cleanUrl}/v1`;
-      return [`${baseWithoutV1}/api/tags`, `${v1Url}/models`];
+      return [`${baseWithoutV1}/api/tags`, `${v1Url(cleanUrl)}/models`];
     }
 
     parseModelsResponse(data) {
@@ -1064,21 +1049,12 @@
       });
     }
 
-    normalizeEndpoint(rawUrl) {
-      let url = (rawUrl || 'https://openrouter.ai/api/v1').trim();
-      if (url.endsWith('/')) url = url.slice(0, -1);
-      if (url.endsWith('/chat/completions')) return url;
-      if (url.endsWith('/v1')) return `${url}/chat/completions`;
-      return `${url}/v1/chat/completions`;
-    }
-
     applyReasoning(payload, effort) {
       payload.reasoning = { effort };
       payload.reasoning_effort = effort;
     }
 
     applyContextCache(payload, options = {}) {
-      super.applyContextCache(payload, options);
       // Inyectar cache_control con límite estricto de máximo 4 puntos efímeros (política OpenRouter / Anthropic)
       const { messages = [] } = options;
       let usedBreakpoints = 0;
@@ -1114,8 +1090,7 @@
     }
 
     getModelEndpoints(cleanUrl) {
-      const v1Url = cleanUrl.endsWith('/v1') ? cleanUrl : `${cleanUrl}/v1`;
-      return [`${v1Url}/models`];
+      return [`${v1Url(cleanUrl)}/models`];
     }
   }
 
@@ -1162,10 +1137,14 @@
   class ProviderRegistry {
     constructor() {
       this.adapters = new Map();
-      this.defaultAdapter = new BaseProviderAdapter();
 
       // Registro inicial de adaptadores oficiales
-      this.register(new BaseProviderAdapter({ id: 'openai', label: 'OpenAI / LM Studio', connection: { endpoint: 'http://localhost:1234/v1', knownEndpoints: ['https://api.openai.com/v1'] } }));
+      this.defaultAdapter = new BaseProviderAdapter({
+        id: 'openai',
+        label: 'OpenAI / LM Studio',
+        connection: { endpoint: 'http://localhost:1234/v1', knownEndpoints: ['https://api.openai.com/v1'] }
+      });
+      this.register(this.defaultAdapter);
       this.register(new ClaudeProviderAdapter());
       this.register(new GeminiProviderAdapter());
       this.register(new OllamaProviderAdapter());
@@ -1219,14 +1198,6 @@
     resolve(rawUrl, explicitType) {
       const type = this.detect(rawUrl, explicitType);
       return this.get(type);
-    }
-
-    /**
-     * Obtiene las capacidades de un proveedor o modelo dado.
-     */
-    getCapabilities(rawUrlOrType, model, explicitType) {
-      const adapter = this.resolve(rawUrlOrType, explicitType);
-      return adapter.getCapabilities(model);
     }
 
     /** Indica si una configuración o ajustes son del perfil Espejo, que muestra la petición sin llamar a ningún modelo. */

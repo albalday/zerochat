@@ -435,7 +435,7 @@
   class WebLLMProviderAdapter extends Providers.BaseProviderAdapter {
     constructor() {
       super({
-        id: 'webllm', label: 'WebLLM (local)', reasoningLevels: ['none'],
+        id: 'webllm', label: 'WebLLM (local)',
         connection: { endpoint: 'webllm://local', endpointReadOnly: true, credentials: false, localModelManagement: true },
         capabilities: { vision: false, tools: false, textTools: true, reasoning: false, promptCaching: false, modelListing: true }
       });
