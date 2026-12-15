@@ -150,6 +150,22 @@ test('Api - corta en límite de salida, ignora chunks ilegibles, reintenta pará
     assert.equal(received.name, 'StreamServerError');
     assert.equal(received.serverMessage, 'Upstream timeout');
     assert.equal(logs.some(entry => entry.type === 'warning' && /unreadable/.test(entry.text)), false);
+
+    // 5. [DONE] cancela el reader aunque el servidor deje abierto el stream, y mirror entrega stats completo
+    let cancelled = false;
+    global.fetch = async () => new Response(new ReadableStream({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode('data: {"choices":[{"delta":{"content":"Fin"}}]}\n\ndata: [DONE]\n\n'));
+      },
+      cancel() { cancelled = true; }
+    }));
+    const doneRes = await Api.streamChatCompletion({ apiUrl: 'http://localhost:1234/v1', apiType: 'openai', model: 'test', messages: [] });
+    assert.equal(doneRes.accumulatedText, 'Fin');
+    assert.equal(cancelled, true);
+
+    const mirrorRes = await Api.streamChatCompletion({ apiUrl: 'mirror://local', apiType: 'mirror', model: 'mirror', messages: [{ role: 'user', content: 'hola' }] });
+    assert.deepEqual(Object.keys(mirrorRes.stats).sort(), Object.keys(doneRes.stats).sort());
+    assert.equal(mirrorRes.stats.reasoningEstimated, false);
   } finally {
     global.fetch = originalFetch;
   }
@@ -163,26 +179,9 @@ test('Api - onBeforeRequest puede modificar el payload o cancelar el envío sin 
 
     global.fetch = async (url, options) => {
       fetchBodySent = JSON.parse(options.body);
-      return {
-        ok: true,
-        status: 200,
-        headers: new Headers({ 'content-type': 'text/event-stream' }),
-        body: {
-          getReader: () => {
-            let called = false;
-            return {
-              read: async () => {
-                if (!called) {
-                  called = true;
-                  const chunk = 'data: {"choices":[{"delta":{"content":"Respuesta"}}]}\n\ndata: [DONE]\n\n';
-                  return { done: false, value: new TextEncoder().encode(chunk) };
-                }
-                return { done: true, value: undefined };
-              }
-            };
-          }
-        }
-      };
+      return new Response('data: {"choices":[{"delta":{"content":"Respuesta"}}]}\n\ndata: [DONE]\n\n', {
+        headers: { 'content-type': 'text/event-stream' }
+      });
     };
 
     try {
@@ -408,4 +407,12 @@ test('ChatAPI - la firma y deltas de Gemini sin index se asignan por id', async 
   assert.deepEqual(toolCalls[0].extra_content, { google: { thought_signature: 'sig_a' }, trace: 'x' });
   assert.deepEqual(toolCalls[1].extra_content, { google: { cached: true } });
   assert.deepEqual(toolCalls.map(item => item.function.arguments), ['{"query":"uno"}', '{"query":"dos"}']);
+
+  // Índices no contiguos seguidos de un delta sin index no colisionan con una llamada existente.
+  const sparse = await streamGeminiToolCalls([
+    { choices: [{ delta: { tool_calls: [{ index: 0, ...call('a', 'uno') }] } }] },
+    { choices: [{ delta: { tool_calls: [{ index: 2, ...call('b', 'dos') }] } }] },
+    { choices: [{ delta: { tool_calls: [call('c', 'tres')] } }] }
+  ]);
+  assert.deepEqual(sparse.map(item => item.id), ['a', 'b', 'c']);
 });

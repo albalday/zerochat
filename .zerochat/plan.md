@@ -62,6 +62,7 @@ Done when: un agente con notify avisa por ntfy/webhook o por correo con el enlac
 - [x] M111-T47 Fix providers.js bugs: Claude endpoint isolation and thinking temperature restore, OpenRouter toolsList mutation, and Gemini vision/tool IDs (2026-12-15)
 - [x] M111-T48 Clean up providers.js dead code, duplicate stream_options/endpoint logic, and add CLI profile parity test (2026-12-15)
 - [x] M111-T49 AgentCore: remove dead context.language and add tests for isToolCallText and image_base64 (2026-12-15)
+- [x] M111-T50 Clean up api.js: unify stats, cancel reader on [DONE], monotonic tool-call index, AbortSignal.timeout and sendRequest (2026-12-15)
 
 ## M112 Consolidación de la memoria privada de los agentes tras la compactación del 2026-12-09: closed 2026-12-09
 

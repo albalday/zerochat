@@ -52,6 +52,8 @@
     return chunkCount > 0 ? Math.max(chunkCount, estimated) : estimated;
   }
 
+  const MODEL_LIST_TIMEOUT_MS = 8000;
+
   /**
    * Consulta los modelos disponibles en el servidor delegando en el adaptador.
    */
@@ -77,15 +79,11 @@
 
     for (const endpoint of candidateEndpoints) {
       const headers = { ...adapter.buildModelHeaders(endpoint, resolvedApiKey), Accept: 'application/json' };
-      let timeoutId = null;
       try {
-        const controller = new AbortController();
-        timeoutId = setTimeout(() => controller.abort(), 8000);
-
         const response = await fetch(endpoint, {
           method: 'GET',
           headers: headers,
-          signal: controller.signal
+          signal: AbortSignal.timeout(MODEL_LIST_TIMEOUT_MS)
         });
 
         if (!response.ok) {
@@ -108,8 +106,6 @@
         }
       } catch (err) {
         lastError = err;
-      } finally {
-        if (timeoutId) clearTimeout(timeoutId);
       }
     }
 
@@ -245,9 +241,10 @@
    * devuelve { response, recoveredReason, adjustedReasoningEffort } o lanza el error HTTP.
    */
   async function fetchStreamResponse({ adapter, endpoint, headers, payload, signal, onProgress, onLog }) {
-    let response = adapter.createStreamResponse
-      ? await adapter.createStreamResponse({ payload, signal, onProgress })
-      : await postStream(endpoint, headers, payload, signal);
+    const sendRequest = () => (adapter.createStreamResponse
+      ? adapter.createStreamResponse({ payload, signal, onProgress })
+      : postStream(endpoint, headers, payload, signal));
+    let response = await sendRequest();
     let recoveredReason = '';
     let adjustedReasoningEffort = '';
 
@@ -265,7 +262,7 @@
             text: `HTTP ${response.status}: the server rejected a parameter (${recoveredReason || 'incompatible parameter'}): ${String(serverErrorMsg || '').slice(0, 300)}. Retrying${retryWith}...`
           });
         }
-        response = await postStream(endpoint, headers, payload, signal);
+        response = await sendRequest();
       }
 
       if (!response.ok) {
@@ -294,7 +291,8 @@
 
   /**
    * Líneas no vacías del cuerpo SSE, sin comentarios ":"; cada línea recibida se registra en bruto. La
-   * última línea cuenta aunque el servidor cierre sin su salto de línea.
+   * última línea cuenta aunque el servidor cierre sin su salto de línea. Se asume un único JSON por
+   * línea «data:», como envían las APIs LLM (sin concatenar eventos multilínea).
    */
   async function* readSseLines(reader, onLog) {
     const decoder = new TextDecoder('utf-8');
@@ -340,7 +338,7 @@
     // la llamada con su id o, si es un id nuevo, de otra llamada.
     if (delta.index === undefined && delta.id && calls[idx] && calls[idx].id !== delta.id) {
       const existing = Object.keys(calls).find(key => calls[key].id === delta.id);
-      idx = existing ?? Object.keys(calls).length;
+      idx = existing ?? (Math.max(-1, ...Object.keys(calls).map(Number)) + 1);
     }
     if (!calls[idx]) {
       calls[idx] = {
@@ -358,6 +356,38 @@
     if (delta.provider_specific_fields) call.provider_specific_fields = delta.provider_specific_fields;
     if (thoughtSignature && !call.thought_signature) call.thought_signature = thoughtSignature;
     return call;
+  }
+
+  function buildStats({
+    ttftSec = '0.00',
+    generationSec = '0.00',
+    totalSec = '0.00',
+    tokens = 0,
+    tokensPerSec = '0.0',
+    cachedTokens = 0,
+    cacheCreationTokens = 0,
+    promptTokens = 0,
+    completionTokens = 0,
+    totalTokens = 0,
+    reasoningTokens = 0,
+    reasoningEstimated = false,
+    isEstimated = true
+  } = {}) {
+    return {
+      ttftSec,
+      generationSec,
+      totalSec,
+      tokens,
+      tokensPerSec,
+      cachedTokens,
+      cacheCreationTokens,
+      promptTokens,
+      completionTokens,
+      totalTokens,
+      reasoningTokens,
+      reasoningEstimated,
+      isEstimated
+    };
   }
 
   function streamResult({
@@ -432,34 +462,22 @@
         : estimateTokens(accumulatedText + accumulatedReasoning, chunkCount);
       const { reasoningTokens, reasoningEstimated } = resolveReasoningMetrics();
 
+      let ttftSec = totalElapsedSec;
+      let generationSec = '0.00';
+      let tokensPerSec = '0.0';
       if (firstTokenTime) {
-        const ttftSec = ((firstTokenTime - requestStartTime) / 1000).toFixed(2);
-        const generationElapsedMs = Math.max(now - firstTokenTime, 10);
-        const generationElapsedSec = generationElapsedMs / 1000;
-        const tokensPerSec = tokens > 0 ? (tokens / generationElapsedSec).toFixed(1) : '0.0';
-
-        return {
-          ttftSec,
-          generationSec: generationElapsedSec.toFixed(2),
-          totalSec: totalElapsedSec,
-          tokens,
-          tokensPerSec,
-          cachedTokens: serverCachedTokens,
-          cacheCreationTokens: serverCacheCreationTokens,
-          promptTokens: serverPromptTokens,
-          completionTokens: serverCompletionTokens,
-          totalTokens: serverTotalTokens,
-          reasoningTokens,
-          reasoningEstimated,
-          isEstimated
-        };
+        ttftSec = ((firstTokenTime - requestStartTime) / 1000).toFixed(2);
+        const generationElapsedSec = Math.max(now - firstTokenTime, 10) / 1000;
+        generationSec = generationElapsedSec.toFixed(2);
+        tokensPerSec = tokens > 0 ? (tokens / generationElapsedSec).toFixed(1) : '0.0';
       }
-      return {
-        ttftSec: totalElapsedSec,
-        generationSec: '0.00',
+
+      return buildStats({
+        ttftSec,
+        generationSec,
         totalSec: totalElapsedSec,
         tokens,
-        tokensPerSec: '0.0',
+        tokensPerSec,
         cachedTokens: serverCachedTokens,
         cacheCreationTokens: serverCacheCreationTokens,
         promptTokens: serverPromptTokens,
@@ -468,7 +486,7 @@
         reasoningTokens,
         reasoningEstimated,
         isEstimated
-      };
+      });
     }
 
     const parsesTextToolCalls = toolsList.length > 0;
@@ -668,7 +686,7 @@
     const headers = adapter.buildHeaders(effectiveApiKey);
 
     const toolsList = params.tools || [];
-    const payload = adapter.buildPayload({
+    let payload = adapter.buildPayload({
       endpoint,
       model,
       messages,
@@ -687,8 +705,7 @@
           return null;
         }
         if (debugResult && debugResult.modifiedPayload) {
-          Object.keys(payload).forEach(k => delete payload[k]);
-          Object.assign(payload, debugResult.modifiedPayload);
+          payload = debugResult.modifiedPayload;
         }
       } catch (err) {
         console.warn('[ChatAPI] onBeforeRequest failed:', err);
@@ -703,12 +720,7 @@
 
     if (detectedType === 'mirror') {
       const accumulatedText = mirrorResponse(payload);
-      const stats = {
-        ttftSec: '0.00', generationSec: '0.00', totalSec: '0.00',
-        tokens: estimateTokens(accumulatedText, 1), tokensPerSec: '0.0',
-        cachedTokens: 0, cacheCreationTokens: 0, promptTokens: 0,
-        completionTokens: 0, totalTokens: 0, reasoningTokens: 0, isEstimated: true
-      };
+      const stats = buildStats({ tokens: estimateTokens(accumulatedText, 1) });
       if (onLog) {
         onLog({ type: 'network', text: `MIRROR POST ${endpoint} [OPENAI] | The request was not sent.` });
         onLog({ type: 'raw', subtype: 'outgoing', text: `>>> MIRROR POST ${endpoint}\n${accumulatedText}` });
@@ -756,6 +768,7 @@
         const dataStr = line.slice(5).trim();
 
         if (dataStr === '[DONE]') {
+          reader.cancel().catch(() => { /* el stream ya terminó con [DONE] */ });
           const result = accumulator.buildResult();
           if (onLog) {
             const { stats } = result;
