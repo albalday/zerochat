@@ -13,8 +13,8 @@
 })(typeof self !== 'undefined' ? self : this, function (Utils, Database) {
   'use strict';
 
-  const { createId, normalizeBackendUrl, resolveDep } = Utils;
-  const { STORES, openDatabase, requestResult, transactionDone, deleteByIndex, getAllByIndex } = Database;
+  const { createId, normalizeBackendUrl, resolveDep, canonicalJson, dataUrlByteSize, dataUrlToBytes } = Utils;
+  const { STORES, requestResult, transactionDone, deleteByIndex, getAllByIndex } = Database;
 
   const STORAGE_PREFIX = 'zerochat_';
   const BACKEND_SESSION_COOKIE_PREFIX = 'zerochat_backend_session_v2_';
@@ -33,19 +33,17 @@
   const BLOB_TRANSFER_CONCURRENCY = 4;
   let syncedBlobClient;
 
-  function ensureBlobSyncCache() {
-    const mcp = getMCP();
-    const client = mcp?.manager?.client || null;
-    if (client !== syncedBlobClient) {
+  function ensureBlobSyncCache(cacheKey = getMCP().manager.client || null) {
+    if (cacheKey !== syncedBlobClient) {
       syncedBlobIds.clear();
       syncedPrefixByConv.clear();
-      syncedBlobClient = client;
+      syncedBlobClient = cacheKey;
     }
   }
 
-  /** Firma determinista de un mensaje para detectar si el prefijo ya sincronizado cambió antes de un guardado incremental. */
+  /** Firma determinista (independiente del orden de claves) para detectar cambios en el prefijo sincronizado. */
   function messageFingerprint(msg) {
-    return JSON.stringify(msg);
+    return canonicalJson(msg);
   }
 
   function buildSyncedPrefix(messages) {
@@ -162,62 +160,38 @@
     return session ? { token: session.token, url: session.url } : null;
   }
 
-  function loadRuntimeConfigV2() {
-    const raw = getStorageItem('runtime_config_v2');
-    if (!raw) return null;
+  function loadStorageObject(name, fallback = null) {
+    const raw = getStorageItem(name);
+    if (!raw) return fallback;
     try {
       const parsed = JSON.parse(raw);
-      return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : null;
+      return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : fallback;
     } catch (_) {
-      return null;
+      return fallback;
     }
   }
 
-  function saveRuntimeConfigV2(config) {
-    if (!config || typeof config !== 'object' || Array.isArray(config)) {
-      throw new Error('The runtime configuration must be an object.');
+  function saveStorageObject(name, value, label) {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) {
+      throw new Error(`${label} must be an object.`);
     }
-    setStorageItem('runtime_config_v2', JSON.stringify(config));
+    setStorageItem(name, JSON.stringify(value));
+  }
+
+  const loadRuntimeConfigV2 = () => loadStorageObject('runtime_config_v2', null);
+
+  function saveRuntimeConfigV2(config) {
+    saveStorageObject('runtime_config_v2', config, 'The runtime configuration');
     return true;
   }
 
   // Respaldo del entorno de general: sin servidor no hay otro proyecto, así que es el único que se lee.
-  function loadGeneralEnvironment() {
-    const raw = getStorageItem('general_environment_v1');
-    if (!raw) return null;
-    try {
-      const parsed = JSON.parse(raw);
-      return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : null;
-    } catch (_) {
-      return null;
-    }
-  }
-
-  function saveGeneralEnvironment(environment) {
-    if (!environment || typeof environment !== 'object' || Array.isArray(environment)) {
-      throw new Error('The project environment must be an object.');
-    }
-    setStorageItem('general_environment_v1', JSON.stringify(environment));
-  }
+  const loadGeneralEnvironment = () => loadStorageObject('general_environment_v1', null);
+  const saveGeneralEnvironment = environment => saveStorageObject('general_environment_v1', environment, 'The project environment');
 
   // Proyectos con la rama RAG del navegador activa ({ [proyecto]: true }): vive en este navegador y el servidor no la guarda.
-  function loadLocalRagSelections() {
-    const raw = getStorageItem('local_rag_selection_v1');
-    if (!raw) return {};
-    try {
-      const parsed = JSON.parse(raw);
-      return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
-    } catch (_) {
-      return {};
-    }
-  }
-
-  function saveLocalRagSelections(selections) {
-    if (!selections || typeof selections !== 'object' || Array.isArray(selections)) {
-      throw new Error('The local RAG selection must be an object.');
-    }
-    setStorageItem('local_rag_selection_v1', JSON.stringify(selections));
-  }
+  const loadLocalRagSelections = () => loadStorageObject('local_rag_selection_v1', {});
+  const saveLocalRagSelections = selections => saveStorageObject('local_rag_selection_v1', selections, 'The local RAG selection');
 
   // El origen (albalday.github.io) es compartido con otras aplicaciones: el borrado completo solo
   // toca las claves propias de ZeroChat.
@@ -267,6 +241,10 @@
 
   /** Borra todos los datos locales de ZeroChat; si algo falla, getLastClearAllStorageError() da el motivo. */
   async function clearAllStorage() {
+    memoryStorageFallback.clear();
+    syncedBlobIds.clear();
+    syncedPrefixByConv.clear();
+    syncedBlobClient = undefined;
     const results = await Promise.allSettled(RESET_OPERATIONS.map(async ([, run]) => run()));
     const failures = results
       .map((result, index) => result.status === 'rejected'
@@ -302,7 +280,7 @@
   const requestBackend = (method, params = {}, options = {}) => getMCP().manager.request(method, params, options);
   const ackConversationsRev = res => {
     if (typeof res?.conversationsRev === 'string' && res.conversationsRev) {
-      getMCP().manager.recordLocalConversationsRev?.(res.conversationsRev);
+      getMCP().manager.recordLocalConversationsRev(res.conversationsRev);
     }
   };
 
@@ -462,12 +440,33 @@
     });
   }
 
+  const blobCacheKeyFor = backend => (backend === requestBackend ? (getMCP().manager.client || null) : backend);
+
+  /** Agrupa por `blobId` las referencias de imágenes que aún no tienen `dataUrl` hidratado. */
+  function collectUnhydratedImageRefs(messages) {
+    const refsByBlobId = new Map();
+    if (!Array.isArray(messages)) return refsByBlobId;
+    for (const msg of messages) {
+      if (!Array.isArray(msg?.images)) continue;
+      for (const img of msg.images) {
+        if (!img?.blobId || img.dataUrl) continue;
+        let refs = refsByBlobId.get(img.blobId);
+        if (!refs) {
+          refs = [];
+          refsByBlobId.set(img.blobId, refs);
+        }
+        refs.push(img);
+      }
+    }
+    return refsByBlobId;
+  }
+
   /**
    * Sube al servidor las imágenes que aún llevan su dataUrl (las capturas de una ejecución sin IndexedDB) y las
    * sustituye por su `blobId`: incrustadas, la conversación guardada cargaría con todas ellas en cada guardado.
    */
-  async function externalizeInlineImages(requestBackend, messages) {
-    ensureBlobSyncCache();
+  async function externalizeInlineImages(backend, messages) {
+    ensureBlobSyncCache(blobCacheKeyFor(backend));
     const out = [];
     for (const msg of messages) {
       if (!Array.isArray(msg?.images) || !msg.images.some(img => img?.dataUrl)) {
@@ -480,10 +479,14 @@
           images.push(img);
           continue;
         }
-        const blobId = await computeBlobId(dataUrlToBytes(img.dataUrl));
-        // Cada paso regraba el historial entero: una captura ya subida no vuelve a viajar.
+        // Una imagen hidratada desde el servidor ya lleva su blobId confirmado: no se decodifica ni se re-sube.
+        if (img.blobId && syncedBlobIds.has(img.blobId)) {
+          images.push(toLightweightImage(img, img.blobId));
+          continue;
+        }
+        const blobId = img.blobId || (await computeBlobId(dataUrlToBytes(img.dataUrl)));
         if (!syncedBlobIds.has(blobId)) {
-          await requestBackend('zerochat/blobs/put', { id: blobId, mimeType: img.mimeType || 'image/jpeg', data: img.dataUrl });
+          await backend('zerochat/blobs/put', { id: blobId, mimeType: img.mimeType || 'image/jpeg', data: img.dataUrl });
           syncedBlobIds.add(blobId);
         }
         images.push(toLightweightImage(img, blobId));
@@ -494,16 +497,22 @@
   }
 
   /** Repone el dataUrl de las imágenes de una conversación del servidor, que la guarda como blobs (para quien no usa IndexedDB). */
-  async function hydrateRemoteImages(requestBackend, messages) {
-    for (const img of (Array.isArray(messages) ? messages : []).flatMap(msg => (Array.isArray(msg?.images) ? msg.images : []))) {
-      if (!img?.blobId || img.dataUrl) continue;
+  async function hydrateRemoteImages(backend, messages) {
+    const refsByBlobId = collectUnhydratedImageRefs(messages);
+    if (refsByBlobId.size === 0) return messages;
+    ensureBlobSyncCache(blobCacheKeyFor(backend));
+    await runBounded(Array.from(refsByBlobId.entries()), BLOB_TRANSFER_CONCURRENCY, async ([blobId, refs]) => {
       try {
-        const blob = (await requestBackend('zerochat/blobs/get', { id: img.blobId }))?.blob;
-        if (blob?.data) img.dataUrl = `data:${blob.mimeType};base64,${blob.data}`;
+        const blob = (await backend('zerochat/blobs/get', { id: blobId }))?.blob;
+        if (blob?.data) {
+          syncedBlobIds.add(blobId);
+          const dataUrl = `data:${blob.mimeType};base64,${blob.data}`;
+          for (const img of refs) img.dataUrl = dataUrl;
+        }
       } catch (error) {
         console.warn('[ChatStorage] Could not fetch remote blob:', error);
       }
-    }
+    });
     return messages;
   }
 
@@ -591,6 +600,7 @@
     });
     if (stale.length > 0) await writePendingHeaders(stale);
     if (deletedLocally.length > 0) {
+      for (const item of deletedLocally) syncedPrefixByConv.delete(item.id);
       await deleteLocalConversations('prune deleted conversations', deletedLocally.map(item => item.id));
     }
     await uploadUnsynced(unsynced);
@@ -674,7 +684,7 @@
       name: img.name || '',
       blobId: blobId || '',
       mimeType: img.mimeType || 'image/jpeg',
-      size: typeof img.size === 'number' ? img.size : (img.dataUrl ? img.dataUrl.length : 0)
+      size: typeof img.size === 'number' ? img.size : (img.dataUrl ? dataUrlByteSize(img.dataUrl) : 0)
     };
   }
 
@@ -710,20 +720,7 @@
 
   /** Hidrata las imágenes de los mensajes recuperando su dataUrl desde IndexedDB o el backend (deduplicado y en paralelo). */
   async function hydrateMessageImages(messages) {
-    if (!Array.isArray(messages)) return messages;
-    const refsByBlobId = new Map();
-    for (const msg of messages) {
-      if (!Array.isArray(msg?.images)) continue;
-      for (const img of msg.images) {
-        if (!img?.blobId || img.dataUrl) continue;
-        let refs = refsByBlobId.get(img.blobId);
-        if (!refs) {
-          refs = [];
-          refsByBlobId.set(img.blobId, refs);
-        }
-        refs.push(img);
-      }
-    }
+    const refsByBlobId = collectUnhydratedImageRefs(messages);
     if (refsByBlobId.size === 0) return messages;
     const connected = isBackendConnected();
     await runBounded(Array.from(refsByBlobId.entries()), BLOB_TRANSFER_CONCURRENCY, async ([blobId, refs]) => {
@@ -888,15 +885,6 @@
       await transactionDone(tx);
       return Boolean(conversation);
     });
-  }
-
-  function dataUrlToBytes(dataUrl) {
-    const commaIdx = dataUrl.indexOf(',');
-    const b64 = commaIdx >= 0 ? dataUrl.slice(commaIdx + 1) : dataUrl;
-    const binary = atob(b64);
-    const bytes = new Uint8Array(binary.length);
-    for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
-    return bytes;
   }
 
   async function computeBlobId(bytes) {

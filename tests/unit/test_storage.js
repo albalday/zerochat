@@ -630,8 +630,12 @@ test('Storage guarda y recarga incrementalmente cuando el prefijo coincide y hac
   assert.equal(saveCalls[0].method, 'zerochat/conversations/save');
   assert.equal(saveCalls[0].messages.length, 2);
 
-  // Añadir m3 usa zerochat/conversations/append enviando solo [m3] con appendFrom=2 y prevMessageId='m2'.
-  await Storage.saveConversation({ id: 'inc_chat', title: 'Inc', createdAt: 100, updatedAt: 200 }, [m1, m2, m3]);
+  // Añadir m3 usa zerochat/conversations/append enviando solo [m3] con appendFrom=2 y prevMessageId='m2'
+  // aunque el orden de claves de m1/m2 en memoria difiera del guardado (canonicalJson).
+  await Storage.saveConversation(
+    { id: 'inc_chat', title: 'Inc', createdAt: 100, updatedAt: 200 },
+    [{ content: m1.content, role: m1.role, id: m1.id }, m2, m3]
+  );
   assert.equal(saveCalls.length, 2);
   assert.equal(saveCalls[1].method, 'zerochat/conversations/append');
   assert.equal(saveCalls[1].appendFrom, 2);
@@ -681,8 +685,38 @@ test('Storage.saveRemoteConversation sube como blob la captura inline y no la re
   assert.equal(saves.length, 2, 'Cada guardado es una sola petición');
   const [image] = saves[0].params.messages[0].images;
   assert.equal(image.blobId, puts[0].params.id);
+  assert.equal(image.size, 1024, 'El tamaño guardado son los bytes decodificados, no la longitud base64');
   assert.equal(image.dataUrl, undefined);
   assert.equal(messages[0].images[0].dataUrl, dataUrl);
+});
+
+test('Storage.hydrateRemoteImages deduplica blobs y evita que saveRemoteConversation los re-suba', async () => {
+  const calls = [];
+  const rawB64 = Buffer.from('imagen-compartida').toString('base64');
+  const blobId = 'b'.repeat(64);
+  const backend = async (method, params) => {
+    calls.push({ method, params });
+    if (method === 'zerochat/blobs/get') {
+      return { blob: { id: blobId, mimeType: 'image/png', size: 17, data: rawB64 } };
+    }
+    return { ok: true };
+  };
+  const history = [
+    { id: 'm1', role: 'user', content: 'uno', images: [{ blobId, mimeType: 'image/png' }] },
+    { id: 'm2', role: 'user', content: 'dos', images: [{ blobId, mimeType: 'image/png' }] }
+  ];
+
+  await Storage.hydrateRemoteImages(backend, history);
+  assert.equal(calls.filter(c => c.method === 'zerochat/blobs/get').length, 1, 'Solo descarga una vez cada blobId único');
+  assert.equal(history[0].images[0].dataUrl, `data:image/png;base64,${rawB64}`);
+  assert.equal(history[1].images[0].dataUrl, `data:image/png;base64,${rawB64}`);
+
+  calls.length = 0;
+  await Storage.saveRemoteConversation(backend, { id: 'conv_headless_reuse', title: 'Reuse' }, history);
+  assert.equal(calls.filter(c => c.method === 'zerochat/blobs/put').length, 0, 'No re-sube un blob recién hidratado del mismo backend');
+  const saved = calls.find(c => c.method === 'zerochat/conversations/save');
+  assert.equal(saved.params.messages[0].images[0].blobId, blobId);
+  assert.equal(saved.params.messages[0].images[0].dataUrl, undefined);
 });
 
 test('Storage - clearAllStorage elimina datos RAG y cachés sin borrar bases ajenas', async () => {

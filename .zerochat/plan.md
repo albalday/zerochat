@@ -58,7 +58,7 @@ Done when: un agente con notify avisa por ntfy/webhook o por correo con el enlac
 - [x] M111-T43 Avoid redundant conversation fetches (conditional get, conversationsRev on mutations) and add server-side conversation search (2026-12-15)
 - [x] M111-T44 Incremental conversation save/reload and concurrent image blob hydration (2026-12-15)
 - [x] M111-T45 Fix storage.js data integrity, sync race, append body limit and blob validation (2026-12-15)
-- [ ] M111-T46 Deduplicate headless blob sync, caches, dataUrl helpers and hygiene in storage.js
+- [x] M111-T46 Deduplicate headless blob sync, caches, dataUrl helpers and hygiene in storage.js (2026-12-15)
 
 ## M112 Consolidación de la memoria privada de los agentes tras la compactación del 2026-12-09: closed 2026-12-09
 

@@ -327,6 +327,17 @@
     return btoa(binary);
   }
 
+  /** Decodifica un data URL (o base64 puro) a Uint8Array. */
+  function dataUrlToBytes(dataUrl) {
+    const commaIdx = dataUrl.indexOf(',');
+    const b64 = commaIdx >= 0 ? dataUrl.slice(commaIdx + 1) : dataUrl;
+    if (typeof Buffer !== 'undefined') return new Uint8Array(Buffer.from(b64, 'base64'));
+    const binary = atob(b64);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+    return bytes;
+  }
+
   /**
    * Recodifica una imagen en JPEG RGB con el decodificador del navegador. Las zonas transparentes
    * se pintan sobre blanco, porque JPEG no tiene canal alfa y quedarían negras.
@@ -384,8 +395,7 @@
    */
   async function toVisionImageRecord(image) {
     if (!needsJpegForVision(image.mimeType)) return image;
-    const binary = atob(image.dataUrl.slice(image.dataUrl.indexOf(',') + 1));
-    const bytes = Uint8Array.from(binary, char => char.charCodeAt(0));
+    const bytes = dataUrlToBytes(image.dataUrl);
     try {
       const { mimeType, dataUrl } = await toVisionImage(bytes, image.mimeType);
       return { ...image, mimeType, dataUrl };
@@ -680,6 +690,7 @@
     formatEstimatedCount,
     formatDuration,
     bytesToBase64,
+    dataUrlToBytes,
     encodeImageAsJpeg,
     toVisionImage,
     toVisionImageRecord,
