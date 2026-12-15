@@ -97,6 +97,7 @@
         conversation_id: conversationId,
         new_conversation_id: newConversationId,
         max_steps: maxSteps = null,
+        max_tokens: maxTokens = null,
         project_mode: projectMode = null,
         reasoning = null,
         subagents = false,
@@ -168,9 +169,9 @@
         if (cleaned.length !== messages.length) {
           State.replaceMessages(cleaned);
         }
-        generated = await submitComposerText('', { resume: true, onProgress: report, onUsage: reportUsage, maxSteps });
+        generated = await submitComposerText('', { resume: true, onProgress: report, onUsage: reportUsage, maxSteps, maxTokens });
       } else {
-        generated = await submitComposerText(prompt, { onProgress: report, onUsage: reportUsage, maxSteps });
+        generated = await submitComposerText(prompt, { onProgress: report, onUsage: reportUsage, maxSteps, maxTokens });
       }
 
       const question = getMessageTurns().pendingAskUserQuestion(getState().get('messages'));

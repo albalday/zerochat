@@ -247,7 +247,7 @@
    * `params.onStepHistory(history)` recibe el historial tras cada paso con herramientas (el runner lo graba).
    * `params.onUsage(usage)` recibe el consumo acumulado del turno tras cada llamada al modelo (AgentRuntime).
    * @param {Object} params - Parámetros de ejecución.
-   * @returns {Promise<{ finalAssistantText?: string, accumulatedMarkdown?: string, loopDetected?: boolean, stepLimit?: boolean, truncated?: boolean, stats?: Object, chatHistory: Array, cancelled?: boolean, error?: any, stepsCount?: number }>}
+   * @returns {Promise<{ finalAssistantText?: string, accumulatedMarkdown?: string, loopDetected?: boolean, stepLimit?: boolean, tokenLimit?: boolean, truncated?: boolean, stats?: Object, chatHistory: Array, cancelled?: boolean, error?: any, stepsCount?: number }>}
    */
   async function executeAgentTurnLoop(params) {
     const {
@@ -268,7 +268,8 @@
       onStepHistory,
       onUsage,
       activateProfile = null,
-      maxSteps = null
+      maxSteps = null,
+      maxTokens = null
     } = params;
     const AgentCore = getAgentCore();
     const turnBlocks = new Map();
@@ -339,6 +340,7 @@
       consumeTurnNotices: params.consumeTurnNotices || null,
       loopNotice: `> ⚠️ *${I18n.t('agent_loop_warning_notice')}*`,
       maxSteps,
+      maxTokens,
       createMessageId: (kind, info) => {
         if (kind === 'final') return `${assistantMsgId}_final`;
         if (kind === 'assistant') return `${assistantMsgId}_turn_${info.stepIndex}_assistant`;
@@ -433,6 +435,7 @@
     return {
       loopDetected: result.status === 'loop_detected',
       stepLimit: result.status === 'step_limit',
+      tokenLimit: result.status === 'token_limit',
       truncated: result.truncated,
       finalAssistantText: result.finalText || '',
       accumulatedMarkdown,

@@ -8505,7 +8505,7 @@ def strip_implicit_cli_reasoning(data: dict, profile_name: str | None, explicit_
 
 
 # Lo que el bucle de un agente CLI (no el runner de Node) no puede cumplir: se ignora con un aviso, no en silencio.
-CLI_IGNORED_OPTIONS = ("maxSteps",)
+CLI_IGNORED_OPTIONS = ("maxSteps", "maxTokens")
 
 
 def cli_ignored_options_warning(profile_name: str | None, options: dict, *, for_model: bool = False) -> str | None:
@@ -12682,8 +12682,8 @@ def format_run_notification(
 # fallbackProfile: el perfil de respaldo (de modelo o CLI), con el que se repite el turno si el del principal (profile)
 # no llegó al modelo (RUN_ERROR_MODEL_UNAVAILABLE).
 RUN_FILE_TEXT_KEYS = ("conversation_id", "prompt", "profile", "fallbackProfile", "agent")
-# Límites opcionales de la ejecución: llamadas al modelo y segundos desde el arranque del proceso, con su máximo.
-RUN_FILE_LIMIT_KEYS = {"maxSteps": 1000, "timeout": 24 * 60 * 60}
+# Límites opcionales de la ejecución: llamadas al modelo, tokens acumulados y segundos desde el arranque, con su máximo.
+RUN_FILE_LIMIT_KEYS = {"maxSteps": 1000, "maxTokens": RUN_USAGE_MAX, "timeout": 24 * 60 * 60}
 SEMAPHORE_TIMEOUT_MAX = 24 * 60 * 60
 # describeImages: la rama de la base del servidor cuyas imágenes sin descripción recorre la ejecución, una llamada al
 # modelo por imagen con el prompt como instrucción, en lugar de un turno de chat. Se salta las que quedan fuera de sus
@@ -13417,7 +13417,7 @@ class RunSession(ControllerState):
                  conversation_id: str | None = None, run_id: str | None = None,
                  tool_security: dict | None = None, profile_data: dict | None = None,
                  new_conversation_id: str | None = None, system_data_prompt: str | None = None,
-                 max_steps: int | None = None, timeout_seconds: int | None = None, project_mode: bool | None = None,
+                 max_steps: int | None = None, max_tokens: int | None = None, timeout_seconds: int | None = None, project_mode: bool | None = None,
                  agent: str | None = None, launch: dict | None = None, controller: bool = False,
                  track_run: bool = False, reasoning: str | None = None, subagents: bool = False, browser_session: str | None = None,
                  fallback_profile: str | None = None, reasoning_explicit: bool | None = None,
@@ -13464,8 +13464,9 @@ class RunSession(ControllerState):
         # de nivel cuando el reasoning se pidió de forma explícita.
         self.reasoning = reasoning
         self.reasoning_explicit = (reasoning is not None) if reasoning_explicit is None else bool(reasoning_explicit)
-        # Límites de --run-file: el de pasos lo aplica el bucle del runner y el de tiempo, run_supervisor.
+        # Límites de --run-file: pasos y tokens los aplica el bucle del runner y el de tiempo, run_supervisor.
         self.max_steps = max_steps
+        self.max_tokens = max_tokens
         self.timeout_seconds = timeout_seconds
         self.started_monotonic = time.monotonic()
         # Perfil (nombre o id) que la interfaz usa solo en esta ejecución; por defecto, local del servidor.
@@ -13688,7 +13689,7 @@ def _rpc_prompt(params: dict, session: RunSession) -> RpcOutcome:
                        # Para switch_model, que busca por nombre: el runner no puede listar los perfiles con su credencial.
                        # El listado no lleva API keys; la del que active la pide con zerochat/run/profile.
                        "profiles": list_general_profiles(),
-                       "export": export_format, "max_steps": session.max_steps, "project_mode": session.project_mode,
+                       "export": export_format, "max_steps": session.max_steps, "max_tokens": session.max_tokens, "project_mode": session.project_mode,
                        "reasoning": session.reasoning, "subagents": session.controller,
                        "describe_images": session.describe_images})
 
@@ -13802,12 +13803,17 @@ def _rpc_result(params: dict, session: RunSession) -> RpcOutcome:
     limit = params.get("limit")
     is_needs_input = (isinstance(needs_input, dict) and needs_input.get("kind") in RUN_NEEDS_INPUT_KINDS
                       and isinstance(needs_input.get("text"), str) and text is None and error is None)
-    # El único límite que ve el runner es el de pasos; el de tiempo lo aplica este servidor.
-    is_limit = limit == "steps" and session.max_steps is not None and text is None and error is None and needs_input is None
-    if limit is not None and not is_limit:
-        return rpc_error(INVALID_PARAMS, "limit solo puede ser steps en una ejecución con maxSteps.")
-    if is_limit:
-        if not session.reach_limit(f"Límite de {session.max_steps} pasos alcanzado."):
+    # Los límites que ve el runner son pasos y tokens; el de tiempo lo aplica este servidor.
+    limit_message = None
+    if text is None and error is None and needs_input is None:
+        if limit == "steps" and session.max_steps is not None:
+            limit_message = f"Límite de {session.max_steps} pasos alcanzado."
+        elif limit == "tokens" and session.max_tokens is not None:
+            limit_message = f"Límite de {session.max_tokens} tokens alcanzado."
+    if limit is not None and limit_message is None:
+        return rpc_error(INVALID_PARAMS, "limit solo puede ser steps con maxSteps o tokens con maxTokens.")
+    if limit_message is not None:
+        if not session.reach_limit(limit_message):
             return rpc_error(INVALID_PARAMS, "El resultado ya se recibió.")
         return rpc_result({"ok": True})
     if not (is_text or is_error or is_needs_input):
@@ -15150,7 +15156,8 @@ def _detail(conv: dict, run: dict, controller: ControllerState, offset: int, inc
 # Lo que launch_agent acepta en línea, en lugar de run_file, y el campo del run-file que ocupa cada argumento.
 INLINE_LAUNCH_FIELDS = {"agent": "agent", "system_prompt": "systemDataPrompt", "profile": "profile",
                         "fallback_profile": "fallbackProfile", "reasoning": "reasoning",
-                        "max_steps": "maxSteps", "timeout": "timeout", "conversation_id": "conversation_id",
+                        "max_steps": "maxSteps", "max_tokens": "maxTokens", "timeout": "timeout",
+                        "conversation_id": "conversation_id",
                         "browser_session": "browserSession", "semaphore": "semaphore",
                         "semaphore_timeout": "semaphoreTimeout", "notify": "notify"}
 _RUN_TO_INLINE_FIELDS = {run_key: inline_key for inline_key, run_key in INLINE_LAUNCH_FIELDS.items()}
@@ -15208,7 +15215,7 @@ def _inline_request(fields: dict, prompt: str | None) -> dict:
     (nunca controller ni permisos, herramientas o servicios MCP, que no tienen argumento)."""
     if prompt is None and not fields.get("conversation_id"):
         raise ValueError("Without run_file, give the agent inline: a prompt (or conversation_id to continue one).")
-    if not all(isinstance(value, str) for key, value in fields.items() if key not in ("max_steps", "timeout", "semaphore_timeout")):
+    if not all(isinstance(value, str) for key, value in fields.items() if key not in ("max_steps", "max_tokens", "timeout", "semaphore_timeout")):
         raise ValueError("agent, system_prompt, profile, fallback_profile, reasoning, conversation_id, "
                          "browser_session, semaphore and notify must be texts.")
     if prompt is not None and (not isinstance(prompt, str) or not prompt.strip()):
@@ -15232,18 +15239,19 @@ def _default_agent(conversation_id: str | None) -> str:
 def launch_agent(run_file: str | None = None, prompt: str | None = None, project: str | None = None,
                  agent: str | None = None, system_prompt: str | None = None, profile: str | None = None,
                  fallback_profile: str | None = None, reasoning: str | None = None, max_steps: int | None = None,
-                 timeout: int | None = None, conversation_id: str | None = None,
+                 max_tokens: int | None = None, timeout: int | None = None, conversation_id: str | None = None,
                  browser_session: str | None = None, semaphore: str | None = None,
                  semaphore_timeout: int | None = None, notify: str | None = None,
                  ctx: SecurityContext | None = None) -> str:
     """Lanza un agente separado de este controlador y devuelve su conversation_id y run_id: el de su run-file
     `run_file` (ruta dentro del proyecto) o, sin él, el que se da en línea (agent, system_prompt y prompt, con profile,
-    fallback_profile, reasoning, max_steps, timeout, conversation_id, browser_session, semaphore, semaphore_timeout y notify opcionales).
+    fallback_profile, reasoning, max_steps, max_tokens, timeout, conversation_id, browser_session, semaphore, semaphore_timeout y notify opcionales).
     Con prompt sustituye el del fichero; con project, el agente se lanza en esa carpeta, con su entorno y sus permisos."""
     fields = {key: value for key, value in (("agent", agent), ("system_prompt", system_prompt), ("profile", profile),
               ("fallback_profile", fallback_profile), ("reasoning", reasoning), ("max_steps", max_steps),
-              ("timeout", timeout), ("conversation_id", conversation_id), ("browser_session", browser_session),
-              ("semaphore", semaphore), ("semaphore_timeout", semaphore_timeout), ("notify", notify))
+              ("max_tokens", max_tokens), ("timeout", timeout), ("conversation_id", conversation_id),
+              ("browser_session", browser_session), ("semaphore", semaphore), ("semaphore_timeout", semaphore_timeout),
+              ("notify", notify))
               if value is not None}
     # Lanzar en otra carpeta es ejecutar en ella: el agente corre con su entorno y sus permisos, y prompt sustituye
     # las instrucciones del run-file.
@@ -15676,7 +15684,7 @@ LAUNCH_AGENT_DEFINITION = {
         "Start an agent as a separate run that keeps going on its own after your turn ends, and return its conversation_id and "
         "run_id: either from its run-file (run_file, for example agents/report.md, which must set an agent) or given "
         "inline without a file (agent, system_prompt with its manual, prompt, and optionally profile, fallback_profile, reasoning, "
-        "max_steps, timeout, conversation_id, browser_session, semaphore and semaphore_timeout). It runs with the tools and permissions of its project and "
+        "max_steps, max_tokens, timeout, conversation_id, browser_session, semaphore and semaphore_timeout). It runs with the tools and permissions of its project and "
         "is never a controller; the answer also gives runs (running and max at a time on the machine). In the task, ask the agent to "
         "end with its result or the exact path of the output file you assign it (its own, never one another agent writes). "
         "With run_file, prompt replaces the run-file's task; give project to launch an agent of "
@@ -15694,6 +15702,7 @@ LAUNCH_AGENT_DEFINITION = {
             "fallback_profile": {"type": "string", "maxLength": MAX_PROFILE_NAME_LENGTH, "description": "Inline: server profile (model or CLI agent) that repeats the turn once if profile could not reach its model"},
             "reasoning": {"type": "string", "enum": list(RUN_REASONING_LEVELS), "description": f"Inline: reasoning level (default {DEFAULT_RUN_REASONING})"},
             "max_steps": {"type": "integer", "description": f"Inline: at most this many model calls (1 to {RUN_FILE_LIMIT_KEYS['maxSteps']})"},
+            "max_tokens": {"type": "integer", "description": f"Inline: stop once accumulated usage (prompt + completion tokens) passes this cap (1 to {RUN_FILE_LIMIT_KEYS['maxTokens']})"},
             "timeout": {"type": "integer", "description": f"Inline: seconds from the start before it stops (1 to {RUN_FILE_LIMIT_KEYS['timeout']})"},
             "conversation_id": {"type": "string", "maxLength": MAX_CONVERSATION_ID_LENGTH, "description": "Inline: continue this conversation of the agent, or create it with this id (default: a new one)"},
             "browser_session": {"type": "string", "maxLength": 64, "description": "Inline: named persistent Playwright browser session for this project (letters, digits, '-' or '_')"},
@@ -19047,7 +19056,7 @@ def build_parser() -> ZeroChatArgumentParser:
     parser.add_argument("--list-profiles", action="store_true", help="Listar los perfiles de conexión generales almacenados en el servidor local")
     parser.add_argument("--prompt", default=None, help="Ejecutar este prompt sin interfaz gráfica con Node.js, imprimir solo la respuesta final y terminar (salida 0 terminado, 1 error de generación, 2 runner cerrado sin resultado, 3 fallo de arranque, 4 argumentos no válidos, 5 pausada a la espera del usuario, con su pregunta en la salida, 6 límite de --run-file alcanzado)")
     parser.add_argument("--conversation", default=None, help="Con --prompt o para continuar, id de la conversación almacenada en SQLite")
-    parser.add_argument("--run-file", default=None, metavar="FICHERO", help="Ejecutar el agente del fichero Markdown (- para leerlo de stdin; admite --prompt para sustituir la tarea, pero no --conversation ni --profile): una cabecera entre dos líneas --- con agent (<nombre> o <subconjunto>.<nombre>: marca la conversación nueva como de ese agente), conversation_id (la continúa o, si no existe, la crea con ese id), profile, controller (true: consulta, lanza, detiene y limpia los agentes del proyecto con check_agents, launch_agent, stop_agent y prune_agents), projectMode (true inyecta AGENTS.md y .zerochat/state.md; por defecto no), reasoning (none, low, medium, high o xhigh; medium por defecto), maxSteps, timeout (segundos), semaphore (<nombre> o <nombre>:<1..8>, por defecto 1), semaphoreTimeout (segundos de espera máxima; por defecto el tiempo total de la ejecución) y browserSession, y las secciones <!-- system --> (su manual; también el texto sin marcador) y <!-- prompt --> (la tarea)")
+    parser.add_argument("--run-file", default=None, metavar="FICHERO", help="Ejecutar el agente del fichero Markdown (- para leerlo de stdin; admite --prompt para sustituir la tarea, pero no --conversation ni --profile): una cabecera entre dos líneas --- con agent (<nombre> o <subconjunto>.<nombre>: marca la conversación nueva como de ese agente), conversation_id (la continúa o, si no existe, la crea con ese id), profile, controller (true: consulta, lanza, detiene y limpia los agentes del proyecto con check_agents, launch_agent, stop_agent y prune_agents), projectMode (true inyecta AGENTS.md y .zerochat/state.md; por defecto no), reasoning (none, low, medium, high o xhigh; medium por defecto), maxSteps, maxTokens, timeout (segundos), semaphore (<nombre> o <nombre>:<1..8>, por defecto 1), semaphoreTimeout (segundos de espera máxima; por defecto el tiempo total de la ejecución) y browserSession, y las secciones <!-- system --> (su manual; también el texto sin marcador) y <!-- prompt --> (la tarea)")
     parser.add_argument("--profile", default=None, help=f"Con --prompt o --conversation, perfil (nombre o id) que se usa solo en esta ejecución, sin cambiar el activo (por defecto: {DEFAULT_RUN_PROFILE} del servidor)")
     parser.add_argument("--log", choices=("on", "off"), default=None, help="Mostrar la cabecera y el registro del servidor (default: on; off en modo ejecución)")
     parser.add_argument("--export", default=None, metavar="FICHERO", help=f"Con --prompt, --conversation o --run-file, guardar la conversación en FICHERO; el formato sale de la extensión ({', '.join(RUN_EXPORT_FORMATS)})")
@@ -19244,7 +19253,7 @@ def run_session_from_args(parser: ZeroChatArgumentParser, args) -> RunSession | 
     allow_project_write = args.run_file is None and conversation_id is not None and project_write_env == "1"
     session = RunSession(prompt, profile_name, export_path, conversation_id=conversation_id, profile_data=profile_data,
                                 new_conversation_id=new_conversation_id, system_data_prompt=options.get("systemDataPrompt"),
-                                max_steps=options.get("maxSteps"), timeout_seconds=options.get("timeout"),
+                                max_steps=options.get("maxSteps"), max_tokens=options.get("maxTokens"), timeout_seconds=options.get("timeout"),
                                 project_mode=options.get("projectMode"), agent=options.get("agent"), launch=launch,
                                 controller=bool(options.get("controller")), track_run=args.run_file is not None,
                                 reasoning=options.get("reasoning"), subagents=subagents, browser_session=options.get("browserSession"),

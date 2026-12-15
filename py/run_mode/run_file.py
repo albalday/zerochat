@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 
 from browser.config import validate_browser_session_name
-from core.limits import MAX_HTTP_BODY_BYTES, RUN_REASONING_LEVELS
+from core.limits import MAX_HTTP_BODY_BYTES, RUN_REASONING_LEVELS, RUN_USAGE_MAX
 from rag.store import RAG_PART_MAX_BYTES, validate_rag_id
 from run_mode.semaphore import validate_semaphore_spec
 from storage.db import _validate_conversation_id, validate_agent_id, validate_project_prompt
@@ -17,8 +17,8 @@ from web.notify import validate_notify_mode
 # fallbackProfile: el perfil de respaldo (de modelo o CLI), con el que se repite el turno si el del principal (profile)
 # no llegó al modelo (RUN_ERROR_MODEL_UNAVAILABLE).
 RUN_FILE_TEXT_KEYS = ("conversation_id", "prompt", "profile", "fallbackProfile", "agent")
-# Límites opcionales de la ejecución: llamadas al modelo y segundos desde el arranque del proceso, con su máximo.
-RUN_FILE_LIMIT_KEYS = {"maxSteps": 1000, "timeout": 24 * 60 * 60}
+# Límites opcionales de la ejecución: llamadas al modelo, tokens acumulados y segundos desde el arranque, con su máximo.
+RUN_FILE_LIMIT_KEYS = {"maxSteps": 1000, "maxTokens": RUN_USAGE_MAX, "timeout": 24 * 60 * 60}
 SEMAPHORE_TIMEOUT_MAX = 24 * 60 * 60
 # describeImages: la rama de la base del servidor cuyas imágenes sin descripción recorre la ejecución, una llamada al
 # modelo por imagen con el prompt como instrucción, en lugar de un turno de chat. Se salta las que quedan fuera de sus

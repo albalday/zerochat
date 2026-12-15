@@ -1067,9 +1067,9 @@ class ServerRunsInfrastructureTest(unittest.TestCase):
                                             "conversation_id": result["conversation_id"]},
                                            ctx.workspace_dir))
             # En línea, sin fichero: la misma petición que daría su run-file, con sus mismas comprobaciones.
-            result = launch(agent="informes.linea", system_prompt="Eres el agente en línea.", prompt=" Resume ", max_steps=5, reasoning="low")
+            result = launch(agent="informes.linea", system_prompt="Eres el agente en línea.", prompt=" Resume ", max_steps=5, max_tokens=10000, reasoning="low")
             self.assertEqual(launched[-1], ({"agent": "informes.linea", "systemDataPrompt": "Eres el agente en línea.", "prompt": "Resume",
-                                             "maxSteps": 5, "projectMode": False, "reasoning": "low",
+                                             "maxSteps": 5, "maxTokens": 10000, "projectMode": False, "reasoning": "low",
                                              "conversation_id": result["conversation_id"]},
                                             ctx.workspace_dir))
             for invalid, reason in (({}, "a prompt"), ({"agent": "informes.linea"}, "a prompt"),
@@ -1077,6 +1077,7 @@ class ServerRunsInfrastructureTest(unittest.TestCase):
                                     ({"agent": "informes.linea", "conversation_id": "no_existe"}, "does not exist yet"),
                                     ({"agent": "a.b.c", "prompt": "x"}, "agent must be"), ({"agent": "x", "prompt": "x", "reasoning": "max"}, "reasoning must be"),
                                     ({"agent": "x", "prompt": "x", "max_steps": 0}, "max_steps must be an integer"),
+                                    ({"agent": "x", "prompt": "x", "max_tokens": 0}, "max_tokens must be an integer"),
                                     ({"agent": "x", "prompt": "x", "profile": "a\nb"}, "line breaks"),
                                     ({"agent": "x", "prompt": "x", "profile": "no_existe"}, "does not exist on this server"),
                                     ({"agent": "x", "prompt": "x", "fallback_profile": "no_existe"}, "does not exist on this server"),
@@ -1361,10 +1362,12 @@ class ServerRunsInfrastructureTest(unittest.TestCase):
         zerochat.RUN_SESSION = sin_tope
         _, err, _ = dispatch_run("zerochat/run/result", {"run_id": sin_tope.run_id, "limit": "steps"})
         self.assertEqual(err["code"], zerochat.INVALID_PARAMS)
+        _, err, _ = dispatch_run("zerochat/run/result", {"run_id": sin_tope.run_id, "limit": "tokens"})
+        self.assertEqual(err["code"], zerochat.INVALID_PARAMS)
         session = zerochat.RunSession("Hola", new_conversation_id="session_pasos", max_steps=20)
         zerochat.RUN_SESSION = session
         delivered = dispatch_run("zerochat/run/prompt", {"run_id": session.run_id})[0]
-        self.assertEqual((delivered["max_steps"], delivered["project_mode"]), (20, None))
+        self.assertEqual((delivered["max_steps"], delivered["max_tokens"], delivered["project_mode"]), (20, None, None))
         _, err, _ = dispatch_run("zerochat/run/result", {"run_id": session.run_id, "limit": "timeout"})
         self.assertEqual(err["code"], zerochat.INVALID_PARAMS)
         self.assertEqual(dispatch_run("zerochat/run/result", {"run_id": session.run_id, "limit": "steps"})[0], {"ok": True})
@@ -1375,6 +1378,18 @@ class ServerRunsInfrastructureTest(unittest.TestCase):
         with mock.patch("sys.stderr", io.StringIO()) as stderr:
             self.assertEqual(zerochat.run_outcome(session), (zerochat.RUN_EXIT_LIMIT, None))
         self.assertIn("Límite de 20 pasos alcanzado.", stderr.getvalue())
+
+        # Límite de tokens: viaja en zerochat/run/prompt y termina con estado limit y código 6.
+        tok_session = zerochat.RunSession("Hola", new_conversation_id="session_tokens", max_tokens=5000)
+        zerochat.RUN_SESSION = tok_session
+        delivered_tok = dispatch_run("zerochat/run/prompt", {"run_id": tok_session.run_id})[0]
+        self.assertEqual(delivered_tok["max_tokens"], 5000)
+        self.assertEqual(dispatch_run("zerochat/run/result", {"run_id": tok_session.run_id, "limit": "tokens"})[0], {"ok": True})
+        tok_data = zerochat.get_run_state("session_tokens")
+        self.assertEqual((tok_data["status"], tok_data["error"]), ("limit", "Límite de 5000 tokens alcanzado."))
+        with mock.patch("sys.stderr", io.StringIO()) as stderr:
+            self.assertEqual(zerochat.run_outcome(tok_session), (zerochat.RUN_EXIT_LIMIT, None))
+        self.assertIn("Límite de 5000 tokens alcanzado.", stderr.getvalue())
 
         # El plazo cuenta desde el arranque: vencido, termina el runner y deja el límite, no un error.
         timed = zerochat.RunSession("Hola", new_conversation_id="session_plazo", timeout_seconds=5)

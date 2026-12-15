@@ -663,6 +663,8 @@
         loopNotice = '',
         // Llamadas al modelo de este turno como mucho (maxSteps de --run-file); null, sin tope.
         maxSteps = null,
+        // Tokens acumulados (prompt + completion) de este turno como mucho (maxTokens de --run-file); null, sin tope.
+        maxTokens = null,
         onBeforeRequest = null,
         consumeTurnNotices = null,
         callbacks = {}
@@ -776,6 +778,10 @@
           // Sin cerrar el turno: el historial acaba en los resultados del último paso y se reanuda desde ahí.
           if (maxSteps !== null && stepIndex >= maxSteps) {
             status = 'step_limit';
+            break;
+          }
+          if (maxTokens !== null && (usage.promptTokens + usage.completionTokens) > maxTokens) {
+            status = 'token_limit';
             break;
           }
           await refreshConnection();
@@ -922,7 +928,7 @@
         executionError = abortSignal.aborted ? createCancelledError() : err;
       }
 
-      // `status`: completed, loop_detected, step_limit, cancelled o error (con `error`).
+      // `status`: completed, loop_detected, step_limit, token_limit, cancelled o error (con `error`).
       return {
         status,
         finalText,

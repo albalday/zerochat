@@ -32,7 +32,7 @@ def strip_implicit_cli_reasoning(data: dict, profile_name: str | None, explicit_
 
 
 # Lo que el bucle de un agente CLI (no el runner de Node) no puede cumplir: se ignora con un aviso, no en silencio.
-CLI_IGNORED_OPTIONS = ("maxSteps",)
+CLI_IGNORED_OPTIONS = ("maxSteps", "maxTokens")
 
 
 def cli_ignored_options_warning(profile_name: str | None, options: dict, *, for_model: bool = False) -> str | None:

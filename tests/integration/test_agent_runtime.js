@@ -655,6 +655,41 @@ test('AgentRuntime - maxSteps detiene el turno en el borde exacto sin cerrarlo, 
   assert.equal(stopped.history.at(-1).role, 'tool');
 });
 
+test('AgentRuntime - maxTokens detiene el turno en el borde exacto (N sigue, N+1 para) sin cerrarlo', async t => {
+  const { registry } = countingRegistry(['read_page']);
+  const makeApi = stepStats => {
+    let calls = 0;
+    return {
+      get calls() { return calls; },
+      streamChatCompletion: async () => {
+        const idx = calls++;
+        if (idx === 0) {
+          return {
+            accumulatedText: '',
+            toolCalls: [{ id: 'c1', function: { name: 'read_page', arguments: '{"page":1}' } }],
+            stats: stepStats
+          };
+        }
+        return { accumulatedText: 'Listo.', toolCalls: [], stats: { promptTokens: 10, completionTokens: 5, isEstimated: false } };
+      }
+    };
+  };
+
+  // Borde exacto N: 60 + 40 = 100 === maxTokens -> sigue al siguiente paso y completa.
+  const atLimit = makeApi({ promptTokens: 60, completionTokens: 40, isEstimated: false });
+  const done = await runAgent(t, registry, { api: atLimit, maxTokens: 100, messages: [{ role: 'user', content: 'Lee.' }] });
+  assert.equal(done.status, 'completed');
+  assert.equal(atLimit.calls, 2);
+
+  // N + 1: 61 + 40 = 101 > maxTokens -> para antes de la siguiente llamada al modelo sin cerrar el turno.
+  const overLimit = makeApi({ promptTokens: 61, completionTokens: 40, isEstimated: false });
+  const stopped = await runAgent(t, registry, { api: overLimit, maxTokens: 100, messages: [{ role: 'user', content: 'Lee.' }] });
+  assert.equal(stopped.status, 'token_limit');
+  assert.equal(overLimit.calls, 1);
+  assert.equal(stopped.finalText, '');
+  assert.equal(stopped.history.at(-1).role, 'tool');
+});
+
 test('AgentRuntime - Ejecución de múltiples tool calls simultáneas en el mismo turno', async t => {
   const registry = new ToolRegistry();
   const executedCalls = [];

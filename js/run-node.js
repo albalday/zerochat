@@ -382,6 +382,7 @@
         view,
         onProgress: sendOptions.onProgress,
         maxSteps: sendOptions.maxSteps ?? null,
+        maxTokens: sendOptions.maxTokens ?? null,
         onUsage: sendOptions.onUsage,
         // Cada paso cerrado queda grabado: si la ejecución se corta, se conserva lo hecho.
         onStepHistory: history => {
@@ -404,6 +405,7 @@
         return { error: 'The agent loop was stopped after repeated tool calls.' };
       }
       if (loopResult.stepLimit) return { limit: 'steps' };
+      if (loopResult.tokenLimit) return { limit: 'tokens' };
       if (loopResult.error) {
         const modelUnavailable = loopResult.error.modelUnavailable === true && loopResult.stepsCount === 0;
         return {

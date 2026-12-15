@@ -529,7 +529,7 @@ class RunSession(ControllerState):
                  conversation_id: str | None = None, run_id: str | None = None,
                  tool_security: dict | None = None, profile_data: dict | None = None,
                  new_conversation_id: str | None = None, system_data_prompt: str | None = None,
-                 max_steps: int | None = None, timeout_seconds: int | None = None, project_mode: bool | None = None,
+                 max_steps: int | None = None, max_tokens: int | None = None, timeout_seconds: int | None = None, project_mode: bool | None = None,
                  agent: str | None = None, launch: dict | None = None, controller: bool = False,
                  track_run: bool = False, reasoning: str | None = None, subagents: bool = False, browser_session: str | None = None,
                  fallback_profile: str | None = None, reasoning_explicit: bool | None = None,
@@ -576,8 +576,9 @@ class RunSession(ControllerState):
         # de nivel cuando el reasoning se pidió de forma explícita.
         self.reasoning = reasoning
         self.reasoning_explicit = (reasoning is not None) if reasoning_explicit is None else bool(reasoning_explicit)
-        # Límites de --run-file: el de pasos lo aplica el bucle del runner y el de tiempo, run_supervisor.
+        # Límites de --run-file: pasos y tokens los aplica el bucle del runner y el de tiempo, run_supervisor.
         self.max_steps = max_steps
+        self.max_tokens = max_tokens
         self.timeout_seconds = timeout_seconds
         self.started_monotonic = time.monotonic()
         # Perfil (nombre o id) que la interfaz usa solo en esta ejecución; por defecto, local del servidor.
@@ -800,7 +801,7 @@ def _rpc_prompt(params: dict, session: RunSession) -> RpcOutcome:
                        # Para switch_model, que busca por nombre: el runner no puede listar los perfiles con su credencial.
                        # El listado no lleva API keys; la del que active la pide con zerochat/run/profile.
                        "profiles": list_general_profiles(),
-                       "export": export_format, "max_steps": session.max_steps, "project_mode": session.project_mode,
+                       "export": export_format, "max_steps": session.max_steps, "max_tokens": session.max_tokens, "project_mode": session.project_mode,
                        "reasoning": session.reasoning, "subagents": session.controller,
                        "describe_images": session.describe_images})
 
@@ -914,12 +915,17 @@ def _rpc_result(params: dict, session: RunSession) -> RpcOutcome:
     limit = params.get("limit")
     is_needs_input = (isinstance(needs_input, dict) and needs_input.get("kind") in RUN_NEEDS_INPUT_KINDS
                       and isinstance(needs_input.get("text"), str) and text is None and error is None)
-    # El único límite que ve el runner es el de pasos; el de tiempo lo aplica este servidor.
-    is_limit = limit == "steps" and session.max_steps is not None and text is None and error is None and needs_input is None
-    if limit is not None and not is_limit:
-        return rpc_error(INVALID_PARAMS, "limit solo puede ser steps en una ejecución con maxSteps.")
-    if is_limit:
-        if not session.reach_limit(f"Límite de {session.max_steps} pasos alcanzado."):
+    # Los límites que ve el runner son pasos y tokens; el de tiempo lo aplica este servidor.
+    limit_message = None
+    if text is None and error is None and needs_input is None:
+        if limit == "steps" and session.max_steps is not None:
+            limit_message = f"Límite de {session.max_steps} pasos alcanzado."
+        elif limit == "tokens" and session.max_tokens is not None:
+            limit_message = f"Límite de {session.max_tokens} tokens alcanzado."
+    if limit is not None and limit_message is None:
+        return rpc_error(INVALID_PARAMS, "limit solo puede ser steps con maxSteps o tokens con maxTokens.")
+    if limit_message is not None:
+        if not session.reach_limit(limit_message):
             return rpc_error(INVALID_PARAMS, "El resultado ya se recibió.")
         return rpc_result({"ok": True})
     if not (is_text or is_error or is_needs_input):

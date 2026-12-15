@@ -85,6 +85,7 @@ test('RunMode.start - ciclo completo: nueva conversación, límites, needs_input
       export: 'md',
       new_conversation_id: 'session_nueva_1',
       max_steps: 5,
+      max_tokens: 10000,
       project_mode: false
     },
     submitResult: { text: 'Listo' },
@@ -97,6 +98,7 @@ test('RunMode.start - ciclo completo: nueva conversación, límites, needs_input
   assert.equal(ok.startedNew, 'session_nueva_1');
   assert.equal(ok.activated, 'p1');
   assert.equal(ok.submitted.opts.maxSteps, 5);
+  assert.equal(ok.submitted.opts.maxTokens, 10000);
   assert.deepEqual(State.get('ui').profileCheck, { status: 'error', reason: 'unreachable', message: 'fetch failed' }, 'El runner comprueba su perfil antes del turno');
   assert.equal(Config.getActive().projectMode, false, '--run-file sin projectMode no inyecta las normas del proyecto');
   assert.equal(Config.getActive().subagents, false, 'Sin subagents: true en el prompt del servidor se apaga en la ejecución');
@@ -122,6 +124,15 @@ test('RunMode.start - ciclo completo: nueva conversación, límites, needs_input
   assert.equal(Config.getActive().projectMode, true);
   assert.equal(Config.getActive().subagents, true);
   assert.equal(Config.getActive().reasoningEffort, 'low', 'Sin reasoning (--prompt, --conversation de un chat) no se toca el nivel');
+
+  // 2b. Límite de tokens.
+  const tokenLimit = await runScenario({
+    promptPayload: { prompt: 'Lee', new_conversation_id: 'session_tok', max_tokens: 500 },
+    submitResult: { limit: 'tokens' },
+    afterSubmitMessages: [{ role: 'user', content: 'Lee' }, { role: 'tool', content: '{}' }]
+  });
+  assert.equal(tokenLimit.submitted.opts.maxTokens, 500);
+  assert.deepEqual(tokenLimit.calls.find(c => c.method === 'zerochat/run/result')?.params, { run_id: 'run_test_id_123456', limit: 'tokens' });
 
   // 3. Pausa por ask_user.
   const ask = await runScenario({
@@ -166,7 +177,7 @@ test('RunMode.start - ciclo completo: nueva conversación, límites, needs_input
   assert.deepEqual(down.calls.find(c => c.method === 'zerochat/run/result')?.params, {
     run_id: 'run_test_id_123456', error: 'fetch failed', error_kind: 'model_unavailable'
   });
-  assert.equal(closedCount, 5);
+  assert.equal(closedCount, 6);
 });
 
 test('RunMode.start - aplica el razonamiento de la ejecución tras el perfil y hace el turno aunque su modelo no esté listo', async t => {

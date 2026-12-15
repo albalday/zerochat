@@ -17,8 +17,8 @@ Done when: un agente con notify avisa por ntfy/webhook o por correo con el enlac
 - [x] M111-T2 notify run-file header and launch_agent argument (never, attention, always): post on completed, error, limit and needs_input with a link to the conversation (2026-12-15)
 - [x] M111-T3 Notify by mail through the SMTP of the mail service as an alternative destination (dropped: ntfy chosen as the single notification channel)
 - [x] M111-T4 Silent answer: a final answer that is only the silent marker is stored but never notified (dropped: merged into M111-T2)
-- [ ] M111-T5 precheck run-file header: run a command under the project rules before the model and skip the run (status skipped, no model call) when it reports nothing new
-- [ ] M111-T6 maxTokens run-file header and launch_agent argument: stop the run with code 6 when accumulated usage passes it
+- [x] M111-T5 precheck run-file header: run a command under the project rules before the model and skip the run (status skipped, no model call) when it reports nothing new (dropped: precheck belongs in external cron/scripts (check && zerochat --run-file))
+- [x] M111-T6 maxTokens run-file header and launch_agent argument: stop the run with code 6 when accumulated usage passes it (2026-12-15)
 - [ ] M111-T7 Help (es/en) for notifications, precheck, silent answers and maxTokens
 - [x] M111-T8 Skills: SKILL.md files (agentskills.io format, name and description frontmatter) in the project and in ~/zerochat/skills, listed by description in the context and loaded on demand by the model (dropped: pasa a M113 (sistema de skills en .agents/skills y ~/.agents/skills))
 - [ ] M111-T9 Preference memory: bounded Markdown file of user preferences in ~/zerochat/memory injected through turnContext into chats and agents, updated by the model only with user approval
