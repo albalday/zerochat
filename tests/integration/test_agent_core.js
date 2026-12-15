@@ -98,6 +98,18 @@ test('AgentCore - dispatchToolCall y executeToolBatch respetan contratos toModel
     execute: async () => ({ success: false, isError: true, content: commandText }),
     result: { toModel: (_args, result) => result.content }
   }));
+  registry.registerTool(makeTool({
+    name: 'mcp_screenshot',
+    category: 'mcp',
+    execute: async () => ({ success: true, content: 'Captured.', image_base64: 'iVBORw0KGgo=', mime_type: 'image/png', url: 'https://example.com' }),
+    result: { toModel: (_args, result) => result.content }
+  }));
+  registry.registerTool(makeTool({
+    name: 'mcp_screenshot_dataurl',
+    category: 'mcp',
+    execute: async () => ({ success: true, content: 'Captured.', image_base64: 'data:image/jpeg;base64,/9j/4AAQ', mime_type: 'image/jpeg', action: 'capture' }),
+    result: { toModel: (_args, result) => result.content }
+  }));
   const executor = new ToolExecutor(registry);
 
   const custom = await executor.dispatchToolCall(call('delegated_result'));
@@ -125,6 +137,19 @@ test('AgentCore - dispatchToolCall y executeToolBatch respetan contratos toModel
   });
   const { toolMessages } = await batch([call('run_command', { command: './myui run bego-plata' })]);
   assert.equal(toolMessages[0].content, commandText);
+  const { toolMessages: shots } = await batch([call('mcp_screenshot'), call('mcp_screenshot_dataurl')]);
+  assert.deepEqual(shots[0].images, [{
+    dataUrl: 'data:image/png;base64,iVBORw0KGgo=',
+    mimeType: 'image/png',
+    action: 'screenshot',
+    url: 'https://example.com'
+  }]);
+  assert.deepEqual(shots[1].images, [{
+    dataUrl: 'data:image/jpeg;base64,/9j/4AAQ',
+    mimeType: 'image/jpeg',
+    action: 'capture',
+    url: undefined
+  }]);
   const { toolMessages: missing } = await batch([call('no_existe')]);
   assert.deepEqual(JSON.parse(missing[0].content), { success: false, error: "Tool 'no_existe' is not registered." });
 });

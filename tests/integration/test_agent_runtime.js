@@ -924,3 +924,27 @@ test('AgentRuntime - persiste stats compactas por paso en el historial sin reenv
   assert.equal(sent[1].some(m => 'stats' in m), false, 'stats nunca viaja al proveedor');
   assert.equal(result.usage.reasoningTokens, 90);
 });
+
+test('AgentRuntime - vacía el texto que repite la llamada a herramienta y conserva la narrativa normal', async t => {
+  const registry = new ToolRegistry();
+  registry.registerTool(makeTool({ name: 'ping', execute: async () => ({ ok: true }) }));
+
+  const steps = [
+    { tool: 'ping', args: { i: 1 }, text: 'search_web({"query":"ceuta"})' },
+    { tool: 'ping', args: { i: 2 }, text: '<tool_call>{"name":"ping"}</tool_call>' },
+    { tool: 'ping', args: { i: 3 }, text: 'call: ping({})' },
+    { tool: 'ping', args: { i: 4 }, text: '{"name":"ping","arguments":{}}' },
+    { tool: 'ping', args: { i: 5 }, text: '```json\n{"name":"ping"}\n```' },
+    { tool: 'ping', args: { i: 6 }, text: 'Consulto el estado antes de responder.' }
+  ];
+  const result = await runAgent(t, registry, {
+    api: scriptedApi(steps, 'Hecho.'),
+    messages: [{ role: 'user', content: 'Comprueba.' }]
+  });
+
+  assert.equal(result.status, 'completed');
+  const toolAssistants = result.history.filter(m => m.role === 'assistant' && m.tool_calls);
+  assert.deepEqual(toolAssistants.map(m => m.content), [
+    null, null, null, null, null, 'Consulto el estado antes de responder.'
+  ]);
+});

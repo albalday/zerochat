@@ -293,7 +293,6 @@
 
         let result = await tool.execute(args, {
           ...context,
-          language: context.language || 'es',
           services: createToolServices()
         });
 

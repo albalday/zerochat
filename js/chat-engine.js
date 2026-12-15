@@ -357,7 +357,6 @@
       dispatchToolCall: async (toolCall, context) => AgentCore.dispatchToolCall(toolCall, {
         cards: view.cards,
         onLog,
-        language: appConfig.language,
         modelSwitch,
         ...context
       }),
