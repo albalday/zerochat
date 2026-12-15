@@ -268,6 +268,24 @@ test('Api - Messages API y Gemini: tool_use, deltas sin index, firma de razonami
     assert.ok(claudeRes.stats.reasoningTokens > 0, 'Sin reasoning_tokens del servidor, estima desde el pensamiento expuesto');
     assert.equal(claudeRes.stats.reasoningEstimated, true);
 
+    // El límite max_tokens aprendido por Claude en un proxy no afecta a otro endpoint con el mismo modelo.
+    const seenMaxTokens = [];
+    global.fetch = async (url, init) => {
+      const body = JSON.parse(init.body);
+      seenMaxTokens.push([url, body.max_tokens]);
+      if (url.startsWith('https://proxy-claude.test') && body.max_tokens > 8192) {
+        return new Response(JSON.stringify({ error: { message: 'max_tokens: 32000 > 8192, which is the maximum allowed number of output tokens' } }), { status: 400 });
+      }
+      return new Response('event: message_stop\ndata: {"type":"message_stop"}\n\n');
+    };
+    await Api.streamChatCompletion({ apiUrl: 'https://proxy-claude.test/v1', apiType: 'claude', model: 'claude-iso-api', messages: [{ role: 'user', content: 'x' }] });
+    await Api.streamChatCompletion({ apiUrl: 'https://direct-claude.test/v1', apiType: 'claude', model: 'claude-iso-api', messages: [{ role: 'user', content: 'x' }] });
+    assert.deepEqual(seenMaxTokens, [
+      ['https://proxy-claude.test/v1/messages', 32000],
+      ['https://proxy-claude.test/v1/messages', 8192],
+      ['https://direct-claude.test/v1/messages', 32000]
+    ]);
+
     // Cuando el servidor envía reasoning_tokens explícitos, prevalecen sin marcarse como estimados.
     const openaiReasoningChunks = [
       { choices: [{ delta: { reasoning_content: 'analizando el caso paso a paso' } }] },

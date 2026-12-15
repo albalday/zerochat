@@ -669,6 +669,7 @@
 
     const toolsList = params.tools || [];
     const payload = adapter.buildPayload({
+      endpoint,
       model,
       messages,
       temperature,

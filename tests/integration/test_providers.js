@@ -53,13 +53,17 @@ test('OpenAIAdapter y OpenRouterAdapter - Normalización de endpoint, payload y 
   });
   assert.equal(payloadSync.stream_options, undefined);
 
+  const routerTools = [{ type: 'function', function: { name: 'get_current_time', parameters: { type: 'object', properties: {} } } }];
   const routerPayload = new OpenRouterProviderAdapter().buildPayload({
     model: 'deepseek/deepseek-r1',
     messages: [{ role: 'user', content: 'Test' }],
-    reasoningEffort: 'high'
+    reasoningEffort: 'high',
+    toolsList: routerTools
   });
   assert.deepEqual(routerPayload.reasoning, { effort: 'high' });
   assert.equal(routerPayload.reasoning_effort, 'high');
+  assert.equal(routerTools[0].cache_control, undefined, 'OpenRouter no muta la lista de herramientas recibida');
+  assert.deepEqual(routerPayload.tools[0].cache_control, { type: 'ephemeral' });
 
   const rChunk = adapter.parseStreamChunk({ choices: [{ delta: { reasoning_content: 'Pensando paso 1...' } }] });
   assert.equal(rChunk.reasoningChunk, 'Pensando paso 1...');
@@ -241,6 +245,15 @@ test('ClaudeAdapter - tool_choice, imágenes sin visión y límite de salida del
   adapter.handleHttpError(400, 'max_tokens: 32000 > 8192, which is the maximum allowed number of output tokens', payloadEp1);
   assert.equal(adapter.buildPayload({ endpoint: 'https://proxy1.api', model: 'm-iso', messages: [{ role: 'user', content: 'x' }] }).max_tokens, 8192);
   assert.equal(adapter.buildPayload({ endpoint: 'https://proxy2.api', model: 'm-iso', messages: [{ role: 'user', content: 'x' }] }).max_tokens, 32000, 'Distinto endpoint para el mismo modelo no hereda el límite');
+
+  // Restauración de temperatura del perfil si el servidor rechaza thinking
+  const thinkingPayload = adapter.buildPayload({ model: 'm-temp', messages: [{ role: 'user', content: 'x' }], temperature: 0, reasoningEffort: 'medium' });
+  assert.equal(thinkingPayload.temperature, 1.0);
+  assert.equal(JSON.parse(JSON.stringify(thinkingPayload))._profileTemperature, undefined, '_profileTemperature no se serializa');
+  const thinkingRecovery = adapter.handleHttpError(400, 'thinking is not supported by this model', thinkingPayload);
+  assert.equal(thinkingRecovery.reason, 'reasoning_rejected');
+  assert.equal(thinkingPayload.thinking, undefined);
+  assert.equal(thinkingPayload.temperature, 0, 'Restaura la temperatura del perfil tras retirar thinking');
 });
 
 test('Adaptadores - Errores dentro del streaming y motivo de fin', () => {
@@ -431,6 +444,26 @@ test('GeminiAdapter - Normalización de endpoints, stripping de prefijo models/ 
     { role: 'assistant', content: 'Saludo inicial' }
   ]);
   assert.deepEqual(afterSystem.map(message => message.role), ['system', 'user', 'assistant']);
+
+  const geminiNoVision = adapter.formatMessages([
+    {
+      role: 'user',
+      content: [
+        { type: 'text', text: 'Solo texto' },
+        { type: 'image_url', image_url: { url: 'data:image/png;base64,AAAA' } }
+      ]
+    }
+  ], { ...adapter.getCapabilities(), vision: false });
+  assert.equal(geminiNoVision[0].content, 'Solo texto', 'Gemini degrada imágenes a texto cuando vision=false');
+
+  const parallelNoIds = adapter.formatMessages([
+    { role: 'user', content: 'Dos llamadas' },
+    { role: 'assistant', content: null, tool_calls: [
+      { type: 'function', function: { name: 'a', arguments: '{}' } },
+      { type: 'function', function: { name: 'b', arguments: '{}' } }
+    ] }
+  ]);
+  assert.notEqual(parallelNoIds[1].tool_calls[0].id, parallelNoIds[1].tool_calls[1].id, 'Las llamadas paralelas sin id reciben identificadores distintos');
 });
 
 test('Multimodal Adapters - un lote con evidencia visual mantiene su bloque y formato en Gemini, Claude, OpenAI y Ollama', () => {

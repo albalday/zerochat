@@ -686,6 +686,12 @@
 
       budget = clampThinkingBudget(budget, payload.max_tokens);
 
+      Object.defineProperty(payload, '_profileTemperature', {
+        value: payload.temperature,
+        enumerable: false,
+        writable: true,
+        configurable: true
+      });
       payload.thinking = {
         type: 'enabled',
         budget_tokens: budget
@@ -720,7 +726,11 @@
         }
         return { retry: true, reason: 'max_tokens_rejected' };
       }
-      return super.handleHttpError(status, serverErrorMsg, payload);
+      const recovery = super.handleHttpError(status, serverErrorMsg, payload);
+      if (recovery.retry && recovery.reason === 'reasoning_rejected' && payload._profileTemperature !== undefined) {
+        payload.temperature = payload._profileTemperature;
+      }
+      return recovery;
     }
 
     parseStreamChunk(parsed, state) {
@@ -865,12 +875,13 @@
     }
 
     formatMessages(messages, capabilities) {
+      const normalized = super.formatMessages(messages || [], capabilities);
       const formatted = [];
-      (messages || []).forEach(m => {
+      normalized.forEach(m => {
         if (!m || !m.role) return;
 
         if (m.role === 'assistant' && Array.isArray(m.tool_calls) && m.tool_calls.length > 0) {
-          const cleanToolCalls = m.tool_calls.map(tc => {
+          const cleanToolCalls = m.tool_calls.map((tc, idx) => {
             const rawArgs = typeof tc.function?.arguments === 'string'
               ? tc.function.arguments
               : JSON.stringify(tc.function?.arguments || {});
@@ -893,7 +904,7 @@
             }
 
             const out = {
-              id: tc.id || `call_${Date.now()}`,
+              id: tc.id || `call_${Date.now()}_${idx}`,
               type: 'function',
               function: {
                 name: tc.function?.name || tc.name || '',
@@ -1069,15 +1080,17 @@
     applyContextCache(payload, options = {}) {
       super.applyContextCache(payload, options);
       // Inyectar cache_control con límite estricto de máximo 4 puntos efímeros (política OpenRouter / Anthropic)
-      const { toolsList = [], messages = [] } = options;
+      const { messages = [] } = options;
       let usedBreakpoints = 0;
       const MAX_BREAKPOINTS = 4;
 
-      // 1. Marcar la última herramienta si hay tools (1 punto)
-      if (toolsList.length > 0 && usedBreakpoints < MAX_BREAKPOINTS) {
-        if (!toolsList[toolsList.length - 1].cache_control) {
-          toolsList[toolsList.length - 1].cache_control = { type: 'ephemeral' };
-        }
+      // 1. Marcar la última herramienta si hay tools (1 punto), sin mutar los objetos recibidos
+      if (Array.isArray(payload.tools) && payload.tools.length > 0 && usedBreakpoints < MAX_BREAKPOINTS) {
+        const lastIdx = payload.tools.length - 1;
+        const lastTool = payload.tools[lastIdx];
+        payload.tools = lastTool.cache_control
+          ? [...payload.tools]
+          : [...payload.tools.slice(0, lastIdx), { ...lastTool, cache_control: { type: 'ephemeral' } }];
         usedBreakpoints++;
       }
 
