@@ -26,7 +26,7 @@
   const getUIConnection = () => resolveDep('ChatUIConnection', './ui-connection.js');
   const getDefaultInstructions = () => resolveDep('ChatDefaults', './defaults.js').CONFIG_DEFAULTS.systemDataPrompt;
 
-  const SECTION_TITLES = { instructions: 'settings_instructions', tools: 'settings_tools', connection: 'settings_connection', mcp: 'settings_mcp', permissions: 'settings_permissions' };
+  const SECTION_TITLES = { instructions: 'settings_instructions', tools: 'settings_tools', connection: 'settings_connection', notifications: 'settings_notifications', mcp: 'settings_mcp', permissions: 'settings_permissions' };
   const PROJECT_SECTIONS = new Set(['instructions', 'tools', 'mcp', 'permissions']);
 
   const markActive = (buttons, attribute, value) => buttons.forEach(button => button.classList.toggle('active', button.getAttribute(attribute) === value));
@@ -211,6 +211,57 @@
     }
   }
 
+  async function refreshNotifySettings(elements) {
+    const pane = elements.settingsDialog.querySelector('#settings-notifications');
+    if (!pane) return;
+    const offline = pane.querySelector('#notify-offline-hint');
+    const fields = pane.querySelector('#notify-fields');
+    const status = pane.querySelector('#notify-status-text');
+    const urlInput = pane.querySelector('#setting-ntfy-url');
+    const tokenInput = pane.querySelector('#setting-ntfy-token');
+    const publicInput = pane.querySelector('#setting-notify-public-url');
+    const clearUrlBtn = pane.querySelector('#btn-notify-clear-url');
+    const clearTokenBtn = pane.querySelector('#btn-notify-clear-token');
+    const testBtn = pane.querySelector('#btn-notify-test');
+    const feedback = pane.querySelector('#notify-feedback');
+    const connected = getState().get('mcp').status === 'connected';
+    offline.hidden = connected;
+    fields.hidden = !connected;
+    feedback.textContent = '';
+    if (!connected) return;
+    try {
+      const data = await getMCP().manager.getNotifySettings();
+      applyNotifySettingsUI(pane, data);
+    } catch (error) {
+      status.textContent = t('notify_status_unconfigured');
+      urlInput.value = '';
+      tokenInput.value = '';
+      publicInput.value = '';
+      clearUrlBtn.hidden = true;
+      clearTokenBtn.hidden = true;
+      testBtn.disabled = true;
+      feedback.textContent = t('notify_error', { error: error?.message || String(error) });
+    }
+  }
+
+  function applyNotifySettingsUI(pane, data) {
+    const configured = Boolean(data?.configured);
+    const hasToken = Boolean(data?.hasToken);
+    const urlInput = pane.querySelector('#setting-ntfy-url');
+    const tokenInput = pane.querySelector('#setting-ntfy-token');
+    const publicInput = pane.querySelector('#setting-notify-public-url');
+    pane.querySelector('#notify-status-text').textContent = t(configured ? 'notify_status_configured' : 'notify_status_unconfigured');
+    urlInput.value = '';
+    urlInput.placeholder = configured ? t('notify_ntfy_url_saved_placeholder') : 'https://ntfy.sh/your-topic';
+    tokenInput.value = '';
+    tokenInput.placeholder = hasToken ? t('notify_ntfy_token_saved_placeholder') : '';
+    publicInput.value = data?.publicUrl || '';
+    publicInput.placeholder = data?.defaultPublicUrl || '';
+    pane.querySelector('#btn-notify-clear-url').hidden = !configured;
+    pane.querySelector('#btn-notify-clear-token').hidden = !hasToken;
+    pane.querySelector('#btn-notify-test').disabled = !configured;
+  }
+
   const setSettingsFormDirty = (elements, dirty) => { elements.settingsDialog.dataset.settingsDirty = String(Boolean(dirty)); };
   const isSettingsFormDirty = elements => elements.settingsDialog.dataset.settingsDirty === 'true';
 
@@ -232,6 +283,9 @@
     if (targetId === 'permissions') {
       refreshProjectSecrets(elements);
     }
+    if (targetId === 'notifications') {
+      refreshNotifySettings(elements);
+    }
     getUIMcp().syncSecurityControls();
     elements.settingsDialog.querySelectorAll('.settings-section-pane').forEach(section => {
       section.classList.toggle('active', section.id === `settings-${targetId}`);
@@ -244,8 +298,8 @@
 
     if (!elements.settingsDialog.open) elements.settingsDialog.showModal();
     if (!preservePendingChanges) setSettingsFormDirty(elements, false);
-    // Las acciones de la sección MCP se aplican al momento: Guardar solo aparece si hay cambios de otra sección.
-    elements.btnSaveSettings.hidden = targetId === 'mcp' && !preservePendingChanges;
+    // Las acciones de MCP y Notificaciones se aplican al momento: Guardar solo aparece si hay cambios de otra sección.
+    elements.btnSaveSettings.hidden = (targetId === 'mcp' || targetId === 'notifications') && !preservePendingChanges;
   }
 
   /** Guarda las reglas de directorios; si alguna no es válida muestra el error y devuelve false. */
@@ -332,7 +386,7 @@
     // Los controles de la sección MCP se aplican al momento y no dejan cambios pendientes. Se mira la
     // ruta del evento porque aplicar un interruptor vuelve a pintar la lista y retira el control.
     const markFormModified = event => {
-      if (!event.composedPath().some(node => node.id === 'settings-mcp')) markModified();
+      if (!event.composedPath().some(node => node.id === 'settings-mcp' || node.id === 'settings-notifications')) markModified();
     };
 
     listen(elements.btnCloseSettings, 'click', () => closeSettingsPanelOnly(elements));
@@ -356,6 +410,48 @@
       closeSettingsPanelOnly(elements);
     });
     listen(elements.btnClearAllData, 'click', () => getDataResetService().resetAllData());
+    const notifyPane = dialog.querySelector('#settings-notifications');
+    if (notifyPane) {
+      listen(notifyPane, 'click', async event => {
+        const saveBtn = event.target.closest('#btn-notify-save');
+        const testBtn = event.target.closest('#btn-notify-test');
+        const clearUrlBtn = event.target.closest('#btn-notify-clear-url');
+        const clearTokenBtn = event.target.closest('#btn-notify-clear-token');
+        if (!saveBtn && !testBtn && !clearUrlBtn && !clearTokenBtn) return;
+        const feedback = notifyPane.querySelector('#notify-feedback');
+        feedback.textContent = '';
+        try {
+          if (saveBtn) {
+            const payload = { publicUrl: notifyPane.querySelector('#setting-notify-public-url').value.trim() };
+            const ntfyUrl = notifyPane.querySelector('#setting-ntfy-url').value.trim();
+            const token = notifyPane.querySelector('#setting-ntfy-token').value.trim();
+            if (ntfyUrl) payload.ntfyUrl = ntfyUrl;
+            if (token) payload.token = token;
+            const res = await getMCP().manager.saveNotifySettings(payload);
+            applyNotifySettingsUI(notifyPane, res);
+            feedback.textContent = t('notify_saved');
+          } else if (clearUrlBtn) {
+            const res = await getMCP().manager.saveNotifySettings({ ntfyUrl: '' });
+            applyNotifySettingsUI(notifyPane, res);
+            feedback.textContent = t('notify_saved');
+          } else if (clearTokenBtn) {
+            const res = await getMCP().manager.saveNotifySettings({ token: '' });
+            applyNotifySettingsUI(notifyPane, res);
+            feedback.textContent = t('notify_saved');
+          } else if (testBtn) {
+            testBtn.disabled = true;
+            try {
+              await getMCP().manager.testNotify();
+              feedback.textContent = t('notify_test_sent');
+            } finally {
+              testBtn.disabled = false;
+            }
+          }
+        } catch (error) {
+          feedback.textContent = t('notify_error', { error: error?.message || String(error) });
+        }
+      });
+    }
     const secretsCard = dialog.querySelector('#project-secrets-card');
     if (secretsCard) {
       listen(secretsCard, 'click', async event => {
@@ -497,6 +593,38 @@
               <button type="button" id="btn-backend-disconnect" class="btn-secondary" data-i18n="connection_btn_disconnect" hidden>Desconectar</button>
             </div>
             <p id="backend-connection-error" class="label-hint" role="alert"></p>
+          </div>
+        </div>
+
+        <!-- Sección: Notificaciones (ntfy) -->
+        <div id="settings-notifications" class="settings-section-pane">
+          <div class="settings-section-intro">
+            <p data-i18n="notify_intro">Envía avisos push por ntfy cuando un agente termina, falla o necesita tu atención, con enlace directo a su conversación.</p>
+          </div>
+          <p id="notify-offline-hint" class="label-hint" data-i18n="notify_offline_hint" hidden>Conecta el servidor local para configurar las notificaciones.</p>
+          <div id="notify-fields" class="settings-pane-group">
+            <p><strong id="notify-status-text" data-i18n="notify_status_unconfigured">Sin configurar</strong></p>
+            <div class="form-field">
+              <label for="setting-ntfy-url"><strong data-i18n="notify_ntfy_url">URL de ntfy</strong><span class="label-hint" data-i18n="notify_ntfy_url_hint">Dirección del topic (por ejemplo https://ntfy.sh/tu-topic-secreto). Se guarda ofuscada en el servidor y no se vuelve a mostrar.</span></label>
+              <div class="input-password-wrapper"><input type="password" id="setting-ntfy-url" placeholder="https://ntfy.sh/your-topic" autocomplete="new-password" spellcheck="false"><button type="button" class="btn-toggle-visibility" aria-pressed="false" data-i18n-title="btn_toggle_key_title" title="Mostrar/Ocultar clave"><svg class="ui-icon icon-reveal" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true"><use href="#icon-eye"></use></svg><svg class="ui-icon icon-conceal" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true"><use href="#icon-eye-off"></use></svg></button></div>
+            </div>
+            <div class="form-field">
+              <label for="setting-ntfy-token"><strong data-i18n="notify_ntfy_token">Token de acceso (opcional)</strong><span class="label-hint" data-i18n="notify_ntfy_token_hint">Opcional: token Bearer para topics protegidos. Se guarda ofuscado en el servidor.</span></label>
+              <div class="input-password-wrapper"><input type="password" id="setting-ntfy-token" autocomplete="new-password" spellcheck="false"><button type="button" class="btn-toggle-visibility" aria-pressed="false" data-i18n-title="btn_toggle_key_title" title="Mostrar/Ocultar clave"><svg class="ui-icon icon-reveal" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true"><use href="#icon-eye"></use></svg><svg class="ui-icon icon-conceal" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true"><use href="#icon-eye-off"></use></svg></button></div>
+            </div>
+            <div class="form-field">
+              <label for="setting-notify-public-url"><strong data-i18n="notify_public_url">URL pública de la interfaz</strong><span class="label-hint" data-i18n="notify_public_url_hint">Dirección base para los enlaces ?project=&chat= de las notificaciones. Si la dejas vacía se usa la interfaz publicada por defecto.</span></label>
+              <input type="url" id="setting-notify-public-url" autocomplete="off" spellcheck="false">
+            </div>
+            <div class="form-field">
+              <div class="connection-actions">
+                <button type="button" id="btn-notify-save" class="btn-primary" data-i18n="notify_btn_save">Guardar</button>
+                <button type="button" id="btn-notify-test" class="btn-secondary" data-i18n="notify_btn_test" disabled>Probar</button>
+                <button type="button" id="btn-notify-clear-url" class="btn-danger-outline" data-i18n="notify_btn_clear_url" hidden>Borrar URL</button>
+                <button type="button" id="btn-notify-clear-token" class="btn-danger-outline" data-i18n="notify_btn_clear_token" hidden>Borrar token</button>
+              </div>
+              <p id="notify-feedback" class="label-hint" role="status" aria-live="polite"></p>
+            </div>
           </div>
         </div>
 

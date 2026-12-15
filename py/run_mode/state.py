@@ -534,7 +534,8 @@ class RunSession(ControllerState):
                  track_run: bool = False, reasoning: str | None = None, subagents: bool = False, browser_session: str | None = None,
                  fallback_profile: str | None = None, reasoning_explicit: bool | None = None,
                  persist_state: bool = True, allow_project_write: bool = False, describe_images: dict | None = None,
-                 semaphore: str | None = None, semaphore_timeout_seconds: int | None = None):
+                 semaphore: str | None = None, semaphore_timeout_seconds: int | None = None,
+                 notify: str = "never"):
         super().__init__()
         env_run_id = os.environ.get("ZEROCHAT_RUN_ID", "").strip()
         self.run_id = run_id.strip() if (run_id and isinstance(run_id, str) and run_id.strip()) else (env_run_id or secrets.token_urlsafe(24))
@@ -565,6 +566,8 @@ class RunSession(ControllerState):
         # semaphore y semaphoreTimeout de --run-file: semáforo nombrado en ~/zerochat/locks/ y su plazo máximo de espera.
         self.semaphore = semaphore
         self.semaphore_timeout_seconds = semaphore_timeout_seconds
+        # notify de --run-file: never | attention | always (aviso determinista por ntfy al terminar la ejecución).
+        self.notify = notify or "never"
         # projectMode de --run-file: si el runner inyecta las normas y el estado del proyecto; None (--prompt y
         # --conversation) deja el modo proyecto por defecto del runner.
         self.project_mode = project_mode

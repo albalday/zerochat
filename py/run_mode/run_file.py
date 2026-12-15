@@ -9,6 +9,7 @@ from core.limits import MAX_HTTP_BODY_BYTES, RUN_REASONING_LEVELS
 from rag.store import RAG_PART_MAX_BYTES, validate_rag_id
 from run_mode.semaphore import validate_semaphore_spec
 from storage.db import _validate_conversation_id, validate_agent_id, validate_project_prompt
+from web.notify import validate_notify_mode
 
 
 # Petición de --run-file: lo que quien lanza la ejecución fija en ella. Nunca lleva permisos, herramientas ni servicios
@@ -29,7 +30,7 @@ RUN_FILE_IMAGE_LIMIT_KEYS = {"minImageSide": (0, 10_000), "maxImageMegapixels": 
 # secciones <!-- system --> (systemDataPrompt, el manual del agente) y <!-- prompt --> (la tarea). El texto del cuerpo
 # que no va tras ningún marcador es el system.
 RUN_FILE_HEADER_KEYS = ("agent", "conversation_id", "profile", "fallbackProfile", "controller", "projectMode", "reasoning",
-                        "browserSession", "semaphore", "semaphoreTimeout", "describeImages") + tuple(RUN_FILE_LIMIT_KEYS) + tuple(RUN_FILE_IMAGE_LIMIT_KEYS)
+                        "browserSession", "semaphore", "semaphoreTimeout", "notify", "describeImages") + tuple(RUN_FILE_LIMIT_KEYS) + tuple(RUN_FILE_IMAGE_LIMIT_KEYS)
 RUN_FILE_SECTIONS = {"system": "systemDataPrompt", "prompt": "prompt"}
 _RUN_FILE_BOOLEAN_KEYS = ("controller", "projectMode")
 _RUN_FILE_SECTION = re.compile(r"<!--[ \t]*(system|prompt)[ \t]*-->[ \t]*")
@@ -38,7 +39,7 @@ _MARKDOWN_FENCE_CLOSE = re.compile(r"[ ]{0,3}(`{3,}|~{3,})[ \t]*")
 # Lo que una conversación de agente guarda de su lanzamiento (además del perfil) y repite al continuarla: con
 # fallbackProfile, cada continuación vuelve a probar primero el principal.
 RUN_LAUNCH_KEYS = ("fallbackProfile", "systemDataPrompt", "projectMode", "controller", "reasoning", "browserSession",
-                   "semaphore", "semaphoreTimeout") + tuple(RUN_FILE_LIMIT_KEYS)
+                   "semaphore", "semaphoreTimeout", "notify") + tuple(RUN_FILE_LIMIT_KEYS)
 # Niveles de razonamiento de --run-file (los del selector de la interfaz) y el que usa si no indica ninguno. Describir
 # una imagen es percepción, no razonamiento: describeImages va sin él salvo que lo pida, así cada imagen tarda menos.
 DEFAULT_RUN_REASONING = "medium"
@@ -189,6 +190,8 @@ def _agent_options(data: dict) -> dict:
             options["semaphoreTimeout"] = val
     elif "semaphoreTimeout" in data:
         raise ValueError("semaphoreTimeout requiere semaphore")
+    if "notify" in data:
+        options["notify"] = validate_notify_mode(data["notify"])
     return options
 
 
@@ -209,6 +212,8 @@ def _describe_options(data: dict) -> dict:
         raise ValueError("describeImages necesita prompt: la instrucción con la que se describe cada imagen")
     if data.get("controller") is True:
         raise ValueError("describeImages no se combina con controller")
+    if "notify" in data:
+        options["notify"] = validate_notify_mode(data["notify"])
     return options
 
 

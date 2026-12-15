@@ -61,6 +61,7 @@ from tools.registry import CONTROLLER_TOOL_DEFINITIONS, LOCAL_TOOLS_DEFINITIONS
 from tools.sandbox import execute_js_sandbox
 from tools.skills import discover_skills
 from web.fetch import fetch_web_resource
+from web.notify import get_notify_settings, save_notify_settings, send_ntfy
 
 
 def _local_tools() -> list[dict]:
@@ -325,6 +326,32 @@ def _sandbox_execute(params: dict, _ctx: SecurityContext) -> RpcOutcome:
         return rpc_error(INTERNAL_ERROR, f"Error en sandbox JS: {exc}", str(exc))
 
 
+def _get_notify_settings(_params: dict, _ctx: SecurityContext) -> RpcOutcome:
+    try:
+        return rpc_result(get_notify_settings())
+    except Exception as exc:
+        return rpc_error(INTERNAL_ERROR, f"No se pudo leer la configuración de notificaciones: {exc}")
+
+
+def _set_notify_settings(params: dict, _ctx: SecurityContext) -> RpcOutcome:
+    try:
+        return rpc_result(save_notify_settings(params if isinstance(params, dict) else {}))
+    except ValueError as exc:
+        return rpc_error(INVALID_PARAMS, str(exc))
+    except Exception as exc:
+        return rpc_error(INTERNAL_ERROR, f"No se pudo guardar la configuración de notificaciones: {exc}")
+
+
+def _test_notify(_params: dict, _ctx: SecurityContext) -> RpcOutcome:
+    try:
+        send_ntfy("Test notification from ZeroChat.", title="ZeroChat", priority="default")
+        return rpc_result({"sent": True})
+    except ValueError as exc:
+        return rpc_error(INVALID_PARAMS, str(exc))
+    except Exception as exc:
+        return rpc_error(INTERNAL_ERROR, str(exc))
+
+
 LOCAL_METHODS = {
     "initialize": _initialize,
     "zerochat/heartbeat": _heartbeat,
@@ -342,6 +369,9 @@ LOCAL_METHODS = {
     "zerochat/project/secrets/list": _list_project_secrets,
     "zerochat/project/secrets/set": _set_project_secret,
     "zerochat/project/secrets/delete": _delete_project_secret,
+    "zerochat/notify/get": _get_notify_settings,
+    "zerochat/notify/set": _set_notify_settings,
+    "zerochat/notify/test": _test_notify,
     "zerochat/diff/open": _open_diff,
     "zerochat/web/fetch": _web_fetch,
     "zerochat/cli/models": _cli_models,

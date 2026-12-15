@@ -31,7 +31,7 @@ from core.environment import (
     set_active_address,
 )
 from core.limits import RUN_REASONING_LEVELS
-from core.logging import console_log, current_console_control, mute_console, set_console_control, timestamp_message
+from core.logging import console_error, console_log, current_console_control, mute_console, set_console_control, timestamp_message
 from core.version import DEFAULT_UI_URL, UI_VERSION, VERSION, check_version, is_installed_runtime
 from run_mode.acp import kill_active_agents
 from run_mode.acp_run import is_cli_run, run_acp
@@ -49,6 +49,10 @@ from run_mode.semaphore import acquire_run_semaphore
 from run_mode.state import (
     RUN_EXIT_ARGS,
     RUN_EXIT_BUSY,
+    RUN_EXIT_DONE,
+    RUN_EXIT_ERROR,
+    RUN_EXIT_LIMIT,
+    RUN_EXIT_NEEDS_INPUT,
     RUN_EXIT_NO_RESULT,
     RUN_EXIT_SETUP,
     RUN_EXPORT_FORMATS,
@@ -89,6 +93,14 @@ from storage.db import (
     mark_conversation_server_run,
 )
 from tools.jobs import cleanup_orphan_jobs
+from web.notify import (
+    NOTIFY_PRIORITIES,
+    build_conversation_url,
+    format_run_notification,
+    get_notify_settings,
+    is_silent_answer,
+    send_ntfy,
+)
 
 
 def remote_exposure_warning(host: str) -> str | None:
@@ -126,6 +138,10 @@ def build_parser() -> ZeroChatArgumentParser:
     parser.add_argument("--profile", default=None, help=f"Con --prompt o --conversation, perfil (nombre o id) que se usa solo en esta ejecución, sin cambiar el activo (por defecto: {DEFAULT_RUN_PROFILE} del servidor)")
     parser.add_argument("--log", choices=("on", "off"), default=None, help="Mostrar la cabecera y el registro del servidor (default: on; off en modo ejecución)")
     parser.add_argument("--export", default=None, metavar="FICHERO", help=f"Con --prompt, --conversation o --run-file, guardar la conversación en FICHERO; el formato sale de la extensión ({', '.join(RUN_EXPORT_FORMATS)})")
+    parser.add_argument("--notify", default=None, metavar="MENSAJE", help="Enviar una notificación por ntfy (usa - para leer el mensaje de stdin) y terminar")
+    parser.add_argument("--notify-title", default=None, metavar="TÍTULO", help="Con --notify, título opcional de la notificación")
+    parser.add_argument("--notify-priority", choices=NOTIFY_PRIORITIES, default=None, help="Con --notify, prioridad de la notificación")
+    parser.add_argument("--notify-click", default=None, metavar="URL", help="Con --notify, enlace al tocar la notificación")
     parser.add_argument("--version", action="version", version=f"ZeroChat {VERSION}")
     return parser
 
@@ -322,7 +338,8 @@ def run_session_from_args(parser: ZeroChatArgumentParser, args) -> RunSession | 
                                 fallback_profile=fallback_profile, reasoning_explicit=explicit_reasoning,
                                 allow_project_write=allow_project_write, describe_images=describe_images,
                                 semaphore=options.get("semaphore"),
-                                semaphore_timeout_seconds=options.get("semaphoreTimeout"))
+                                semaphore_timeout_seconds=options.get("semaphoreTimeout"),
+                                notify=options.get("notify", "never"))
     for warning in filter(None, (missing_profile_warning, cli_ignored_options_warning(profile_name, options))):
         session.add_warning(warning, label="Aviso")
     return session
@@ -512,6 +529,67 @@ def serve(server: ThreadingHTTPServer):
             set_console_control(None)
 
 
+def _notify_run_outcome(session: RunSession, code: int, text: str | None) -> None:
+    """Envía el aviso determinista por ntfy al terminar la ejecución, sin depender de ningún modelo."""
+    mode = getattr(session, "notify", "never") or "never"
+    if mode == "never":
+        return
+    if code == RUN_EXIT_DONE and (mode != "always" or is_silent_answer(text)):
+        return
+    if not get_notify_settings().get("configured"):
+        return
+    status = (
+        "completed" if code == RUN_EXIT_DONE
+        else "needs_input" if code == RUN_EXIT_NEEDS_INPUT
+        else "limit" if code == RUN_EXIT_LIMIT
+        else "error"
+    )
+    ws = project_context().workspace_dir
+    is_general = ws.resolve() == get_no_project_dir().resolve()
+    project_param = "" if is_general else str(ws)
+    project_label = "general" if is_general else (ws.name or str(ws))
+    result = session.result or {}
+    title, body, priority = format_run_notification(
+        status,
+        agent=session.agent,
+        project_name=project_label,
+        text=text,
+        error=result.get("error") or session.stop_reason or session.error,
+        limit_msg=result.get("limit"),
+        needs_input=result.get("needs_input"),
+    )
+    click = build_conversation_url(session.state_conversation_id, project_param)
+    try:
+        send_ntfy(body, title=title, priority=priority, click=click)
+    except Exception as exc:
+        console_error(timestamp_message(f"[notify] No se pudo enviar el aviso ntfy: {exc}"))
+
+
+def _handle_cli_notify(parser: ZeroChatArgumentParser, args) -> bool:
+    """Atiende `zerochat --notify ...`: valida opciones, envía por ntfy y devuelve True si se ejecutó."""
+    notify_extras = any(getattr(args, name, None) is not None for name in ("notify_title", "notify_priority", "notify_click"))
+    if args.notify is None:
+        if notify_extras:
+            parser.error("--notify-title, --notify-priority y --notify-click solo se usan con --notify")
+        return False
+    incompatible = (
+        args.prompt is not None or args.conversation is not None or args.run_file is not None
+        or args.profile is not None or args.export is not None or args.keep_server
+        or args.no_browser or args.list_profiles or args.host is not None or args.port is not None
+    )
+    if incompatible:
+        parser.error("--notify envía un aviso y termina: no se combina con opciones de servidor ni de ejecución")
+    message = sys.stdin.read() if args.notify == "-" else args.notify
+    try:
+        send_ntfy(message, title=args.notify_title, priority=args.notify_priority, click=args.notify_click)
+    except ValueError as exc:
+        parser.error(str(exc))
+    except Exception as exc:
+        print(f"Error al enviar la notificación: {exc}", file=sys.stderr)
+        sys.exit(RUN_EXIT_ERROR)
+    return True
+
+
 def finish_run(result_out):
     """Modo ejecución: escribe la respuesta final en el stdout original y sale con su código."""
     session = current_run_session()
@@ -520,6 +598,7 @@ def finish_run(result_out):
     if session.new_conversation_id == session.state_conversation_id and not is_cli_run(session):
         mark_conversation_server_run(session.new_conversation_id, used_profile_id(session))
     code, text = run_outcome(session)
+    _notify_run_outcome(session, code, text)
     # El registro sigue donde estaba (stderr o nada): result_out solo recibe la respuesta.
     mute_console()
     if text is not None:
@@ -565,6 +644,8 @@ def main():
         return
     parser = build_parser()
     args = parser.parse_args()
+    if _handle_cli_notify(parser, args):
+        return
     # Los avisos no persisten entre ejecuciones del servidor.
     reset_notices()
     session = run_session_from_args(parser, args)

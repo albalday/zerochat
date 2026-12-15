@@ -43,6 +43,7 @@ from tools.knowledge import (
     knowledge_read,
     knowledge_search,
 )
+from web.notify import NOTIFY_MODES
 
 LOCAL_TOOLS_DEFINITIONS = [
     {
@@ -371,7 +372,8 @@ LAUNCH_AGENT_DEFINITION = {
             "conversation_id": {"type": "string", "maxLength": MAX_CONVERSATION_ID_LENGTH, "description": "Inline: continue this conversation of the agent, or create it with this id (default: a new one)"},
             "browser_session": {"type": "string", "maxLength": 64, "description": "Inline: named persistent Playwright browser session for this project (letters, digits, '-' or '_')"},
             "semaphore": {"type": "string", "maxLength": MAX_SEMAPHORE_SPEC_LENGTH, "description": "Inline: named semaphore (<name> or <name>:<1..8>, default concurrency 1) shared across runs in ~/zerochat/locks"},
-            "semaphore_timeout": {"type": "integer", "description": f"Inline: max seconds to wait for semaphore (1 to {SEMAPHORE_TIMEOUT_MAX}; default: wait up to the run's total timeout)"}
+            "semaphore_timeout": {"type": "integer", "description": f"Inline: max seconds to wait for semaphore (1 to {SEMAPHORE_TIMEOUT_MAX}; default: wait up to the run's total timeout)"},
+            "notify": {"type": "string", "enum": list(NOTIFY_MODES), "description": "Inline: ntfy alert mode on finish (never, attention, always; default never)"}
         }
     }
 }

@@ -64,6 +64,7 @@ from storage.db import (
     list_conversations,
     upsert_run_state,
 )
+from web.notify import NOTIFY_MODES
 from tools.common import _tool_error
 
 AGENTS_TOOL = "check_agents"
@@ -464,7 +465,7 @@ INLINE_LAUNCH_FIELDS = {"agent": "agent", "system_prompt": "systemDataPrompt", "
                         "fallback_profile": "fallbackProfile", "reasoning": "reasoning",
                         "max_steps": "maxSteps", "timeout": "timeout", "conversation_id": "conversation_id",
                         "browser_session": "browserSession", "semaphore": "semaphore",
-                        "semaphore_timeout": "semaphoreTimeout"}
+                        "semaphore_timeout": "semaphoreTimeout", "notify": "notify"}
 _RUN_TO_INLINE_FIELDS = {run_key: inline_key for inline_key, run_key in INLINE_LAUNCH_FIELDS.items()}
 
 _RUN_ERROR_PHRASES = (
@@ -482,6 +483,7 @@ _RUN_ERROR_PHRASES = (
     ("semaphore debe tener un nombre", "semaphore must have a 1-64 lowercase name of letters, digits, '-' or '_'."),
     ("semaphore debe indicar una concurrencia", f"semaphore concurrency must be an integer between 1 and {MAX_CONCURRENT_RUNS}."),
     ("semaphore debe ser", f"semaphore must be <name> or <name>:<1..{MAX_CONCURRENT_RUNS}>."),
+    ("notify debe ser", f"notify must be one of: {', '.join(NOTIFY_MODES)}."),
 )
 
 
@@ -521,7 +523,7 @@ def _inline_request(fields: dict, prompt: str | None) -> dict:
         raise ValueError("Without run_file, give the agent inline: a prompt (or conversation_id to continue one).")
     if not all(isinstance(value, str) for key, value in fields.items() if key not in ("max_steps", "timeout", "semaphore_timeout")):
         raise ValueError("agent, system_prompt, profile, fallback_profile, reasoning, conversation_id, "
-                         "browser_session and semaphore must be texts.")
+                         "browser_session, semaphore and notify must be texts.")
     if prompt is not None and (not isinstance(prompt, str) or not prompt.strip()):
         raise ValueError("prompt must be a non-empty text.")
     run_fields = {INLINE_LAUNCH_FIELDS[key]: value for key, value in fields.items()}
@@ -545,15 +547,16 @@ def launch_agent(run_file: str | None = None, prompt: str | None = None, project
                  fallback_profile: str | None = None, reasoning: str | None = None, max_steps: int | None = None,
                  timeout: int | None = None, conversation_id: str | None = None,
                  browser_session: str | None = None, semaphore: str | None = None,
-                 semaphore_timeout: int | None = None, ctx: SecurityContext | None = None) -> str:
+                 semaphore_timeout: int | None = None, notify: str | None = None,
+                 ctx: SecurityContext | None = None) -> str:
     """Lanza un agente separado de este controlador y devuelve su conversation_id y run_id: el de su run-file
     `run_file` (ruta dentro del proyecto) o, sin él, el que se da en línea (agent, system_prompt y prompt, con profile,
-    fallback_profile, reasoning, max_steps, timeout, conversation_id, browser_session, semaphore y semaphore_timeout opcionales).
+    fallback_profile, reasoning, max_steps, timeout, conversation_id, browser_session, semaphore, semaphore_timeout y notify opcionales).
     Con prompt sustituye el del fichero; con project, el agente se lanza en esa carpeta, con su entorno y sus permisos."""
     fields = {key: value for key, value in (("agent", agent), ("system_prompt", system_prompt), ("profile", profile),
               ("fallback_profile", fallback_profile), ("reasoning", reasoning), ("max_steps", max_steps),
               ("timeout", timeout), ("conversation_id", conversation_id), ("browser_session", browser_session),
-              ("semaphore", semaphore), ("semaphore_timeout", semaphore_timeout))
+              ("semaphore", semaphore), ("semaphore_timeout", semaphore_timeout), ("notify", notify))
               if value is not None}
     # Lanzar en otra carpeta es ejecutar en ella: el agente corre con su entorno y sus permisos, y prompt sustituye
     # las instrucciones del run-file.

@@ -1208,6 +1208,18 @@
       return this.request('zerochat/project/secrets/delete', { name });
     }
 
+    getNotifySettings() {
+      return this.request('zerochat/notify/get', {});
+    }
+
+    saveNotifySettings(settings) {
+      return this.request('zerochat/notify/set', settings);
+    }
+
+    testNotify() {
+      return this.request('zerochat/notify/test', {});
+    }
+
     checkProjectWrite(conversationId = null) {
       return this.request('zerochat/security/check_project_write', {
         ...(conversationId ? { conversation_id: conversationId } : {})

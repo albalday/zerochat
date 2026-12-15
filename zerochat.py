@@ -64,6 +64,7 @@ import zlib
 from collections import deque
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
+from email.header import Header
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Callable, IO
@@ -8474,256 +8475,6 @@ def run_copilot_turn(request: CliTurnRequest) -> AcpTurn:
         turn.warnings.insert(0, warning)
     return turn
 
-# --- run_mode.run_file ---
-"""Petición de --run-file: su formato Markdown (cabecera y secciones), su validación y su escritura."""
-
-
-
-
-
-# Petición de --run-file: lo que quien lanza la ejecución fija en ella. Nunca lleva permisos, herramientas ni servicios
-# MCP, que salen siempre del entorno del proyecto (el guardado o el predeterminado), así que no puede ampliarlos.
-# fallbackProfile: el perfil de respaldo (de modelo o CLI), con el que se repite el turno si el del principal (profile)
-# no llegó al modelo (RUN_ERROR_MODEL_UNAVAILABLE).
-RUN_FILE_TEXT_KEYS = ("conversation_id", "prompt", "profile", "fallbackProfile", "agent")
-# Límites opcionales de la ejecución: llamadas al modelo y segundos desde el arranque del proceso, con su máximo.
-RUN_FILE_LIMIT_KEYS = {"maxSteps": 1000, "timeout": 24 * 60 * 60}
-SEMAPHORE_TIMEOUT_MAX = 24 * 60 * 60
-# describeImages: la rama de la base del servidor cuyas imágenes sin descripción recorre la ejecución, una llamada al
-# modelo por imagen con el prompt como instrucción, en lugar de un turno de chat. Se salta las que quedan fuera de sus
-# topes, cada uno con su rango (mínimo, máximo): minImageSide, el lado menor en píxeles (iconos y viñetas);
-# maxImageMegapixels, lo que el modelo procesa y cobra en tokens; y maxImageBytes, el tamaño de la petición, hasta lo que
-# cabe en una parte de la base.
-RUN_FILE_IMAGE_LIMIT_KEYS = {"minImageSide": (0, 10_000), "maxImageMegapixels": (1, 1000), "maxImageBytes": (1, RAG_PART_MAX_BYTES)}
-# El run-file es Markdown: una cabecera fija entre dos líneas '---' con estas claves (`clave: valor`) y un cuerpo con las
-# secciones <!-- system --> (systemDataPrompt, el manual del agente) y <!-- prompt --> (la tarea). El texto del cuerpo
-# que no va tras ningún marcador es el system.
-RUN_FILE_HEADER_KEYS = ("agent", "conversation_id", "profile", "fallbackProfile", "controller", "projectMode", "reasoning",
-                        "browserSession", "semaphore", "semaphoreTimeout", "describeImages") + tuple(RUN_FILE_LIMIT_KEYS) + tuple(RUN_FILE_IMAGE_LIMIT_KEYS)
-RUN_FILE_SECTIONS = {"system": "systemDataPrompt", "prompt": "prompt"}
-_RUN_FILE_BOOLEAN_KEYS = ("controller", "projectMode")
-_RUN_FILE_SECTION = re.compile(r"<!--[ \t]*(system|prompt)[ \t]*-->[ \t]*")
-_MARKDOWN_FENCE = re.compile(r"[ ]{0,3}(`{3,}|~{3,})(.*)")
-_MARKDOWN_FENCE_CLOSE = re.compile(r"[ ]{0,3}(`{3,}|~{3,})[ \t]*")
-# Lo que una conversación de agente guarda de su lanzamiento (además del perfil) y repite al continuarla: con
-# fallbackProfile, cada continuación vuelve a probar primero el principal.
-RUN_LAUNCH_KEYS = ("fallbackProfile", "systemDataPrompt", "projectMode", "controller", "reasoning", "browserSession",
-                   "semaphore", "semaphoreTimeout") + tuple(RUN_FILE_LIMIT_KEYS)
-# Niveles de razonamiento de --run-file (los del selector de la interfaz) y el que usa si no indica ninguno. Describir
-# una imagen es percepción, no razonamiento: describeImages va sin él salvo que lo pida, así cada imagen tarda menos.
-DEFAULT_RUN_REASONING = "medium"
-DEFAULT_DESCRIBE_REASONING = "none"
-# El prompt acaba en la conversación, que se guarda por HTTP: no cabe uno mayor que el cuerpo admitido.
-RUN_FILE_MAX_BYTES = MAX_HTTP_BODY_BYTES
-
-
-def _header_value(key: str, raw: str):
-    """El valor de una clave de la cabecera: true/false y los enteros de los límites se convierten; lo demás queda como
-    texto, que parse_run_request rechaza con el mensaje de esa clave si no vale."""
-    if key in _RUN_FILE_BOOLEAN_KEYS and raw in ("true", "false"):
-        return raw == "true"
-    if (key in RUN_FILE_LIMIT_KEYS or key in RUN_FILE_IMAGE_LIMIT_KEYS or key == "semaphoreTimeout") and raw.isascii() and raw.isdigit():
-        return int(raw)
-    return raw
-
-
-def _next_fence(line: str, fence: tuple[str, int] | None) -> tuple[str, int] | None:
-    """Actualiza el estado de un bloque cercado Markdown (``` o ~~~, según CommonMark)."""
-    if fence is None:
-        match = _MARKDOWN_FENCE.fullmatch(line)
-        if not match:
-            return None
-        marker, info = match.groups()
-        # Una cerca con acentos graves no admite más acentos en la línea de apertura (evita ```código``` en línea).
-        return (marker[0], len(marker)) if marker[0] == "~" or "`" not in info else None
-    match = _MARKDOWN_FENCE_CLOSE.fullmatch(line)
-    if match and match.group(1)[0] == fence[0] and len(match.group(1)) >= fence[1]:
-        return None
-    return fence
-
-
-def _split_run_sections(lines: list[str]) -> tuple[str, list[tuple[str, str]], bool]:
-    """Parte las líneas del cuerpo por <!-- system --> / <!-- prompt --> fuera de bloques cercados, e indica si quedó
-    una cerca sin cerrar."""
-    lead, sections, current, buf, fence = "", [], None, [], None
-    for line in lines:
-        if fence is None:
-            section = _RUN_FILE_SECTION.fullmatch(line)
-            if section:
-                if current is None:
-                    lead = "\n".join(buf)
-                else:
-                    sections.append((current, "\n".join(buf)))
-                current, buf = section.group(1), []
-                continue
-        fence = _next_fence(line, fence)
-        buf.append(line)
-    if current is None:
-        lead = "\n".join(buf)
-    else:
-        sections.append((current, "\n".join(buf)))
-    return lead, sections, fence is not None
-
-
-def _run_request_object(raw: bytes) -> dict:
-    """Los campos del run-file Markdown, sin pasar del tope ni llevar claves fuera de RUN_FILE_HEADER_KEYS."""
-    if len(raw) > RUN_FILE_MAX_BYTES:
-        raise ValueError(f"no puede superar {RUN_FILE_MAX_BYTES} bytes")
-    try:
-        lines = raw.decode("utf-8-sig").replace("\r\n", "\n").split("\n")
-    except UnicodeDecodeError as exc:
-        raise ValueError(f"no es texto UTF-8: {exc}") from exc
-    end = next((i for i, line in enumerate(lines) if i > 0 and line.strip() == "---"), None)
-    if lines[0].strip() != "---" or end is None:
-        raise ValueError("debe empezar con su cabecera entre dos líneas '---'")
-    data: dict = {}
-    for line in lines[1:end]:
-        if not line.strip():
-            continue
-        key, colon, value = (part.strip() for part in line.partition(":"))
-        if not colon or key not in RUN_FILE_HEADER_KEYS:
-            raise ValueError(f"campo desconocido en la cabecera: {line.strip()[:80]}")
-        if key in data:
-            raise ValueError(f"{key} aparece dos veces en la cabecera")
-        data[key] = _header_value(key, value)
-    data.update(_run_body_sections(lines[end + 1:]))
-    return data
-
-
-def _run_body_sections(lines: list[str]) -> dict:
-    """Las secciones del cuerpo del run-file (systemDataPrompt, prompt): cada una una vez y sin texto suelto junto a
-    <!-- system -->."""
-    data: dict = {}
-    lead, sections, unclosed = _split_run_sections(lines)
-    for name, content in sections:
-        if RUN_FILE_SECTIONS[name] in data:
-            raise ValueError(f"la sección <!-- {name} --> aparece dos veces")
-        data[RUN_FILE_SECTIONS[name]] = content
-    if lead.strip():
-        if "systemDataPrompt" in data:
-            raise ValueError("hay texto antes de las secciones: ponlo dentro de <!-- system --> o de <!-- prompt -->")
-        data["systemDataPrompt"] = lead
-    # Como en format_run_request: un bloque sin cerrar en el manual se traga la línea <!-- prompt --> que lo sigue,
-    # y la tarea desaparecería en silencio dentro del manual.
-    if unclosed and "prompt" not in data and any(
-            _RUN_FILE_SECTION.fullmatch(line) for line in str(data.get("systemDataPrompt", "")).split("\n")):
-        raise ValueError("systemDataPrompt no puede dejar un bloque de código sin cerrar")
-    return data
-
-
-def format_run_request(request: dict) -> str:
-    """El run-file Markdown de una petición ya validada: parse_run_request lo devuelve igual."""
-    lines = ["---"]
-    for key in RUN_FILE_HEADER_KEYS:
-        if key in request:
-            value = request[key]
-            text = ("true" if value else "false") if isinstance(value, bool) else ", ".join(value) if isinstance(value, list) else str(value)
-            if "\n" in text or "\r" in text:
-                raise ValueError(f"{key} no puede tener saltos de línea")
-            lines.append(f"{key}: {text}")
-    lines.append("---")
-    for name, key in RUN_FILE_SECTIONS.items():
-        if key in request:
-            _, sections, unclosed = _split_run_sections(request[key].replace("\r\n", "\n").split("\n"))
-            if sections:
-                raise ValueError(f"{key} no puede tener una línea con el marcador de una sección")
-            if key == "systemDataPrompt" and "prompt" in request and unclosed:
-                raise ValueError(f"{key} no puede dejar un bloque de código sin cerrar")
-            lines += [f"<!-- {name} -->", request[key]]
-    return "\n".join(lines) + "\n"
-
-
-def _agent_options(data: dict) -> dict:
-    """projectMode (sin él, --run-file no inyecta AGENTS.md ni .zerochat/state.md: el agente sigue su propio manual),
-    reasoning (el nivel de razonamiento de la ejecución; si no lo indica, DEFAULT_DESCRIBE_REASONING con describeImages
-    y DEFAULT_RUN_REASONING en lo demás) y controller (la ejecución consulta y lanza los agentes del proyecto con
-    check_agents y launch_agent)."""
-    for key in _RUN_FILE_BOOLEAN_KEYS:
-        if key in data and not isinstance(data[key], bool):
-            raise ValueError(f"{key} debe ser true o false")
-    options = {"projectMode": data.get("projectMode", False)}
-    reasoning = data.get("reasoning", DEFAULT_DESCRIBE_REASONING if "describeImages" in data else DEFAULT_RUN_REASONING)
-    if reasoning not in RUN_REASONING_LEVELS:
-        raise ValueError(f"reasoning debe ser uno de: {', '.join(RUN_REASONING_LEVELS)}")
-    options["reasoning"] = reasoning
-    if data.get("controller") is True:
-        options["controller"] = True
-    if "browserSession" in data:
-        options["browserSession"] = validate_browser_session_name(data["browserSession"])
-    if "semaphore" in data:
-        options["semaphore"] = validate_semaphore_spec(data["semaphore"])
-        if "semaphoreTimeout" in data:
-            val = data["semaphoreTimeout"]
-            if isinstance(val, bool) or not isinstance(val, int) or not 1 <= val <= SEMAPHORE_TIMEOUT_MAX:
-                raise ValueError(f"semaphoreTimeout debe ser un entero entre 1 y {SEMAPHORE_TIMEOUT_MAX}")
-            options["semaphoreTimeout"] = val
-    elif "semaphoreTimeout" in data:
-        raise ValueError("semaphoreTimeout requiere semaphore")
-    return options
-
-
-def _describe_options(data: dict) -> dict:
-    """describeImages con sus topes de tamaño: necesita el prompt (la instrucción de cada imagen) y no es controladora."""
-    if "describeImages" not in data:
-        if any(key in data for key in RUN_FILE_IMAGE_LIMIT_KEYS):
-            raise ValueError(f"{', '.join(RUN_FILE_IMAGE_LIMIT_KEYS)} solo se usan con describeImages")
-        return {}
-    options: dict = {"describeImages": validate_rag_id(data["describeImages"], "describeImages")}
-    for key, (minimum, maximum) in RUN_FILE_IMAGE_LIMIT_KEYS.items():
-        if key in data:
-            value = data[key]
-            if isinstance(value, bool) or not isinstance(value, int) or not minimum <= value <= maximum:
-                raise ValueError(f"{key} debe ser un entero entre {minimum} y {maximum}")
-            options[key] = value
-    if not isinstance(data.get("prompt"), str) or not data["prompt"].strip():
-        raise ValueError("describeImages necesita prompt: la instrucción con la que se describe cada imagen")
-    if data.get("controller") is True:
-        raise ValueError("describeImages no se combina con controller")
-    return options
-
-
-def parse_run_request_explicit(raw: bytes) -> tuple[dict, bool]:
-    """Valida el contenido de --run-file y devuelve (campos limpios, si indicó reasoning explícitamente)."""
-    data = _run_request_object(raw)
-    request = {}
-    for key in RUN_FILE_TEXT_KEYS:
-        if key in data:
-            value = data[key]
-            if not isinstance(value, str) or not value.strip():
-                raise ValueError(f"{key} debe ser un texto no vacío")
-            request[key] = value.strip()
-    if "conversation_id" in request:
-        request["conversation_id"] = _validate_conversation_id(request["conversation_id"])
-    if "agent" in request:
-        request["agent"] = validate_agent_id(request["agent"])
-    if "systemDataPrompt" in data:
-        if not isinstance(data["systemDataPrompt"], str):
-            raise ValueError("systemDataPrompt debe ser un texto")
-        request["systemDataPrompt"] = validate_project_prompt(data["systemDataPrompt"])
-    request.update(_agent_options(data))
-    request.update(_describe_options(data))
-    for key, maximum in RUN_FILE_LIMIT_KEYS.items():
-        if key in data:
-            value = data[key]
-            if isinstance(value, bool) or not isinstance(value, int) or not 1 <= value <= maximum:
-                raise ValueError(f"{key} debe ser un entero entre 1 y {maximum}")
-            request[key] = value
-    return request, "reasoning" in data
-
-
-def parse_run_request(raw: bytes) -> dict:
-    """Valida el contenido de --run-file y devuelve sus campos limpios; ValueError con el motivo si no vale."""
-    return parse_run_request_explicit(raw)[0]
-
-
-def run_request_bytes(request: dict) -> bytes:
-    """El run-file de la petición tal como lo leerá `--run-file -`. ValueError, con los textos de format_run_request y
-    parse_run_request, si no se puede escribir o pasa de RUN_FILE_MAX_BYTES (al cambiar prompt o añadir conversation_id)."""
-    data = format_run_request(request).encode("utf-8")
-    if len(data) > RUN_FILE_MAX_BYTES:
-        raise ValueError(f"no puede superar {RUN_FILE_MAX_BYTES} bytes")
-    return data
-
 # --- run_mode.run_profiles ---
 """Perfiles de una ejecución: resolución del principal y del de respaldo, agentes CLI y el ejecutable que exigen."""
 
@@ -8888,1212 +8639,6 @@ def node_allow_net_args() -> list[str]:
     if _NODE_EXECUTABLE_CACHE and _NODE_EXECUTABLE_CACHE[0][1] >= NODE_NET_PERMISSION_MAJOR:
         return ["--allow-net"]
     return []
-
-# --- run_mode.state ---
-"""Estado de la ejecución desatendida: la sesión de --prompt o --conversation, su persistencia en SQLite, el arranque en segundo plano, sus códigos de salida y sus métodos zerochat/run/*."""
-
-
-
-
-
-RUN_PROGRESS_TEXT_MAX = 2000
-# Permisos denegados que guarda una ejecución en sus avisos (cada uno recortado como el progreso); del resto, solo cuántos.
-RUN_WARNINGS_MAX = 20
-RUN_PROGRESS_KIND_PATTERN = re.compile(r"[a-z_]{1,32}")
-RUN_EXIT_DONE = 0
-RUN_EXIT_ERROR = 1
-RUN_EXIT_NO_RESULT = 2
-RUN_EXIT_SETUP = 3
-# Argumentos no válidos, en cualquier modo: argparse usaría 2, que con --prompt es plazo agotado.
-RUN_EXIT_ARGS = 4
-# Pausada a la espera del usuario (ask_user o una herramienta por aprobar): se reanuda con la conversación.
-RUN_EXIT_NEEDS_INPUT = 5
-RUN_NEEDS_INPUT_KINDS = ("ask_user", "tool_approval")
-# Fallo de un turno que no llegó al modelo (red, clave, modelo, límite o caída del proveedor; o el agente CLI que no
-# arrancó) sin ningún paso hecho: con perfil de respaldo, la ejecución repite el turno con él.
-RUN_ERROR_MODEL_UNAVAILABLE = "model_unavailable"
-# Alcanzó maxSteps o timeout de --run-file: lo hecho queda grabado y se continúa con la conversación.
-RUN_EXIT_LIMIT = 6
-# Contadores de zerochat/run/usage (la suma de todas las llamadas al modelo de la ejecución) y su tope.
-RUN_USAGE_COUNTERS = ("model_calls", "prompt_tokens", "completion_tokens", "cached_tokens", "reasoning_tokens")
-# La conversación ya tiene otra ejecución en marcha (p. ej. dos cron solapados con el mismo conversation_id): no se lanza.
-RUN_EXIT_BUSY = 7
-# Formato de --export según la extensión del fichero; la interfaz genera el contenido con ChatExport.
-RUN_EXPORT_FORMATS = {".md": "markdown", ".json": "json", ".html": "html"}
-# Cuerpo HTTP admitido mientras se espera la exportación: el JSON y el HTML llevan las imágenes incrustadas.
-RUN_EXPORT_MAX_BODY_BYTES = 64 * 1024 * 1024
-# Marca que pasa start_server_run al hijo de una conversación interactiva cuando «Subagentes» está encendido.
-ZEROCHAT_RUN_SUBAGENTS_ENV = "ZEROCHAT_RUN_SUBAGENTS"
-# Nivel de razonamiento que pasa start_server_run al hijo de un chat en servidor.
-ZEROCHAT_RUN_REASONING_ENV = "ZEROCHAT_RUN_REASONING"
-# Aprobación explícita en el modal de la interfaz para que agy escriba en el proyecto sin regla W.
-ZEROCHAT_RUN_PROJECT_WRITE_ENV = "ZEROCHAT_RUN_PROJECT_WRITE"
-# Error que escribe el runner al interrumpirse sin resultado (p. ej. SIGTERM); stop_agent lo reconoce para marcar parada.
-RUN_INTERRUPTED_ERROR = "El runner se cerró o la ejecución se interrumpió sin resultado."
-
-
-# Procesos de ejecución (PID y huella de arranque) cuyo final espera un hilo, y los que ya terminaron: uno que lanzó
-# otra instancia puede seguir figurando como vivo (zombi) hasta que lo recoge quien lo lanzó.
-_EXIT_WATCHED: set[tuple[int, str | None]] = set()
-# Por orden de final y con tope: uno de hace más de MAX_EXITED_RUNS finales ya lo recogió quien lo lanzó, y un PID
-# reutilizado no engaña a run_process_alive porque lleva otra huella de arranque.
-_EXITED: dict[tuple[int, str | None], None] = {}
-MAX_EXITED_RUNS = 1024
-_EXIT_LOCK = threading.Lock()
-
-
-def _remember_exit(key: tuple[int, str | None]) -> None:
-    """Anota el final de un proceso de ejecución, olvidando el más antiguo por encima de MAX_EXITED_RUNS (con _EXIT_LOCK)."""
-    _EXITED[key] = None
-    while len(_EXITED) > MAX_EXITED_RUNS:
-        del _EXITED[next(iter(_EXITED))]
-
-
-def run_process_alive(data: dict) -> bool:
-    """Comprueba si el proceso de una ejecución sigue activo y corresponde al arranque original."""
-    pid = data.get("pid")
-    saved_start = data.get("pid_start")
-    with _EXIT_LOCK:
-        if (pid, saved_start) in _EXITED:
-            return False
-    if not _pid_alive(pid):
-        return False
-    if saved_start:
-        current_start = _process_start_token(pid)
-        if current_start is not None and current_start != saved_start:
-            return False
-    return True
-
-
-def watch_run_exit(pid: int, pid_start: str | None, proc: subprocess.Popen | None = None) -> None:
-    """
-    Espera en un hilo, sin sondeo, a que termine el proceso de una ejecución y avisa del cambio del estado vivo: su
-    final (completada, a la espera del usuario o con error) ya está en SQLite cuando termina. Con proc, el que lanzó
-    este servidor (start_server_run), lo espera con Popen.wait y así lo recoge; si no, por su PID.
-    """
-    key = (pid, pid_start)
-    with _EXIT_LOCK:
-        if key in _EXIT_WATCHED or key in _EXITED:
-            return
-        _EXIT_WATCHED.add(key)
-
-    def wait():
-        if proc is not None:
-            proc.wait()
-            exited = True
-        else:
-            exited = wait_pid_exit(pid, None)
-        if exited is None:
-            return  # No se puede esperar: se queda en _EXIT_WATCHED para no reintentarlo.
-        with _EXIT_LOCK:
-            _EXIT_WATCHED.discard(key)
-            _remember_exit(key)
-        notify_live_change()
-
-    threading.Thread(target=wait, name=f"run-exit-{pid}", daemon=True).start()
-
-
-def write_run_state(session: RunSession) -> None:
-    """Guarda atómicamente en SQLite el estado de la ejecución, si alguien la sigue (state_conversation_id)."""
-    if not session.state_conversation_id:
-        return
-    now = int(time.time() * 1000)
-    session.updated_at = now
-    warnings = list(session.warnings)
-    if session.warnings_omitted:
-        warnings.append(f"… y {session.warnings_omitted} permiso(s) denegado(s) más")
-    payload = {
-        "run_id": session.run_id,
-        "conversation_id": session.state_conversation_id,
-        "pid": session.pid,
-        "pid_start": session.pid_start,
-        "started_at": session.started_at,
-        "updated_at": session.updated_at,
-        "status": session.status,
-        "step_text": session.step_text,
-        "pending": session.pending,
-        "error": session.error,
-        "finished_at": None if session.status == "running" else now,
-        "result_text": session.result_text,
-        "warnings": warnings,
-        "usage": session.usage,
-    }
-    upsert_run_state(payload)
-
-
-def discard_unstarted_run(session: RunSession | None) -> None:
-    """Una ejecución que sale antes de lanzar su runner (sin Node, sin puerto...) no deja
-    fila en runs: borra la suya (la de su run_id; la de otra ejecución de la conversación no se toca)."""
-    if session is None or session.runner_started or not session.state_conversation_id:
-        return
-    try:
-        row = get_run_state(session.state_conversation_id)
-    except (ValueError, sqlite3.Error, OSError):
-        return
-    if row and row.get("run_id") == session.run_id:
-        remove_run_state(session.state_conversation_id)
-
-
-def remove_run_state(conversation_id: str | None) -> None:
-    """Elimina de SQLite el estado de la ejecución de la conversación al cancelarla."""
-    if not conversation_id:
-        return
-    try:
-        delete_run_state(conversation_id)
-    except ValueError:
-        pass  # Un identificador no válido nunca tuvo estado guardado.
-    except (sqlite3.Error, OSError) as err:
-        log_event(f"[zerochat] No se pudo borrar el estado de la ejecución de '{conversation_id}': {err}", level="warning")
-
-
-def list_server_runs(focus_conversation_id: str | None = None) -> tuple[list[dict], dict | None]:
-    """
-    Lee las ejecuciones en la tabla `runs` de SQLite. Si un proceso 'running' ya murió,
-    lo marca como 'error'. Devuelve (runs, focus_run), donde runs es una lista ligera de las que no han
-    terminado bien, ordenada por started_at, y focus_run es el detalle completo (también de una 'completed',
-    con su respuesta y sus avisos) si coincide con focus_conversation_id.
-    En un servidor de ejecución (--prompt o --conversation) devuelve ([], None) para que el propio
-    worker no se bloquee ni omita el guardado de su conversación.
-    """
-    if RUN_SESSION is not None:
-        return [], None
-    entries = []
-    clean_focus_id = focus_conversation_id.strip() if (isinstance(focus_conversation_id, str) and focus_conversation_id.strip()) else None
-
-    for data in list_run_states():
-        conv_id = data.get("conversation_id")
-        if not conv_id or not isinstance(conv_id, str):
-            continue
-
-        status = data.get("status")
-        if status == "running" and run_process_alive(data):
-            watch_run_exit(data["pid"], data.get("pid_start"))
-        elif status == "running":
-            now = int(time.time() * 1000)
-            status = "error"
-            data["status"] = "error"
-            data["error"] = "El proceso de ejecución terminó inesperadamente."
-            data["updated_at"] = now
-            data["finished_at"] = now
-            # Aunque no se pueda guardar, el latido ya la entrega en error.
-            try:
-                upsert_run_state(data)
-            except (sqlite3.Error, OSError) as err:
-                log_event(f"[zerochat] No se pudo marcar en error la ejecución de '{conv_id}': {err}", level="warning")
-
-        light = {
-            "conversation_id": conv_id,
-            "run_id": data.get("run_id"),
-            "status": status
-        }
-        started_at = data.get("started_at", 0)
-        entries.append((started_at, light, data))
-
-    # Filas sin conversación de ejecuciones que ya no siguen (fallaron antes de guardarla): no son de nadie.
-    try:
-        orphans = set(delete_orphan_run_states())
-    except (sqlite3.Error, OSError) as err:
-        log_event(f"[zerochat] No se pudieron limpiar las ejecuciones sin conversación: {err}", level="warning")
-        orphans = set()
-    entries = [entry for entry in entries if entry[1]["conversation_id"] not in orphans]
-    entries.sort(key=lambda item: item[0])
-    # Las completadas solo interesan a quien sigue su conversación: el latido no las arrastra todas.
-    runs = [item[1] for item in entries if item[1]["status"] != "completed"]
-
-    focus_run = None
-    if clean_focus_id:
-        for _, _, full_data in entries:
-            if full_data.get("conversation_id") == clean_focus_id:
-                # La interfaz recarga la conversación grabada cuando cambia esta fecha (el runner graba cada paso).
-                focus_run = {**full_data, "conversation_updated_at": _conversation_updated_at(clean_focus_id)}
-                break
-
-    return runs, focus_run
-
-
-def _conversation_updated_at(conversation_id: str) -> int | None:
-    try:
-        return get_conversation_updated_at(conversation_id)
-    except ValueError:
-        return None
-
-
-def _run_target(params: dict) -> tuple[str, dict, str, str]:
-    """La conversación de la ejecución y el nombre de su perfil: el pedido o, si no, el de la conversación."""
-    conv_id = params.get("conversation_id")
-    if not isinstance(conv_id, str) or not conv_id.strip():
-        raise ValueError("conversation_id requerido.")
-    clean_conv_id = _validate_conversation_id(conv_id)
-    conv = get_conversation(clean_conv_id)
-    if conv is None:
-        raise ValueError(f"Conversación '{clean_conv_id}' no encontrada.")
-    # Una conversación de agente se reanuda con el perfil de su lanzamiento, no con el que pida la interfaz.
-    launch = get_conversation_launch(clean_conv_id) if conv.get("agent") else None
-    profile = (launch or {}).get("profile") or params.get("profile")
-    if not isinstance(profile, str) or not profile.strip():
-        conv_profile = conv.get("profileId")
-        if not isinstance(conv_profile, str) or not conv_profile.strip():
-            raise ValueError("profile requerido.")
-        profile = conv_profile.strip()
-    profile_entry = get_general_profile(profile) or get_general_profile_by_name(profile)
-    if not profile_entry:
-        raise ValueError(f"Perfil del servidor '{profile}' no encontrado.")
-    return clean_conv_id, conv, profile_entry.get("name", profile.strip()), profile_entry.get("id", profile.strip())
-
-
-def check_no_active_run(conv_id: str, own_run_id: str | None = None):
-    """Una conversación solo tiene una ejecución en marcha. `own_run_id` es la del proceso que pregunta: el hijo que
-    lanza zerochat/run/start ya está anotado con su run_id antes de arrancar y no se cuenta como otra."""
-    existing = get_run_state(conv_id)
-    if existing and existing.get("status") == "running" and existing.get("run_id") != own_run_id and run_process_alive(existing):
-        raise ValueError(f"Ya hay una ejecución en marcha para la conversación '{conv_id}'.")
-
-
-def running_run_count() -> int:
-    """Ejecuciones en marcha con su proceso vivo en toda la máquina: las que cuenta MAX_CONCURRENT_RUNS."""
-    return sum(1 for data in list_run_states() if data.get("status") == "running" and run_process_alive(data))
-
-
-def check_run_capacity():
-    """ValueError si ya hay MAX_CONCURRENT_RUNS ejecuciones vivas. Dos lanzamientos en el mismo instante pueden pasar
-    uno de más, y una ejecución arrancada a mano (zerochat --prompt) no se frena, aunque cuenta."""
-    if running_run_count() >= MAX_CONCURRENT_RUNS:
-        raise ValueError(f"Too many runs in progress ({MAX_CONCURRENT_RUNS} at a time on this machine): "
-                         "wait for one to finish before starting another.")
-
-
-def _set_run_flag(env: dict[str, str], name: str, value: str | None) -> None:
-    if value:
-        env[name] = value
-    else:
-        env.pop(name, None)
-
-
-def start_server_run(params: dict) -> dict:
-    """Inicia una ejecución en segundo plano para una conversación, en su proyecto o, si no tiene, en la carpeta general."""
-    if not isinstance(params, dict):
-        raise ValueError("Parámetros no válidos.")
-    clean_conv_id, conv, profile_name, profile_id = _run_target(params)
-    check_no_active_run(clean_conv_id)
-    check_run_capacity()
-
-    prompt = params.get("prompt")
-    if prompt is not None and not isinstance(prompt, str):
-        raise ValueError("prompt debe ser una cadena o null.")
-
-    tool_security = params.get("tool_security")
-    if tool_security is not None and not isinstance(tool_security, dict):
-        raise ValueError("tool_security debe ser un objeto o null.")
-    subagents = params.get("subagents", False)
-    if not isinstance(subagents, bool):
-        raise ValueError("subagents debe ser true o false.")
-    reasoning = params.get("reasoning")
-    if reasoning is not None and (not isinstance(reasoning, str) or reasoning not in RUN_REASONING_LEVELS):
-        raise ValueError(f"reasoning debe ser uno de: {', '.join(RUN_REASONING_LEVELS)}")
-    allow_project_write = params.get("allow_project_write", False)
-    if not isinstance(allow_project_write, bool):
-        raise ValueError("allow_project_write debe ser true o false.")
-
-    require_run_executable(profile_name, for_model=False)
-
-    project = conv.get("project")
-    if project and not Path(project).is_dir():
-        raise ValueError(f"La carpeta del proyecto de la conversación ya no existe: {project}")
-
-    run_id = secrets.token_urlsafe(24)
-    cmd = [sys.executable, str(Path(__file__).resolve()), "--conversation", clean_conv_id, f"--profile={profile_name}"]
-    if prompt:
-        cmd.append(f"--prompt={prompt}")
-
-    env = dict(os.environ)
-    env["ZEROCHAT_RUN_ID"] = run_id
-    if tool_security:
-        env["ZEROCHAT_RUN_SECURITY"] = json.dumps(tool_security, ensure_ascii=False)
-    is_chat = not conv.get("agent")
-    _set_run_flag(env, ZEROCHAT_RUN_SUBAGENTS_ENV, "1" if subagents and is_chat else None)
-    _set_run_flag(env, ZEROCHAT_RUN_REASONING_ENV, reasoning if reasoning and is_chat else None)
-    _set_run_flag(env, ZEROCHAT_RUN_PROJECT_WRITE_ENV, "1" if allow_project_write else None)
-
-    now = int(time.time() * 1000)
-    mark_conversation_server_run(clean_conv_id, profile_id, reasoning if reasoning and is_chat else None)
-
-    proc = subprocess.Popen(
-        cmd,
-        stdin=subprocess.DEVNULL,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-        start_new_session=DETECTED_OS != "windows" and hasattr(os, "setsid"),
-        env=env,
-        cwd=project or str(get_no_project_dir())
-    )
-
-    payload = {
-        "run_id": run_id,
-        "conversation_id": clean_conv_id,
-        "pid": proc.pid,
-        "pid_start": _process_start_token(proc.pid),
-        "started_at": now,
-        "updated_at": now,
-        "status": "running",
-        "step_text": "",
-        "pending": None,
-        "error": None
-    }
-    upsert_run_state(payload)
-    watch_run_exit(proc.pid, payload["pid_start"], proc)
-
-    return {"ok": True, "run_id": run_id, "conversation_id": clean_conv_id, "status": "running"}
-
-
-def launch_run_file(request: dict, cwd: Path) -> dict:
-    """
-    Lanza `zerochat --run-file -` con la petición ya validada (con su conversation_id) en la carpeta cwd, separado de
-    este proceso: no es un comando de run_command, así que sigue aunque esta ejecución termine. Su fila de runs queda
-    en marcha con el run_id que recibe en ZEROCHAT_RUN_ID antes de que arranque. ValueError si no se puede lanzar.
-    """
-    conv_id = request["conversation_id"]
-    # Antes de lanzar nada: una petición que no se puede escribir no deja un proceso esperando ni una fila en marcha.
-    data = run_request_bytes(request)
-    check_no_active_run(conv_id)
-    check_run_capacity()
-    effective_profile, _, _, _ = resolve_run_profiles(request.get("profile"), request.get("fallbackProfile"), for_model=True)
-    require_run_executable(effective_profile, for_model=True)
-    run_id = secrets.token_urlsafe(24)
-    env = {key: value for key, value in os.environ.items() if key != "ZEROCHAT_ACP_TOOLS" and not key.startswith("ZEROCHAT_RUN_")}
-    env["ZEROCHAT_RUN_ID"] = run_id
-    proc = subprocess.Popen(
-        [sys.executable, str(Path(__file__).resolve()), "--run-file", "-"],
-        stdin=subprocess.PIPE,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-        start_new_session=DETECTED_OS != "windows" and hasattr(os, "setsid"),
-        env=env,
-        cwd=str(cwd),
-    )
-    now = int(time.time() * 1000)
-    payload = {"run_id": run_id, "conversation_id": conv_id, "pid": proc.pid, "pid_start": _process_start_token(proc.pid),
-               "started_at": now, "updated_at": now, "status": "running", "step_text": "", "pending": None, "error": None}
-    upsert_run_state(payload)
-    watch_run_exit(proc.pid, payload["pid_start"], proc)
-
-    def write_request():
-        # Hasta RUN_FILE_MAX_BYTES no caben en la tubería: la escritura espera a que el hijo lea, fuera de este hilo.
-        try:
-            if proc.stdin is not None:
-                proc.stdin.write(data)
-                proc.stdin.close()
-        except OSError:
-            pass  # Si el proceso ya terminó, su final queda en su fila (watch_run_exit) como el de cualquier ejecución.
-
-    threading.Thread(target=write_request, name=f"run-file-stdin-{proc.pid}", daemon=True).start()
-    return {"run_id": run_id, "pid": proc.pid}
-
-
-def cancel_server_run(conversation_id: str) -> dict:
-    """Cancela una ejecución en segundo plano: termina el proceso si sigue en marcha y elimina su estado."""
-    if not isinstance(conversation_id, str) or not conversation_id.strip():
-        raise ValueError("conversation_id requerido.")
-    clean_conv_id = _validate_conversation_id(conversation_id)
-    data = get_run_state(clean_conv_id)
-    if data:
-        if data.get("status") == "running" and run_process_alive(data):
-            _kill_process_tree(data.get("pid"), grace_seconds=0.05)
-        remove_run_state(clean_conv_id)
-    return {"cancelled": True}
-
-
-def _approved_call(tool_security) -> tuple[str, dict] | None:
-    """(nombre, argumentos) de tool_decision, la llamada que la persona aprobó al reanudar; None sin aprobación."""
-    decision = tool_security.get("tool_decision") if isinstance(tool_security, dict) else None
-    if not isinstance(decision, dict):
-        return None
-    tool_name, args, choice = decision.get("toolName"), decision.get("args"), decision.get("decision")
-    choice = choice.get("decision") if isinstance(choice, dict) else choice
-    if not isinstance(tool_name, str) or not tool_name or not isinstance(args, dict) or choice in (None, "deny"):
-        return None
-    return tool_name, args
-
-
-# Entradas que recuerda un controlador de cada clase: pasado el tope, se olvidan las más antiguas.
-CONTROLLER_MEMORY_MAX = 1000
-
-
-def _remember(entries: dict, key, value) -> None:
-    entries.pop(key, None)
-    entries[key] = value
-    while len(entries) > CONTROLLER_MEMORY_MAX:
-        del entries[next(iter(entries))]
-
-
-class ControllerState:
-    """Lo que un controlador recuerda mientras vive: las conversaciones que lanzó con launch_agent
-    ({id: {agent, project, run_id, updatedAt}}), que check_agents ve desde el lanzamiento, antes de que el agente las
-    guarde, y las respuestas finales ya entregadas, por (conversación, run_id) -> (result_chars, partial), que el
-    listado no repite ni relee en conversaciones cortadas. Lo tiene cada ejecución y cada conversación del servidor de
-    la interfaz, que lo comparte entre los hilos de sus peticiones: se lee y se cambia con estos métodos, bajo su cerrojo."""
-    def __init__(self):
-        self.controller_lock = threading.Lock()
-        self.launched_agents: dict[str, dict] = {}
-        self.delivered_results: dict[tuple[str, str], tuple[int, bool]] = {}
-
-    def remember_launch(self, conv_id: str, meta: dict) -> None:
-        with self.controller_lock:
-            _remember(self.launched_agents, conv_id, meta)
-
-    def launched(self) -> dict[str, dict]:
-        """Copia de las conversaciones lanzadas, para recorrerla sin el cerrojo."""
-        with self.controller_lock:
-            return dict(self.launched_agents)
-
-    def delivered(self, key: tuple[str, str]) -> tuple[int, bool] | None:
-        with self.controller_lock:
-            return self.delivered_results.get(key)
-
-    def mark_delivered(self, key: tuple[str, str], value: tuple[int, bool]) -> None:
-        with self.controller_lock:
-            _remember(self.delivered_results, key, value)
-
-    def forget(self, conv_id: str) -> None:
-        """Olvida una conversación borrada: si no, check_agents la seguiría mostrando como lanzada y sin guardar."""
-        with self.controller_lock:
-            self.launched_agents.pop(conv_id, None)
-            for key in [key for key in self.delivered_results if key[0] == conv_id]:
-                del self.delivered_results[key]
-
-
-# El del servidor de la interfaz, que es de un solo usuario: uno para todas sus conversaciones y pestañas, en memoria
-# hasta que el servidor se cierra, como el de una ejecución.
-INTERFACE_CONTROLLER = ControllerState()
-
-
-def forget_conversations(conversation_ids) -> None:
-    """Olvida en los controladores de este proceso (el de la interfaz y el de su ejecución) conversaciones que se van
-    a borrar: si no, check_agents las seguiría mostrando como lanzadas y sin guardar."""
-    session = current_run_session()
-    controllers = (INTERFACE_CONTROLLER, session) if session is not None else (INTERFACE_CONTROLLER,)
-    for conversation_id in conversation_ids:
-        for controller in controllers:
-            controller.forget(conversation_id)
-
-
-class RunSession(ControllerState):
-    """Estado de la ejecución: prompt, opciones, último progreso, exportación, resultado y motivo de un final sin él."""
-    def __init__(self, prompt: str | None = None, profile: str | None = None, export_path: Path | None = None,
-                 conversation_id: str | None = None, run_id: str | None = None,
-                 tool_security: dict | None = None, profile_data: dict | None = None,
-                 new_conversation_id: str | None = None, system_data_prompt: str | None = None,
-                 max_steps: int | None = None, timeout_seconds: int | None = None, project_mode: bool | None = None,
-                 agent: str | None = None, launch: dict | None = None, controller: bool = False,
-                 track_run: bool = False, reasoning: str | None = None, subagents: bool = False, browser_session: str | None = None,
-                 fallback_profile: str | None = None, reasoning_explicit: bool | None = None,
-                 persist_state: bool = True, allow_project_write: bool = False, describe_images: dict | None = None,
-                 semaphore: str | None = None, semaphore_timeout_seconds: int | None = None):
-        super().__init__()
-        env_run_id = os.environ.get("ZEROCHAT_RUN_ID", "").strip()
-        self.run_id = run_id.strip() if (run_id and isinstance(run_id, str) and run_id.strip()) else (env_run_id or secrets.token_urlsafe(24))
-        self.conversation_id = conversation_id
-        # Sin --conversation, la conversación nueva que guarda la ejecución: la de --run-file o, si no, una que elige el
-        # servidor (mismo formato que createId('session')). A ella se ata la credencial del runner, que no puede escribir
-        # en ninguna otra.
-        self.new_conversation_id = None if conversation_id else (new_conversation_id or f"session_{uuid.uuid4()}")
-        # Conversación cuyo estado se guarda en la tabla runs: la que indicó quien lanzó la ejecución (--conversation o
-        # --run-file), o cualquier ejecución con agent / --run-file aunque cree id nuevo; un --prompt suelto no deja fila.
-        # Un proceso auxiliar (acp_tools) pasa persist_state=False para no pisar la fila de la ejecución padre.
-        self.state_conversation_id = (
-            (conversation_id or new_conversation_id or (self.new_conversation_id if (agent or track_run) else None))
-            if persist_state else None
-        )
-        self.prompt = prompt
-        # systemDataPrompt de --run-file: sustituye al del proyecto solo en esta ejecución (run_project_environment).
-        self.system_data_prompt = system_data_prompt
-        # agent de --run-file: marca la conversación nueva como de ese agente (run_conversation_meta).
-        self.agent = agent
-        # Petición de lanzamiento de un agente (--run-file): finish_run la guarda en su conversación.
-        self.launch = launch
-        # Controladora: la de controller: true de --run-file o la de un chat lanzado en segundo plano con «Subagentes»
-        # (nunca la de un agente). Publica y autoriza las herramientas del controlador solo en esta ejecución.
-        self.controller = bool(controller or (subagents and not agent and not track_run))
-        # browserSession de --run-file: sesión nombrada de Playwright (--user-data-dir por proyecto y motor).
-        self.browser_session = browser_session
-        # semaphore y semaphoreTimeout de --run-file: semáforo nombrado en ~/zerochat/locks/ y su plazo máximo de espera.
-        self.semaphore = semaphore
-        self.semaphore_timeout_seconds = semaphore_timeout_seconds
-        # projectMode de --run-file: si el runner inyecta las normas y el estado del proyecto; None (--prompt y
-        # --conversation) deja el modo proyecto por defecto del runner.
-        self.project_mode = project_mode
-        # reasoning de --run-file (o de su lanzamiento al continuarla): el runner lo aplica tras activar el perfil;
-        # None (--prompt, --conversation de un chat) deja el del perfil. Un perfil agy-cli solo sustituye el sufijo
-        # de nivel cuando el reasoning se pidió de forma explícita.
-        self.reasoning = reasoning
-        self.reasoning_explicit = (reasoning is not None) if reasoning_explicit is None else bool(reasoning_explicit)
-        # Límites de --run-file: el de pasos lo aplica el bucle del runner y el de tiempo, run_supervisor.
-        self.max_steps = max_steps
-        self.timeout_seconds = timeout_seconds
-        self.started_monotonic = time.monotonic()
-        # Perfil (nombre o id) que la interfaz usa solo en esta ejecución; por defecto, local del servidor.
-        self.profile = profile
-        self.profile_data = profile_data
-        # Perfil de respaldo de --run-file (nombre) y el que la ejecución usa de verdad: el principal salvo que el turno
-        # no llegue a su modelo y se repita con el de respaldo (take_fallback). La conversación queda con el id del usado
-        # en profileId (used_profile_id).
-        self.fallback_profile = fallback_profile
-        self.used_profile = profile
-        self.allow_project_write = bool(allow_project_write)
-        # describeImages de --run-file con sus topes de tamaño: el runner describe las imágenes de esa rama, y solo de
-        # ella, con zerochat/run/rag/* en lugar de hacer un turno de chat.
-        self.describe_images = describe_images
-        # Fichero donde se escribe la conversación exportada (formato por su extensión); None, sin exportar.
-        self.export_path = export_path
-        self.exported = False
-        self.export_error: str | None = None
-        if tool_security is not None:
-            self.tool_security = tool_security
-        elif os.environ.get("ZEROCHAT_RUN_SECURITY"):
-            try:
-                self.tool_security = json.loads(os.environ["ZEROCHAT_RUN_SECURITY"])
-            except (json.JSONDecodeError, TypeError):
-                self.tool_security = None
-        else:
-            self.tool_security = None
-        self._approved_call = _approved_call(self.tool_security)
-        self.lock = threading.Lock()
-        self.prompt_delivered = False
-        self.result: dict | None = None
-        self.stop_reason: str | None = None
-        self.finished = threading.Event()
-        self._wake: threading.Event | None = None
-        self.pid = os.getpid()
-        self.pid_start = _process_start_token(self.pid)
-        self.started_at = int(time.time() * 1000)
-        self.updated_at = self.started_at
-        self.status = "running"
-        self.step_text = ""
-        self.pending: dict | None = None
-        self.error: str | None = None
-        # Tipo del fallo (RUN_ERROR_MODEL_UNAVAILABLE) o None: decide si se pasa al perfil de respaldo.
-        self.error_kind: str | None = None
-        self.result_text: str | None = None
-        self.warnings: list[str] = []
-        self.warnings_omitted = 0
-        # Tokens acumulados que informa el runner (zerochat/run/usage); None hasta su primera llamada al modelo.
-        self.usage: dict | None = None
-        self.runner_token: str | None = None
-        # Si llegó a lanzarse el runner de Node: antes de eso, salir no deja fila (discard_unstarted_run).
-        self.runner_started = False
-        write_run_state(self)
-
-    def set_wake_event(self, event: threading.Event | None) -> None:
-        """Asocia un evento compartido al que despertar cuando llegue el resultado."""
-        with self.lock:
-            self._wake = event
-            if event is not None and self.finished.is_set():
-                event.set()
-
-    def add_warning(self, text: str, label: str = "Permiso denegado") -> None:
-        """Anota un aviso (por defecto, un permiso denegado): en la fila de runs, para quien sigue la ejecución, y en
-        stderr, para una persona."""
-        console_error(timestamp_message(f"[run] {label}: {text}"))
-        with self.lock:
-            if len(self.warnings) < RUN_WARNINGS_MAX:
-                self.warnings.append(_capped(text, RUN_PROGRESS_TEXT_MAX))
-            else:
-                self.warnings_omitted += 1
-            write_run_state(self)
-
-    def reach_limit(self, message: str) -> bool:
-        """Termina la ejecución en un límite, si no tenía ya resultado; despierta a quien la espera."""
-        with self.lock:
-            if self.result is not None:
-                return False
-            self.result = {"limit": message}
-            self.status = "limit"
-            self.error = message
-            write_run_state(self)
-        self.signal_finished()
-        return True
-
-    def _finish(self, result: dict, status: str, **fields) -> bool:
-        """Fija el resultado de la ejecución, si no tenía ya uno, y despierta a quien la espera."""
-        with self.lock:
-            if self.result is not None:
-                return False
-            self.result = result
-            self.status = status
-            for name, value in fields.items():
-                setattr(self, name, value)
-            write_run_state(self)
-        self.signal_finished()
-        return True
-
-    def complete(self, text: str) -> bool:
-        return self._finish({"text": text}, "completed", result_text=text)
-
-    def fail(self, error: str, kind: str | None = None) -> bool:
-        return self._finish({"error": error}, "error", error=error, error_kind=kind)
-
-    def pause(self, needs_input: dict) -> bool:
-        """Termina la ejecución a la espera de la persona (ask_user o tool_approval)."""
-        return self._finish({"needs_input": needs_input}, "needs_input", pending=needs_input)
-
-    def set_step(self, text: str) -> None:
-        with self.lock:
-            self.step_text = _capped(text, RUN_PROGRESS_TEXT_MAX)
-            write_run_state(self)
-
-    def signal_finished(self) -> None:
-        """Marca la ejecución como terminada y despierta a quien la espera con set_wake_event."""
-        self.finished.set()
-        with self.lock:
-            wake = self._wake
-        if wake is not None:
-            wake.set()
-
-    def approved_call(self) -> tuple[str, dict] | None:
-        """La llamada que la persona aprobó al reanudar y que aún no se ha consumido, si la hay."""
-        with self.lock:
-            return self._approved_call
-
-    def take_approved_call(self, tool_name: str, args: dict) -> bool:
-        """Si es la llamada que la persona aprobó en la tarjeta pausada (mismo nombre y argumentos), la consume:
-        su reto lo contesta este servidor, una sola vez, porque la credencial del runner no puede resolver retos."""
-        with self.lock:
-            if self._approved_call is None or self._approved_call != (tool_name, args):
-                return False
-            self._approved_call = None
-            return True
-
-
-RUN_SESSION: RunSession | None = None
-
-
-def set_run_session(session: RunSession | None):
-    """Fija la ejecución desatendida de este proceso (None si atiende a la interfaz)."""
-    global RUN_SESSION
-    RUN_SESSION = session
-
-
-def current_run_session() -> RunSession | None:
-    """Ejecución desatendida de este proceso, o None si atiende a la interfaz."""
-    return RUN_SESSION
-
-
-def run_project_environment(env: dict) -> dict:
-    """El entorno del proyecto que recibe la interfaz, sin escribir nada en SQLite: en una ejecución, con su
-    systemDataPrompt propio en lugar del guardado."""
-    session = RUN_SESSION
-    if session is None or session.system_data_prompt is None:
-        return env
-    return {**env, "systemDataPrompt": session.system_data_prompt}
-
-
-def used_profile_id(session: RunSession) -> str | None:
-    """Id del perfil que la ejecución usa de verdad (el de respaldo tras take_fallback): el `profileId` que se guarda en su
-    conversación, siempre id y nunca nombre, porque la interfaz lo busca por id. None si el perfil no está en el servidor."""
-    return (session.profile_data or {}).get("id")
-
-
-def run_conversation_meta(session_meta, session: RunSession | None = None):
-    """La cabecera de una conversación que se guarda en una ejecución: añade `agent` a la nueva y, si tiene `launch`
-    (--run-file con agente, nueva o continuada), incluye `launch`, `serverRun` y `profileId` (el id del perfil usado)
-    desde el primer guardado."""
-    session = RUN_SESSION if session is None else session
-    if session is None or not isinstance(session_meta, dict):
-        return session_meta
-    target_id = session.conversation_id or session.new_conversation_id
-    if not target_id or session_meta.get("id") != target_id:
-        return session_meta
-    patched = dict(session_meta)
-    if session.agent and session_meta.get("id") == session.new_conversation_id:
-        patched["agent"] = session.agent
-    if session.launch:
-        patched["launch"] = session.launch
-        patched["serverRun"] = True
-        profile_id = used_profile_id(session)
-        if profile_id:
-            patched["profileId"] = profile_id
-    return patched
-
-
-def _rpc_start(params: dict, _ctx: SecurityContext, session: RunSession | None) -> RpcOutcome:
-    if session is not None:
-        return rpc_error(METHOD_NOT_FOUND, "No disponible dentro de un proceso de ejecución.")
-    try:
-        return rpc_result(start_server_run(params))
-    except ValueError as exc:
-        return rpc_error(INVALID_PARAMS, str(exc))
-    except OSError as exc:
-        return rpc_error(INTERNAL_ERROR, f"Error al iniciar ejecución en servidor: {exc}", str(exc))
-
-
-def _rpc_cancel(params: dict, ctx: SecurityContext, session: RunSession | None) -> RpcOutcome:
-    if session is not None:
-        return rpc_error(METHOD_NOT_FOUND, "No disponible dentro de un proceso de ejecución.")
-    try:
-        return rpc_result(cancel_server_run(params.get("conversation_id")))
-    except ValueError as exc:
-        return rpc_error(INVALID_PARAMS, str(exc))
-    except OSError as exc:
-        return rpc_error(INTERNAL_ERROR, f"Error al cancelar ejecución en servidor: {exc}", str(exc))
-
-
-def _rpc_prompt(params: dict, session: RunSession) -> RpcOutcome:
-    with session.lock:
-        if session.prompt_delivered:
-            return rpc_error(INVALID_PARAMS, "El prompt ya se entregó.")
-        session.prompt_delivered = True
-    export_format = RUN_EXPORT_FORMATS[session.export_path.suffix.lower()] if session.export_path else None
-    # tool_security lo aplica este servidor: las políticas (reset_session_authorizations) y la llamada aprobada en la
-    # tarjeta pausada (take_approved_call), así que el runner no recibe nada de él.
-    return rpc_result({"prompt": session.prompt, "conversation_id": session.conversation_id,
-                       "new_conversation_id": session.new_conversation_id, "profile": session.profile,
-                       "profile_data": session.profile_data,
-                       # Para switch_model, que busca por nombre: el runner no puede listar los perfiles con su credencial.
-                       # El listado no lleva API keys; la del que active la pide con zerochat/run/profile.
-                       "profiles": list_general_profiles(),
-                       "export": export_format, "max_steps": session.max_steps, "project_mode": session.project_mode,
-                       "reasoning": session.reasoning, "subagents": session.controller,
-                       "describe_images": session.describe_images})
-
-
-def take_fallback(session: RunSession) -> bool:
-    """Si el turno no llegó al modelo (RUN_ERROR_MODEL_UNAVAILABLE) y la ejecución tiene perfil de respaldo sin usar,
-    prepara la sesión para repetirlo con él, una sola vez, por su motor (runner de Node o agente CLI): el perfil pasa a
-    ser el usado y el aviso queda en la fila de runs. Si el intento fallido ya guardó el mensaje del usuario, el de
-    respaldo continúa esa conversación en lugar de añadirlo otra vez."""
-    with session.lock:
-        if (session.error_kind != RUN_ERROR_MODEL_UNAVAILABLE or not session.fallback_profile
-                or session.used_profile == session.fallback_profile):
-            return False
-        failed_profile, reason = session.used_profile, session.error
-    match = get_general_profile_by_name(session.fallback_profile)
-    profile_data = get_general_profile_with_key(match["id"]) if match else None
-    if profile_data is None:
-        return False
-    target = session.conversation_id or session.new_conversation_id
-    stored = get_conversation(target) if target else None
-    history = stored.get("history") if isinstance(stored, dict) else None
-    saved_turn = bool(history) and history[-1].get("role") == "user"
-    with session.lock:
-        session.profile = session.used_profile = profile_data["name"]
-        session.profile_data = profile_data
-        if saved_turn:
-            session.prompt = None
-            session.conversation_id = target
-        session.result = session.error = session.error_kind = session.result_text = session.pending = session.stop_reason = None
-        session.status = "running"
-        session.step_text = ""
-        session.prompt_delivered = False
-        session.finished.clear()
-        write_run_state(session)
-    session.add_warning(f"El perfil {failed_profile} no llegó a su modelo ({reason}): se repite el turno con el de "
-                        f"respaldo {profile_data['name']}", label="Aviso")
-    return True
-
-
-def _rpc_profile(params: dict, session: RunSession) -> RpcOutcome:
-    """Un perfil del servidor con su API key, para el runner que lo activa con switch_model; queda en el registro."""
-    profile_id = params.get("id")
-    profile = get_general_profile_with_key(profile_id) if isinstance(profile_id, str) else None
-    if profile is None:
-        return rpc_error(INVALID_PARAMS, "Perfil del servidor no encontrado.")
-    log_event(f"[run] Se entrega al runner el perfil {profile['name']} con su clave")
-    return rpc_result({"profile": profile})
-
-
-def _capped(text: str, limit: int) -> str:
-    return text[:limit] + ("…" if len(text) > limit else "")
-
-
-def _rpc_progress(params: dict, session: RunSession) -> RpcOutcome:
-    kind = params.get("kind")
-    text = params.get("text", "")
-    if not isinstance(kind, str) or not RUN_PROGRESS_KIND_PATTERN.fullmatch(kind) or not isinstance(text, str):
-        return rpc_error(INVALID_PARAMS, "Progreso no válido.")
-    # Un aviso del runner va a los avisos de la ejecución, no al paso.
-    if kind == "warning":
-        session.add_warning(text, label="Aviso")
-        return rpc_result({"ok": True})
-    truncated_step = _capped(text, RUN_PROGRESS_TEXT_MAX)
-    log_event(f"[run] {kind}{': ' + truncated_step if truncated_step else ''}")
-    with session.lock:
-        session.step_text = truncated_step
-        write_run_state(session)
-    return rpc_result({"ok": True})
-
-
-def _rpc_usage(params: dict, session: RunSession) -> RpcOutcome:
-    """Tokens acumulados de la ejecución hasta su último paso: el runner los manda tras cada llamada al modelo, así
-    que quedan en la fila aunque la ejecución se corte por tiempo o muera."""
-    usage = {key: params.get(key) for key in RUN_USAGE_COUNTERS}
-    estimated = params.get("estimated")
-    if any(isinstance(value, bool) or not isinstance(value, int) or not 0 <= value <= RUN_USAGE_MAX
-           for value in usage.values()) or not isinstance(estimated, bool):
-        return rpc_error(INVALID_PARAMS, "Consumo no válido.")
-    with session.lock:
-        session.usage = {**usage, "estimated": estimated}
-        write_run_state(session)
-    return rpc_result({"ok": True})
-
-
-def _rpc_export(params: dict, session: RunSession) -> RpcOutcome:
-    content = params.get("content")
-    if session.export_path is None or not isinstance(content, str):
-        return rpc_error(INVALID_PARAMS, "Exportación no pedida o sin contenido.")
-    with session.lock:
-        if session.exported:
-            return rpc_error(INVALID_PARAMS, "La exportación ya se recibió.")
-        try:
-            session.export_path.write_text(content, encoding="utf-8")
-        except OSError as exc:
-            session.export_error = f"No se pudo escribir {session.export_path}: {exc}"
-            return rpc_error(INTERNAL_ERROR, session.export_error)
-        session.exported = True
-    log_event(f"[run] Conversación exportada en {session.export_path}")
-    return rpc_result({"ok": True})
-
-
-def _rpc_result(params: dict, session: RunSession) -> RpcOutcome:
-    text = params.get("text")
-    error = params.get("error")
-    error_kind = params.get("error_kind")
-    if error_kind is not None and (error_kind != RUN_ERROR_MODEL_UNAVAILABLE or error is None):
-        return rpc_error(INVALID_PARAMS, f"error_kind solo puede ser {RUN_ERROR_MODEL_UNAVAILABLE}, junto a error.")
-    needs_input = params.get("needs_input")
-    is_text = isinstance(text, str) and error is None and needs_input is None
-    is_error = isinstance(error, str) and bool(error) and text is None and needs_input is None
-    limit = params.get("limit")
-    is_needs_input = (isinstance(needs_input, dict) and needs_input.get("kind") in RUN_NEEDS_INPUT_KINDS
-                      and isinstance(needs_input.get("text"), str) and text is None and error is None)
-    # El único límite que ve el runner es el de pasos; el de tiempo lo aplica este servidor.
-    is_limit = limit == "steps" and session.max_steps is not None and text is None and error is None and needs_input is None
-    if limit is not None and not is_limit:
-        return rpc_error(INVALID_PARAMS, "limit solo puede ser steps en una ejecución con maxSteps.")
-    if is_limit:
-        if not session.reach_limit(f"Límite de {session.max_steps} pasos alcanzado."):
-            return rpc_error(INVALID_PARAMS, "El resultado ya se recibió.")
-        return rpc_result({"ok": True})
-    if not (is_text or is_error or is_needs_input):
-        return rpc_error(INVALID_PARAMS, "El resultado lleva text, error, needs_input con kind y text, o limit.")
-    recorded = session.complete(text) if is_text else session.pause(needs_input) if is_needs_input else session.fail(error, error_kind)
-    if not recorded:
-        return rpc_error(INVALID_PARAMS, "El resultado ya se recibió.")
-    return rpc_result({"ok": True})
-
-
-def _describe_branch(session: RunSession) -> str:
-    """La rama de describeImages: el runner nunca elige otra."""
-    if not session.describe_images:
-        raise ValueError("Esta ejecución no describe imágenes.")
-    return session.describe_images["describeImages"]
-
-
-def _rpc_rag(handler):
-    """Un método zerochat/run/rag/* sobre la rama de la ejecución, con los errores de la base como parámetros no válidos."""
-    def call(params: dict, session: RunSession) -> RpcOutcome:
-        try:
-            return rpc_result(handler(_describe_branch(session), params))
-        except ValueError as exc:
-            return rpc_error(INVALID_PARAMS, str(exc))
-        except (sqlite3.Error, OSError) as exc:
-            return rpc_error(INTERNAL_ERROR, f"Error en la base de conocimiento: {exc}", str(exc))
-    return call
-
-
-def _rag_pending(branch_id: str, params: dict) -> dict:
-    return {**rag_pending_images(branch_id, params.get("after", 0)), "stats": rag_image_stats(branch_id)}
-
-
-# La interfaz del servidor principal lanza y detiene ejecuciones; la de una ejecución (con su run_id) le
-# pide el prompt e informa del progreso, la exportación y el resultado.
-RUN_CONTROL_METHODS = {"zerochat/run/start": _rpc_start, "zerochat/run/cancel": _rpc_cancel}
-RUN_SESSION_METHODS = {
-    "zerochat/run/prompt": _rpc_prompt,
-    "zerochat/run/profile": _rpc_profile,
-    "zerochat/run/progress": _rpc_progress,
-    "zerochat/run/usage": _rpc_usage,
-    "zerochat/run/export": _rpc_export,
-    "zerochat/run/result": _rpc_result,
-    # Las de una ejecución describeImages: imágenes pendientes con el recuento de la rama, una imagen con su contexto y
-    # guardar su descripción.
-    "zerochat/run/rag/pending": _rpc_rag(_rag_pending),
-    "zerochat/run/rag/image": _rpc_rag(lambda branch_id, p: rag_image_for_description(branch_id, p.get("documentId"), p.get("imageId"))),
-    "zerochat/run/rag/describe": _rpc_rag(lambda branch_id, p: rag_describe_image(
-        branch_id, p.get("documentId"), p.get("imageId"), p.get("text"), p.get("model"))),
-}
-
-
-def dispatch_run(method: str, params: dict, ctx: SecurityContext) -> RpcOutcome:
-    """Métodos zerochat/run/*: el control de ejecuciones y los de la interfaz abierta por el modo ejecución."""
-    params = params if isinstance(params, dict) else {}
-    session = RUN_SESSION
-    if method in RUN_CONTROL_METHODS:
-        return RUN_CONTROL_METHODS[method](params, ctx, session)
-    if session is None:
-        return rpc_error(METHOD_NOT_FOUND, "El servidor no está en modo ejecución.")
-    run_id = params.get("run_id")
-    if not isinstance(run_id, str) or not hmac.compare_digest(run_id, session.run_id):
-        return rpc_error(INVALID_PARAMS, "run_id no válido.")
-    return dispatch_table(RUN_SESSION_METHODS, method, params, session)
-
-
-def run_error(message: str):
-    """Motivo de un final sin respuesta: va a stderr aunque el registro esté desactivado (--log off)."""
-    session = RUN_SESSION
-    if session is not None and session.result is None:
-        with session.lock:
-            session.status = "error"
-            session.error = message
-            write_run_state(session)
-    console_error(timestamp_message(f"[run] {message}"))
-
-
-def announce_run_conversation(session: RunSession):
-    """
-    Con --run-file, una línea en stderr (también con --log off) con la conversación de la ejecución, para que un
-    orquestador de shell la siga sin HTTP: `[run] conversation_id=<id> new=<true|false>`, nueva si no existía.
-    """
-    console_error(f"[run] conversation_id={session.conversation_id or session.new_conversation_id} "
-                  f"new={'false' if session.conversation_id else 'true'}")
-
-
-def run_outcome(session: RunSession) -> tuple[int, str | None]:
-    """
-    Código de salida y texto para stdout: la respuesta final o, si se pausó, lo que espera del usuario; el motivo de un
-    fallo va a stderr. Una exportación pedida que no se escribió convierte un final correcto en error sin quitar la respuesta.
-    """
-    if session.export_path and not session.exported:
-        run_error(session.export_error or f"La interfaz no envió la conversación para {session.export_path}.")
-    if session.result is None:
-        run_error(session.stop_reason or session.error or RUN_INTERRUPTED_ERROR)
-        return RUN_EXIT_NO_RESULT, None
-    if "limit" in session.result:
-        console_error(timestamp_message(f"[run] {session.result['limit']} Lo hecho queda grabado en la conversación."))
-        return RUN_EXIT_LIMIT, None
-    if "error" in session.result:
-        run_error(f"Error de generación: {session.result['error']}")
-        return RUN_EXIT_ERROR, None
-    if "needs_input" in session.result:
-        pending = session.result["needs_input"]
-        console_error(timestamp_message("[run] Ejecución pausada a la espera del usuario."))
-        if pending["kind"] == "tool_approval":
-            return RUN_EXIT_NEEDS_INPUT, f"Pendiente de aprobar la herramienta {pending['text']}."
-        return RUN_EXIT_NEEDS_INPUT, pending["text"]
-    log_event("[run] Ejecución terminada.")
-    if session.export_path and not session.exported:
-        return RUN_EXIT_ERROR, session.result["text"]
-    return RUN_EXIT_DONE, session.result["text"]
-
-# --- storage.rpc ---
-"""Métodos JSON-RPC de los datos guardados en SQLite: perfiles del servidor, conversaciones y blobs."""
-
-
-
-
-
-def _guarded(handlers: dict, method: str, params: dict, failure: str) -> RpcOutcome:
-    """Atiende el método con su tabla; un ValueError es un parámetro no válido y otro fallo, un error interno."""
-    try:
-        return dispatch_table(handlers, method, params)
-    except ValueError as exc:
-        return rpc_error(INVALID_PARAMS, str(exc))
-    except Exception as exc:
-        return rpc_error(INTERNAL_ERROR, f"{failure}: {exc}", str(exc))
-
-
-# --- Perfiles del servidor -------------------------------------------------------------
-
-
-def _save_profile(params: dict) -> RpcOutcome:
-    profile_data = params.get("profile")
-    if not isinstance(profile_data, dict):
-        return rpc_error(INVALID_PARAMS, "profile debe ser un objeto.")
-    return rpc_result({"profile": save_general_profile(profile_data)})
-
-
-def _delete_profile(params: dict) -> RpcOutcome:
-    profile_id = params.get("id")
-    if not isinstance(profile_id, str) or not profile_id.strip():
-        return rpc_error(INVALID_PARAMS, "id debe ser un texto no vacío.")
-    return rpc_result({"deleted": delete_general_profile(profile_id)})
-
-
-def _reveal_profile(params: dict) -> RpcOutcome:
-    """El perfil con su API key bajo demanda cuando la interfaz ejecuta en el navegador o edita un perfil
-    cuya clave solo está en el servidor (docs/M75-apikeys.md), y deja constancia en el registro."""
-    profile_id = params.get("id")
-    profile = get_general_profile_with_key(profile_id) if isinstance(profile_id, str) else None
-    if profile is None:
-        return rpc_error(INVALID_PARAMS, "Perfil del servidor no encontrado.")
-    log_event(f"Se entrega a la interfaz el perfil del servidor {profile['name']} con su clave")
-    return rpc_result({"profile": profile})
-
-
-# El listado y lo que devuelve guardar no llevan la API key, solo hasApiKey.
-PROFILE_METHODS = {
-    "zerochat/profiles/list": lambda _params: rpc_result({"profiles": list_general_profiles()}),
-    "zerochat/profiles/reveal": _reveal_profile,
-    "zerochat/profiles/save": _save_profile,
-    "zerochat/profiles/delete": _delete_profile,
-}
-
-
-def dispatch_profiles(method: str, params: dict) -> RpcOutcome:
-    """Perfiles generales almacenados en SQLite en el backend local."""
-    return _guarded(PROFILE_METHODS, method, params if isinstance(params, dict) else {}, "Error en gestión de perfiles")
-
-
-# --- Conversaciones --------------------------------------------------------------------
-
-
-def _cancel_runs(conversation_ids):
-    """Borrar una conversación detiene su ejecución en servidor, si la hay, y el controlador de este proceso la olvida."""
-    forget_conversations(conversation_ids)
-    for conversation_id in conversation_ids:
-        try:
-            cancel_server_run(conversation_id)
-        except (ValueError, OSError):
-            pass
-
-
-def _rpc_delete_conversations(params: dict) -> RpcOutcome:
-    # En bloque, un solo historial (agents: chats o agentes) de un proyecto o de todos.
-    if params.get("all") is True or "project" in params:
-        deleted_ids = delete_conversations(None if params.get("all") is True else params.get("project"), params.get("agents"),
-                                           stop_runs=_cancel_runs)
-        return rpc_result({"deleted": True, "count": len(deleted_ids), "conversationsRev": conversations_revision()})
-    conv_id = params.get("id")
-    if isinstance(conv_id, str) and conv_id.strip():
-        _cancel_runs([conv_id])
-    return rpc_result({"deleted": delete_conversation(params.get("id")), "conversationsRev": conversations_revision()})
-
-
-def _rpc_get_conversation(params: dict) -> RpcOutcome:
-    conv_id = params.get("id")
-    known = params.get("knownUpdatedAt")
-    if isinstance(known, int) and not isinstance(known, bool) and isinstance(conv_id, str) and conv_id.strip():
-        current = get_conversation_updated_at(conv_id)
-        if current is not None and current == known:
-            return rpc_result({"unchanged": True, "updatedAt": current})
-    after_pos = params.get("afterPosition")
-    expected_prev_id = params.get("expectedPrevId")
-    return rpc_result({"conversation": get_conversation(conv_id, after_position=after_pos, expected_prev_id=expected_prev_id)})
-
-
-def _prepare_save_conversation(params: dict) -> dict | None:
-    """Valida el sobre de guardado, limpia metadatos internos y comprueba que no haya una ejecución activa."""
-    if not isinstance(params, dict):
-        raise ValueError("Los parámetros deben ser un objeto")
-    raw_conv = params.get("conversation")
-    if isinstance(raw_conv, dict) and ("launch" in raw_conv or "agent" in raw_conv):
-        raw_conv = {k: v for k, v in raw_conv.items() if k not in ("launch", "agent")}
-    conversation = run_conversation_meta(raw_conv)
-    # Una ejecución viva es la única que escribe su conversación: la copia de la interfaz la pisaría a medias.
-    # En un servidor de ejecución solo llega su runner (M87-D2), que sí guarda la suya.
-    conv_id = conversation.get("id") if isinstance(conversation, dict) else None
-    if isinstance(conv_id, str) and conv_id:
-        session = current_run_session()
-        check_no_active_run(conv_id, session.run_id if session else None)
-    return conversation
-
-
-def _rpc_save_conversation(params: dict) -> RpcOutcome:
-    conversation = _prepare_save_conversation(params)
-    saved = save_conversation(conversation, params.get("messages"))
-    return rpc_result({"conversation": saved, "conversationsRev": conversations_revision()})
-
-
-def _rpc_append_conversation(params: dict) -> RpcOutcome:
-    conversation = _prepare_save_conversation(params)
-    saved = append_conversation_messages(conversation, params.get("messages"), params.get("appendFrom"), params.get("prevMessageId"))
-    if saved is None:
-        return rpc_result({"fullSaveRequired": True})
-    return rpc_result({"conversation": saved, "conversationsRev": conversations_revision()})
-
-
-def _rpc_rename_conversation(params: dict) -> RpcOutcome:
-    conv_id = params.get("id")
-    renamed = rename_conversation(conv_id, params.get("title"))
-    updated_at = get_conversation_updated_at(conv_id) if renamed and isinstance(conv_id, str) else None
-    return rpc_result({
-        "renamed": renamed,
-        **({"updatedAt": updated_at} if updated_at is not None else {}),
-        **({"conversationsRev": conversations_revision()} if renamed else {}),
-    })
-
-
-def _rpc_list_conversations(_params: dict) -> RpcOutcome:
-    # La limpieza diaria de agentes antiguos va antes de listar, así la interfaz recibe ya la lista limpia; si falla,
-    # se registra y el listado sigue.
-    try:
-        forget_conversations(purge_agent_conversations())
-    except Exception as exc:
-        log_event(f"No se pudo limpiar las conversaciones de agentes antiguas: {exc}")
-    return rpc_result({"conversations": list_conversations()})
-
-
-CONVERSATION_METHODS = {
-    "zerochat/conversations/list": _rpc_list_conversations,
-    "zerochat/conversations/get": _rpc_get_conversation,
-    "zerochat/conversations/search": lambda params: rpc_result({"ids": search_conversations(params.get("query") or "")}),
-    "zerochat/conversations/save": _rpc_save_conversation,
-    "zerochat/conversations/append": _rpc_append_conversation,
-    "zerochat/conversations/rename": _rpc_rename_conversation,
-    "zerochat/conversations/delete": _rpc_delete_conversations,
-}
-
-
-def dispatch_conversations(method: str, params: dict) -> RpcOutcome:
-    """Conversaciones y mensajes almacenados en SQLite en el backend local."""
-    return _guarded(CONVERSATION_METHODS, method, params, "Error en gestión de conversaciones")
-
-
-# --- Blobs (imágenes y adjuntos, aparte de los mensajes) ----------------------------------
-
-
-def _put_blob(params: dict) -> RpcOutcome:
-    raw_data = params.get("data")
-    if not raw_data or not isinstance(raw_data, str):
-        raise ValueError("El parámetro 'data' debe ser una cadena en base64 no vacía")
-    mime_type = params.get("mimeType") or "application/octet-stream"
-    if raw_data.startswith("data:") and ";base64," in raw_data:
-        header, b64_part = raw_data.split(";base64,", 1)
-        if not params.get("mimeType"):
-            mime_type = header[5:]
-        raw_data = b64_part
-    try:
-        # validate: un carácter ajeno al base64 es un error, no algo que se descarta guardando otros datos.
-        data_bytes = base64.b64decode(raw_data, validate=True)
-    except Exception as decode_err:
-        raise ValueError(f"Error decodificando base64: {decode_err}") from decode_err
-    saved = put_blob(data_bytes, mime_type=mime_type, blob_id=params.get("id"))
-    return rpc_result({"id": saved["id"], "mimeType": saved["mime_type"], "size": saved["size"]})
-
-
-def _get_blob(params: dict) -> RpcOutcome:
-    blob = get_blob(params.get("id"))
-    if not blob:
-        return rpc_result({"blob": None})
-    return rpc_result({
-        "blob": {
-            "id": blob["id"],
-            "mimeType": blob["mime_type"],
-            "size": blob["size"],
-            "data": base64.b64encode(blob["data"]).decode("ascii"),
-            "createdAt": blob["created_at"],
-        }
-    })
-
-
-BLOB_METHODS = {
-    "zerochat/blobs/has": lambda params: rpc_result(has_blobs(params.get("ids") if params.get("ids") is not None else [])),
-    "zerochat/blobs/put": _put_blob,
-    "zerochat/blobs/get": _get_blob,
-}
-
-
-def dispatch_blobs(method: str, params: dict) -> RpcOutcome:
-    """Blobs desacoplados de los mensajes (imágenes y adjuntos) en SQLite."""
-    return _guarded(BLOB_METHODS, method, params if isinstance(params, dict) else {}, "Error en gestión de blobs")
 
 # --- tools.common ---
 """Utilidades comunes de las herramientas locales: el resultado de error, la escritura atómica de archivos y la
@@ -12167,1167 +10712,6 @@ class AccessController:
 
 ACCESS_CONTROLLER = AccessController()
 
-# --- server.state ---
-"""Estado del servidor local en marcha: presencia del navegador por latido, auto-cierre, apagado, préstamo del navegador y estado vivo que publica el latido."""
-
-
-
-
-DEFAULT_HEARTBEAT_TIMEOUT = 60.0
-DEFAULT_HEARTBEAT_GRACE = 45.0
-# Las ejecuciones --conversation corren en otro proceso y solo se ven en SQLite. Su final llega sin sondeo (se
-# espera su PID, watch_run_exit), pero no su progreso (step_text): el latido en espera relee cada tanto mientras
-# la interfaz muestra la conversación de una en marcha. Donde no se puede esperar un PID, el latido y el
-# vigilante releen así con cualquiera en marcha.
-_EXTERNAL_RUN_POLL_SECONDS = 1.0
-_WATCHDOG_RUN_RECHECK_SECONDS = 1.0
-# Campos de cada comando que cambian sin parar mientras corre: no cuentan en la firma `rev` (si no, cada
-# línea de salida despertaría a todos los latidos) y se refrescan al vencer cada espera.
-_VOLATILE_JOB_FIELDS = frozenset({"elapsed_s", "output_bytes", "last_line"})
-HEARTBEAT_LAST_SEEN = 0.0
-HEARTBEAT_INITIALIZED = False
-HEARTBEAT_WATCHDOG_STOP = threading.Event()
-_LIVE_STATE_COND = threading.Condition()
-_LIVE_STATE_SEQ = 0
-_WATCHDOG_COND = threading.Condition()
-_SERVER_SHUTTING_DOWN = threading.Event()
-_SHUTDOWN_LOCK = threading.Lock()
-_SHUTDOWN_LISTENERS: set[threading.Event] = set()
-# Si el servidor se detiene al cerrar el navegador, cerrar la pestaña detiene también los comandos.
-EXIT_ON_CLOSE = False
-
-
-def register_shutdown_event(event: threading.Event) -> None:
-    """Registra un evento que se activa al iniciar el apagado del servidor."""
-    with _SHUTDOWN_LOCK:
-        if _SERVER_SHUTTING_DOWN.is_set():
-            event.set()
-        else:
-            _SHUTDOWN_LISTENERS.add(event)
-
-
-def unregister_shutdown_event(event: threading.Event) -> None:
-    with _SHUTDOWN_LOCK:
-        _SHUTDOWN_LISTENERS.discard(event)
-
-
-def set_exit_on_close(value: bool):
-    """Fija si cerrar el navegador detiene el servidor (sin --keep-server)."""
-    global EXIT_ON_CLOSE
-    EXIT_ON_CLOSE = value
-
-
-# Un navegador lo usa una conversación cada vez; queda libre tras este tiempo sin que lo use. Cubre lo que
-# el modelo tarda en razonar entre dos acciones, no la espera a otra petición del usuario.
-BROWSER_LEASE_IDLE_SECONDS = 60.0
-
-
-class BrowserLease:
-    """
-    Reserva del navegador de Playwright MCP entre las conversaciones de este proceso: solo el
-    servidor de la interfaz tiene varias, porque cada ejecución y cada agente es un proceso con su navegador (M98-D17).
-    La conversación que lo usa lo conserva mientras tenga una llamada en curso y hasta BROWSER_LEASE_IDLE_SECONDS
-    después de la última; otra recibe un error claro. Sin cola: compartir la página haría que una conversación
-    actuase sobre la de otra. Al pasar a otra conversación, reset lo deja en blanco antes de que lo use.
-    """
-
-    def __init__(self):
-        self._lock = threading.Lock()
-        # recurso -> [conversación, llamadas en curso, final de la última]
-        self._holders: dict[str, list] = {}
-
-    def acquire(self, resource: str, conversation_id: str, reset: typing.Callable[[], None] | None = None) -> bool:
-        """Reserva el recurso para una llamada de la conversación (hay que soltarla con release); False si es de otra."""
-        now = time.monotonic()
-        with self._lock:
-            holder = self._holders.get(resource)
-            if holder and holder[0] != conversation_id and (holder[1] > 0 or now - holder[2] < BROWSER_LEASE_IDLE_SECONDS):
-                return False
-            handover = holder is not None and holder[0] != conversation_id
-            if handover or holder is None:
-                self._holders[resource] = [conversation_id, 1, now]
-            else:
-                holder[1] += 1
-        if handover and reset is not None:
-            # Con la reserva ya tomada: nadie más entra mientras se limpia lo que dejó la conversación anterior.
-            reset()
-        return True
-
-    def release(self, resource: str, conversation_id: str) -> None:
-        """Termina una llamada: el plazo de inactividad cuenta desde que acaba la última en curso."""
-        with self._lock:
-            holder = self._holders.get(resource)
-            if holder and holder[0] == conversation_id:
-                holder[1] = max(0, holder[1] - 1)
-                holder[2] = time.monotonic()
-
-
-BROWSER_LEASES = BrowserLease()
-
-
-def notify_live_state_changed() -> None:
-    """Despierta a los latidos en espera y al watchdog ante cambios del estado vivo."""
-    global _LIVE_STATE_SEQ
-    with _LIVE_STATE_COND:
-        _LIVE_STATE_SEQ += 1
-        _LIVE_STATE_COND.notify_all()
-    with _WATCHDOG_COND:
-        _WATCHDOG_COND.notify_all()
-
-
-on_live_change(notify_live_state_changed)
-
-
-def mark_browser_active():
-    """Registra la presencia del navegador ante cualquier petición de un origen permitido, aunque su
-    token haya caducado: el auto-cierre no detiene el servidor ni sus comandos al cambiar el día."""
-    global HEARTBEAT_LAST_SEEN, HEARTBEAT_INITIALIZED
-    with _WATCHDOG_COND:
-        HEARTBEAT_LAST_SEEN = time.monotonic()
-        HEARTBEAT_INITIALIZED = True
-        _WATCHDOG_COND.notify_all()
-
-
-def _external_tools_rev(tools: list[dict]) -> str:
-    encoded = json.dumps(tools, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
-    return hashlib.sha256(encoded).hexdigest()[:16]
-
-
-def _live_state_rev(state: dict) -> str:
-    stable = {
-        **state,
-        "jobs": [{k: v for k, v in job.items() if k not in _VOLATILE_JOB_FIELDS} for job in state["jobs"]],
-    }
-    encoded = json.dumps(stable, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
-    return hashlib.sha256(encoded).hexdigest()[:16]
-
-
-def live_state(ctx: SecurityContext, focus_conversation_id: str | None = None, log_seq: int | None = None) -> dict:
-    """
-    Estado del servidor que la interfaz sigue en vivo, en initialize y en cada zerochat/heartbeat:
-    cwd, el proyecto de la pestaña que pregunta (su cabecera X-ZeroChat-Project); jobs, los comandos en
-    marcha con su última línea de salida, para mostrarlos y avisar antes de cerrar si se detendrían; exit_on_close; playwright, si
-    se puede navegar aunque se haya instalado o quitado durante la sesión; servers, los servicios
-    MCP externos aunque otra pestaña los cambie o su proceso muera; runs, lista ligera de ejecuciones
-    en segundo plano; focus_run, estado detallado de la ejecución enfocada por el usuario; policies, los permisos del
-    proyecto, también los que aprueba una ejecución en servidor en su propio proceso; y server_logs
-    (avisos y errores nuevos del servidor cuando se indica log_seq).
-    """
-    runs, focus_run = list_server_runs(focus_conversation_id)
-    external_tools = GLOBAL_MCP_MANAGER.tools()
-    state: dict = {
-        "serverId": get_server_id(),
-        "cwd": str(ctx.workspace_dir),
-        "jobs": JOBS.running_summaries(ctx.key),
-        "exit_on_close": EXIT_ON_CLOSE,
-        "playwright": playwright_status(),
-        "servers": GLOBAL_MCP_MANAGER.list_servers(),
-        "externalTools": external_tools,
-        "externalToolsRev": _external_tools_rev(external_tools),
-        "runs": runs,
-        "focus_run": focus_run,
-        "conversations_rev": conversations_revision(),
-        "server_log_seq": latest_server_log_seq(),
-        "policies": ACCESS_CONTROLLER.export_state(ctx),
-    }
-    state["rev"] = _live_state_rev(state)
-    if log_seq is not None:
-        entries, _ = get_server_logs(log_seq)
-        if entries:
-            state["server_logs"] = entries
-    return state
-
-
-def _trim_live_state(state: dict, since_rev: str | None, since_tools_rev: str | None) -> dict:
-    """Reduce el payload del latido: si rev no cambió devuelve solo rev/unchanged (+ jobs activos y logs);
-    si rev cambió pero externalToolsRev coincide, omite los esquemas pesados de externalTools."""
-    if since_rev and state["rev"] == since_rev:
-        slim: dict = {"rev": state["rev"], "unchanged": True}
-        if state.get("jobs"):
-            slim["jobs"] = state["jobs"]
-        if state.get("server_logs"):
-            slim["server_logs"] = state["server_logs"]
-            slim["server_log_seq"] = state["server_log_seq"]
-        return slim
-    if since_tools_rev and state.get("externalToolsRev") == since_tools_rev:
-        state.pop("externalTools", None)
-    return state
-
-
-def wait_live_state(
-    ctx: SecurityContext,
-    focus_conversation_id: str | None = None,
-    since_rev: str | None = None,
-    wait_ms: int = 0,
-    log_seq: int | None = None,
-    since_tools_rev: str | None = None,
-) -> dict:
-    """Devuelve el estado vivo; con since_rev y wait_ms espera a que cambie su firma sin sondeo activo."""
-    deadline = time.monotonic() + min(max(0, wait_ms), LONG_POLL_MAX_WAIT_MS) / 1000.0
-    while True:
-        with _LIVE_STATE_COND:
-            seq = _LIVE_STATE_SEQ
-        state = live_state(ctx, focus_conversation_id, log_seq=log_seq)
-        if not since_rev or state["rev"] != since_rev or state.get("server_logs") or _SERVER_SHUTTING_DOWN.is_set():
-            return _trim_live_state(state, since_rev, since_tools_rev)
-        remaining = deadline - time.monotonic()
-        if remaining <= 0:
-            return _trim_live_state(state, since_rev, since_tools_rev)
-        slice_s = min(remaining, _EXTERNAL_RUN_POLL_SECONDS) if _rereads_runs(state) else remaining
-        with _LIVE_STATE_COND:
-            if _LIVE_STATE_SEQ == seq and not _SERVER_SHUTTING_DOWN.is_set():
-                _LIVE_STATE_COND.wait(slice_s)
-
-
-def _rereads_runs(state: dict) -> bool:
-    """Si el latido en espera debe releer SQLite cada _EXTERNAL_RUN_POLL_SECONDS (ver arriba)."""
-    focus = state.get("focus_run")
-    if isinstance(focus, dict) and focus.get("status") == "running":
-        return True
-    return not pid_exit_waitable() and any(r.get("status") == "running" for r in state["runs"])
-
-
-def stop_zerochat_server(server: ThreadingHTTPServer):
-    """Detiene limpiamente el servidor y todos los subsistemas evitando reentradas."""
-    with _SHUTDOWN_LOCK:
-        if _SERVER_SHUTTING_DOWN.is_set():
-            return
-        _SERVER_SHUTTING_DOWN.set()
-        for listener in list(_SHUTDOWN_LISTENERS):
-            listener.set()
-    HEARTBEAT_WATCHDOG_STOP.set()
-    notify_live_state_changed()
-    running = JOBS.running(None)
-    if running:
-        console_log(timestamp_message(f"Deteniendo {len(running)} comando(s) en marcha: " + ", ".join(job.command[:60] for job in running)))
-    JOBS.stop_all("shutdown")
-    GLOBAL_MCP_MANAGER.close()
-    BROWSER_ENGINES.close()
-    threading.Thread(target=server.shutdown, daemon=True).start()
-
-
-def _watchdog_wait_step(
-    start_time: float,
-    initial_grace_seconds: float,
-    inactivity_timeout_seconds: float,
-    require_initial_connection: bool,
-) -> str | None:
-    """Espera en _WATCHDOG_COND hasta que venza el plazo actual; devuelve el mensaje de cierre o None."""
-    with _WATCHDOG_COND:
-        while not HEARTBEAT_WATCHDOG_STOP.is_set():
-            if not HEARTBEAT_INITIALIZED:
-                if not require_initial_connection:
-                    _WATCHDOG_COND.wait()
-                    continue
-                remaining = start_time + initial_grace_seconds - time.monotonic()
-                if remaining <= 0:
-                    return f"Tiempo de espera del navegador agotado ({initial_grace_seconds:.0f}s). Deteniendo servidor ZeroChat..."
-                _WATCHDOG_COND.wait(remaining)
-                continue
-            remaining = HEARTBEAT_LAST_SEEN + inactivity_timeout_seconds - time.monotonic()
-            if remaining > 0:
-                _WATCHDOG_COND.wait(remaining)
-                continue
-            return "Navegador desconectado (cierre detectado). Deteniendo servidor ZeroChat..."
-    return None
-
-
-def heartbeat_watchdog(server: ThreadingHTTPServer, initial_grace_seconds: float = DEFAULT_HEARTBEAT_GRACE, inactivity_timeout_seconds: float = DEFAULT_HEARTBEAT_TIMEOUT, require_initial_connection: bool = True):
-    """
-    Supervisa la presencia de la pestaña del navegador mediante latidos HTTP.
-    Si el navegador se cierra o deja de emitir latidos, detiene el servidor automáticamente.
-    """
-    start_time = time.monotonic()
-    run_recheck_seconds = min(_WATCHDOG_RUN_RECHECK_SECONDS, max(0.05, inactivity_timeout_seconds))
-    while not HEARTBEAT_WATCHDOG_STOP.is_set():
-        reason = _watchdog_wait_step(start_time, initial_grace_seconds, inactivity_timeout_seconds, require_initial_connection)
-        if reason is None:
-            return
-        if HEARTBEAT_INITIALIZED:
-            with _LIVE_STATE_COND:
-                seq = _LIVE_STATE_SEQ
-            runs, _ = list_server_runs()
-            if any(r.get("status") == "running" for r in runs):
-                # Hasta que termine alguna (lo avisa watch_run_exit, que list_server_runs pone en marcha) o vuelva el navegador.
-                with _WATCHDOG_COND:
-                    if not pid_exit_waitable():
-                        _WATCHDOG_COND.wait(run_recheck_seconds)
-                    elif _LIVE_STATE_SEQ == seq and not HEARTBEAT_WATCHDOG_STOP.is_set():
-                        _WATCHDOG_COND.wait()
-                continue
-        log_event(reason)
-        stop_zerochat_server(server)
-        return
-
-# --- cli.console ---
-"""Consola interactiva del servidor: una línea de ayuda tras un rato sin actividad y órdenes de teclado (abrir la interfaz, salir)."""
-
-
-
-
-CONSOLE_STATUS_IDLE_SECONDS = 8.0
-
-
-class ConsoleControl:
-    """Muestra una sola línea de ayuda tras un periodo de inactividad en consola."""
-    def __init__(self, server: ThreadingHTTPServer, parser: argparse.ArgumentParser, launch_url=None):
-        self.server = server
-        self.parser = parser
-        # Función que da la URL de la interfaz con el token vigente al pulsar n, no el del arranque.
-        self.launch_url = launch_url
-        self.last_activity = time.monotonic()
-        self.lock = threading.Lock()
-        self.enabled = bool(getattr(sys.stdout, "isatty", lambda: False)())
-        self._keyboard_enabled = bool(getattr(sys.stdin, "isatty", lambda: False)())
-        self._idle_timer: threading.Timer | None = None
-        self._keyboard_stop = threading.Event()
-        self._keyboard_thread: threading.Thread | None = None
-        self._timer_generation = 0
-        self._closed = False
-
-    def start(self):
-        if self.enabled:
-            self._reset_idle_timer()
-        if self._keyboard_enabled:
-            self._keyboard_thread = threading.Thread(target=self._keyboard_loop, name="zerochat-console-input", daemon=True)
-            self._keyboard_thread.start()
-
-    def close(self):
-        with self.lock:
-            self._closed = True
-            self._keyboard_stop.set()
-            if self._idle_timer:
-                self._idle_timer.cancel()
-                self._idle_timer = None
-
-    def _reset_idle_timer(self):
-        with self.lock:
-            if self._closed:
-                return
-            self.last_activity = time.monotonic()
-            self._timer_generation += 1
-            if self._idle_timer:
-                self._idle_timer.cancel()
-            generation = self._timer_generation
-            self._idle_timer = threading.Timer(CONSOLE_STATUS_IDLE_SECONDS, self._show_commands_once, args=(generation,))
-            self._idle_timer.daemon = True
-            self._idle_timer.start()
-
-    def _show_commands_once(self, generation: int):
-        with self.lock:
-            if self._closed or generation != self._timer_generation:
-                return
-            commands = "[h] ayuda · [n] Navegador"
-            if get_notices():
-                commands += " · [i] información"
-            print(f"Comandos de consola: {commands} · [x] salir ordenadamente", flush=True)
-            self._idle_timer = None
-
-    def log(self, message: str, *, flush: bool = True):
-        print(message, flush=flush)
-        if self.enabled:
-            self._reset_idle_timer()
-
-    def show_help(self):
-        print(self.parser.format_help().rstrip(), flush=True)
-
-    def show_notices(self):
-        notices = get_notices()
-        if not notices:
-            return
-        print("Información:", flush=True)
-        for notice in notices:
-            print(f"- {notice}", flush=True)
-
-    def _handle_command(self, command: str):
-        key = command.strip().lower()
-        if key == "h":
-            self.show_help()
-        elif key == "n" and self.launch_url:
-            launch_browser(self.launch_url())
-        elif key == "i":
-            self.show_notices()
-        elif key == "x":
-            self.log(timestamp_message("Deteniendo servidor ZeroChat..."))
-            stop_zerochat_server(self.server)
-
-    def _keyboard_loop(self):
-        """Lee comandos normales terminados con Intro, sin alterar el terminal."""
-        while not self._keyboard_stop.is_set():
-            line = sys.stdin.readline()
-            if not line:
-                return
-            self._handle_command(line)
-
-# --- run_mode.supervisor ---
-"""Supervisión de la ejecución desatendida: plazos, final del runner y arranque del runner de Node."""
-
-
-
-
-
-# Final de la salida de error del runner que acompaña al motivo de un final sin resultado.
-RUNNER_ERROR_TAIL_BYTES = 2000
-
-
-def runner_exit_reason(proc: subprocess.Popen, stderr_log: IO[bytes] | None) -> str:
-    """Por qué terminó el runner sin resultado: su código de salida y el final de su salida de error."""
-    tail = ""
-    if stderr_log is not None:
-        try:
-            size = stderr_log.seek(0, os.SEEK_END)
-            stderr_log.seek(max(0, size - RUNNER_ERROR_TAIL_BYTES))
-            tail = stderr_log.read().decode("utf-8", "replace").strip()
-        except (OSError, ValueError):
-            tail = ""
-    reason = f"El runner de Node.js terminó con el código {proc.returncode} sin resultado"
-    return f"{reason}: {tail}" if tail else f"{reason}."
-
-
-RunnerLaunch = Callable[[], "tuple[subprocess.Popen, IO[bytes]] | None"]
-
-
-def run_supervisor(server: ThreadingHTTPServer, session: RunSession, runner_proc: subprocess.Popen | None = None,
-                   runner_log: IO[bytes] | None = None, relaunch: RunnerLaunch | None = None):
-    """Detiene el servidor al recibir el resultado, si termina el runner propio o al vencer el timeout de --run-file,
-    contado desde el arranque del proceso: entonces termina el runner, y lo hecho ya está grabado. Sin timeout, lo que
-    dura una ejecución lo decide quien la lanza (la cancela o la interrumpe).
-
-    Si el turno no llegó al modelo y el perfil de respaldo también es de modelo, relaunch abre otro runner que lo
-    repite con él (take_fallback); con un respaldo CLI, lo repite quien lanzó el servidor al detenerse este."""
-    while _await_runner(session, runner_proc, runner_log):
-        if relaunch is None or runner_proc is None or profile_uses_cli(session.fallback_profile) or not take_fallback(session):
-            break
-        _kill_process_tree(runner_proc, grace_seconds=1.0)
-        if session.runner_token:
-            revoke_token(session.runner_token)
-        runner = relaunch()
-        if runner is None:
-            session.fail("No se pudo lanzar el runner de Node.js del perfil de respaldo.")
-            break
-        runner_proc, runner_log = runner
-    if session.runner_token:
-        revoke_token(session.runner_token)
-    stop_zerochat_server(server)
-
-
-def _await_runner(session: RunSession, runner_proc: subprocess.Popen | None, runner_log: IO[bytes] | None) -> bool:
-    """Espera el resultado, el final del runner o el timeout y anota el error de un final sin resultado; False si el
-    servidor ya se está deteniendo (el latido o una señal), que deja el resultado vacío."""
-    wake = threading.Event()
-    proc_done = threading.Event()
-    session.set_wake_event(wake)
-    register_shutdown_event(wake)
-    try:
-        if runner_proc is not None:
-            def _watch_proc():
-                runner_proc.wait()
-                proc_done.set()
-                wake.set()
-            threading.Thread(target=_watch_proc, name="run-proc-wait", daemon=True).start()
-        deadline = None if session.timeout_seconds is None else session.started_monotonic + session.timeout_seconds
-        woken = wake.wait(None if deadline is None else max(0.0, deadline - time.monotonic()))
-        # El latido o una señal ya detienen el servidor: el resultado queda vacío y el runner no sigue por su cuenta.
-        if _SERVER_SHUTTING_DOWN.is_set():
-            if runner_proc is not None:
-                _kill_process_tree(runner_proc, grace_seconds=1.0)
-            return False
-        if not woken and session.reach_limit(f"Límite de {session.timeout_seconds} s alcanzado."):
-            if runner_proc is not None:
-                _kill_process_tree(runner_proc, grace_seconds=1.0)
-        if proc_done.is_set() and not session.finished.wait(0.2):
-            if runner_proc is not None:
-                session.stop_reason = runner_exit_reason(runner_proc, runner_log)
-    finally:
-        unregister_shutdown_event(wake)
-        session.set_wake_event(None)
-    if session.result is None:
-        with session.lock:
-            session.status = "error"
-            session.error = session.stop_reason or ("El runner se cerró sin resultado." if runner_proc else "La ejecución se interrumpió sin resultado.")
-            write_run_state(session)
-    return True
-
-
-def _runner_cache_file() -> Path:
-    """La caché de los módulos del runner, en una carpeta privada que es lo único del disco que puede tocar."""
-    cache_dir = get_data_dir() / "cache" / "runner"
-    cache_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
-    if os.name != "nt":
-        try:
-            cache_dir.chmod(0o700)
-        except OSError:
-            pass
-    return cache_dir / "modules.json"
-
-
-def launch_node_runner(url: str) -> tuple[subprocess.Popen, IO[bytes]] | None:
-    """Abre el runner de Node.js sin ventana en segundo plano con el modelo de permisos de Node; devuelve el proceso
-    y su salida de error, en un fichero temporal sin nombre, para explicar un final sin resultado (runner_exit_reason).
-
-    El cargador (runner_loader.py) descarga los módulos de la interfaz de url y solo puede leer y escribir su caché.
-    Hereda el entorno de quien lanza zerochat (NODE_EXTRA_CA_CERTS, TZ, LANG...): ejecuta código propio, no el del
-    modelo, que va al sandbox sin entorno; un runner alterado vendría con una interfaz alterada que ya puede más."""
-    node = find_node_executable()
-    if not node:
-        run_error(f"Se necesita {NODE_REQUIRED_MESSAGE} para la ejecución desatendida.")
-        return None
-    try:
-        cache_file = _runner_cache_file()
-    except OSError as exc:
-        run_error(f"No se pudo preparar la caché del runner de Node.js: {exc}")
-        return None
-    log_event("Iniciando runner de Node.js...")
-    cache_dir = cache_file.parent
-    # En desarrollo los módulos cambian sin subir la versión: se descargan siempre.
-    cache_policy = RUNNER_CACHE_ALWAYS_DOWNLOAD if get_dev_root() is not None else RUNNER_CACHE_BY_VERSION
-    # El cargador descarga los módulos y el runner habla con los proveedores: necesita red.
-    cmd = [node, "--permission", *node_allow_net_args(), f"--allow-fs-read={cache_dir}", f"--allow-fs-write={cache_dir}",
-           "-e", RUNNER_LOADER_SCRIPT, str(cache_file), cache_policy]
-    env = {**os.environ, RUNNER_URL_ENV: url}
-    try:
-        stderr_log = tempfile.TemporaryFile()  # noqa: SIM115 - vive lo que la ejecución; se cierra al salir
-        proc = subprocess.Popen(
-            cmd,
-            stdin=subprocess.PIPE,  # Nunca se escribe: al cerrarse porque este proceso muere, el runner termina.
-            stdout=subprocess.DEVNULL,
-            stderr=stderr_log,
-            env=env,
-            start_new_session=True,
-        )
-        return proc, stderr_log
-    except OSError as error:
-        run_error(f"No se pudo iniciar el proceso de Node.js ({error}).")
-        return None
-
-# --- tools.agents ---
-"""check_agents, launch_agent, stop_agent y prune_agents: las herramientas de un agente controlador. Lo es una
-ejecución --run-file con controller: true, una ejecución en segundo plano de un chat con «Subagentes» y cada
-conversación del servidor de la interfaz, que solo las ofrece al modelo con «Subagentes» encendido.
-
-check_agents lee conversaciones y ejecuciones de SQLite filtrando estrictamente por un proyecto (el de la ejecución o,
-con project, otro sobre el que sus reglas de directorio den lectura) y por tener agente: nunca chats humanos (sin agent)
-ni la conversación del propio controlador, y con wait_seconds espera sin sondeo a que cambien. launch_agent lanza un
-run-file (o un agente en línea) de ese proyecto separado del controlador, con el entorno (el guardado o, si no hay,
-el predeterminado, como en la interfaz) y los permisos del proyecto en que se ejecuta (con project, X sobre esa carpeta además de R sobre el run-file), y nunca el de otro
-controlador: no hay anidamiento. stop_agent detiene una conversación en marcha que este controlador lanzó en esta
-ejecución. prune_agents borra, solo bajo petición, las conversaciones antiguas de los agentes (nunca hay limpieza
-automática).
-"""
-
-
-
-
-AGENTS_TOOL = "check_agents"
-LAUNCH_AGENT_TOOL = "launch_agent"
-STOP_AGENT_TOOL = "stop_agent"
-PRUNE_AGENTS_TOOL = "prune_agents"
-# Las herramientas del controlador: se publican juntas en el servidor de la interfaz y en una ejecución controladora,
-# que además las autoriza; nunca en otra ejecución.
-CONTROLLER_TOOLS = (AGENTS_TOOL, LAUNCH_AGENT_TOOL, STOP_AGENT_TOOL, PRUNE_AGENTS_TOOL)
-# Tope del prompt que launch_agent pone en lugar del del run-file.
-MAX_LAUNCH_PROMPT_LENGTH = 32768
-# Respuesta final de cada agente en el listado: entera hasta AGENT_LIST_RESULT_MAX_CHARS, y entre todas como mucho
-# AGENT_LIST_TOTAL_CHARS; la que no cabe se omite con su longitud (result_chars) para leerla en el detalle.
-AGENT_LIST_RESULT_MAX_CHARS = 4000
-AGENT_LIST_TOTAL_CHARS = 24000
-# Bloque de la respuesta final que devuelve el detalle por página (offset y next_offset).
-AGENT_RESULT_PAGE_CHARS = 20000
-# Texto de los mensajes del último turno que devuelve el detalle con include_turn, entre todos.
-AGENT_TURN_MAX_CHARS = 20000
-# Tope de wait_seconds: el único de las esperas de herramientas (TOOL_WAIT_MAX_SECONDS).
-AGENT_MAX_WAIT = TOOL_WAIT_MAX_SECONDS
-# Los agentes corren en otros procesos: su final llega sin sondeo (se espera su PID, watch_run_exit), pero una
-# ejecución nueva (lanzada por cron o por un script) solo se ve en SQLite, así que la espera la relee cada tanto.
-AGENT_WAIT_RECHECK_SECONDS = 5.0
-# Estados que cortan una espera aunque otros agentes sigan en marcha: alguien tiene que mirarlos.
-AGENT_ATTENTION_STATUSES = ("needs_input", "error")
-# Tope de keep en prune_agents: cuántas conversaciones recientes de cada agente puede pedir conservar el controlador.
-AGENT_PRUNE_KEEP_MAX = 1000
-# Lo que se da al agente para cerrar antes de matarlo al detenerlo (stop_agent), y el error con que queda su ejecución.
-AGENT_STOP_GRACE_SECONDS = 2.0
-AGENT_STOPPED_ERROR = "Stopped by its controller."
-
-
-
-
-def _clip(text: str, limit: int) -> tuple[str, bool]:
-    return (text, False) if len(text) <= limit else (text[:limit], True)
-
-
-def _target_project(ctx: SecurityContext, project: str | None, access: str) -> SecurityContext:
-    """El proyecto sobre el que actúa el controlador: el suyo o, con project, otra carpeta sobre la que sus reglas de
-    directorio den `access` (R para consultar, X para lanzar, RW para borrar). ValueError con el motivo si no vale."""
-    if project is None:
-        return ctx
-    if not isinstance(project, str) or not project.strip():
-        raise ValueError("project must be the folder of a project.")
-    try:
-        folder = ctx.absolute(project.strip())
-    except ValueError as exc:
-        raise ValueError(f"project is not a valid folder: {exc}") from exc
-    if not folder.is_dir():
-        raise ValueError(f"The project folder does not exist: {folder}")
-    target = SecurityContext(workspace_dir=folder)
-    if target.key != ctx.key and not ACCESS_CONTROLLER.allows_path(access, str(folder), ctx):
-        raise ValueError(f"This project's directory rules do not give {access} access to {folder}.")
-    return target
-
-
-def _agent_conversations(ctx: SecurityContext, own_id: str, state: ControllerState) -> list[dict]:
-    """Conversaciones de agentes del proyecto, de la más reciente a la más antigua, sin la del propio controlador.
-    Incluye las que este controlador lanzó y el agente aún no ha guardado: su fila de runs ya está en marcha."""
-    project = conversation_project(ctx)
-    convs = [conv for conv in list_conversations()
-             if conv["id"] != own_id and conv.get("agent") and (conv.get("project") or "") == project]
-    saved = {conv["id"] for conv in convs}
-    pending = [{"id": conv_id, **meta, "_unsaved": True} for conv_id, meta in state.launched().items()
-               if conv_id not in saved and meta["project"] == project]
-    if not pending:
-        return convs
-    return sorted(convs + pending, key=lambda conv: conv.get("updatedAt") or 0, reverse=True)
-
-
-def _agent_state(conv: dict, run: dict) -> dict:
-    """Estado de la última ejecución de una conversación de agente, sin su respuesta final (la añaden el listado y el
-    detalle). Una en marcha cuyo proceso ya no existe terminó sin poder guardar su final: se da como error."""
-    died = run.get("status") == "running" and not run_process_alive(run)
-    return {
-        "agent": conv["agent"],
-        "conversation_id": conv["id"],
-        "status": "error" if died else run.get("status"),
-        "updated_at": run.get("updated_at") or conv.get("updatedAt"),
-        "finished_at": run.get("finished_at"),
-        "step_text": run.get("step_text") or "",
-        "pending": run.get("pending"),
-        "error": "The agent's run process ended unexpectedly." if died else run.get("error"),
-        "warnings": run.get("warnings") or [],
-        "usage": run.get("usage"),
-    }
-
-
-# Finales en los que el agente no entregó respuesta: lo que avanzó sigue en su conversación guardada.
-AGENT_CUT_STATUSES = ("limit", "error")
-
-
-def _last_turn_start(history: list[dict]) -> int:
-    """Índice del último mensaje del usuario (la evidencia visual _toolEvidence es parte del turno, no su inicio)."""
-    return max((index for index, message in enumerate(history)
-                if message.get("role") == "user" and not message.get("_toolEvidence")), default=0)
-
-
-def _final_answer(conv: dict, state: dict, run: dict) -> tuple[str, bool]:
-    """La respuesta final y si es parcial: la que entregó o, si se cortó (límite, error o proceso muerto) sin
-    entregarla, el último texto del asistente de su último turno, que dice al menos dónde se quedó."""
-    result = run.get("result_text") or ""
-    if result or state["status"] not in AGENT_CUT_STATUSES:
-        return result, False
-    history = (get_conversation(conv["id"]) or {}).get("history") or []
-    start = _last_turn_start(history)
-    partial = next((message["content"].strip() for message in reversed(history[start:]) if message.get("role") == "assistant"
-                    and isinstance(message.get("content"), str) and message["content"].strip()), "")
-    return partial, bool(partial)
-
-
-def _runs() -> dict:
-    """Ejecuciones en marcha en la máquina frente al tope, para que el controlador lance en tandas sin chocar con él."""
-    return {"running": running_run_count(), "max": MAX_CONCURRENT_RUNS}
-
-
-def _delivered_key(conv: dict, run: dict) -> tuple[str, str]:
-    """La clave de una respuesta entregada, que cambia con cada ejecución de la conversación."""
-    return conv["id"], run.get("run_id") or ""
-
-
-def _listing(selected: list[tuple[dict, dict]], state: ControllerState) -> dict:
-    """El listado con la respuesta final entera de cada agente mientras quepa (por agente y entre todos); la que no,
-    sin texto y con result_chars, y la ya entregada en esta ejecución, sin texto y con result_seen."""
-    budget, agents, omitted, seen = AGENT_LIST_TOTAL_CHARS, [], False, False
-    for conv, run in selected:
-        entry = _agent_state(conv, run)
-        key = _delivered_key(conv, run)
-        if (delivered := state.delivered(key)) is not None:
-            result_chars, partial = delivered
-            if partial:
-                entry["partial"] = True
-            entry.update(result_seen=True, result_chars=result_chars)
-            seen = True
-            agents.append(entry)
-            continue
-        result, partial = _final_answer(conv, entry, run)
-        if partial:
-            entry["partial"] = True
-        if len(result) <= min(AGENT_LIST_RESULT_MAX_CHARS, budget):
-            entry["result_text"] = result
-            budget -= len(result)
-            if result:
-                state.mark_delivered(key, (len(result), partial))
-        else:
-            entry["result_chars"] = len(result)
-            omitted = True
-        agents.append(entry)
-    notes = [note for flag, note in (
-        (omitted, "Final answers that did not fit are omitted (see result_chars): read them with check_agents(conversation_id=...)."),
-        (seen, "Final answers with result_seen were already delivered in this run: read one again with check_agents(conversation_id=...).")) if flag]
-    return {"agents": agents, **({"note": " ".join(notes)} if notes else {})}
-
-
-def _result_page(result: str, offset: int) -> dict:
-    """Un bloque de AGENT_RESULT_PAGE_CHARS de la respuesta final desde offset; next_offset es None en el último."""
-    end = offset + AGENT_RESULT_PAGE_CHARS
-    return {"result_text": result[offset:end], "result_chars": len(result), "offset": offset,
-            "next_offset": end if end < len(result) else None}
-
-
-def _last_turn(history: list[dict]) -> tuple[list[dict], bool]:
-    """Mensajes desde el último del usuario, con AGENT_TURN_MAX_CHARS de texto entre todos; True si se recortó."""
-    start = _last_turn_start(history)
-    budget, truncated, messages = AGENT_TURN_MAX_CHARS, False, []
-    for message in history[start:]:
-        content, clipped = _clip("" if message.get("content") is None else str(message["content"]), budget)
-        budget -= len(content)
-        truncated = truncated or clipped
-        entry = {"role": message.get("role"), "content": content}
-        if message.get("name"):
-            entry["name"] = message["name"]
-        calls = [call.get("function", {}).get("name") for call in message.get("tool_calls") or [] if isinstance(call, dict)]
-        if calls:
-            entry["tool_calls"] = calls
-        messages.append(entry)
-    return messages, truncated
-
-
-def _selected(ctx: SecurityContext, own_id: str, state: ControllerState, agent: str | None,
-              conversation_id: str | None) -> list[tuple[dict, dict]] | None:
-    """Las conversaciones consultadas con su ejecución: sin agent ni conversation_id, todas las que lanzó este
-    controlador en esta ejecución (varias del mismo agente si repartió el trabajo) y la más reciente de cada agente;
-    si no, la de agent o la de conversation_id. None si agent o conversation_id no es de un agente del proyecto."""
-    convs = _agent_conversations(ctx, own_id, state)
-    if conversation_id is not None:
-        picked = [conv for conv in convs if conv["id"] == conversation_id][:1]
-    elif agent is not None:
-        picked = [conv for conv in convs if conv["agent"] == agent][:1]
-    else:
-        launched = state.launched()
-        seen: set[str] = set()
-        picked = []
-        for conv in convs:  # De la más reciente a la más antigua.
-            if conv["agent"] not in seen or conv["id"] in launched:
-                picked.append(conv)
-            seen.add(conv["agent"])
-        return [(conv, get_run_state(conv["id"]) or {}) for conv in picked]
-    return [(conv, get_run_state(conv["id"]) or {}) for conv in picked] or None
-
-
-def _wait_reason(selected: list[tuple[dict, dict]] | None, attention: dict[str, str]) -> str | None:
-    """Por qué deja de esperar con lo leído, o None para seguir: ninguna consultada en marcha (not_running), o una
-    que pasa a needs_input o error durante la espera (needs_attention); attention es el estado de cada una al empezar."""
-    if selected is None:
-        return "not_running"
-    statuses = {conv["id"]: _agent_state(conv, run)["status"] for conv, run in selected}
-    if any(status in AGENT_ATTENTION_STATUSES and attention.get(conv_id) != status for conv_id, status in statuses.items()):
-        return "needs_attention"
-    if all(status != "running" for status in statuses.values()):
-        return "not_running"
-    return None
-
-
-def _wait_for_change(read, wait: float) -> tuple[list[tuple[dict, dict]] | None, str]:
-    """Relee con read() mientras alguna conversación consultada siga en marcha, como mucho wait: vuelve en cuanto
-    ninguna lo está (también al empezar, sin esperar) o cuando una pasa a necesitar a alguien. Devuelve lo último
-    leído y el motivo (not_running, needs_attention o wait_elapsed)."""
-    deadline = time.monotonic() + wait
-    seq = live_change_seq()
-    selected = read()
-    attention = {conv["id"]: _agent_state(conv, run)["status"] for conv, run in selected or ()}
-    while True:
-        reason = _wait_reason(selected, attention)
-        if reason:
-            return selected, reason
-        for _conv, run in selected or ():
-            if run.get("status") == "running" and run.get("pid"):
-                watch_run_exit(run["pid"], run.get("pid_start"))
-        remaining = deadline - time.monotonic()
-        if remaining <= 0:
-            return selected, "wait_elapsed"
-        seq = wait_live_change(seq, min(remaining, AGENT_WAIT_RECHECK_SECONDS))
-        selected = read()
-
-
-def _prune(convs: list[dict], agent: str | None, keep: int, state: ControllerState) -> str:
-    """Borra las conversaciones de cada agente (o solo de agent) salvo las keep más recientes, con su fila
-    de runs y lo que el controlador recuerda de ellas; las que están en marcha o esperan a una persona se conservan
-    y se indican."""
-    deleted, skipped, seen = [], [], {}
-    for conv in convs:  # De la más reciente a la más antigua.
-        if conv.get("_unsaved"):
-            continue
-        if agent is not None and conv["agent"] != agent:
-            continue
-        seen[conv["agent"]] = seen.get(conv["agent"], 0) + 1
-        if seen[conv["agent"]] <= keep:
-            continue
-        status = _agent_state(conv, get_run_state(conv["id"]) or {})["status"]
-        if status in AGENT_PRUNE_PROTECTED:
-            skipped.append({"agent": conv["agent"], "conversation_id": conv["id"], "status": status})
-            continue
-        if delete_conversation(conv["id"]):
-            delete_run_state(conv["id"])
-            state.forget(conv["id"])
-            deleted.append({"agent": conv["agent"], "conversation_id": conv["id"]})
-    return json.dumps({"success": True, "deleted": deleted, "skipped": skipped}, ensure_ascii=False)
-
-
-def _controller_context(tool_name: str, ctx: SecurityContext | None, project: str | None,
-                        access: str) -> tuple[ControllerState, str, SecurityContext]:
-    """El estado y el id de la conversación del controlador, y el proyecto destino: en una ejecución, los suyos, que
-    tiene que ser controladora; en el servidor de la interfaz, su estado único y sin conversación propia."""
-    if ctx is None:
-        raise ValueError(f"{tool_name} needs the project of the call.")
-    session = current_run_session()
-    if session is not None:
-        if not session.controller:
-            raise ValueError(f"{tool_name} is only available to a controller: a --run-file run with controller: true "
-                             "or a chat with Subagents on.")
-        return session, session.conversation_id or session.new_conversation_id or "", _target_project(ctx, project, access)
-    return INTERFACE_CONTROLLER, "", _target_project(ctx, project, access)
-
-
-def _check_agents_args_error(target: SecurityContext, own_id: str, state: ControllerState, agent: str | None,
-                             conversation_id: str | None, offset, include_turn: bool) -> str | None:
-    """Por qué los argumentos de check_agents no valen juntos, o None."""
-    if (offset or include_turn) and agent is None and conversation_id is None:
-        return "offset and include_turn go with agent or conversation_id."
-    if isinstance(offset, bool) or not isinstance(offset, int) or offset < 0:
-        return "offset must be a non-negative integer."
-    if agent is not None and conversation_id is not None:
-        # Con los dos, manda conversation_id: uno que es de otro agente daría datos de un agente que no se pidió.
-        found = _selected(target, own_id, state, None, conversation_id)
-        if found and found[0][0]["agent"] != agent:
-            return f"The conversation {conversation_id} belongs to the agent {found[0][0]['agent']}, not to {agent}."
-    return None
-
-
-def check_agents(agent: str | None = None, conversation_id: str | None = None, wait_seconds: int = 0,
-                 project: str | None = None, offset: int = 0, include_turn: bool = False,
-                 ctx: SecurityContext | None = None) -> str:
-    """Sin argumentos, el estado de cada agente del proyecto (y de todos los que lanzó este controlador en esta
-    ejecución) con su respuesta final si cabe; con agent o conversation_id, su respuesta final por bloques desde offset
-    y, con include_turn, los mensajes de su último turno. Con wait_seconds, antes espera como mucho ese tiempo a que
-    cambie. Con project, los agentes de esa carpeta en lugar de los del proyecto de la ejecución."""
-    try:
-        state, own_id, target = _controller_context(AGENTS_TOOL, ctx, project, "R")
-    except ValueError as exc:
-        return _tool_error(str(exc))
-    detail = agent is not None or conversation_id is not None
-    if (args_error := _check_agents_args_error(target, own_id, state, agent, conversation_id, offset, include_turn)):
-        return _tool_error(args_error)
-
-    def read():
-        return _selected(target, own_id, state, agent, conversation_id)
-
-    wait = max(0, min(int(wait_seconds or 0), AGENT_MAX_WAIT))
-    extra = {}
-    if wait:
-        started = time.monotonic()
-        selected, reason = _wait_for_change(read, wait)
-        extra = {"returned_because": reason, "waited_s": round(time.monotonic() - started, 1)}
-    else:
-        selected = read()
-    if selected is None:
-        return _tool_error("That agent or conversation is not an agent of this project.")
-    if not detail:
-        return json.dumps({"success": True, **_listing(selected, state), "runs": _runs(), **extra}, ensure_ascii=False)
-    return _detail(*selected[0], state, offset, include_turn, extra)
-
-
-def stop_agent(conversation_id: str | None = None, project: str | None = None,
-               ctx: SecurityContext | None = None) -> str:
-    """Detiene una conversación que este controlador lanzó en esta ejecución: mata su proceso con su árbol (runner y
-    servicios MCP) y deja su fila en error, para que check_agents la muestre con lo que avanzó (respuesta parcial)."""
-    try:
-        state, own_id, target = _controller_context(STOP_AGENT_TOOL, ctx, project, "R")
-    except ValueError as exc:
-        return _tool_error(str(exc))
-    if not isinstance(conversation_id, str) or not conversation_id.strip():
-        return _tool_error("conversation_id must be a non-empty string.")
-    conv_id = conversation_id.strip()
-    launched = state.launched().get(conv_id)
-    if launched is None:
-        return _tool_error("A controller only stops the agents it launched in this run.")
-    selected = _selected(target, own_id, state, None, conv_id)
-    if selected is None:
-        return _tool_error("That conversation is not an agent of this project.")
-    conv, run = selected[0]
-    if run.get("status") != "running" or not run_process_alive(run):
-        return _tool_error(f"The conversation {conv_id} is not running (status: {_agent_state(conv, run)['status']}).")
-    # La conversación sigue siendo suya, pero quizá no la ejecución: una persona o cron pudo reanudarla después.
-    if run.get("run_id") != launched.get("run_id"):
-        return _tool_error(f"The conversation {conv_id} is running again, in a run this controller did not launch.")
-    _kill_process_tree(run["pid"], grace_seconds=AGENT_STOP_GRACE_SECONDS)
-    # Releer tras el plazo de gracia para conservar usage/warnings recientes o un resultado terminado a tiempo; una
-    # ejecución nueva que la sustituyó en ese plazo no es la que se ha parado y queda como está.
-    fresh = get_run_state(conv_id) or run
-    if fresh.get("run_id") != run.get("run_id"):
-        return _detail(conv, fresh, state, 0, False, {"stopped": True})
-    if fresh.get("status") != "running" and not (fresh.get("status") == "error" and fresh.get("error") == RUN_INTERRUPTED_ERROR):
-        return _detail(conv, fresh, state, 0, False, {"stopped": False})
-    now = int(time.time() * 1000)
-    upsert_run_state({**fresh, "status": "error", "error": AGENT_STOPPED_ERROR, "updated_at": now, "finished_at": now})
-    return _detail(conv, get_run_state(conv_id) or {}, state, 0, False, {"stopped": True})
-
-
-def prune_agents(keep: int | None = None, agent: str | None = None, project: str | None = None,
-                 ctx: SecurityContext | None = None) -> str:
-    """Borra las conversaciones antiguas de los agentes del proyecto (o solo de agent) conservando las keep más
-    recientes, nunca una en marcha o esperando respuesta, y devuelve las borradas y las conservadas."""
-    try:
-        state, own_id, target = _controller_context(PRUNE_AGENTS_TOOL, ctx, project, "RW")
-    except ValueError as exc:
-        return _tool_error(str(exc))
-    if isinstance(keep, bool) or not isinstance(keep, int) or not 0 <= keep <= AGENT_PRUNE_KEEP_MAX:
-        return _tool_error(f"keep must be an integer between 0 and {AGENT_PRUNE_KEEP_MAX}.")
-    convs = _agent_conversations(target, own_id, state)
-    if agent is not None and not any(conv["agent"] == agent for conv in convs):
-        return _tool_error("That agent is not an agent of this project.")
-    return _prune(convs, agent, keep, state)
-
-
-def _detail(conv: dict, run: dict, controller: ControllerState, offset: int, include_turn: bool, extra: dict) -> str:
-    """El detalle de una conversación: su estado, un bloque de su respuesta final y, con include_turn, su último turno."""
-    state = _agent_state(conv, run)
-    result, partial = _final_answer(conv, state, run)
-    if partial:
-        state["partial"] = True
-    if offset > len(result):
-        return _tool_error(f"offset {offset} is past the end of the final answer ({len(result)} characters).")
-    turn = {}
-    if include_turn:
-        messages, truncated = _last_turn((get_conversation(conv["id"]) or {}).get("history") or [])
-        turn = {"last_turn": messages, **({"last_turn_truncated": True} if truncated else {})}
-    page = _result_page(result, offset)
-    if result and page["next_offset"] is None:
-        controller.mark_delivered(_delivered_key(conv, run), (len(result), partial))
-    return json.dumps({"success": True, **state, **page, **turn, **extra},
-                      ensure_ascii=False)
-
-# Lo que launch_agent acepta en línea, en lugar de run_file, y el campo del run-file que ocupa cada argumento.
-INLINE_LAUNCH_FIELDS = {"agent": "agent", "system_prompt": "systemDataPrompt", "profile": "profile",
-                        "fallback_profile": "fallbackProfile", "reasoning": "reasoning",
-                        "max_steps": "maxSteps", "timeout": "timeout", "conversation_id": "conversation_id",
-                        "browser_session": "browserSession", "semaphore": "semaphore",
-                        "semaphore_timeout": "semaphoreTimeout"}
-_RUN_TO_INLINE_FIELDS = {run_key: inline_key for inline_key, run_key in INLINE_LAUNCH_FIELDS.items()}
-
-_RUN_ERROR_PHRASES = (
-    ("agent debe ser", f"agent must be <name> or <set>.<name> using lowercase letters, digits, _ or -, up to {MAX_AGENT_ID_LENGTH} characters."),
-    ("identificador de la conversación no puede estar vacío", "conversation_id must be a non-empty string."),
-    ("identificador no puede superar", f"conversation_id must not exceed {MAX_CONVERSATION_ID_LENGTH} characters."),
-    ("reasoning debe ser", f"reasoning must be one of: {', '.join(RUN_REASONING_LEVELS)}."),
-    ("no puede superar " + str(RUN_FILE_MAX_BYTES), f"The run-file must not exceed {RUN_FILE_MAX_BYTES} bytes."),
-    ("no es texto UTF-8", "The run-file is not valid UTF-8 text."),
-    ("debe empezar con su cabecera", "The run-file must start with a header between two '---' lines."),
-    ("campo desconocido en la cabecera", "Unknown field in the run-file header."),
-    ("aparece dos veces en la cabecera", "Duplicate field in the run-file header."),
-    ("aparece dos veces", "Duplicate section in the run-file."),
-    ("hay texto antes de las secciones", "Text before sections must go inside <!-- system --> or <!-- prompt -->."),
-    ("semaphore debe tener un nombre", "semaphore must have a 1-64 lowercase name of letters, digits, '-' or '_'."),
-    ("semaphore debe indicar una concurrencia", f"semaphore concurrency must be an integer between 1 and {MAX_CONCURRENT_RUNS}."),
-    ("semaphore debe ser", f"semaphore must be <name> or <name>:<1..{MAX_CONCURRENT_RUNS}>."),
-)
-
-
-_RUN_FIELD_ERROR_TEMPLATES = (
-    ("no puede superar", f"{{field}} must not exceed {MAX_PROJECT_PROMPT_LENGTH} characters."),
-    ("debe ser true o false", "{field} must be true or false."),
-    ("debe ser un texto no vacío", "{field} must be a non-empty string."),
-    ("debe tener 1-64 caracteres", "{field} must be 1-64 characters of letters, digits, '-' or '_'."),
-    ("no puede tener saltos de línea", "{field} must not contain line breaks."),
-    ("marcador de una sección", "{field} must not contain a line with a section marker."),
-    ("bloque de código sin cerrar", "{field} must not leave an unclosed code block."),
-    ("requiere semaphore", "{field} requires semaphore."),
-)
-
-
-def _format_run_error(exc: ValueError, *, inline: bool) -> str:
-    """Normaliza al inglés (y a los nombres de argumento en línea) los errores de format/parse_run_request."""
-    msg = str(exc)
-    for needle, english in _RUN_ERROR_PHRASES:
-        if needle in msg:
-            return english
-    run_field = msg.split(" ", 1)[0]
-    field = _RUN_TO_INLINE_FIELDS.get(run_field, run_field) if inline else run_field
-    if "debe ser un entero entre 1 y" in msg:
-        maximum = SEMAPHORE_TIMEOUT_MAX if run_field == "semaphoreTimeout" else RUN_FILE_LIMIT_KEYS.get(run_field, "")
-        return f"{field} must be an integer between 1 and {maximum}."
-    for needle, template in _RUN_FIELD_ERROR_TEMPLATES:
-        if needle in msg:
-            return template.format(field=field)
-    return msg
-
-
-def _inline_request(fields: dict, prompt: str | None) -> dict:
-    """La petición de un agente dado en línea: se escribe y se lee como su run-file, así que vale lo mismo que en él
-    (nunca controller ni permisos, herramientas o servicios MCP, que no tienen argumento)."""
-    if prompt is None and not fields.get("conversation_id"):
-        raise ValueError("Without run_file, give the agent inline: a prompt (or conversation_id to continue one).")
-    if not all(isinstance(value, str) for key, value in fields.items() if key not in ("max_steps", "timeout", "semaphore_timeout")):
-        raise ValueError("agent, system_prompt, profile, fallback_profile, reasoning, conversation_id, "
-                         "browser_session and semaphore must be texts.")
-    if prompt is not None and (not isinstance(prompt, str) or not prompt.strip()):
-        raise ValueError("prompt must be a non-empty text.")
-    run_fields = {INLINE_LAUNCH_FIELDS[key]: value for key, value in fields.items()}
-    if prompt is not None:
-        run_fields["prompt"] = prompt
-    try:
-        return parse_run_request(format_run_request(run_fields).encode("utf-8"))
-    except ValueError as exc:
-        raise ValueError(_format_run_error(exc, inline=True)) from None
-
-
-def _default_agent(conversation_id: str | None) -> str:
-    """El agente de un lanzamiento en línea sin agent: el de la conversación que continúa o, si es nueva, sub.<fecha y
-    hora> para que cada subagente suelto quede con un nombre propio en el historial."""
-    conv = get_conversation(conversation_id) if isinstance(conversation_id, str) and conversation_id.strip() else None
-    return conv["agent"] if conv and conv.get("agent") else time.strftime("sub.%Y%m%d-%H%M%S")
-
-
-def launch_agent(run_file: str | None = None, prompt: str | None = None, project: str | None = None,
-                 agent: str | None = None, system_prompt: str | None = None, profile: str | None = None,
-                 fallback_profile: str | None = None, reasoning: str | None = None, max_steps: int | None = None,
-                 timeout: int | None = None, conversation_id: str | None = None,
-                 browser_session: str | None = None, semaphore: str | None = None,
-                 semaphore_timeout: int | None = None, ctx: SecurityContext | None = None) -> str:
-    """Lanza un agente separado de este controlador y devuelve su conversation_id y run_id: el de su run-file
-    `run_file` (ruta dentro del proyecto) o, sin él, el que se da en línea (agent, system_prompt y prompt, con profile,
-    fallback_profile, reasoning, max_steps, timeout, conversation_id, browser_session, semaphore y semaphore_timeout opcionales).
-    Con prompt sustituye el del fichero; con project, el agente se lanza en esa carpeta, con su entorno y sus permisos."""
-    fields = {key: value for key, value in (("agent", agent), ("system_prompt", system_prompt), ("profile", profile),
-              ("fallback_profile", fallback_profile), ("reasoning", reasoning), ("max_steps", max_steps),
-              ("timeout", timeout), ("conversation_id", conversation_id), ("browser_session", browser_session),
-              ("semaphore", semaphore), ("semaphore_timeout", semaphore_timeout))
-              if value is not None}
-    # Lanzar en otra carpeta es ejecutar en ella: el agente corre con su entorno y sus permisos, y prompt sustituye
-    # las instrucciones del run-file.
-    try:
-        state, own_id, target = _controller_context(LAUNCH_AGENT_TOOL, ctx, project, "X")
-    except ValueError as exc:
-        return _tool_error(str(exc))
-    if run_file is None:
-        try:
-            fields.setdefault("agent", _default_agent(conversation_id))
-            inline_keys = {INLINE_LAUNCH_FIELDS[key] for key in fields}
-            return _launch(_inline_request(fields, prompt), prompt, target, own_id, state,
-                           inline_keys=inline_keys, explicit_reasoning="reasoning" in inline_keys)
-        except ValueError as exc:
-            return _tool_error(str(exc))
-    if fields:
-        return _tool_error(f"Give either run_file or the agent inline, not both: {', '.join(fields)} go without run_file.")
-    if not isinstance(run_file, str) or not run_file.strip():
-        return _tool_error("run_file must be the path of the agent's run-file in the project, such as agents/report.md.")
-    try:
-        path = target.absolute(run_file.strip())
-        if not path.is_relative_to(target.workspace_dir.resolve()):
-            raise ValueError(f"run_file must be inside the project folder {target.workspace_dir}.")
-        if not ACCESS_CONTROLLER.allows_path("R", str(path), ctx):
-            raise ValueError(f"This project's directory rules do not give R access to {path}.")
-        with open(path, "rb") as handle:
-            try:
-                request, explicit_reasoning = parse_run_request_explicit(handle.read(RUN_FILE_MAX_BYTES + 1))
-            except ValueError as exc:
-                raise ValueError(_format_run_error(exc, inline=False)) from None
-        return _launch(request, prompt, target, own_id, state, explicit_reasoning=explicit_reasoning)
-    except OSError as exc:
-        return _tool_error(f"Could not read the run-file: {exc}")
-    except ValueError as exc:
-        return _tool_error(str(exc))
-
-
-def _target_conversation(conv_id: str | None, agent: str, target: SecurityContext, own_id: str) -> dict | None:
-    """Conversación existente de conv_id (None si es nueva), validando que no sea del controlador ni de otro agente/proyecto."""
-    if not conv_id:
-        return None
-    if conv_id == own_id:
-        raise ValueError("A controller cannot launch its own conversation.")
-    conv = get_conversation(conv_id)
-    if conv is None:
-        return None
-    if (conv.get("project") or "") != conversation_project(target) or conv.get("agent") != agent:
-        raise ValueError(f"The conversation {conv_id} belongs to another project or agent.")
-    if (get_conversation_launch(conv_id) or {}).get("controller"):
-        raise ValueError(f"The conversation {conv_id} is of a controller: a controller only launches agents, not controllers.")
-    return conv
-
-
-def _apply_prompt(request: dict, prompt: str | None) -> str:
-    """Comprueba que la petición sea de un agente, le aplica prompt si se da y devuelve el agente."""
-    agent = request.get("agent")
-    if not agent:
-        raise ValueError("The run-file must set an agent.")
-    if request.get("controller"):
-        raise ValueError("The run-file is of another controller (controller: true): a controller only launches agents, not controllers.")
-    if prompt is not None:
-        if not isinstance(prompt, str) or not prompt.strip():
-            raise ValueError("prompt must be a non-empty text.")
-        request["prompt"] = prompt.strip()
-    if "prompt" not in request and "conversation_id" not in request:
-        raise ValueError("The run-file needs a prompt (or give one in prompt).")
-    return agent
-
-
-def _apply_stored_launch(request: dict, conv_id: str, inline_keys: set[str], explicit_reasoning: bool) -> bool:
-    stored = get_conversation_launch(conv_id) or {}
-    for key in ("profile", *RUN_LAUNCH_KEYS):
-        if key not in inline_keys and key in stored:
-            request[key] = stored[key]
-    return explicit_reasoning or ("reasoning" not in inline_keys and "reasoning" in stored)
-
-
-def _launch(request: dict, prompt: str | None, target: SecurityContext, own_id: str, state: ControllerState,
-            *, inline_keys: set[str] | None = None, explicit_reasoning: bool = False) -> str:
-    agent = _apply_prompt(request, prompt)
-    conv_id = request.get("conversation_id")
-    conv = _target_conversation(conv_id, agent, target, own_id)
-    if "prompt" not in request and conv is None:
-        raise ValueError("The conversation does not exist yet: give prompt to start it.")
-    # Lo mismo que comprobaría --run-file al arrancar, pero antes de lanzar: el controlador lo sabe al momento.
-    if "prompt" not in request and not any(m.get("role") in ("user", "tool") for m in conv.get("history") or []):
-        raise ValueError(f"The conversation {conv_id} has no turn to continue: give prompt.")
-    # Continuar en línea una conversación existente conserva el lanzamiento guardado (manual, perfil,
-    # razonamiento y límites) salvo lo que la llamada sobreescriba de forma explícita.
-    if inline_keys is not None and conv is not None:
-        explicit_reasoning = _apply_stored_launch(request, conv_id, inline_keys, explicit_reasoning)
-    raw_profile = request.get("profile")
-    effective_profile, effective_data, _, missing_warning = resolve_run_profiles(
-        raw_profile, request.get("fallbackProfile"), for_model=True)
-    if isinstance(raw_profile, str) and raw_profile.strip() and effective_data is None:
-        raise ValueError(f"The profile {raw_profile} does not exist on this server: use the name of one of its connection profiles.")
-    if missing_warning:
-        require_run_executable(effective_profile, for_model=True)
-    ignored_warning = cli_ignored_options_warning(effective_profile, request, for_model=True)
-    strip_implicit_cli_reasoning(request, effective_profile, explicit_reasoning)
-    request["conversation_id"] = conv_id or f"session_{uuid.uuid4()}"
-    try:
-        check_no_active_run(request["conversation_id"])
-    except ValueError:
-        raise ValueError(f"The conversation {request['conversation_id']} is already running: nothing was launched.") from None
-    # Con el prompt sustituido y el conversation_id añadido, el run-file puede dejar de ser válido o pasar del tope.
-    try:
-        run_request_bytes(request)
-    except ValueError as exc:
-        raise ValueError(_format_run_error(exc, inline=inline_keys is not None)) from None
-    launched = launch_run_file(request, Path(target.workspace_dir))
-    state.remember_launch(request["conversation_id"], {
-        "agent": agent, "project": conversation_project(target), "run_id": launched["run_id"],
-        "updatedAt": int(time.time() * 1000)})
-    result = {"success": True, "agent": agent, "conversation_id": request["conversation_id"], "new": conv is None,
-              "run_id": launched["run_id"], "project": target.key, "runs": _runs(),
-              "note": "It runs on its own: follow it with check_agents (with the same project), which can wait for it."}
-    warnings = [w for w in (missing_warning, ignored_warning) if w]
-    if warnings:
-        result["warning"] = " ".join(warnings)
-    return json.dumps(result, ensure_ascii=False)
-
 # --- tools.filesystem ---
 """Herramientas de archivos del servidor local: listar, leer, escribir, editar y buscar dentro de las rutas que autoriza el proyecto."""
 
@@ -14300,76 +11684,6 @@ def knowledge_image(ref: str, ctx: SecurityContext | None = None) -> str:
             }, ensure_ascii=False)
     return _tool_error(f"Image {ref} is not in the active knowledge branches.")
 
-# --- rag.rpc ---
-"""Métodos JSON-RPC zerochat/rag/* con los que el panel RAG gestiona la base de conocimiento del servidor.
-
-Los usa la persona desde la interfaz (no son herramientas del modelo) y la credencial del runner no los alcanza.
-"""
-
-
-
-
-# Agente de las ejecuciones que describen imágenes: así aparecen en el historial de Agentes.
-RAG_DESCRIBE_AGENT = "rag-images"
-
-def _delete_branch(branch_id) -> bool:
-    """Borra la rama y la quita de las ramas activas de todos los proyectos."""
-    deleted = rag_delete_branch(branch_id)
-    remove_project_rag_branch(branch_id)
-    return deleted
-
-
-def _launch_description(params: dict, ctx: SecurityContext) -> dict:
-    """Lanza en el proyecto de la petición una ejecución describeImages de la rama con el perfil elegido (de modelo,
-    no de agente CLI), sus topes de tamaño y la instrucción de cada imagen (prompt), validada como su run-file."""
-    branch = rag_get_branch(params.get("branchId"))
-    if branch is None:
-        raise ValueError("La rama no existe")
-    profile = resolve_general_profile(params.get("profile"))
-    if profile is None or profile_uses_cli(profile["name"]):
-        raise ValueError("profile debe ser un perfil de modelo del servidor")
-    fields = {"agent": RAG_DESCRIBE_AGENT, "profile": profile["name"], "describeImages": branch["id"], "prompt": params.get("prompt")}
-    fields.update({key: params[key] for key in RUN_FILE_IMAGE_LIMIT_KEYS if params.get(key) is not None})
-    if not isinstance(fields["prompt"], str):
-        raise ValueError("prompt debe ser un texto")
-    request = parse_run_request(format_run_request(fields).encode("utf-8"))
-    request["conversation_id"] = f"session_{uuid.uuid4()}"
-    launched = launch_run_file(request, Path(ctx.workspace_dir))
-    return {"conversationId": request["conversation_id"], "runId": launched["run_id"]}
-
-
-_RAG_HANDLERS = {
-    "zerochat/rag/branches/list": lambda p: {"branches": rag_list_branches()},
-    "zerochat/rag/branches/get": lambda p: {"branch": rag_get_branch(p.get("branchId"))},
-    "zerochat/rag/branches/create": lambda p: {"branch": rag_create_branch(p.get("branch"))},
-    "zerochat/rag/branches/update": lambda p: {"branch": rag_update_branch(p.get("branchId"), p.get("branch"))},
-    "zerochat/rag/branches/delete": lambda p: {"deleted": _delete_branch(p.get("branchId"))},
-    "zerochat/rag/documents/list": lambda p: {"documents": rag_list_documents(p.get("branchId"))},
-    "zerochat/rag/documents/find": lambda p: {"document": rag_find_document_by_path(p.get("branchId"), p.get("path"))},
-    "zerochat/rag/documents/begin": lambda p: rag_begin_document(p.get("branchId"), p.get("document"), p.get("replaceId")),
-    "zerochat/rag/documents/part": lambda p: rag_append_document(p.get("branchId"), p.get("documentId"), p.get("chunks"), p.get("images")),
-    "zerochat/rag/documents/commit": lambda p: {"document": rag_commit_document(p.get("branchId"), p.get("documentId"))},
-    "zerochat/rag/documents/delete": lambda p: {"deleted": rag_delete_document(p.get("branchId"), p.get("documentId"))},
-    "zerochat/rag/images/get": lambda p: {"image": rag_find_image(p.get("documentId"), p.get("imageId"))},
-    "zerochat/rag/images/stats": lambda p: rag_image_stats(p.get("branchId")),
-}
-_RAG_TABLE = {name: (lambda p, _ctx, h=handler: rpc_result(h(p))) for name, handler in _RAG_HANDLERS.items()}
-_RAG_TABLE["zerochat/rag/images/describe"] = lambda p, ctx: rpc_result(_launch_description(p, ctx))
-# Búsqueda y catálogo de las ramas del servidor activas en el proyecto, en datos: el navegador los mezcla con su rama local.
-_RAG_TABLE["zerochat/rag/search"] = lambda p, ctx: rpc_result(knowledge_search_hits(
-    p.get("query"), p.get("document") or "", p.get("limit", KNOWLEDGE_DEFAULT_RESULTS), ctx))
-_RAG_TABLE["zerochat/rag/documents"] = lambda p, ctx: rpc_result(knowledge_document_items(p.get("filter") or "", ctx))
-
-
-def dispatch_rag(method: str, params: dict, ctx: SecurityContext) -> RpcOutcome:
-    """Atiende zerochat/rag/*: un dato no válido o una rama o documento inexistente es un parámetro no válido."""
-    try:
-        return dispatch_table(_RAG_TABLE, method, params, ctx)
-    except ValueError as exc:
-        return rpc_error(INVALID_PARAMS, str(exc))
-    except (sqlite3.Error, OSError) as exc:
-        return rpc_error(INTERNAL_ERROR, f"Error en la base de conocimiento: {exc}", str(exc))
-
 # --- tools.project_files ---
 """Navegador de ficheros del proyecto para la interfaz: lista, lee, descarga, edita y borra sin salir de su carpeta.
 
@@ -14574,6 +11888,3483 @@ def dispatch_files(method: str, params: dict, ctx: SecurityContext) -> tuple[dic
         return None, {"code": FILE_CONFLICT_CODE, "message": str(exc)}, str(exc)
     except (ValueError, OSError) as exc:
         return None, {"code": -32602, "message": str(exc)}, str(exc)
+
+# --- tools.sandbox_script ---
+"""Proceso hijo de execute_javascript en Node. Generated from scripts/sandbox-child.js by scripts/build-sandbox-script.mjs. Do not edit."""
+
+
+NODE_SANDBOX_ARGS = ["--permission","--disallow-code-generation-from-strings"]
+NODE_SANDBOX_MAX_OUTPUT_BYTES = 1048576
+NODE_SANDBOX_SCRIPT = "'use strict';\n// Proceso hijo de execute_javascript en Node: ejecuta el c\u00f3digo del modelo en un contexto de node:vm.\n// Fuente \u00fanica: scripts/build-sandbox-script.mjs genera de aqu\u00ed py/tools/sandbox_script.py y\n// js/sandbox-node-script.js. Se lanza con `node --permission --disallow-code-generation-from-strings -e`.\n//\n// node:vm no es una frontera de seguridad, as\u00ed que hay tres capas:\n//  1. El contexto no recibe ning\u00fan objeto de este proceso: trae sus propios Object, Array, Promise\u2026, y\n//     console y el formato del resultado se definen dentro. Entre los dos lados solo cruzan cadenas, y\n//     el resultado se recoge por sondeo: ni siquiera se espera su promesa, que entregar\u00eda funciones de\n//     este lado a su `then`.\n//  2. Nadie genera c\u00f3digo desde cadenas: ni el contexto (codeGeneration) ni este proceso (el indicador\n//     de arranque). Si un objeto de aqu\u00ed se filtrara (un error de import()), su constructor de funciones\n//     no servir\u00eda para ejecutar nada.\n//  3. Antes de ejecutar el c\u00f3digo, este proceso se queda sin process, require ni module en su global.\nconst vm = require('node:vm');\n\nconst POLL_MS = 5;\nconst stdin = process.stdin;\nconst writeOut = process.stdout.write.bind(process.stdout);\n\nasync function readStdin() {\n  const chunks = [];\n  for await (const chunk of stdin) chunks.push(chunk);\n  return Buffer.concat(chunks).toString('utf8');\n}\n\nconst positiveInt = (value, fallback) => (Number.isInteger(value) && value > 0 ? value : fallback);\n\n// Se ejecuta dentro del contexto: todo lo que crea pertenece al contexto. Guarda las funciones que usa\n// antes de que el c\u00f3digo del modelo pueda cambiarlas.\nconst prelude = (maxOutputLength, maxLogEntries) => `(() => {\n  \"use strict\";\n  const stringify = JSON.stringify;\n  const toText = String;\n  const resolved = Promise.resolve.bind(Promise);\n  const then = Function.prototype.call.bind(Promise.prototype.then);\n  const push = Function.prototype.call.bind(Array.prototype.push);\n  const join = Function.prototype.call.bind(Array.prototype.join);\n  const map = Function.prototype.call.bind(Array.prototype.map);\n  const slice = Function.prototype.call.bind(String.prototype.slice);\n  const maxOut = ${maxOutputLength};\n  const maxLogs = ${maxLogEntries};\n  const logLimitNotice = \"... [console output limit reached: further logs dropped]\";\n  const logs = [];\n  let logChars = 0;\n  let logsDropped = false;\n  let outcome;\n\n  function formatValue(value) {\n    if (value === null) return \"null\";\n    if (value === undefined) return \"undefined\";\n    if (typeof value === \"bigint\") return value.toString();\n    if (typeof value !== \"object\") return toText(value);\n    try {\n      // Un toJSON que devuelve undefined deja a stringify sin texto.\n      const text = stringify(value, (_key, item) => (typeof item === \"bigint\" ? item.toString() : item), 2);\n      return text === undefined ? \"undefined\" : text;\n    } catch {\n      return toText(value);\n    }\n  }\n  const truncate = (text, limit = maxOut) => (text.length > limit ? slice(text, 0, limit) + \"... [output truncated]\" : text);\n  // La consola entera cabe en maxLogs entradas y en maxOut caracteres contando el salto de l\u00ednea que las une:\n  // la primera que no cabe deja un aviso y las siguientes se descartan.\n  function addLog(prefix, args) {\n    if (logsDropped) return;\n    if (logs.length >= maxLogs || logChars >= maxOut) {\n      logsDropped = true;\n      push(logs, logLimitNotice);\n      return;\n    }\n    const text = join(map(args, formatValue), \" \");\n    const entry = truncate(prefix ? \"[\" + prefix + \"] \" + text : text, maxOut - logChars);\n    logChars += entry.length + 1;\n    push(logs, entry);\n  }\n  const finish = value => {\n    outcome = stringify({\n      success: true,\n      result: value !== undefined ? truncate(formatValue(value)) : (logs.length > 0 ? join(logs, \"\\\\n\") : \"undefined\"),\n      logs\n    });\n  };\n  const fail = error => {\n    let message;\n    try {\n      message = error && error.message ? toText(error.message) : toText(error);\n    } catch {\n      message = \"Error\";\n    }\n    outcome = stringify({ success: false, result: \"\", logs, error: truncate(message) });\n  };\n\n  globalThis.console = {\n    log: (...args) => addLog(\"\", args),\n    info: (...args) => addLog(\"INFO\", args),\n    warn: (...args) => addLog(\"WARN\", args),\n    error: (...args) => addLog(\"ERROR\", args)\n  };\n  Object.defineProperty(globalThis, \"__sandbox\", {\n    value: Object.freeze({\n      run(fn) {\n        try {\n          then(resolved(fn()), finish, fail);\n        } catch (error) {\n          fail(error);\n        }\n      },\n      outcome: () => outcome\n    })\n  });\n})();`;\n\n(async () => {\n  const started = Date.now();\n  const payload = JSON.parse(await readStdin());\n  const code = String(payload.code ?? '');\n  const timeoutMs = positiveInt(payload.timeoutMs, 2500);\n  const maxOutputLength = positiveInt(payload.maxOutputLength, 30000);\n  const maxLogEntries = positiveInt(payload.maxLogEntries, 200);\n\n  const respond = result => writeOut(JSON.stringify({ ...result, executionTimeMs: Date.now() - started }));\n  const failure = error => respond({ success: false, result: '', logs: [], error });\n\n  // Capa 3: lo que un c\u00f3digo que alcanzara este global usar\u00eda para abrir una conexi\u00f3n o cargar m\u00f3dulos.\n  for (const key of ['process', 'require', 'module', 'exports', '__filename', '__dirname', 'fetch', 'WebSocket', 'XMLHttpRequest', 'EventSource']) {\n    delete globalThis[key];\n  }\n\n  const trimmed = code.trim();\n  const isStatement = /^(?:while|for|if|let|const|var|function|class|try|throw|switch|do)\\b/.test(trimmed)\n    || trimmed.includes(';') || trimmed.includes('\\n') || trimmed.includes('return');\n  const body = isStatement ? `\"use strict\";\\n${trimmed}` : `\"use strict\"; return (${trimmed});`;\n  const wrapper = `__sandbox.run(${/\\bawait\\b/.test(trimmed) ? 'async ' : ''}function () {\\n${body}\\n});`;\n\n  const context = vm.createContext(Object.create(null), { codeGeneration: { strings: false, wasm: false } });\n  vm.runInContext(prelude(maxOutputLength, maxLogEntries), context);\n  try {\n    new vm.Script(wrapper).runInContext(context, { timeout: timeoutMs });\n  } catch (err) {\n    const timedOut = err && err.code === 'ERR_SCRIPT_EXECUTION_TIMEOUT';\n    failure(timedOut ? `Execution timed out after ${timeoutMs}ms and was terminated.` : (err && err.message ? String(err.message) : String(err)));\n    return;\n  }\n\n  // El resultado es una cadena que deja el contexto; quien lanza este proceso lo mata al vencer el plazo.\n  const readOutcome = new vm.Script('__sandbox.outcome()');\n  const poll = setInterval(() => {\n    let raw;\n    try {\n      raw = readOutcome.runInContext(context, { timeout: 100 });\n    } catch {\n      return;\n    }\n    if (typeof raw !== 'string') return;\n    clearInterval(poll);\n    let parsed;\n    try {\n      parsed = JSON.parse(raw);\n    } catch {\n      parsed = null;\n    }\n    if (!parsed || typeof parsed !== 'object') {\n      failure('The sandbox returned an unreadable result.');\n      return;\n    }\n    // maxLogEntries entradas m\u00e1s el aviso de que no caben m\u00e1s.\n    const logs = Array.isArray(parsed.logs) ? parsed.logs.filter(item => typeof item === 'string').slice(0, maxLogEntries + 1) : [];\n    if (parsed.success === true) respond({ success: true, result: String(parsed.result ?? ''), logs });\n    else respond({ success: false, result: '', logs, error: String(parsed.error ?? 'Error') });\n  }, POLL_MS);\n})();"
+
+# --- tools.sandbox ---
+"""Ejecución aislada de JavaScript en un subproceso Node sin credenciales ni permisos."""
+
+
+
+
+DEFAULT_SANDBOX_TIMEOUT_MS = 2500
+MAX_SANDBOX_TIMEOUT_MS = 30000
+MAX_SANDBOX_OUTPUT_LENGTH = 30000
+MAX_SANDBOX_LOG_ENTRIES = 200
+
+def _normalize_timeout_ms(timeout_ms: int | float | None) -> int:
+    """Valida y acota el timeout del sandbox en milisegundos."""
+    if timeout_ms is None:
+        return DEFAULT_SANDBOX_TIMEOUT_MS
+    # json.loads admite Infinity y NaN: int() los rechazaría con OverflowError/ValueError sin este mensaje.
+    if isinstance(timeout_ms, bool) or not isinstance(timeout_ms, (int, float)) or not math.isfinite(timeout_ms) or timeout_ms <= 0:
+        raise ValueError("timeout_ms debe ser un número positivo")
+    return min(int(timeout_ms), MAX_SANDBOX_TIMEOUT_MS)
+
+
+def _failure(error: str, elapsed_ms: int) -> dict:
+    return {"success": False, "result": "", "logs": [], "executionTimeMs": elapsed_ms, "error": error}
+
+
+def _write_and_close(stream, data: bytes) -> None:
+    """Escribe el payload en stdin y cierra el flujo aunque el hijo haya terminado antes."""
+    try:
+        with contextlib.suppress(OSError):
+            stream.write(data)
+    finally:
+        with contextlib.suppress(OSError):
+            stream.close()
+
+
+def _run_child(node_path: str, payload: str, timeout_s: float) -> tuple[str, bytes, bytes, int | None]:
+    """
+    Lanza el hijo de Node, le pasa `payload` por stdin y lee stdout y stderr hasta NODE_SANDBOX_MAX_OUTPUT_BYTES
+    cada uno. Devuelve (estado, stdout, stderr, código): estado "done", "timeout" o "overflow"; al vencer el plazo
+    o pasar el tope el hijo se mata en vez de seguir leyendo.
+    """
+    popen_kwargs: dict = {"stdin": subprocess.PIPE, "stdout": subprocess.PIPE, "stderr": subprocess.PIPE,
+                          "env": minimal_child_env()}
+    if DETECTED_OS != "windows":
+        popen_kwargs["start_new_session"] = True
+    proc = subprocess.Popen([node_path, *NODE_SANDBOX_ARGS, "-e", NODE_SANDBOX_SCRIPT], **popen_kwargs)
+    outputs: dict[str, bytes] = {}
+    overflow = threading.Event()
+
+    def read_bounded(name: str, stream) -> None:
+        data = stream.read(NODE_SANDBOX_MAX_OUTPUT_BYTES + 1)
+        outputs[name] = data
+        if len(data) > NODE_SANDBOX_MAX_OUTPUT_BYTES:
+            overflow.set()
+            _kill_process_tree(proc, grace_seconds=0.05)
+
+    writer = threading.Thread(target=_write_and_close, args=(proc.stdin, payload.encode("utf-8")), daemon=True)
+    readers = [threading.Thread(target=read_bounded, args=(name, stream), daemon=True)
+               for name, stream in (("stdout", proc.stdout), ("stderr", proc.stderr))]
+    writer.start()
+    for reader in readers:
+        reader.start()
+    status = "done"
+    try:
+        try:
+            proc.wait(timeout=timeout_s)
+        except subprocess.TimeoutExpired:
+            status = "timeout"
+            _kill_process_tree(proc, grace_seconds=0.05)
+            with contextlib.suppress(subprocess.TimeoutExpired):
+                proc.wait(timeout=1.0)
+    finally:
+        writer.join(timeout=1.0)
+        for reader in readers:
+            reader.join(timeout=1.0)
+        for stream in (proc.stdin, proc.stdout, proc.stderr):
+            with contextlib.suppress(OSError):
+                stream.close()
+    if status == "done" and overflow.is_set():
+        status = "overflow"
+    return status, outputs.get("stdout", b""), outputs.get("stderr", b""), proc.returncode
+
+
+def execute_js_sandbox(code: str, timeout_ms: int | float | None = None) -> dict:
+    """Ejecuta código JavaScript en un subproceso de Node sin entorno, con el script y los indicadores de tools.sandbox_script."""
+    if not isinstance(code, str) or not code.strip():
+        return _failure("No code provided to execute.", 0)
+    resolved_timeout = _normalize_timeout_ms(timeout_ms)
+    node_path = find_node_executable()
+    if not node_path:
+        raise RuntimeError(f"{NODE_REQUIRED_TOOL_ERROR} to run execute_javascript.")
+
+    payload = json.dumps({
+        "code": code,
+        "timeoutMs": resolved_timeout,
+        "maxOutputLength": MAX_SANDBOX_OUTPUT_LENGTH,
+        "maxLogEntries": MAX_SANDBOX_LOG_ENTRIES,
+    })
+    started = time.monotonic()
+    status, stdout, stderr, returncode = _run_child(node_path, payload, (resolved_timeout + 250) / 1000.0)
+    elapsed_ms = int((time.monotonic() - started) * 1000)
+    if status == "timeout":
+        return _failure(f"Execution timed out after {resolved_timeout}ms and was terminated.", elapsed_ms)
+    if status == "overflow":
+        return _failure(f"The sandbox output exceeded {NODE_SANDBOX_MAX_OUTPUT_BYTES} bytes and was discarded.", elapsed_ms)
+    raw = stdout.decode("utf-8", errors="replace").strip()
+    if raw:
+        try:
+            parsed = json.loads(raw)
+            if isinstance(parsed, dict) and "success" in parsed:
+                return parsed
+        except json.JSONDecodeError:
+            pass
+    err_detail = (stderr.decode("utf-8", errors="replace") or raw or f"Sandbox exited with code {returncode}").strip()
+    return _failure(err_detail, elapsed_ms)
+
+# --- tools.skills ---
+"""Descubrimiento y validación del catálogo global de skills (~/zerochat/skills/*/SKILL.md, formato agentskills.io)."""
+
+
+
+
+SKILL_FILE_NAME = "SKILL.md"
+MAX_SKILLS = 50
+MAX_SKILL_HEADER_BYTES = 8192
+MAX_SKILL_NAME_CHARS = 64
+MAX_SKILL_DESCRIPTION_CHARS = 500
+_YAML_BLOCK_MARKERS = frozenset({">", ">-", ">+", "|", "|-", "|+"})
+
+
+def _is_valid_skill_name(name: str) -> bool:
+    """Identificador válido de skill: 1..64 caracteres [a-z0-9-] sin guiones iniciales, finales ni dobles."""
+    if not name or len(name) > MAX_SKILL_NAME_CHARS:
+        return False
+    if name[0] == "-" or name[-1] == "-" or "--" in name:
+        return False
+    return all(("a" <= ch <= "z") or ("0" <= ch <= "9") or ch == "-" for ch in name)
+
+
+def _unquote_yaml_scalar(value: str) -> str:
+    """Retira comillas envolventes o comentarios en línea (` #`) de un escalar YAML sencillo."""
+    if len(value) >= 2 and value[0] == '"' and value[-1] == '"':
+        inner = value[1:-1]
+        return inner.replace('\\"', '"').replace("\\\\", "\\")
+    if len(value) >= 2 and value[0] == "'" and value[-1] == "'":
+        return value[1:-1].replace("''", "'")
+    for idx, ch in enumerate(value):
+        if ch == "#" and idx > 0 and value[idx - 1] in (" ", "\t"):
+            return value[:idx].rstrip()
+    return value
+
+
+def _consume_yaml_block(lines: list[str], start: int) -> tuple[str, int]:
+    """Lee un bloque YAML indentado a partir de `start` y devuelve (texto unido por espacios, índice siguiente)."""
+    parts: list[str] = []
+    idx = start
+    while idx < len(lines):
+        raw = lines[idx]
+        if not raw.strip():
+            idx += 1
+            continue
+        if raw[0] not in (" ", "\t"):
+            break
+        parts.append(raw.strip())
+        idx += 1
+    return " ".join(parts), idx
+
+
+def _extract_frontmatter_lines(raw_text: str) -> list[str] | None:
+    """Devuelve las líneas entre las dos primeras marcas `---`, o None si no hay frontmatter cerrado."""
+    text = raw_text[1:] if raw_text.startswith("\ufeff") else raw_text
+    lines = text.splitlines()
+    if not lines or lines[0].rstrip() != "---":
+        return None
+    for idx in range(1, len(lines)):
+        marker = lines[idx].rstrip()
+        if marker in ("---", "..."):
+            return lines[1:idx]
+    return None
+
+
+def parse_skill_frontmatter(raw_text: str) -> tuple[str, str] | None:
+    """Extrae y valida `(name, description)` del frontmatter YAML de un SKILL.md, o None si no es válido."""
+    header_lines = _extract_frontmatter_lines(raw_text)
+    if header_lines is None:
+        return None
+    fields: dict[str, str] = {}
+    idx = 0
+    while idx < len(header_lines):
+        line = header_lines[idx]
+        idx += 1
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#") or line[0] in (" ", "\t"):
+            continue
+        key, sep, rest = line.partition(":")
+        if not sep:
+            continue
+        key = key.strip()
+        if key not in ("name", "description"):
+            continue
+        val = rest.strip()
+        if not val or val in _YAML_BLOCK_MARKERS:
+            val, idx = _consume_yaml_block(header_lines, idx)
+        else:
+            val = _unquote_yaml_scalar(val)
+        fields[key] = val
+    name = fields.get("name", "").strip()
+    if not _is_valid_skill_name(name):
+        return None
+    description = " ".join(fields.get("description", "").split())
+    if not description:
+        return None
+    if len(description) > MAX_SKILL_DESCRIPTION_CHARS:
+        description = description[: MAX_SKILL_DESCRIPTION_CHARS - 1].rstrip() + "…"
+    return name, description
+
+
+def _read_skill_header(skill_file: Path) -> str | None:
+    """Lee como máximo MAX_SKILL_HEADER_BYTES bytes de un SKILL.md para analizar solo su cabecera."""
+    try:
+        with open(skill_file, "rb") as handle:
+            data = handle.read(MAX_SKILL_HEADER_BYTES)
+    except OSError:
+        return None
+    return data.decode("utf-8", errors="replace")
+
+
+def _can_read_skill(skill_file: Path, ctx: SecurityContext) -> bool:
+    """Solo se anuncian skills cuya lectura con read_file permite el proyecto sin abrir retos."""
+    return ACCESS_CONTROLLER.evaluate_authorization(
+        "read_file", {"path": str(skill_file)}, context=ctx, server_name="mcp-proxy", server_id=""
+    ).status == POLICY_ALLOW
+
+
+def _format_skills_block(items: list[dict[str, str]], *, truncated: bool = False) -> str:
+    """Bloque ligero del prompt de sistema con el catálogo de skills legibles (única fuente para JS, Node y CLI)."""
+    if not items:
+        return ""
+    lines = "\n".join(f"- {item['name']} ({item['path']}): {item['description']}" for item in items)
+    note = f"\n[Only the first {len(items)} skills are listed.]" if truncated else ""
+    return (
+        "*Available skills:* When a task matches one of these skills, read its SKILL.md with read_file before "
+        f"proceeding:\n{lines}{note}"
+    )
+
+
+def discover_skills(ctx: SecurityContext) -> dict:
+    """Lista ordenada de skills válidas y legibles en ~/zerochat/skills/, acotada a MAX_SKILLS, con su bloque listo."""
+    root = get_skills_dir()
+    if not root.is_dir():
+        return {"skills": [], "truncated": False, "block": ""}
+    try:
+        with os.scandir(root) as it:
+            folders = sorted(
+                (entry for entry in it if not entry.name.startswith(".")),
+                key=lambda entry: (entry.name.lower(), entry.name),
+            )
+    except OSError:
+        return {"skills": [], "truncated": False, "block": ""}
+
+    seen: set[str] = set()
+    items: list[dict[str, str]] = []
+    for entry in folders:
+        try:
+            if not entry.is_dir():
+                continue
+            skill_file = Path(entry.path) / SKILL_FILE_NAME
+            if not skill_file.is_file():
+                continue
+        except OSError:
+            continue
+        if not _can_read_skill(skill_file, ctx):
+            continue
+        header = _read_skill_header(skill_file)
+        if header is None:
+            continue
+        parsed = parse_skill_frontmatter(header)
+        if parsed is None:
+            continue
+        name, description = parsed
+        if name in seen:
+            continue
+        seen.add(name)
+        items.append({"name": name, "description": description, "path": str(skill_file)})
+
+    items.sort(key=lambda item: item["name"])
+    truncated = len(items) > MAX_SKILLS
+    visible = items[:MAX_SKILLS]
+    return {"skills": visible, "truncated": truncated, "block": _format_skills_block(visible, truncated=truncated)}
+
+# --- web.fetch ---
+"""Transporte web saliente del servidor (zerochat/web/fetch): anti-SSRF en la URL y en cada redirección, cuerpo acotado, cabeceras de navegador y frecuencia por dominio."""
+
+
+
+
+METADATA_HOSTS = frozenset({
+    "169.254.169.254",
+    "metadata.google.internal",
+    "instance-data",
+    "100.100.100.200",
+})
+# El User-Agent activo se sustituye por el de la primera petición del frontend (variabilidad de
+# fingerprint); sin frontend (--prompt/--conversation) se usa el último guardado o el por defecto.
+ACTIVE_USER_AGENT = DEFAULT_USER_AGENT
+# Último User-Agent real guardado en SQLite: se lee una sola vez por proceso, no en cada petición web.
+_STORED_USER_AGENT: str | None = None
+_STORED_USER_AGENT_LOADED = False
+
+
+def capture_frontend_user_agent(user_agent: str) -> None:
+    """Adopta y persiste el User-Agent de la primera petición del frontend para las salidas web y Playwright."""
+    global ACTIVE_USER_AGENT, _STORED_USER_AGENT, _STORED_USER_AGENT_LOADED
+    cleaned = user_agent.strip() if isinstance(user_agent, str) else ""
+    if ACTIVE_USER_AGENT is DEFAULT_USER_AGENT and cleaned:
+        ACTIVE_USER_AGENT = cleaned
+        set_service_user_agent(ACTIVE_USER_AGENT, from_frontend=True)
+        save_last_frontend_user_agent(cleaned)
+        _STORED_USER_AGENT, _STORED_USER_AGENT_LOADED = cleaned, True
+
+
+def effective_user_agent() -> str:
+    """User-Agent activo del servidor o, en desatendido sin frontend, el último capturado del navegador."""
+    global _STORED_USER_AGENT, _STORED_USER_AGENT_LOADED
+    if ACTIVE_USER_AGENT is not DEFAULT_USER_AGENT:
+        return ACTIVE_USER_AGENT
+    if not _STORED_USER_AGENT_LOADED:
+        _STORED_USER_AGENT, _STORED_USER_AGENT_LOADED = load_last_frontend_user_agent(), True
+    return _STORED_USER_AGENT or DEFAULT_USER_AGENT
+
+
+WEB_FETCH_MAX_BYTES = 10 * 1024 * 1024
+WEB_FETCH_MAX_REDIRECTS = 5
+WEB_FETCH_READ_CHUNK = 64 * 1024
+TEXT_CONTENT_TYPE_RE = re.compile(
+    r"^(text/|application/(json|xml|xhtml\+xml|javascript|x-javascript|ecmascript)$|[a-z]+/[^;]*\+(json|xml)$)"
+)
+# Frecuencia por dominio frente a retos anti-bot: DuckDuckGo responde con un reto (HTTP 202) a peticiones seguidas o
+# simultáneas, así que van de una en una y con 2 s desde la respuesta anterior. Vale para cualquier herramienta que
+# pida el dominio o un subdominio, no solo para search_web.
+WEB_FETCH_DOMAIN_LIMITS = {
+    "duckduckgo.com": RatePolicy(concurrency=1, min_interval_s=2.0),
+}
+
+
+def _is_public_ip(address: str) -> bool:
+    """Una dirección es pública si es global y no multicast; las IPv4 mapeadas en IPv6 se evalúan como IPv4."""
+    ip = ipaddress.ip_address(address.split("%", 1)[0])
+    if ip.version == 6 and ip.ipv4_mapped:
+        ip = ip.ipv4_mapped
+    return ip.is_global and not ip.is_multicast
+
+
+# Una dirección IPv4 en notación numérica: partes decimales o hexadecimales (0x…), de una a cuatro.
+_NUMERIC_HOST = re.compile(r"(?:0x[0-9a-f]*|\d+)(?:\.(?:0x[0-9a-f]*|\d+)){0,3}")
+
+
+def _canonical_host(hostname: str) -> str | None:
+    """Host en minúsculas, sin corchetes ni punto final; None si es una notación numérica no canónica (127.1,
+    2130706433, 0x7f.1, 0177.0.0.1), que cada resolvedor interpreta a su manera."""
+    clean_host = (hostname or "").strip().lower().strip("[]").rstrip(".")
+    if _NUMERIC_HOST.fullmatch(clean_host):
+        try:
+            ipaddress.IPv4Address(clean_host)
+        except ValueError:
+            return None
+    return clean_host
+
+
+def _resolved_addresses(clean_host: str) -> list[str]:
+    """Direcciones a las que resuelve el host; sin resolución, ninguna (la conexión fallará por sí misma)."""
+    try:
+        return [str(info[4][0]) for info in socket.getaddrinfo(clean_host, None, proto=socket.IPPROTO_TCP)]
+    except (socket.gaierror, UnicodeError):
+        return []
+
+
+def is_dangerous_host(hostname: str) -> bool:
+    """Riesgo de SSRF: metadatos cloud, nombres locales o cualquier dirección resuelta no pública."""
+    clean_host = _canonical_host(hostname)
+    if not clean_host or clean_host in METADATA_HOSTS or clean_host == "localhost":
+        return True
+    if clean_host.endswith((".localhost", ".local", ".internal")):
+        return True
+    try:
+        return not _is_public_ip(clean_host)
+    except ValueError:
+        return any(not _is_public_ip(address) for address in _resolved_addresses(clean_host))
+
+
+def _validate_web_url(url: str) -> str:
+    """Valida esquema y host de una URL de descarga (también de cada redirección)."""
+    parsed = urllib.parse.urlparse(url)
+    if parsed.scheme not in ("http", "https"):
+        raise ValueError(f"Protocolo no permitido: '{parsed.scheme}'. Solo se admite http y https.")
+    if not parsed.hostname:
+        raise ValueError("URL sin nombre de host válido.")
+    if is_dangerous_host(parsed.hostname):
+        raise PermissionError("Acceso bloqueado: intento de acceso a servicios internos o metadatos de infraestructura (SSRF).")
+    return url
+
+
+class _ValidatingRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """Sigue redirecciones (hasta WEB_FETCH_MAX_REDIRECTS saltos totales, sin leer cuerpos 30x) solo si el destino
+    supera la misma validación anti-SSRF que la URL pedida."""
+    max_redirections = WEB_FETCH_MAX_REDIRECTS
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        hops = getattr(req, "_zerochat_hops", 0) + 1
+        if hops > WEB_FETCH_MAX_REDIRECTS:
+            raise urllib.error.HTTPError(newurl, code, self.inf_msg + msg, headers, fp)
+        _validate_web_url(newurl)
+        new_req = super().redirect_request(req, fp, code, msg, headers, newurl)
+        if new_req is not None:
+            new_req._zerochat_hops = hops  # pyright: ignore[reportAttributeAccessIssue]
+        return new_req
+
+    def http_error_302(self, req, fp, code, msg, headers):
+        location = headers.get("location") or headers.get("uri")
+        if not location:
+            return
+        newurl = urllib.parse.urljoin(req.full_url, location.strip())
+        new_req = self.redirect_request(req, fp, code, msg, headers, newurl)
+        if not new_req:
+            return
+        fp.close()
+        return self.parent.open(new_req, timeout=req.timeout)
+
+    http_error_301 = http_error_303 = http_error_307 = http_error_308 = http_error_302
+
+
+_WEB_OPENER = urllib.request.build_opener(_ValidatingRedirectHandler)
+
+
+def _read_limited_body(stream, content_encoding: str, max_bytes: int) -> tuple[bytes, bool]:
+    """Lee el cuerpo ya descomprimido hasta `max_bytes` (y acota los bytes comprimidos leídos); indica si truncó."""
+    encoding = (content_encoding or "").strip().lower()
+    # MAX_WBITS | 32 detecta la cabecera gzip o zlib.
+    decompressor = zlib.decompressobj(zlib.MAX_WBITS | 32) if encoding in ("gzip", "x-gzip", "deflate") else None
+    data = bytearray()
+    raw_read = 0
+    max_raw = max(max_bytes, WEB_FETCH_MAX_BYTES)
+    truncated = False
+    while len(data) <= max_bytes:
+        chunk = stream.read(WEB_FETCH_READ_CHUNK)
+        if not chunk:
+            break
+        raw_read += len(chunk)
+        if decompressor:
+            # La salida se limita al hueco restante: un cuerpo comprimido no puede crecer sin tope.
+            chunk = decompressor.decompress(chunk, max_bytes + 1 - len(data))
+        data += chunk
+        if raw_read > max_raw:
+            truncated = True
+            break
+    truncated = truncated or len(data) > max_bytes
+    return bytes(data[:max_bytes]), truncated
+
+
+def is_text_content_type(content_type: str) -> bool:
+    """Tipos que se devuelven como texto; el resto viaja en base64."""
+    media_type = (content_type or "").split(";", 1)[0].strip().lower()
+    return not media_type or bool(TEXT_CONTENT_TYPE_RE.match(media_type))
+
+
+def fetch_web_resource(params: dict) -> dict:
+    """Descarga de forma segura un recurso web vía HTTP/HTTPS para el cliente web."""
+    url = params.get("url")
+    if not isinstance(url, str) or not url.strip():
+        raise ValueError("URL no válida o ausente.")
+    url = _validate_web_url(url.strip())
+
+    parsed = urllib.parse.urlsplit(url)
+    hostname = (parsed.hostname or "").lower()
+
+    timeout_s = max(0.5, min(float(params.get("timeout_s", 10.0)), 30.0))
+    limited = next((domain for domain in WEB_FETCH_DOMAIN_LIMITS if hostname == domain or hostname.endswith("." + domain)), None)
+    if limited is None:
+        return _fetch_web_resource_unpaced(url, params, hostname, parsed, timeout_s)
+    # La espera del turno sale del plazo de la petición: la interfaz no espera más que ese plazo y su margen.
+    try:
+        with RATE_LIMITER.slot(limited, WEB_FETCH_DOMAIN_LIMITS[limited], max_wait_s=timeout_s - 0.5) as waited:
+            return _fetch_web_resource_unpaced(url, params, hostname, parsed, max(0.5, timeout_s - waited))
+    except RateLimitBusy as exc:
+        return {"ok": False, "status": 0, "error": str(exc)}
+
+
+def _fetch_web_resource_unpaced(url: str, params: dict, hostname: str, parsed, timeout_s: float) -> dict:
+    """Cuerpo de fetch_web_resource sin el control de frecuencia: cabeceras, descarga y respuesta."""
+    max_bytes = max(1024, min(int(params.get("max_bytes", 2 * 1024 * 1024)), WEB_FETCH_MAX_BYTES))
+    as_binary = bool(params.get("binary", False))
+    accept = params.get("accept")
+    req_headers = {
+        "User-Agent": effective_user_agent(),
+        "Accept": accept if isinstance(accept, str) and accept else "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+        "Accept-Language": "es-ES,es;q=0.9,en;q=0.8",
+        "Accept-Encoding": "gzip, deflate",
+        "Sec-Ch-Ua": '"Not_A Brand";v="8", "Chromium";v="131", "Google Chrome";v="131"',
+        "Sec-Ch-Ua-Mobile": "?0",
+        "Sec-Ch-Ua-Platform": '"Windows"',
+        "Sec-Fetch-Dest": "document",
+        "Sec-Fetch-Mode": "navigate",
+        "Sec-Fetch-Site": "none",
+        "Sec-Fetch-User": "?1",
+        "Upgrade-Insecure-Requests": "1",
+    }
+    if hostname == "duckduckgo.com" or hostname.endswith(".duckduckgo.com"):
+        req_headers["Referer"] = f"{parsed.scheme}://{parsed.netloc}/"
+
+    # El esquema (http/https) se valida antes, también en cada redirección.
+    req = urllib.request.Request(url, headers=req_headers)  # noqa: S310
+    try:
+        with _WEB_OPENER.open(req, timeout=timeout_s) as resp:
+            content_type = resp.headers.get("Content-Type", "")
+            raw_data, truncated = _read_limited_body(resp, resp.headers.get("Content-Encoding", ""), max_bytes)
+            # Las cabeceras de transporte ya no describen el cuerpo descomprimido.
+            resp_headers = {k: v for k, v in resp.getheaders() if k.lower() not in ("content-encoding", "content-length")}
+            # Respuestas 202 u otros retos anti-bot se marcan como error no exitoso.
+            if resp.status == 202:
+                return {
+                    "ok": False,
+                    "status": resp.status,
+                    "error": "HTTP 202: Reto anti-bot o verificación de anomalía detectada por el servidor remoto.",
+                    "text": raw_data.decode("utf-8", errors="replace")
+                }
+            result = {
+                "ok": True,
+                "status": resp.status,
+                "url": resp.geturl(),
+                "content_type": content_type,
+                "headers": resp_headers,
+                "byte_size": len(raw_data),
+                "truncated": truncated
+            }
+            if as_binary or not is_text_content_type(content_type):
+                result["base64"] = base64.b64encode(raw_data).decode("ascii")
+                return result
+            charset = resp.headers.get_content_charset() or "utf-8"
+            try:
+                result["text"] = raw_data.decode(charset, errors="replace")
+            except LookupError:
+                result["text"] = raw_data.decode("utf-8", errors="replace")
+            return result
+    except urllib.error.HTTPError as he:
+        err_body = ""
+        try:
+            err_body = he.read(2048).decode("utf-8", errors="replace")
+        except OSError:
+            pass
+        finally:
+            he.close()
+        return {
+            "ok": False,
+            "status": he.code,
+            "error": f"HTTP {he.code}: {he.reason}",
+            "text": err_body
+        }
+    except PermissionError:
+        # Una redirección hacia un destino bloqueado es el mismo rechazo anti-SSRF que la URL pedida.
+        raise
+    except Exception as exc:
+        return {
+            "ok": False,
+            "status": 0,
+            "error": str(exc)
+        }
+
+# --- web.notify ---
+"""Notificaciones salientes por ntfy: configuración ofuscada en SQLite, enlace a la conversación y envío HTTP."""
+
+
+
+
+NTFY_URL_SECRET_KEY = "system:ntfy_url"  # noqa: S105 (clave en la tabla secrets de SQLite)
+NTFY_TOKEN_SECRET_KEY = "system:ntfy_token"  # noqa: S105 (clave en la tabla secrets de SQLite)
+NOTIFY_PUBLIC_URL_SETTING = "notify_public_url"
+
+NOTIFY_MODES = ("never", "attention", "always")
+NOTIFY_PRIORITIES = ("min", "low", "default", "high", "urgent")
+SILENT_ANSWER_MARKER = "NO_REPLY"
+
+NOTIFY_URL_MAX_LENGTH = 2048
+NOTIFY_TITLE_MAX_CHARS = 120
+NOTIFY_MESSAGE_MAX_CHARS = 1000
+NOTIFY_TIMEOUT_SECONDS = 10
+
+
+def validate_notify_mode(value: object) -> str:
+    """Valida el modo de notificación de --run-file / launch_agent."""
+    if not isinstance(value, str) or value not in NOTIFY_MODES:
+        raise ValueError(f"notify debe ser uno de: {', '.join(NOTIFY_MODES)}")
+    return value
+
+
+def validate_notify_priority(value: object) -> str:
+    """Valida la prioridad de un aviso ntfy."""
+    if not isinstance(value, str) or value not in NOTIFY_PRIORITIES:
+        raise ValueError(f"priority debe ser uno de: {', '.join(NOTIFY_PRIORITIES)}")
+    return value
+
+
+def _validate_http_url(raw: object, label: str, *, allow_empty: bool = False) -> str:
+    """Valida una URL http(s) sin saltos de línea ni controles."""
+    if raw is None:
+        return "" if allow_empty else _raise_url_error(label)
+    if not isinstance(raw, str):
+        raise ValueError(f"{label} debe ser un texto")
+    cleaned = raw.strip()
+    if not cleaned:
+        if allow_empty:
+            return ""
+        raise ValueError(f"{label} no puede estar vacía")
+    if len(cleaned) > NOTIFY_URL_MAX_LENGTH:
+        raise ValueError(f"{label} no puede superar {NOTIFY_URL_MAX_LENGTH} caracteres")
+    if any(ord(ch) < 32 or ord(ch) == 127 for ch in cleaned):
+        raise ValueError(f"{label} contiene caracteres no válidos")
+    parsed = urllib.parse.urlsplit(cleaned)
+    if parsed.scheme.lower() not in ("http", "https") or not parsed.netloc:
+        raise ValueError(f"{label} debe ser una URL http:// o https:// válida")
+    return cleaned
+
+
+def _raise_url_error(label: str) -> str:
+    raise ValueError(f"{label} no puede estar vacía")
+
+
+def get_notify_public_url() -> str:
+    """URL pública configurada para enlaces ?project=&chat=, o vacío si usa DEFAULT_UI_URL."""
+    stored = get_setting(NOTIFY_PUBLIC_URL_SETTING)
+    return stored.strip() if isinstance(stored, str) else ""
+
+
+def get_notify_settings() -> dict:
+    """Estado público de las notificaciones: nunca devuelve la URL ni el token guardados."""
+    return {
+        "configured": bool(get_secret(NTFY_URL_SECRET_KEY)),
+        "hasToken": bool(get_secret(NTFY_TOKEN_SECRET_KEY)),
+        "publicUrl": get_notify_public_url(),
+        "defaultPublicUrl": DEFAULT_UI_URL,
+    }
+
+
+def save_notify_settings(params: dict) -> dict:
+    """Actualiza la configuración de ntfy: las claves ausentes se conservan, las vacías o null se borran."""
+    if not isinstance(params, dict):
+        raise ValueError("Parámetros no válidos")
+    if "ntfyUrl" in params:
+        url = _validate_http_url(params["ntfyUrl"], "La URL de ntfy", allow_empty=True)
+        if url:
+            save_secret(NTFY_URL_SECRET_KEY, url)
+        else:
+            delete_secret(NTFY_URL_SECRET_KEY)
+    if "token" in params:
+        raw_token = params["token"]
+        if raw_token is None or (isinstance(raw_token, str) and not raw_token.strip()):
+            delete_secret(NTFY_TOKEN_SECRET_KEY)
+        elif not isinstance(raw_token, str):
+            raise ValueError("El token de ntfy debe ser un texto")
+        elif any(ord(ch) < 32 or ord(ch) == 127 for ch in raw_token.strip()):
+            raise ValueError("El token de ntfy contiene caracteres no válidos")
+        else:
+            save_secret(NTFY_TOKEN_SECRET_KEY, raw_token.strip())
+    if "publicUrl" in params:
+        public_url = _validate_http_url(params["publicUrl"], "La URL pública", allow_empty=True)
+        set_setting(NOTIFY_PUBLIC_URL_SETTING, public_url)
+    return get_notify_settings()
+
+
+def build_conversation_url(
+    conversation_id: str | None,
+    project: str | None = None,
+    public_url: str | None = None,
+) -> str | None:
+    """Enlace directo a la conversación (?project=&chat=) sobre la URL pública configurada o DEFAULT_UI_URL."""
+    conv = (conversation_id or "").strip()
+    if not conv:
+        return None
+    base = (public_url or get_notify_public_url() or DEFAULT_UI_URL).strip()
+    parts = urllib.parse.urlsplit(base)
+    params = urllib.parse.parse_qsl(parts.query, keep_blank_values=False)
+    params = [(k, v) for k, v in params if k not in ("project", "chat")]
+    clean_project = (project or "").strip()
+    if clean_project:
+        params.append(("project", clean_project))
+    params.append(("chat", conv))
+    query = urllib.parse.urlencode(params)
+    return urllib.parse.urlunsplit((parts.scheme, parts.netloc, parts.path, query, ""))
+
+
+def is_silent_answer(text: str | None) -> bool:
+    """True si la respuesta final es únicamente el marcador silencioso (se guarda pero no se notifica)."""
+    return isinstance(text, str) and text.strip() == SILENT_ANSWER_MARKER
+
+
+def _truncate_notify(text: str, limit: int) -> str:
+    clean = text.strip()
+    if len(clean) <= limit:
+        return clean
+    return clean[: max(1, limit - 1)].rstrip() + "…"
+
+
+def _encode_header(value: str) -> str:
+    clean = " ".join(value.replace("\r", " ").replace("\n", " ").split())
+    try:
+        clean.encode("ascii")
+        return clean
+    except UnicodeEncodeError:
+        return Header(clean, "utf-8").encode()
+
+
+def send_ntfy(
+    message: str,
+    *,
+    title: str | None = None,
+    priority: str | None = None,
+    click: str | None = None,
+    timeout: int = NOTIFY_TIMEOUT_SECONDS,
+) -> None:
+    """Envía una notificación a la URL de ntfy guardada en SQLite."""
+    if not isinstance(message, str) or not message.strip():
+        raise ValueError("El mensaje de notificación no puede estar vacío")
+    url = get_secret(NTFY_URL_SECRET_KEY)
+    if not url:
+        raise RuntimeError("No hay ninguna URL de ntfy configurada")
+    url = _validate_http_url(url, "La URL de ntfy")
+    headers: dict[str, str] = {"Content-Type": "text/plain; charset=utf-8"}
+    if title:
+        headers["Title"] = _encode_header(_truncate_notify(title, NOTIFY_TITLE_MAX_CHARS))
+    if priority:
+        headers["Priority"] = validate_notify_priority(priority)
+    if click:
+        headers["Click"] = _validate_http_url(click, "La URL de enlace")
+    token = get_secret(NTFY_TOKEN_SECRET_KEY)
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    body = _truncate_notify(message, NOTIFY_MESSAGE_MAX_CHARS).encode("utf-8")
+    req = urllib.request.Request(url, data=body, headers=headers, method="POST")  # noqa: S310 (URL validada como http/https)
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:  # noqa: S310 (URL validada como http/https)
+            resp.read(1024)
+    except urllib.error.HTTPError as exc:
+        raise RuntimeError(f"ntfy respondió HTTP {exc.code}: {exc.reason}") from exc
+    except urllib.error.URLError as exc:
+        raise RuntimeError(f"No se pudo conectar con ntfy: {exc.reason}") from exc
+
+
+def format_run_notification(
+    status: str,
+    *,
+    agent: str | None,
+    project_name: str,
+    text: str | None = None,
+    error: str | None = None,
+    limit_msg: str | None = None,
+    needs_input: dict | None = None,
+) -> tuple[str, str, str]:
+    """Compone (title, message, priority) para el resultado de una ejecución desatendida."""
+    who = f"[{project_name}] {agent}" if agent else f"[{project_name}]"
+    if status == "completed":
+        return f"{who}: completed", (text or "Completed.").strip() or "Completed.", "default"
+    if status == "needs_input":
+        pending = needs_input or {}
+        if pending.get("kind") == "tool_approval":
+            body = f"Tool approval needed: {pending.get('text') or ''}".strip()
+        else:
+            body = (pending.get("text") or text or "Waiting for user input.").strip()
+        return f"{who}: needs_input", body, "high"
+    if status == "limit":
+        body = (limit_msg or "Run limit reached.").strip()
+        return f"{who}: limit", body, "high"
+    body = (error or "Run failed.").strip()
+    return f"{who}: error", body, "high"
+
+# --- run_mode.run_file ---
+"""Petición de --run-file: su formato Markdown (cabecera y secciones), su validación y su escritura."""
+
+
+
+
+
+# Petición de --run-file: lo que quien lanza la ejecución fija en ella. Nunca lleva permisos, herramientas ni servicios
+# MCP, que salen siempre del entorno del proyecto (el guardado o el predeterminado), así que no puede ampliarlos.
+# fallbackProfile: el perfil de respaldo (de modelo o CLI), con el que se repite el turno si el del principal (profile)
+# no llegó al modelo (RUN_ERROR_MODEL_UNAVAILABLE).
+RUN_FILE_TEXT_KEYS = ("conversation_id", "prompt", "profile", "fallbackProfile", "agent")
+# Límites opcionales de la ejecución: llamadas al modelo y segundos desde el arranque del proceso, con su máximo.
+RUN_FILE_LIMIT_KEYS = {"maxSteps": 1000, "timeout": 24 * 60 * 60}
+SEMAPHORE_TIMEOUT_MAX = 24 * 60 * 60
+# describeImages: la rama de la base del servidor cuyas imágenes sin descripción recorre la ejecución, una llamada al
+# modelo por imagen con el prompt como instrucción, en lugar de un turno de chat. Se salta las que quedan fuera de sus
+# topes, cada uno con su rango (mínimo, máximo): minImageSide, el lado menor en píxeles (iconos y viñetas);
+# maxImageMegapixels, lo que el modelo procesa y cobra en tokens; y maxImageBytes, el tamaño de la petición, hasta lo que
+# cabe en una parte de la base.
+RUN_FILE_IMAGE_LIMIT_KEYS = {"minImageSide": (0, 10_000), "maxImageMegapixels": (1, 1000), "maxImageBytes": (1, RAG_PART_MAX_BYTES)}
+# El run-file es Markdown: una cabecera fija entre dos líneas '---' con estas claves (`clave: valor`) y un cuerpo con las
+# secciones <!-- system --> (systemDataPrompt, el manual del agente) y <!-- prompt --> (la tarea). El texto del cuerpo
+# que no va tras ningún marcador es el system.
+RUN_FILE_HEADER_KEYS = ("agent", "conversation_id", "profile", "fallbackProfile", "controller", "projectMode", "reasoning",
+                        "browserSession", "semaphore", "semaphoreTimeout", "notify", "describeImages") + tuple(RUN_FILE_LIMIT_KEYS) + tuple(RUN_FILE_IMAGE_LIMIT_KEYS)
+RUN_FILE_SECTIONS = {"system": "systemDataPrompt", "prompt": "prompt"}
+_RUN_FILE_BOOLEAN_KEYS = ("controller", "projectMode")
+_RUN_FILE_SECTION = re.compile(r"<!--[ \t]*(system|prompt)[ \t]*-->[ \t]*")
+_MARKDOWN_FENCE = re.compile(r"[ ]{0,3}(`{3,}|~{3,})(.*)")
+_MARKDOWN_FENCE_CLOSE = re.compile(r"[ ]{0,3}(`{3,}|~{3,})[ \t]*")
+# Lo que una conversación de agente guarda de su lanzamiento (además del perfil) y repite al continuarla: con
+# fallbackProfile, cada continuación vuelve a probar primero el principal.
+RUN_LAUNCH_KEYS = ("fallbackProfile", "systemDataPrompt", "projectMode", "controller", "reasoning", "browserSession",
+                   "semaphore", "semaphoreTimeout", "notify") + tuple(RUN_FILE_LIMIT_KEYS)
+# Niveles de razonamiento de --run-file (los del selector de la interfaz) y el que usa si no indica ninguno. Describir
+# una imagen es percepción, no razonamiento: describeImages va sin él salvo que lo pida, así cada imagen tarda menos.
+DEFAULT_RUN_REASONING = "medium"
+DEFAULT_DESCRIBE_REASONING = "none"
+# El prompt acaba en la conversación, que se guarda por HTTP: no cabe uno mayor que el cuerpo admitido.
+RUN_FILE_MAX_BYTES = MAX_HTTP_BODY_BYTES
+
+
+def _header_value(key: str, raw: str):
+    """El valor de una clave de la cabecera: true/false y los enteros de los límites se convierten; lo demás queda como
+    texto, que parse_run_request rechaza con el mensaje de esa clave si no vale."""
+    if key in _RUN_FILE_BOOLEAN_KEYS and raw in ("true", "false"):
+        return raw == "true"
+    if (key in RUN_FILE_LIMIT_KEYS or key in RUN_FILE_IMAGE_LIMIT_KEYS or key == "semaphoreTimeout") and raw.isascii() and raw.isdigit():
+        return int(raw)
+    return raw
+
+
+def _next_fence(line: str, fence: tuple[str, int] | None) -> tuple[str, int] | None:
+    """Actualiza el estado de un bloque cercado Markdown (``` o ~~~, según CommonMark)."""
+    if fence is None:
+        match = _MARKDOWN_FENCE.fullmatch(line)
+        if not match:
+            return None
+        marker, info = match.groups()
+        # Una cerca con acentos graves no admite más acentos en la línea de apertura (evita ```código``` en línea).
+        return (marker[0], len(marker)) if marker[0] == "~" or "`" not in info else None
+    match = _MARKDOWN_FENCE_CLOSE.fullmatch(line)
+    if match and match.group(1)[0] == fence[0] and len(match.group(1)) >= fence[1]:
+        return None
+    return fence
+
+
+def _split_run_sections(lines: list[str]) -> tuple[str, list[tuple[str, str]], bool]:
+    """Parte las líneas del cuerpo por <!-- system --> / <!-- prompt --> fuera de bloques cercados, e indica si quedó
+    una cerca sin cerrar."""
+    lead, sections, current, buf, fence = "", [], None, [], None
+    for line in lines:
+        if fence is None:
+            section = _RUN_FILE_SECTION.fullmatch(line)
+            if section:
+                if current is None:
+                    lead = "\n".join(buf)
+                else:
+                    sections.append((current, "\n".join(buf)))
+                current, buf = section.group(1), []
+                continue
+        fence = _next_fence(line, fence)
+        buf.append(line)
+    if current is None:
+        lead = "\n".join(buf)
+    else:
+        sections.append((current, "\n".join(buf)))
+    return lead, sections, fence is not None
+
+
+def _run_request_object(raw: bytes) -> dict:
+    """Los campos del run-file Markdown, sin pasar del tope ni llevar claves fuera de RUN_FILE_HEADER_KEYS."""
+    if len(raw) > RUN_FILE_MAX_BYTES:
+        raise ValueError(f"no puede superar {RUN_FILE_MAX_BYTES} bytes")
+    try:
+        lines = raw.decode("utf-8-sig").replace("\r\n", "\n").split("\n")
+    except UnicodeDecodeError as exc:
+        raise ValueError(f"no es texto UTF-8: {exc}") from exc
+    end = next((i for i, line in enumerate(lines) if i > 0 and line.strip() == "---"), None)
+    if lines[0].strip() != "---" or end is None:
+        raise ValueError("debe empezar con su cabecera entre dos líneas '---'")
+    data: dict = {}
+    for line in lines[1:end]:
+        if not line.strip():
+            continue
+        key, colon, value = (part.strip() for part in line.partition(":"))
+        if not colon or key not in RUN_FILE_HEADER_KEYS:
+            raise ValueError(f"campo desconocido en la cabecera: {line.strip()[:80]}")
+        if key in data:
+            raise ValueError(f"{key} aparece dos veces en la cabecera")
+        data[key] = _header_value(key, value)
+    data.update(_run_body_sections(lines[end + 1:]))
+    return data
+
+
+def _run_body_sections(lines: list[str]) -> dict:
+    """Las secciones del cuerpo del run-file (systemDataPrompt, prompt): cada una una vez y sin texto suelto junto a
+    <!-- system -->."""
+    data: dict = {}
+    lead, sections, unclosed = _split_run_sections(lines)
+    for name, content in sections:
+        if RUN_FILE_SECTIONS[name] in data:
+            raise ValueError(f"la sección <!-- {name} --> aparece dos veces")
+        data[RUN_FILE_SECTIONS[name]] = content
+    if lead.strip():
+        if "systemDataPrompt" in data:
+            raise ValueError("hay texto antes de las secciones: ponlo dentro de <!-- system --> o de <!-- prompt -->")
+        data["systemDataPrompt"] = lead
+    # Como en format_run_request: un bloque sin cerrar en el manual se traga la línea <!-- prompt --> que lo sigue,
+    # y la tarea desaparecería en silencio dentro del manual.
+    if unclosed and "prompt" not in data and any(
+            _RUN_FILE_SECTION.fullmatch(line) for line in str(data.get("systemDataPrompt", "")).split("\n")):
+        raise ValueError("systemDataPrompt no puede dejar un bloque de código sin cerrar")
+    return data
+
+
+def format_run_request(request: dict) -> str:
+    """El run-file Markdown de una petición ya validada: parse_run_request lo devuelve igual."""
+    lines = ["---"]
+    for key in RUN_FILE_HEADER_KEYS:
+        if key in request:
+            value = request[key]
+            text = ("true" if value else "false") if isinstance(value, bool) else ", ".join(value) if isinstance(value, list) else str(value)
+            if "\n" in text or "\r" in text:
+                raise ValueError(f"{key} no puede tener saltos de línea")
+            lines.append(f"{key}: {text}")
+    lines.append("---")
+    for name, key in RUN_FILE_SECTIONS.items():
+        if key in request:
+            _, sections, unclosed = _split_run_sections(request[key].replace("\r\n", "\n").split("\n"))
+            if sections:
+                raise ValueError(f"{key} no puede tener una línea con el marcador de una sección")
+            if key == "systemDataPrompt" and "prompt" in request and unclosed:
+                raise ValueError(f"{key} no puede dejar un bloque de código sin cerrar")
+            lines += [f"<!-- {name} -->", request[key]]
+    return "\n".join(lines) + "\n"
+
+
+def _agent_options(data: dict) -> dict:
+    """projectMode (sin él, --run-file no inyecta AGENTS.md ni .zerochat/state.md: el agente sigue su propio manual),
+    reasoning (el nivel de razonamiento de la ejecución; si no lo indica, DEFAULT_DESCRIBE_REASONING con describeImages
+    y DEFAULT_RUN_REASONING en lo demás) y controller (la ejecución consulta y lanza los agentes del proyecto con
+    check_agents y launch_agent)."""
+    for key in _RUN_FILE_BOOLEAN_KEYS:
+        if key in data and not isinstance(data[key], bool):
+            raise ValueError(f"{key} debe ser true o false")
+    options = {"projectMode": data.get("projectMode", False)}
+    reasoning = data.get("reasoning", DEFAULT_DESCRIBE_REASONING if "describeImages" in data else DEFAULT_RUN_REASONING)
+    if reasoning not in RUN_REASONING_LEVELS:
+        raise ValueError(f"reasoning debe ser uno de: {', '.join(RUN_REASONING_LEVELS)}")
+    options["reasoning"] = reasoning
+    if data.get("controller") is True:
+        options["controller"] = True
+    if "browserSession" in data:
+        options["browserSession"] = validate_browser_session_name(data["browserSession"])
+    if "semaphore" in data:
+        options["semaphore"] = validate_semaphore_spec(data["semaphore"])
+        if "semaphoreTimeout" in data:
+            val = data["semaphoreTimeout"]
+            if isinstance(val, bool) or not isinstance(val, int) or not 1 <= val <= SEMAPHORE_TIMEOUT_MAX:
+                raise ValueError(f"semaphoreTimeout debe ser un entero entre 1 y {SEMAPHORE_TIMEOUT_MAX}")
+            options["semaphoreTimeout"] = val
+    elif "semaphoreTimeout" in data:
+        raise ValueError("semaphoreTimeout requiere semaphore")
+    if "notify" in data:
+        options["notify"] = validate_notify_mode(data["notify"])
+    return options
+
+
+def _describe_options(data: dict) -> dict:
+    """describeImages con sus topes de tamaño: necesita el prompt (la instrucción de cada imagen) y no es controladora."""
+    if "describeImages" not in data:
+        if any(key in data for key in RUN_FILE_IMAGE_LIMIT_KEYS):
+            raise ValueError(f"{', '.join(RUN_FILE_IMAGE_LIMIT_KEYS)} solo se usan con describeImages")
+        return {}
+    options: dict = {"describeImages": validate_rag_id(data["describeImages"], "describeImages")}
+    for key, (minimum, maximum) in RUN_FILE_IMAGE_LIMIT_KEYS.items():
+        if key in data:
+            value = data[key]
+            if isinstance(value, bool) or not isinstance(value, int) or not minimum <= value <= maximum:
+                raise ValueError(f"{key} debe ser un entero entre {minimum} y {maximum}")
+            options[key] = value
+    if not isinstance(data.get("prompt"), str) or not data["prompt"].strip():
+        raise ValueError("describeImages necesita prompt: la instrucción con la que se describe cada imagen")
+    if data.get("controller") is True:
+        raise ValueError("describeImages no se combina con controller")
+    if "notify" in data:
+        options["notify"] = validate_notify_mode(data["notify"])
+    return options
+
+
+def parse_run_request_explicit(raw: bytes) -> tuple[dict, bool]:
+    """Valida el contenido de --run-file y devuelve (campos limpios, si indicó reasoning explícitamente)."""
+    data = _run_request_object(raw)
+    request = {}
+    for key in RUN_FILE_TEXT_KEYS:
+        if key in data:
+            value = data[key]
+            if not isinstance(value, str) or not value.strip():
+                raise ValueError(f"{key} debe ser un texto no vacío")
+            request[key] = value.strip()
+    if "conversation_id" in request:
+        request["conversation_id"] = _validate_conversation_id(request["conversation_id"])
+    if "agent" in request:
+        request["agent"] = validate_agent_id(request["agent"])
+    if "systemDataPrompt" in data:
+        if not isinstance(data["systemDataPrompt"], str):
+            raise ValueError("systemDataPrompt debe ser un texto")
+        request["systemDataPrompt"] = validate_project_prompt(data["systemDataPrompt"])
+    request.update(_agent_options(data))
+    request.update(_describe_options(data))
+    for key, maximum in RUN_FILE_LIMIT_KEYS.items():
+        if key in data:
+            value = data[key]
+            if isinstance(value, bool) or not isinstance(value, int) or not 1 <= value <= maximum:
+                raise ValueError(f"{key} debe ser un entero entre 1 y {maximum}")
+            request[key] = value
+    return request, "reasoning" in data
+
+
+def parse_run_request(raw: bytes) -> dict:
+    """Valida el contenido de --run-file y devuelve sus campos limpios; ValueError con el motivo si no vale."""
+    return parse_run_request_explicit(raw)[0]
+
+
+def run_request_bytes(request: dict) -> bytes:
+    """El run-file de la petición tal como lo leerá `--run-file -`. ValueError, con los textos de format_run_request y
+    parse_run_request, si no se puede escribir o pasa de RUN_FILE_MAX_BYTES (al cambiar prompt o añadir conversation_id)."""
+    data = format_run_request(request).encode("utf-8")
+    if len(data) > RUN_FILE_MAX_BYTES:
+        raise ValueError(f"no puede superar {RUN_FILE_MAX_BYTES} bytes")
+    return data
+
+# --- run_mode.state ---
+"""Estado de la ejecución desatendida: la sesión de --prompt o --conversation, su persistencia en SQLite, el arranque en segundo plano, sus códigos de salida y sus métodos zerochat/run/*."""
+
+
+
+
+
+RUN_PROGRESS_TEXT_MAX = 2000
+# Permisos denegados que guarda una ejecución en sus avisos (cada uno recortado como el progreso); del resto, solo cuántos.
+RUN_WARNINGS_MAX = 20
+RUN_PROGRESS_KIND_PATTERN = re.compile(r"[a-z_]{1,32}")
+RUN_EXIT_DONE = 0
+RUN_EXIT_ERROR = 1
+RUN_EXIT_NO_RESULT = 2
+RUN_EXIT_SETUP = 3
+# Argumentos no válidos, en cualquier modo: argparse usaría 2, que con --prompt es plazo agotado.
+RUN_EXIT_ARGS = 4
+# Pausada a la espera del usuario (ask_user o una herramienta por aprobar): se reanuda con la conversación.
+RUN_EXIT_NEEDS_INPUT = 5
+RUN_NEEDS_INPUT_KINDS = ("ask_user", "tool_approval")
+# Fallo de un turno que no llegó al modelo (red, clave, modelo, límite o caída del proveedor; o el agente CLI que no
+# arrancó) sin ningún paso hecho: con perfil de respaldo, la ejecución repite el turno con él.
+RUN_ERROR_MODEL_UNAVAILABLE = "model_unavailable"
+# Alcanzó maxSteps o timeout de --run-file: lo hecho queda grabado y se continúa con la conversación.
+RUN_EXIT_LIMIT = 6
+# Contadores de zerochat/run/usage (la suma de todas las llamadas al modelo de la ejecución) y su tope.
+RUN_USAGE_COUNTERS = ("model_calls", "prompt_tokens", "completion_tokens", "cached_tokens", "reasoning_tokens")
+# La conversación ya tiene otra ejecución en marcha (p. ej. dos cron solapados con el mismo conversation_id): no se lanza.
+RUN_EXIT_BUSY = 7
+# Formato de --export según la extensión del fichero; la interfaz genera el contenido con ChatExport.
+RUN_EXPORT_FORMATS = {".md": "markdown", ".json": "json", ".html": "html"}
+# Cuerpo HTTP admitido mientras se espera la exportación: el JSON y el HTML llevan las imágenes incrustadas.
+RUN_EXPORT_MAX_BODY_BYTES = 64 * 1024 * 1024
+# Marca que pasa start_server_run al hijo de una conversación interactiva cuando «Subagentes» está encendido.
+ZEROCHAT_RUN_SUBAGENTS_ENV = "ZEROCHAT_RUN_SUBAGENTS"
+# Nivel de razonamiento que pasa start_server_run al hijo de un chat en servidor.
+ZEROCHAT_RUN_REASONING_ENV = "ZEROCHAT_RUN_REASONING"
+# Aprobación explícita en el modal de la interfaz para que agy escriba en el proyecto sin regla W.
+ZEROCHAT_RUN_PROJECT_WRITE_ENV = "ZEROCHAT_RUN_PROJECT_WRITE"
+# Error que escribe el runner al interrumpirse sin resultado (p. ej. SIGTERM); stop_agent lo reconoce para marcar parada.
+RUN_INTERRUPTED_ERROR = "El runner se cerró o la ejecución se interrumpió sin resultado."
+
+
+# Procesos de ejecución (PID y huella de arranque) cuyo final espera un hilo, y los que ya terminaron: uno que lanzó
+# otra instancia puede seguir figurando como vivo (zombi) hasta que lo recoge quien lo lanzó.
+_EXIT_WATCHED: set[tuple[int, str | None]] = set()
+# Por orden de final y con tope: uno de hace más de MAX_EXITED_RUNS finales ya lo recogió quien lo lanzó, y un PID
+# reutilizado no engaña a run_process_alive porque lleva otra huella de arranque.
+_EXITED: dict[tuple[int, str | None], None] = {}
+MAX_EXITED_RUNS = 1024
+_EXIT_LOCK = threading.Lock()
+
+
+def _remember_exit(key: tuple[int, str | None]) -> None:
+    """Anota el final de un proceso de ejecución, olvidando el más antiguo por encima de MAX_EXITED_RUNS (con _EXIT_LOCK)."""
+    _EXITED[key] = None
+    while len(_EXITED) > MAX_EXITED_RUNS:
+        del _EXITED[next(iter(_EXITED))]
+
+
+def run_process_alive(data: dict) -> bool:
+    """Comprueba si el proceso de una ejecución sigue activo y corresponde al arranque original."""
+    pid = data.get("pid")
+    saved_start = data.get("pid_start")
+    with _EXIT_LOCK:
+        if (pid, saved_start) in _EXITED:
+            return False
+    if not _pid_alive(pid):
+        return False
+    if saved_start:
+        current_start = _process_start_token(pid)
+        if current_start is not None and current_start != saved_start:
+            return False
+    return True
+
+
+def watch_run_exit(pid: int, pid_start: str | None, proc: subprocess.Popen | None = None) -> None:
+    """
+    Espera en un hilo, sin sondeo, a que termine el proceso de una ejecución y avisa del cambio del estado vivo: su
+    final (completada, a la espera del usuario o con error) ya está en SQLite cuando termina. Con proc, el que lanzó
+    este servidor (start_server_run), lo espera con Popen.wait y así lo recoge; si no, por su PID.
+    """
+    key = (pid, pid_start)
+    with _EXIT_LOCK:
+        if key in _EXIT_WATCHED or key in _EXITED:
+            return
+        _EXIT_WATCHED.add(key)
+
+    def wait():
+        if proc is not None:
+            proc.wait()
+            exited = True
+        else:
+            exited = wait_pid_exit(pid, None)
+        if exited is None:
+            return  # No se puede esperar: se queda en _EXIT_WATCHED para no reintentarlo.
+        with _EXIT_LOCK:
+            _EXIT_WATCHED.discard(key)
+            _remember_exit(key)
+        notify_live_change()
+
+    threading.Thread(target=wait, name=f"run-exit-{pid}", daemon=True).start()
+
+
+def write_run_state(session: RunSession) -> None:
+    """Guarda atómicamente en SQLite el estado de la ejecución, si alguien la sigue (state_conversation_id)."""
+    if not session.state_conversation_id:
+        return
+    now = int(time.time() * 1000)
+    session.updated_at = now
+    warnings = list(session.warnings)
+    if session.warnings_omitted:
+        warnings.append(f"… y {session.warnings_omitted} permiso(s) denegado(s) más")
+    payload = {
+        "run_id": session.run_id,
+        "conversation_id": session.state_conversation_id,
+        "pid": session.pid,
+        "pid_start": session.pid_start,
+        "started_at": session.started_at,
+        "updated_at": session.updated_at,
+        "status": session.status,
+        "step_text": session.step_text,
+        "pending": session.pending,
+        "error": session.error,
+        "finished_at": None if session.status == "running" else now,
+        "result_text": session.result_text,
+        "warnings": warnings,
+        "usage": session.usage,
+    }
+    upsert_run_state(payload)
+
+
+def discard_unstarted_run(session: RunSession | None) -> None:
+    """Una ejecución que sale antes de lanzar su runner (sin Node, sin puerto...) no deja
+    fila en runs: borra la suya (la de su run_id; la de otra ejecución de la conversación no se toca)."""
+    if session is None or session.runner_started or not session.state_conversation_id:
+        return
+    try:
+        row = get_run_state(session.state_conversation_id)
+    except (ValueError, sqlite3.Error, OSError):
+        return
+    if row and row.get("run_id") == session.run_id:
+        remove_run_state(session.state_conversation_id)
+
+
+def remove_run_state(conversation_id: str | None) -> None:
+    """Elimina de SQLite el estado de la ejecución de la conversación al cancelarla."""
+    if not conversation_id:
+        return
+    try:
+        delete_run_state(conversation_id)
+    except ValueError:
+        pass  # Un identificador no válido nunca tuvo estado guardado.
+    except (sqlite3.Error, OSError) as err:
+        log_event(f"[zerochat] No se pudo borrar el estado de la ejecución de '{conversation_id}': {err}", level="warning")
+
+
+def list_server_runs(focus_conversation_id: str | None = None) -> tuple[list[dict], dict | None]:
+    """
+    Lee las ejecuciones en la tabla `runs` de SQLite. Si un proceso 'running' ya murió,
+    lo marca como 'error'. Devuelve (runs, focus_run), donde runs es una lista ligera de las que no han
+    terminado bien, ordenada por started_at, y focus_run es el detalle completo (también de una 'completed',
+    con su respuesta y sus avisos) si coincide con focus_conversation_id.
+    En un servidor de ejecución (--prompt o --conversation) devuelve ([], None) para que el propio
+    worker no se bloquee ni omita el guardado de su conversación.
+    """
+    if RUN_SESSION is not None:
+        return [], None
+    entries = []
+    clean_focus_id = focus_conversation_id.strip() if (isinstance(focus_conversation_id, str) and focus_conversation_id.strip()) else None
+
+    for data in list_run_states():
+        conv_id = data.get("conversation_id")
+        if not conv_id or not isinstance(conv_id, str):
+            continue
+
+        status = data.get("status")
+        if status == "running" and run_process_alive(data):
+            watch_run_exit(data["pid"], data.get("pid_start"))
+        elif status == "running":
+            now = int(time.time() * 1000)
+            status = "error"
+            data["status"] = "error"
+            data["error"] = "El proceso de ejecución terminó inesperadamente."
+            data["updated_at"] = now
+            data["finished_at"] = now
+            # Aunque no se pueda guardar, el latido ya la entrega en error.
+            try:
+                upsert_run_state(data)
+            except (sqlite3.Error, OSError) as err:
+                log_event(f"[zerochat] No se pudo marcar en error la ejecución de '{conv_id}': {err}", level="warning")
+
+        light = {
+            "conversation_id": conv_id,
+            "run_id": data.get("run_id"),
+            "status": status
+        }
+        started_at = data.get("started_at", 0)
+        entries.append((started_at, light, data))
+
+    # Filas sin conversación de ejecuciones que ya no siguen (fallaron antes de guardarla): no son de nadie.
+    try:
+        orphans = set(delete_orphan_run_states())
+    except (sqlite3.Error, OSError) as err:
+        log_event(f"[zerochat] No se pudieron limpiar las ejecuciones sin conversación: {err}", level="warning")
+        orphans = set()
+    entries = [entry for entry in entries if entry[1]["conversation_id"] not in orphans]
+    entries.sort(key=lambda item: item[0])
+    # Las completadas solo interesan a quien sigue su conversación: el latido no las arrastra todas.
+    runs = [item[1] for item in entries if item[1]["status"] != "completed"]
+
+    focus_run = None
+    if clean_focus_id:
+        for _, _, full_data in entries:
+            if full_data.get("conversation_id") == clean_focus_id:
+                # La interfaz recarga la conversación grabada cuando cambia esta fecha (el runner graba cada paso).
+                focus_run = {**full_data, "conversation_updated_at": _conversation_updated_at(clean_focus_id)}
+                break
+
+    return runs, focus_run
+
+
+def _conversation_updated_at(conversation_id: str) -> int | None:
+    try:
+        return get_conversation_updated_at(conversation_id)
+    except ValueError:
+        return None
+
+
+def _run_target(params: dict) -> tuple[str, dict, str, str]:
+    """La conversación de la ejecución y el nombre de su perfil: el pedido o, si no, el de la conversación."""
+    conv_id = params.get("conversation_id")
+    if not isinstance(conv_id, str) or not conv_id.strip():
+        raise ValueError("conversation_id requerido.")
+    clean_conv_id = _validate_conversation_id(conv_id)
+    conv = get_conversation(clean_conv_id)
+    if conv is None:
+        raise ValueError(f"Conversación '{clean_conv_id}' no encontrada.")
+    # Una conversación de agente se reanuda con el perfil de su lanzamiento, no con el que pida la interfaz.
+    launch = get_conversation_launch(clean_conv_id) if conv.get("agent") else None
+    profile = (launch or {}).get("profile") or params.get("profile")
+    if not isinstance(profile, str) or not profile.strip():
+        conv_profile = conv.get("profileId")
+        if not isinstance(conv_profile, str) or not conv_profile.strip():
+            raise ValueError("profile requerido.")
+        profile = conv_profile.strip()
+    profile_entry = get_general_profile(profile) or get_general_profile_by_name(profile)
+    if not profile_entry:
+        raise ValueError(f"Perfil del servidor '{profile}' no encontrado.")
+    return clean_conv_id, conv, profile_entry.get("name", profile.strip()), profile_entry.get("id", profile.strip())
+
+
+def check_no_active_run(conv_id: str, own_run_id: str | None = None):
+    """Una conversación solo tiene una ejecución en marcha. `own_run_id` es la del proceso que pregunta: el hijo que
+    lanza zerochat/run/start ya está anotado con su run_id antes de arrancar y no se cuenta como otra."""
+    existing = get_run_state(conv_id)
+    if existing and existing.get("status") == "running" and existing.get("run_id") != own_run_id and run_process_alive(existing):
+        raise ValueError(f"Ya hay una ejecución en marcha para la conversación '{conv_id}'.")
+
+
+def running_run_count() -> int:
+    """Ejecuciones en marcha con su proceso vivo en toda la máquina: las que cuenta MAX_CONCURRENT_RUNS."""
+    return sum(1 for data in list_run_states() if data.get("status") == "running" and run_process_alive(data))
+
+
+def check_run_capacity():
+    """ValueError si ya hay MAX_CONCURRENT_RUNS ejecuciones vivas. Dos lanzamientos en el mismo instante pueden pasar
+    uno de más, y una ejecución arrancada a mano (zerochat --prompt) no se frena, aunque cuenta."""
+    if running_run_count() >= MAX_CONCURRENT_RUNS:
+        raise ValueError(f"Too many runs in progress ({MAX_CONCURRENT_RUNS} at a time on this machine): "
+                         "wait for one to finish before starting another.")
+
+
+def _set_run_flag(env: dict[str, str], name: str, value: str | None) -> None:
+    if value:
+        env[name] = value
+    else:
+        env.pop(name, None)
+
+
+def start_server_run(params: dict) -> dict:
+    """Inicia una ejecución en segundo plano para una conversación, en su proyecto o, si no tiene, en la carpeta general."""
+    if not isinstance(params, dict):
+        raise ValueError("Parámetros no válidos.")
+    clean_conv_id, conv, profile_name, profile_id = _run_target(params)
+    check_no_active_run(clean_conv_id)
+    check_run_capacity()
+
+    prompt = params.get("prompt")
+    if prompt is not None and not isinstance(prompt, str):
+        raise ValueError("prompt debe ser una cadena o null.")
+
+    tool_security = params.get("tool_security")
+    if tool_security is not None and not isinstance(tool_security, dict):
+        raise ValueError("tool_security debe ser un objeto o null.")
+    subagents = params.get("subagents", False)
+    if not isinstance(subagents, bool):
+        raise ValueError("subagents debe ser true o false.")
+    reasoning = params.get("reasoning")
+    if reasoning is not None and (not isinstance(reasoning, str) or reasoning not in RUN_REASONING_LEVELS):
+        raise ValueError(f"reasoning debe ser uno de: {', '.join(RUN_REASONING_LEVELS)}")
+    allow_project_write = params.get("allow_project_write", False)
+    if not isinstance(allow_project_write, bool):
+        raise ValueError("allow_project_write debe ser true o false.")
+
+    require_run_executable(profile_name, for_model=False)
+
+    project = conv.get("project")
+    if project and not Path(project).is_dir():
+        raise ValueError(f"La carpeta del proyecto de la conversación ya no existe: {project}")
+
+    run_id = secrets.token_urlsafe(24)
+    cmd = [sys.executable, str(Path(__file__).resolve()), "--conversation", clean_conv_id, f"--profile={profile_name}"]
+    if prompt:
+        cmd.append(f"--prompt={prompt}")
+
+    env = dict(os.environ)
+    env["ZEROCHAT_RUN_ID"] = run_id
+    if tool_security:
+        env["ZEROCHAT_RUN_SECURITY"] = json.dumps(tool_security, ensure_ascii=False)
+    is_chat = not conv.get("agent")
+    _set_run_flag(env, ZEROCHAT_RUN_SUBAGENTS_ENV, "1" if subagents and is_chat else None)
+    _set_run_flag(env, ZEROCHAT_RUN_REASONING_ENV, reasoning if reasoning and is_chat else None)
+    _set_run_flag(env, ZEROCHAT_RUN_PROJECT_WRITE_ENV, "1" if allow_project_write else None)
+
+    now = int(time.time() * 1000)
+    mark_conversation_server_run(clean_conv_id, profile_id, reasoning if reasoning and is_chat else None)
+
+    proc = subprocess.Popen(
+        cmd,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        start_new_session=DETECTED_OS != "windows" and hasattr(os, "setsid"),
+        env=env,
+        cwd=project or str(get_no_project_dir())
+    )
+
+    payload = {
+        "run_id": run_id,
+        "conversation_id": clean_conv_id,
+        "pid": proc.pid,
+        "pid_start": _process_start_token(proc.pid),
+        "started_at": now,
+        "updated_at": now,
+        "status": "running",
+        "step_text": "",
+        "pending": None,
+        "error": None
+    }
+    upsert_run_state(payload)
+    watch_run_exit(proc.pid, payload["pid_start"], proc)
+
+    return {"ok": True, "run_id": run_id, "conversation_id": clean_conv_id, "status": "running"}
+
+
+def launch_run_file(request: dict, cwd: Path) -> dict:
+    """
+    Lanza `zerochat --run-file -` con la petición ya validada (con su conversation_id) en la carpeta cwd, separado de
+    este proceso: no es un comando de run_command, así que sigue aunque esta ejecución termine. Su fila de runs queda
+    en marcha con el run_id que recibe en ZEROCHAT_RUN_ID antes de que arranque. ValueError si no se puede lanzar.
+    """
+    conv_id = request["conversation_id"]
+    # Antes de lanzar nada: una petición que no se puede escribir no deja un proceso esperando ni una fila en marcha.
+    data = run_request_bytes(request)
+    check_no_active_run(conv_id)
+    check_run_capacity()
+    effective_profile, _, _, _ = resolve_run_profiles(request.get("profile"), request.get("fallbackProfile"), for_model=True)
+    require_run_executable(effective_profile, for_model=True)
+    run_id = secrets.token_urlsafe(24)
+    env = {key: value for key, value in os.environ.items() if key != "ZEROCHAT_ACP_TOOLS" and not key.startswith("ZEROCHAT_RUN_")}
+    env["ZEROCHAT_RUN_ID"] = run_id
+    proc = subprocess.Popen(
+        [sys.executable, str(Path(__file__).resolve()), "--run-file", "-"],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        start_new_session=DETECTED_OS != "windows" and hasattr(os, "setsid"),
+        env=env,
+        cwd=str(cwd),
+    )
+    now = int(time.time() * 1000)
+    payload = {"run_id": run_id, "conversation_id": conv_id, "pid": proc.pid, "pid_start": _process_start_token(proc.pid),
+               "started_at": now, "updated_at": now, "status": "running", "step_text": "", "pending": None, "error": None}
+    upsert_run_state(payload)
+    watch_run_exit(proc.pid, payload["pid_start"], proc)
+
+    def write_request():
+        # Hasta RUN_FILE_MAX_BYTES no caben en la tubería: la escritura espera a que el hijo lea, fuera de este hilo.
+        try:
+            if proc.stdin is not None:
+                proc.stdin.write(data)
+                proc.stdin.close()
+        except OSError:
+            pass  # Si el proceso ya terminó, su final queda en su fila (watch_run_exit) como el de cualquier ejecución.
+
+    threading.Thread(target=write_request, name=f"run-file-stdin-{proc.pid}", daemon=True).start()
+    return {"run_id": run_id, "pid": proc.pid}
+
+
+def cancel_server_run(conversation_id: str) -> dict:
+    """Cancela una ejecución en segundo plano: termina el proceso si sigue en marcha y elimina su estado."""
+    if not isinstance(conversation_id, str) or not conversation_id.strip():
+        raise ValueError("conversation_id requerido.")
+    clean_conv_id = _validate_conversation_id(conversation_id)
+    data = get_run_state(clean_conv_id)
+    if data:
+        if data.get("status") == "running" and run_process_alive(data):
+            _kill_process_tree(data.get("pid"), grace_seconds=0.05)
+        remove_run_state(clean_conv_id)
+    return {"cancelled": True}
+
+
+def _approved_call(tool_security) -> tuple[str, dict] | None:
+    """(nombre, argumentos) de tool_decision, la llamada que la persona aprobó al reanudar; None sin aprobación."""
+    decision = tool_security.get("tool_decision") if isinstance(tool_security, dict) else None
+    if not isinstance(decision, dict):
+        return None
+    tool_name, args, choice = decision.get("toolName"), decision.get("args"), decision.get("decision")
+    choice = choice.get("decision") if isinstance(choice, dict) else choice
+    if not isinstance(tool_name, str) or not tool_name or not isinstance(args, dict) or choice in (None, "deny"):
+        return None
+    return tool_name, args
+
+
+# Entradas que recuerda un controlador de cada clase: pasado el tope, se olvidan las más antiguas.
+CONTROLLER_MEMORY_MAX = 1000
+
+
+def _remember(entries: dict, key, value) -> None:
+    entries.pop(key, None)
+    entries[key] = value
+    while len(entries) > CONTROLLER_MEMORY_MAX:
+        del entries[next(iter(entries))]
+
+
+class ControllerState:
+    """Lo que un controlador recuerda mientras vive: las conversaciones que lanzó con launch_agent
+    ({id: {agent, project, run_id, updatedAt}}), que check_agents ve desde el lanzamiento, antes de que el agente las
+    guarde, y las respuestas finales ya entregadas, por (conversación, run_id) -> (result_chars, partial), que el
+    listado no repite ni relee en conversaciones cortadas. Lo tiene cada ejecución y cada conversación del servidor de
+    la interfaz, que lo comparte entre los hilos de sus peticiones: se lee y se cambia con estos métodos, bajo su cerrojo."""
+    def __init__(self):
+        self.controller_lock = threading.Lock()
+        self.launched_agents: dict[str, dict] = {}
+        self.delivered_results: dict[tuple[str, str], tuple[int, bool]] = {}
+
+    def remember_launch(self, conv_id: str, meta: dict) -> None:
+        with self.controller_lock:
+            _remember(self.launched_agents, conv_id, meta)
+
+    def launched(self) -> dict[str, dict]:
+        """Copia de las conversaciones lanzadas, para recorrerla sin el cerrojo."""
+        with self.controller_lock:
+            return dict(self.launched_agents)
+
+    def delivered(self, key: tuple[str, str]) -> tuple[int, bool] | None:
+        with self.controller_lock:
+            return self.delivered_results.get(key)
+
+    def mark_delivered(self, key: tuple[str, str], value: tuple[int, bool]) -> None:
+        with self.controller_lock:
+            _remember(self.delivered_results, key, value)
+
+    def forget(self, conv_id: str) -> None:
+        """Olvida una conversación borrada: si no, check_agents la seguiría mostrando como lanzada y sin guardar."""
+        with self.controller_lock:
+            self.launched_agents.pop(conv_id, None)
+            for key in [key for key in self.delivered_results if key[0] == conv_id]:
+                del self.delivered_results[key]
+
+
+# El del servidor de la interfaz, que es de un solo usuario: uno para todas sus conversaciones y pestañas, en memoria
+# hasta que el servidor se cierra, como el de una ejecución.
+INTERFACE_CONTROLLER = ControllerState()
+
+
+def forget_conversations(conversation_ids) -> None:
+    """Olvida en los controladores de este proceso (el de la interfaz y el de su ejecución) conversaciones que se van
+    a borrar: si no, check_agents las seguiría mostrando como lanzadas y sin guardar."""
+    session = current_run_session()
+    controllers = (INTERFACE_CONTROLLER, session) if session is not None else (INTERFACE_CONTROLLER,)
+    for conversation_id in conversation_ids:
+        for controller in controllers:
+            controller.forget(conversation_id)
+
+
+class RunSession(ControllerState):
+    """Estado de la ejecución: prompt, opciones, último progreso, exportación, resultado y motivo de un final sin él."""
+    def __init__(self, prompt: str | None = None, profile: str | None = None, export_path: Path | None = None,
+                 conversation_id: str | None = None, run_id: str | None = None,
+                 tool_security: dict | None = None, profile_data: dict | None = None,
+                 new_conversation_id: str | None = None, system_data_prompt: str | None = None,
+                 max_steps: int | None = None, timeout_seconds: int | None = None, project_mode: bool | None = None,
+                 agent: str | None = None, launch: dict | None = None, controller: bool = False,
+                 track_run: bool = False, reasoning: str | None = None, subagents: bool = False, browser_session: str | None = None,
+                 fallback_profile: str | None = None, reasoning_explicit: bool | None = None,
+                 persist_state: bool = True, allow_project_write: bool = False, describe_images: dict | None = None,
+                 semaphore: str | None = None, semaphore_timeout_seconds: int | None = None,
+                 notify: str = "never"):
+        super().__init__()
+        env_run_id = os.environ.get("ZEROCHAT_RUN_ID", "").strip()
+        self.run_id = run_id.strip() if (run_id and isinstance(run_id, str) and run_id.strip()) else (env_run_id or secrets.token_urlsafe(24))
+        self.conversation_id = conversation_id
+        # Sin --conversation, la conversación nueva que guarda la ejecución: la de --run-file o, si no, una que elige el
+        # servidor (mismo formato que createId('session')). A ella se ata la credencial del runner, que no puede escribir
+        # en ninguna otra.
+        self.new_conversation_id = None if conversation_id else (new_conversation_id or f"session_{uuid.uuid4()}")
+        # Conversación cuyo estado se guarda en la tabla runs: la que indicó quien lanzó la ejecución (--conversation o
+        # --run-file), o cualquier ejecución con agent / --run-file aunque cree id nuevo; un --prompt suelto no deja fila.
+        # Un proceso auxiliar (acp_tools) pasa persist_state=False para no pisar la fila de la ejecución padre.
+        self.state_conversation_id = (
+            (conversation_id or new_conversation_id or (self.new_conversation_id if (agent or track_run) else None))
+            if persist_state else None
+        )
+        self.prompt = prompt
+        # systemDataPrompt de --run-file: sustituye al del proyecto solo en esta ejecución (run_project_environment).
+        self.system_data_prompt = system_data_prompt
+        # agent de --run-file: marca la conversación nueva como de ese agente (run_conversation_meta).
+        self.agent = agent
+        # Petición de lanzamiento de un agente (--run-file): finish_run la guarda en su conversación.
+        self.launch = launch
+        # Controladora: la de controller: true de --run-file o la de un chat lanzado en segundo plano con «Subagentes»
+        # (nunca la de un agente). Publica y autoriza las herramientas del controlador solo en esta ejecución.
+        self.controller = bool(controller or (subagents and not agent and not track_run))
+        # browserSession de --run-file: sesión nombrada de Playwright (--user-data-dir por proyecto y motor).
+        self.browser_session = browser_session
+        # semaphore y semaphoreTimeout de --run-file: semáforo nombrado en ~/zerochat/locks/ y su plazo máximo de espera.
+        self.semaphore = semaphore
+        self.semaphore_timeout_seconds = semaphore_timeout_seconds
+        # notify de --run-file: never | attention | always (aviso determinista por ntfy al terminar la ejecución).
+        self.notify = notify or "never"
+        # projectMode de --run-file: si el runner inyecta las normas y el estado del proyecto; None (--prompt y
+        # --conversation) deja el modo proyecto por defecto del runner.
+        self.project_mode = project_mode
+        # reasoning de --run-file (o de su lanzamiento al continuarla): el runner lo aplica tras activar el perfil;
+        # None (--prompt, --conversation de un chat) deja el del perfil. Un perfil agy-cli solo sustituye el sufijo
+        # de nivel cuando el reasoning se pidió de forma explícita.
+        self.reasoning = reasoning
+        self.reasoning_explicit = (reasoning is not None) if reasoning_explicit is None else bool(reasoning_explicit)
+        # Límites de --run-file: el de pasos lo aplica el bucle del runner y el de tiempo, run_supervisor.
+        self.max_steps = max_steps
+        self.timeout_seconds = timeout_seconds
+        self.started_monotonic = time.monotonic()
+        # Perfil (nombre o id) que la interfaz usa solo en esta ejecución; por defecto, local del servidor.
+        self.profile = profile
+        self.profile_data = profile_data
+        # Perfil de respaldo de --run-file (nombre) y el que la ejecución usa de verdad: el principal salvo que el turno
+        # no llegue a su modelo y se repita con el de respaldo (take_fallback). La conversación queda con el id del usado
+        # en profileId (used_profile_id).
+        self.fallback_profile = fallback_profile
+        self.used_profile = profile
+        self.allow_project_write = bool(allow_project_write)
+        # describeImages de --run-file con sus topes de tamaño: el runner describe las imágenes de esa rama, y solo de
+        # ella, con zerochat/run/rag/* en lugar de hacer un turno de chat.
+        self.describe_images = describe_images
+        # Fichero donde se escribe la conversación exportada (formato por su extensión); None, sin exportar.
+        self.export_path = export_path
+        self.exported = False
+        self.export_error: str | None = None
+        if tool_security is not None:
+            self.tool_security = tool_security
+        elif os.environ.get("ZEROCHAT_RUN_SECURITY"):
+            try:
+                self.tool_security = json.loads(os.environ["ZEROCHAT_RUN_SECURITY"])
+            except (json.JSONDecodeError, TypeError):
+                self.tool_security = None
+        else:
+            self.tool_security = None
+        self._approved_call = _approved_call(self.tool_security)
+        self.lock = threading.Lock()
+        self.prompt_delivered = False
+        self.result: dict | None = None
+        self.stop_reason: str | None = None
+        self.finished = threading.Event()
+        self._wake: threading.Event | None = None
+        self.pid = os.getpid()
+        self.pid_start = _process_start_token(self.pid)
+        self.started_at = int(time.time() * 1000)
+        self.updated_at = self.started_at
+        self.status = "running"
+        self.step_text = ""
+        self.pending: dict | None = None
+        self.error: str | None = None
+        # Tipo del fallo (RUN_ERROR_MODEL_UNAVAILABLE) o None: decide si se pasa al perfil de respaldo.
+        self.error_kind: str | None = None
+        self.result_text: str | None = None
+        self.warnings: list[str] = []
+        self.warnings_omitted = 0
+        # Tokens acumulados que informa el runner (zerochat/run/usage); None hasta su primera llamada al modelo.
+        self.usage: dict | None = None
+        self.runner_token: str | None = None
+        # Si llegó a lanzarse el runner de Node: antes de eso, salir no deja fila (discard_unstarted_run).
+        self.runner_started = False
+        write_run_state(self)
+
+    def set_wake_event(self, event: threading.Event | None) -> None:
+        """Asocia un evento compartido al que despertar cuando llegue el resultado."""
+        with self.lock:
+            self._wake = event
+            if event is not None and self.finished.is_set():
+                event.set()
+
+    def add_warning(self, text: str, label: str = "Permiso denegado") -> None:
+        """Anota un aviso (por defecto, un permiso denegado): en la fila de runs, para quien sigue la ejecución, y en
+        stderr, para una persona."""
+        console_error(timestamp_message(f"[run] {label}: {text}"))
+        with self.lock:
+            if len(self.warnings) < RUN_WARNINGS_MAX:
+                self.warnings.append(_capped(text, RUN_PROGRESS_TEXT_MAX))
+            else:
+                self.warnings_omitted += 1
+            write_run_state(self)
+
+    def reach_limit(self, message: str) -> bool:
+        """Termina la ejecución en un límite, si no tenía ya resultado; despierta a quien la espera."""
+        with self.lock:
+            if self.result is not None:
+                return False
+            self.result = {"limit": message}
+            self.status = "limit"
+            self.error = message
+            write_run_state(self)
+        self.signal_finished()
+        return True
+
+    def _finish(self, result: dict, status: str, **fields) -> bool:
+        """Fija el resultado de la ejecución, si no tenía ya uno, y despierta a quien la espera."""
+        with self.lock:
+            if self.result is not None:
+                return False
+            self.result = result
+            self.status = status
+            for name, value in fields.items():
+                setattr(self, name, value)
+            write_run_state(self)
+        self.signal_finished()
+        return True
+
+    def complete(self, text: str) -> bool:
+        return self._finish({"text": text}, "completed", result_text=text)
+
+    def fail(self, error: str, kind: str | None = None) -> bool:
+        return self._finish({"error": error}, "error", error=error, error_kind=kind)
+
+    def pause(self, needs_input: dict) -> bool:
+        """Termina la ejecución a la espera de la persona (ask_user o tool_approval)."""
+        return self._finish({"needs_input": needs_input}, "needs_input", pending=needs_input)
+
+    def set_step(self, text: str) -> None:
+        with self.lock:
+            self.step_text = _capped(text, RUN_PROGRESS_TEXT_MAX)
+            write_run_state(self)
+
+    def signal_finished(self) -> None:
+        """Marca la ejecución como terminada y despierta a quien la espera con set_wake_event."""
+        self.finished.set()
+        with self.lock:
+            wake = self._wake
+        if wake is not None:
+            wake.set()
+
+    def approved_call(self) -> tuple[str, dict] | None:
+        """La llamada que la persona aprobó al reanudar y que aún no se ha consumido, si la hay."""
+        with self.lock:
+            return self._approved_call
+
+    def take_approved_call(self, tool_name: str, args: dict) -> bool:
+        """Si es la llamada que la persona aprobó en la tarjeta pausada (mismo nombre y argumentos), la consume:
+        su reto lo contesta este servidor, una sola vez, porque la credencial del runner no puede resolver retos."""
+        with self.lock:
+            if self._approved_call is None or self._approved_call != (tool_name, args):
+                return False
+            self._approved_call = None
+            return True
+
+
+RUN_SESSION: RunSession | None = None
+
+
+def set_run_session(session: RunSession | None):
+    """Fija la ejecución desatendida de este proceso (None si atiende a la interfaz)."""
+    global RUN_SESSION
+    RUN_SESSION = session
+
+
+def current_run_session() -> RunSession | None:
+    """Ejecución desatendida de este proceso, o None si atiende a la interfaz."""
+    return RUN_SESSION
+
+
+def run_project_environment(env: dict) -> dict:
+    """El entorno del proyecto que recibe la interfaz, sin escribir nada en SQLite: en una ejecución, con su
+    systemDataPrompt propio en lugar del guardado."""
+    session = RUN_SESSION
+    if session is None or session.system_data_prompt is None:
+        return env
+    return {**env, "systemDataPrompt": session.system_data_prompt}
+
+
+def used_profile_id(session: RunSession) -> str | None:
+    """Id del perfil que la ejecución usa de verdad (el de respaldo tras take_fallback): el `profileId` que se guarda en su
+    conversación, siempre id y nunca nombre, porque la interfaz lo busca por id. None si el perfil no está en el servidor."""
+    return (session.profile_data or {}).get("id")
+
+
+def run_conversation_meta(session_meta, session: RunSession | None = None):
+    """La cabecera de una conversación que se guarda en una ejecución: añade `agent` a la nueva y, si tiene `launch`
+    (--run-file con agente, nueva o continuada), incluye `launch`, `serverRun` y `profileId` (el id del perfil usado)
+    desde el primer guardado."""
+    session = RUN_SESSION if session is None else session
+    if session is None or not isinstance(session_meta, dict):
+        return session_meta
+    target_id = session.conversation_id or session.new_conversation_id
+    if not target_id or session_meta.get("id") != target_id:
+        return session_meta
+    patched = dict(session_meta)
+    if session.agent and session_meta.get("id") == session.new_conversation_id:
+        patched["agent"] = session.agent
+    if session.launch:
+        patched["launch"] = session.launch
+        patched["serverRun"] = True
+        profile_id = used_profile_id(session)
+        if profile_id:
+            patched["profileId"] = profile_id
+    return patched
+
+
+def _rpc_start(params: dict, _ctx: SecurityContext, session: RunSession | None) -> RpcOutcome:
+    if session is not None:
+        return rpc_error(METHOD_NOT_FOUND, "No disponible dentro de un proceso de ejecución.")
+    try:
+        return rpc_result(start_server_run(params))
+    except ValueError as exc:
+        return rpc_error(INVALID_PARAMS, str(exc))
+    except OSError as exc:
+        return rpc_error(INTERNAL_ERROR, f"Error al iniciar ejecución en servidor: {exc}", str(exc))
+
+
+def _rpc_cancel(params: dict, ctx: SecurityContext, session: RunSession | None) -> RpcOutcome:
+    if session is not None:
+        return rpc_error(METHOD_NOT_FOUND, "No disponible dentro de un proceso de ejecución.")
+    try:
+        return rpc_result(cancel_server_run(params.get("conversation_id")))
+    except ValueError as exc:
+        return rpc_error(INVALID_PARAMS, str(exc))
+    except OSError as exc:
+        return rpc_error(INTERNAL_ERROR, f"Error al cancelar ejecución en servidor: {exc}", str(exc))
+
+
+def _rpc_prompt(params: dict, session: RunSession) -> RpcOutcome:
+    with session.lock:
+        if session.prompt_delivered:
+            return rpc_error(INVALID_PARAMS, "El prompt ya se entregó.")
+        session.prompt_delivered = True
+    export_format = RUN_EXPORT_FORMATS[session.export_path.suffix.lower()] if session.export_path else None
+    # tool_security lo aplica este servidor: las políticas (reset_session_authorizations) y la llamada aprobada en la
+    # tarjeta pausada (take_approved_call), así que el runner no recibe nada de él.
+    return rpc_result({"prompt": session.prompt, "conversation_id": session.conversation_id,
+                       "new_conversation_id": session.new_conversation_id, "profile": session.profile,
+                       "profile_data": session.profile_data,
+                       # Para switch_model, que busca por nombre: el runner no puede listar los perfiles con su credencial.
+                       # El listado no lleva API keys; la del que active la pide con zerochat/run/profile.
+                       "profiles": list_general_profiles(),
+                       "export": export_format, "max_steps": session.max_steps, "project_mode": session.project_mode,
+                       "reasoning": session.reasoning, "subagents": session.controller,
+                       "describe_images": session.describe_images})
+
+
+def take_fallback(session: RunSession) -> bool:
+    """Si el turno no llegó al modelo (RUN_ERROR_MODEL_UNAVAILABLE) y la ejecución tiene perfil de respaldo sin usar,
+    prepara la sesión para repetirlo con él, una sola vez, por su motor (runner de Node o agente CLI): el perfil pasa a
+    ser el usado y el aviso queda en la fila de runs. Si el intento fallido ya guardó el mensaje del usuario, el de
+    respaldo continúa esa conversación en lugar de añadirlo otra vez."""
+    with session.lock:
+        if (session.error_kind != RUN_ERROR_MODEL_UNAVAILABLE or not session.fallback_profile
+                or session.used_profile == session.fallback_profile):
+            return False
+        failed_profile, reason = session.used_profile, session.error
+    match = get_general_profile_by_name(session.fallback_profile)
+    profile_data = get_general_profile_with_key(match["id"]) if match else None
+    if profile_data is None:
+        return False
+    target = session.conversation_id or session.new_conversation_id
+    stored = get_conversation(target) if target else None
+    history = stored.get("history") if isinstance(stored, dict) else None
+    saved_turn = bool(history) and history[-1].get("role") == "user"
+    with session.lock:
+        session.profile = session.used_profile = profile_data["name"]
+        session.profile_data = profile_data
+        if saved_turn:
+            session.prompt = None
+            session.conversation_id = target
+        session.result = session.error = session.error_kind = session.result_text = session.pending = session.stop_reason = None
+        session.status = "running"
+        session.step_text = ""
+        session.prompt_delivered = False
+        session.finished.clear()
+        write_run_state(session)
+    session.add_warning(f"El perfil {failed_profile} no llegó a su modelo ({reason}): se repite el turno con el de "
+                        f"respaldo {profile_data['name']}", label="Aviso")
+    return True
+
+
+def _rpc_profile(params: dict, session: RunSession) -> RpcOutcome:
+    """Un perfil del servidor con su API key, para el runner que lo activa con switch_model; queda en el registro."""
+    profile_id = params.get("id")
+    profile = get_general_profile_with_key(profile_id) if isinstance(profile_id, str) else None
+    if profile is None:
+        return rpc_error(INVALID_PARAMS, "Perfil del servidor no encontrado.")
+    log_event(f"[run] Se entrega al runner el perfil {profile['name']} con su clave")
+    return rpc_result({"profile": profile})
+
+
+def _capped(text: str, limit: int) -> str:
+    return text[:limit] + ("…" if len(text) > limit else "")
+
+
+def _rpc_progress(params: dict, session: RunSession) -> RpcOutcome:
+    kind = params.get("kind")
+    text = params.get("text", "")
+    if not isinstance(kind, str) or not RUN_PROGRESS_KIND_PATTERN.fullmatch(kind) or not isinstance(text, str):
+        return rpc_error(INVALID_PARAMS, "Progreso no válido.")
+    # Un aviso del runner va a los avisos de la ejecución, no al paso.
+    if kind == "warning":
+        session.add_warning(text, label="Aviso")
+        return rpc_result({"ok": True})
+    truncated_step = _capped(text, RUN_PROGRESS_TEXT_MAX)
+    log_event(f"[run] {kind}{': ' + truncated_step if truncated_step else ''}")
+    with session.lock:
+        session.step_text = truncated_step
+        write_run_state(session)
+    return rpc_result({"ok": True})
+
+
+def _rpc_usage(params: dict, session: RunSession) -> RpcOutcome:
+    """Tokens acumulados de la ejecución hasta su último paso: el runner los manda tras cada llamada al modelo, así
+    que quedan en la fila aunque la ejecución se corte por tiempo o muera."""
+    usage = {key: params.get(key) for key in RUN_USAGE_COUNTERS}
+    estimated = params.get("estimated")
+    if any(isinstance(value, bool) or not isinstance(value, int) or not 0 <= value <= RUN_USAGE_MAX
+           for value in usage.values()) or not isinstance(estimated, bool):
+        return rpc_error(INVALID_PARAMS, "Consumo no válido.")
+    with session.lock:
+        session.usage = {**usage, "estimated": estimated}
+        write_run_state(session)
+    return rpc_result({"ok": True})
+
+
+def _rpc_export(params: dict, session: RunSession) -> RpcOutcome:
+    content = params.get("content")
+    if session.export_path is None or not isinstance(content, str):
+        return rpc_error(INVALID_PARAMS, "Exportación no pedida o sin contenido.")
+    with session.lock:
+        if session.exported:
+            return rpc_error(INVALID_PARAMS, "La exportación ya se recibió.")
+        try:
+            session.export_path.write_text(content, encoding="utf-8")
+        except OSError as exc:
+            session.export_error = f"No se pudo escribir {session.export_path}: {exc}"
+            return rpc_error(INTERNAL_ERROR, session.export_error)
+        session.exported = True
+    log_event(f"[run] Conversación exportada en {session.export_path}")
+    return rpc_result({"ok": True})
+
+
+def _rpc_result(params: dict, session: RunSession) -> RpcOutcome:
+    text = params.get("text")
+    error = params.get("error")
+    error_kind = params.get("error_kind")
+    if error_kind is not None and (error_kind != RUN_ERROR_MODEL_UNAVAILABLE or error is None):
+        return rpc_error(INVALID_PARAMS, f"error_kind solo puede ser {RUN_ERROR_MODEL_UNAVAILABLE}, junto a error.")
+    needs_input = params.get("needs_input")
+    is_text = isinstance(text, str) and error is None and needs_input is None
+    is_error = isinstance(error, str) and bool(error) and text is None and needs_input is None
+    limit = params.get("limit")
+    is_needs_input = (isinstance(needs_input, dict) and needs_input.get("kind") in RUN_NEEDS_INPUT_KINDS
+                      and isinstance(needs_input.get("text"), str) and text is None and error is None)
+    # El único límite que ve el runner es el de pasos; el de tiempo lo aplica este servidor.
+    is_limit = limit == "steps" and session.max_steps is not None and text is None and error is None and needs_input is None
+    if limit is not None and not is_limit:
+        return rpc_error(INVALID_PARAMS, "limit solo puede ser steps en una ejecución con maxSteps.")
+    if is_limit:
+        if not session.reach_limit(f"Límite de {session.max_steps} pasos alcanzado."):
+            return rpc_error(INVALID_PARAMS, "El resultado ya se recibió.")
+        return rpc_result({"ok": True})
+    if not (is_text or is_error or is_needs_input):
+        return rpc_error(INVALID_PARAMS, "El resultado lleva text, error, needs_input con kind y text, o limit.")
+    recorded = session.complete(text) if is_text else session.pause(needs_input) if is_needs_input else session.fail(error, error_kind)
+    if not recorded:
+        return rpc_error(INVALID_PARAMS, "El resultado ya se recibió.")
+    return rpc_result({"ok": True})
+
+
+def _describe_branch(session: RunSession) -> str:
+    """La rama de describeImages: el runner nunca elige otra."""
+    if not session.describe_images:
+        raise ValueError("Esta ejecución no describe imágenes.")
+    return session.describe_images["describeImages"]
+
+
+def _rpc_rag(handler):
+    """Un método zerochat/run/rag/* sobre la rama de la ejecución, con los errores de la base como parámetros no válidos."""
+    def call(params: dict, session: RunSession) -> RpcOutcome:
+        try:
+            return rpc_result(handler(_describe_branch(session), params))
+        except ValueError as exc:
+            return rpc_error(INVALID_PARAMS, str(exc))
+        except (sqlite3.Error, OSError) as exc:
+            return rpc_error(INTERNAL_ERROR, f"Error en la base de conocimiento: {exc}", str(exc))
+    return call
+
+
+def _rag_pending(branch_id: str, params: dict) -> dict:
+    return {**rag_pending_images(branch_id, params.get("after", 0)), "stats": rag_image_stats(branch_id)}
+
+
+# La interfaz del servidor principal lanza y detiene ejecuciones; la de una ejecución (con su run_id) le
+# pide el prompt e informa del progreso, la exportación y el resultado.
+RUN_CONTROL_METHODS = {"zerochat/run/start": _rpc_start, "zerochat/run/cancel": _rpc_cancel}
+RUN_SESSION_METHODS = {
+    "zerochat/run/prompt": _rpc_prompt,
+    "zerochat/run/profile": _rpc_profile,
+    "zerochat/run/progress": _rpc_progress,
+    "zerochat/run/usage": _rpc_usage,
+    "zerochat/run/export": _rpc_export,
+    "zerochat/run/result": _rpc_result,
+    # Las de una ejecución describeImages: imágenes pendientes con el recuento de la rama, una imagen con su contexto y
+    # guardar su descripción.
+    "zerochat/run/rag/pending": _rpc_rag(_rag_pending),
+    "zerochat/run/rag/image": _rpc_rag(lambda branch_id, p: rag_image_for_description(branch_id, p.get("documentId"), p.get("imageId"))),
+    "zerochat/run/rag/describe": _rpc_rag(lambda branch_id, p: rag_describe_image(
+        branch_id, p.get("documentId"), p.get("imageId"), p.get("text"), p.get("model"))),
+}
+
+
+def dispatch_run(method: str, params: dict, ctx: SecurityContext) -> RpcOutcome:
+    """Métodos zerochat/run/*: el control de ejecuciones y los de la interfaz abierta por el modo ejecución."""
+    params = params if isinstance(params, dict) else {}
+    session = RUN_SESSION
+    if method in RUN_CONTROL_METHODS:
+        return RUN_CONTROL_METHODS[method](params, ctx, session)
+    if session is None:
+        return rpc_error(METHOD_NOT_FOUND, "El servidor no está en modo ejecución.")
+    run_id = params.get("run_id")
+    if not isinstance(run_id, str) or not hmac.compare_digest(run_id, session.run_id):
+        return rpc_error(INVALID_PARAMS, "run_id no válido.")
+    return dispatch_table(RUN_SESSION_METHODS, method, params, session)
+
+
+def run_error(message: str):
+    """Motivo de un final sin respuesta: va a stderr aunque el registro esté desactivado (--log off)."""
+    session = RUN_SESSION
+    if session is not None and session.result is None:
+        with session.lock:
+            session.status = "error"
+            session.error = message
+            write_run_state(session)
+    console_error(timestamp_message(f"[run] {message}"))
+
+
+def announce_run_conversation(session: RunSession):
+    """
+    Con --run-file, una línea en stderr (también con --log off) con la conversación de la ejecución, para que un
+    orquestador de shell la siga sin HTTP: `[run] conversation_id=<id> new=<true|false>`, nueva si no existía.
+    """
+    console_error(f"[run] conversation_id={session.conversation_id or session.new_conversation_id} "
+                  f"new={'false' if session.conversation_id else 'true'}")
+
+
+def run_outcome(session: RunSession) -> tuple[int, str | None]:
+    """
+    Código de salida y texto para stdout: la respuesta final o, si se pausó, lo que espera del usuario; el motivo de un
+    fallo va a stderr. Una exportación pedida que no se escribió convierte un final correcto en error sin quitar la respuesta.
+    """
+    if session.export_path and not session.exported:
+        run_error(session.export_error or f"La interfaz no envió la conversación para {session.export_path}.")
+    if session.result is None:
+        run_error(session.stop_reason or session.error or RUN_INTERRUPTED_ERROR)
+        return RUN_EXIT_NO_RESULT, None
+    if "limit" in session.result:
+        console_error(timestamp_message(f"[run] {session.result['limit']} Lo hecho queda grabado en la conversación."))
+        return RUN_EXIT_LIMIT, None
+    if "error" in session.result:
+        run_error(f"Error de generación: {session.result['error']}")
+        return RUN_EXIT_ERROR, None
+    if "needs_input" in session.result:
+        pending = session.result["needs_input"]
+        console_error(timestamp_message("[run] Ejecución pausada a la espera del usuario."))
+        if pending["kind"] == "tool_approval":
+            return RUN_EXIT_NEEDS_INPUT, f"Pendiente de aprobar la herramienta {pending['text']}."
+        return RUN_EXIT_NEEDS_INPUT, pending["text"]
+    log_event("[run] Ejecución terminada.")
+    if session.export_path and not session.exported:
+        return RUN_EXIT_ERROR, session.result["text"]
+    return RUN_EXIT_DONE, session.result["text"]
+
+# --- rag.rpc ---
+"""Métodos JSON-RPC zerochat/rag/* con los que el panel RAG gestiona la base de conocimiento del servidor.
+
+Los usa la persona desde la interfaz (no son herramientas del modelo) y la credencial del runner no los alcanza.
+"""
+
+
+
+
+# Agente de las ejecuciones que describen imágenes: así aparecen en el historial de Agentes.
+RAG_DESCRIBE_AGENT = "rag-images"
+
+def _delete_branch(branch_id) -> bool:
+    """Borra la rama y la quita de las ramas activas de todos los proyectos."""
+    deleted = rag_delete_branch(branch_id)
+    remove_project_rag_branch(branch_id)
+    return deleted
+
+
+def _launch_description(params: dict, ctx: SecurityContext) -> dict:
+    """Lanza en el proyecto de la petición una ejecución describeImages de la rama con el perfil elegido (de modelo,
+    no de agente CLI), sus topes de tamaño y la instrucción de cada imagen (prompt), validada como su run-file."""
+    branch = rag_get_branch(params.get("branchId"))
+    if branch is None:
+        raise ValueError("La rama no existe")
+    profile = resolve_general_profile(params.get("profile"))
+    if profile is None or profile_uses_cli(profile["name"]):
+        raise ValueError("profile debe ser un perfil de modelo del servidor")
+    fields = {"agent": RAG_DESCRIBE_AGENT, "profile": profile["name"], "describeImages": branch["id"], "prompt": params.get("prompt")}
+    fields.update({key: params[key] for key in RUN_FILE_IMAGE_LIMIT_KEYS if params.get(key) is not None})
+    if not isinstance(fields["prompt"], str):
+        raise ValueError("prompt debe ser un texto")
+    request = parse_run_request(format_run_request(fields).encode("utf-8"))
+    request["conversation_id"] = f"session_{uuid.uuid4()}"
+    launched = launch_run_file(request, Path(ctx.workspace_dir))
+    return {"conversationId": request["conversation_id"], "runId": launched["run_id"]}
+
+
+_RAG_HANDLERS = {
+    "zerochat/rag/branches/list": lambda p: {"branches": rag_list_branches()},
+    "zerochat/rag/branches/get": lambda p: {"branch": rag_get_branch(p.get("branchId"))},
+    "zerochat/rag/branches/create": lambda p: {"branch": rag_create_branch(p.get("branch"))},
+    "zerochat/rag/branches/update": lambda p: {"branch": rag_update_branch(p.get("branchId"), p.get("branch"))},
+    "zerochat/rag/branches/delete": lambda p: {"deleted": _delete_branch(p.get("branchId"))},
+    "zerochat/rag/documents/list": lambda p: {"documents": rag_list_documents(p.get("branchId"))},
+    "zerochat/rag/documents/find": lambda p: {"document": rag_find_document_by_path(p.get("branchId"), p.get("path"))},
+    "zerochat/rag/documents/begin": lambda p: rag_begin_document(p.get("branchId"), p.get("document"), p.get("replaceId")),
+    "zerochat/rag/documents/part": lambda p: rag_append_document(p.get("branchId"), p.get("documentId"), p.get("chunks"), p.get("images")),
+    "zerochat/rag/documents/commit": lambda p: {"document": rag_commit_document(p.get("branchId"), p.get("documentId"))},
+    "zerochat/rag/documents/delete": lambda p: {"deleted": rag_delete_document(p.get("branchId"), p.get("documentId"))},
+    "zerochat/rag/images/get": lambda p: {"image": rag_find_image(p.get("documentId"), p.get("imageId"))},
+    "zerochat/rag/images/stats": lambda p: rag_image_stats(p.get("branchId")),
+}
+_RAG_TABLE = {name: (lambda p, _ctx, h=handler: rpc_result(h(p))) for name, handler in _RAG_HANDLERS.items()}
+_RAG_TABLE["zerochat/rag/images/describe"] = lambda p, ctx: rpc_result(_launch_description(p, ctx))
+# Búsqueda y catálogo de las ramas del servidor activas en el proyecto, en datos: el navegador los mezcla con su rama local.
+_RAG_TABLE["zerochat/rag/search"] = lambda p, ctx: rpc_result(knowledge_search_hits(
+    p.get("query"), p.get("document") or "", p.get("limit", KNOWLEDGE_DEFAULT_RESULTS), ctx))
+_RAG_TABLE["zerochat/rag/documents"] = lambda p, ctx: rpc_result(knowledge_document_items(p.get("filter") or "", ctx))
+
+
+def dispatch_rag(method: str, params: dict, ctx: SecurityContext) -> RpcOutcome:
+    """Atiende zerochat/rag/*: un dato no válido o una rama o documento inexistente es un parámetro no válido."""
+    try:
+        return dispatch_table(_RAG_TABLE, method, params, ctx)
+    except ValueError as exc:
+        return rpc_error(INVALID_PARAMS, str(exc))
+    except (sqlite3.Error, OSError) as exc:
+        return rpc_error(INTERNAL_ERROR, f"Error en la base de conocimiento: {exc}", str(exc))
+
+# --- server.state ---
+"""Estado del servidor local en marcha: presencia del navegador por latido, auto-cierre, apagado, préstamo del navegador y estado vivo que publica el latido."""
+
+
+
+
+DEFAULT_HEARTBEAT_TIMEOUT = 60.0
+DEFAULT_HEARTBEAT_GRACE = 45.0
+# Las ejecuciones --conversation corren en otro proceso y solo se ven en SQLite. Su final llega sin sondeo (se
+# espera su PID, watch_run_exit), pero no su progreso (step_text): el latido en espera relee cada tanto mientras
+# la interfaz muestra la conversación de una en marcha. Donde no se puede esperar un PID, el latido y el
+# vigilante releen así con cualquiera en marcha.
+_EXTERNAL_RUN_POLL_SECONDS = 1.0
+_WATCHDOG_RUN_RECHECK_SECONDS = 1.0
+# Campos de cada comando que cambian sin parar mientras corre: no cuentan en la firma `rev` (si no, cada
+# línea de salida despertaría a todos los latidos) y se refrescan al vencer cada espera.
+_VOLATILE_JOB_FIELDS = frozenset({"elapsed_s", "output_bytes", "last_line"})
+HEARTBEAT_LAST_SEEN = 0.0
+HEARTBEAT_INITIALIZED = False
+HEARTBEAT_WATCHDOG_STOP = threading.Event()
+_LIVE_STATE_COND = threading.Condition()
+_LIVE_STATE_SEQ = 0
+_WATCHDOG_COND = threading.Condition()
+_SERVER_SHUTTING_DOWN = threading.Event()
+_SHUTDOWN_LOCK = threading.Lock()
+_SHUTDOWN_LISTENERS: set[threading.Event] = set()
+# Si el servidor se detiene al cerrar el navegador, cerrar la pestaña detiene también los comandos.
+EXIT_ON_CLOSE = False
+
+
+def register_shutdown_event(event: threading.Event) -> None:
+    """Registra un evento que se activa al iniciar el apagado del servidor."""
+    with _SHUTDOWN_LOCK:
+        if _SERVER_SHUTTING_DOWN.is_set():
+            event.set()
+        else:
+            _SHUTDOWN_LISTENERS.add(event)
+
+
+def unregister_shutdown_event(event: threading.Event) -> None:
+    with _SHUTDOWN_LOCK:
+        _SHUTDOWN_LISTENERS.discard(event)
+
+
+def set_exit_on_close(value: bool):
+    """Fija si cerrar el navegador detiene el servidor (sin --keep-server)."""
+    global EXIT_ON_CLOSE
+    EXIT_ON_CLOSE = value
+
+
+# Un navegador lo usa una conversación cada vez; queda libre tras este tiempo sin que lo use. Cubre lo que
+# el modelo tarda en razonar entre dos acciones, no la espera a otra petición del usuario.
+BROWSER_LEASE_IDLE_SECONDS = 60.0
+
+
+class BrowserLease:
+    """
+    Reserva del navegador de Playwright MCP entre las conversaciones de este proceso: solo el
+    servidor de la interfaz tiene varias, porque cada ejecución y cada agente es un proceso con su navegador (M98-D17).
+    La conversación que lo usa lo conserva mientras tenga una llamada en curso y hasta BROWSER_LEASE_IDLE_SECONDS
+    después de la última; otra recibe un error claro. Sin cola: compartir la página haría que una conversación
+    actuase sobre la de otra. Al pasar a otra conversación, reset lo deja en blanco antes de que lo use.
+    """
+
+    def __init__(self):
+        self._lock = threading.Lock()
+        # recurso -> [conversación, llamadas en curso, final de la última]
+        self._holders: dict[str, list] = {}
+
+    def acquire(self, resource: str, conversation_id: str, reset: typing.Callable[[], None] | None = None) -> bool:
+        """Reserva el recurso para una llamada de la conversación (hay que soltarla con release); False si es de otra."""
+        now = time.monotonic()
+        with self._lock:
+            holder = self._holders.get(resource)
+            if holder and holder[0] != conversation_id and (holder[1] > 0 or now - holder[2] < BROWSER_LEASE_IDLE_SECONDS):
+                return False
+            handover = holder is not None and holder[0] != conversation_id
+            if handover or holder is None:
+                self._holders[resource] = [conversation_id, 1, now]
+            else:
+                holder[1] += 1
+        if handover and reset is not None:
+            # Con la reserva ya tomada: nadie más entra mientras se limpia lo que dejó la conversación anterior.
+            reset()
+        return True
+
+    def release(self, resource: str, conversation_id: str) -> None:
+        """Termina una llamada: el plazo de inactividad cuenta desde que acaba la última en curso."""
+        with self._lock:
+            holder = self._holders.get(resource)
+            if holder and holder[0] == conversation_id:
+                holder[1] = max(0, holder[1] - 1)
+                holder[2] = time.monotonic()
+
+
+BROWSER_LEASES = BrowserLease()
+
+
+def notify_live_state_changed() -> None:
+    """Despierta a los latidos en espera y al watchdog ante cambios del estado vivo."""
+    global _LIVE_STATE_SEQ
+    with _LIVE_STATE_COND:
+        _LIVE_STATE_SEQ += 1
+        _LIVE_STATE_COND.notify_all()
+    with _WATCHDOG_COND:
+        _WATCHDOG_COND.notify_all()
+
+
+on_live_change(notify_live_state_changed)
+
+
+def mark_browser_active():
+    """Registra la presencia del navegador ante cualquier petición de un origen permitido, aunque su
+    token haya caducado: el auto-cierre no detiene el servidor ni sus comandos al cambiar el día."""
+    global HEARTBEAT_LAST_SEEN, HEARTBEAT_INITIALIZED
+    with _WATCHDOG_COND:
+        HEARTBEAT_LAST_SEEN = time.monotonic()
+        HEARTBEAT_INITIALIZED = True
+        _WATCHDOG_COND.notify_all()
+
+
+def _external_tools_rev(tools: list[dict]) -> str:
+    encoded = json.dumps(tools, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    return hashlib.sha256(encoded).hexdigest()[:16]
+
+
+def _live_state_rev(state: dict) -> str:
+    stable = {
+        **state,
+        "jobs": [{k: v for k, v in job.items() if k not in _VOLATILE_JOB_FIELDS} for job in state["jobs"]],
+    }
+    encoded = json.dumps(stable, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    return hashlib.sha256(encoded).hexdigest()[:16]
+
+
+def live_state(ctx: SecurityContext, focus_conversation_id: str | None = None, log_seq: int | None = None) -> dict:
+    """
+    Estado del servidor que la interfaz sigue en vivo, en initialize y en cada zerochat/heartbeat:
+    cwd, el proyecto de la pestaña que pregunta (su cabecera X-ZeroChat-Project); jobs, los comandos en
+    marcha con su última línea de salida, para mostrarlos y avisar antes de cerrar si se detendrían; exit_on_close; playwright, si
+    se puede navegar aunque se haya instalado o quitado durante la sesión; servers, los servicios
+    MCP externos aunque otra pestaña los cambie o su proceso muera; runs, lista ligera de ejecuciones
+    en segundo plano; focus_run, estado detallado de la ejecución enfocada por el usuario; policies, los permisos del
+    proyecto, también los que aprueba una ejecución en servidor en su propio proceso; y server_logs
+    (avisos y errores nuevos del servidor cuando se indica log_seq).
+    """
+    runs, focus_run = list_server_runs(focus_conversation_id)
+    external_tools = GLOBAL_MCP_MANAGER.tools()
+    state: dict = {
+        "serverId": get_server_id(),
+        "cwd": str(ctx.workspace_dir),
+        "jobs": JOBS.running_summaries(ctx.key),
+        "exit_on_close": EXIT_ON_CLOSE,
+        "playwright": playwright_status(),
+        "servers": GLOBAL_MCP_MANAGER.list_servers(),
+        "externalTools": external_tools,
+        "externalToolsRev": _external_tools_rev(external_tools),
+        "runs": runs,
+        "focus_run": focus_run,
+        "conversations_rev": conversations_revision(),
+        "server_log_seq": latest_server_log_seq(),
+        "policies": ACCESS_CONTROLLER.export_state(ctx),
+    }
+    state["rev"] = _live_state_rev(state)
+    if log_seq is not None:
+        entries, _ = get_server_logs(log_seq)
+        if entries:
+            state["server_logs"] = entries
+    return state
+
+
+def _trim_live_state(state: dict, since_rev: str | None, since_tools_rev: str | None) -> dict:
+    """Reduce el payload del latido: si rev no cambió devuelve solo rev/unchanged (+ jobs activos y logs);
+    si rev cambió pero externalToolsRev coincide, omite los esquemas pesados de externalTools."""
+    if since_rev and state["rev"] == since_rev:
+        slim: dict = {"rev": state["rev"], "unchanged": True}
+        if state.get("jobs"):
+            slim["jobs"] = state["jobs"]
+        if state.get("server_logs"):
+            slim["server_logs"] = state["server_logs"]
+            slim["server_log_seq"] = state["server_log_seq"]
+        return slim
+    if since_tools_rev and state.get("externalToolsRev") == since_tools_rev:
+        state.pop("externalTools", None)
+    return state
+
+
+def wait_live_state(
+    ctx: SecurityContext,
+    focus_conversation_id: str | None = None,
+    since_rev: str | None = None,
+    wait_ms: int = 0,
+    log_seq: int | None = None,
+    since_tools_rev: str | None = None,
+) -> dict:
+    """Devuelve el estado vivo; con since_rev y wait_ms espera a que cambie su firma sin sondeo activo."""
+    deadline = time.monotonic() + min(max(0, wait_ms), LONG_POLL_MAX_WAIT_MS) / 1000.0
+    while True:
+        with _LIVE_STATE_COND:
+            seq = _LIVE_STATE_SEQ
+        state = live_state(ctx, focus_conversation_id, log_seq=log_seq)
+        if not since_rev or state["rev"] != since_rev or state.get("server_logs") or _SERVER_SHUTTING_DOWN.is_set():
+            return _trim_live_state(state, since_rev, since_tools_rev)
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return _trim_live_state(state, since_rev, since_tools_rev)
+        slice_s = min(remaining, _EXTERNAL_RUN_POLL_SECONDS) if _rereads_runs(state) else remaining
+        with _LIVE_STATE_COND:
+            if _LIVE_STATE_SEQ == seq and not _SERVER_SHUTTING_DOWN.is_set():
+                _LIVE_STATE_COND.wait(slice_s)
+
+
+def _rereads_runs(state: dict) -> bool:
+    """Si el latido en espera debe releer SQLite cada _EXTERNAL_RUN_POLL_SECONDS (ver arriba)."""
+    focus = state.get("focus_run")
+    if isinstance(focus, dict) and focus.get("status") == "running":
+        return True
+    return not pid_exit_waitable() and any(r.get("status") == "running" for r in state["runs"])
+
+
+def stop_zerochat_server(server: ThreadingHTTPServer):
+    """Detiene limpiamente el servidor y todos los subsistemas evitando reentradas."""
+    with _SHUTDOWN_LOCK:
+        if _SERVER_SHUTTING_DOWN.is_set():
+            return
+        _SERVER_SHUTTING_DOWN.set()
+        for listener in list(_SHUTDOWN_LISTENERS):
+            listener.set()
+    HEARTBEAT_WATCHDOG_STOP.set()
+    notify_live_state_changed()
+    running = JOBS.running(None)
+    if running:
+        console_log(timestamp_message(f"Deteniendo {len(running)} comando(s) en marcha: " + ", ".join(job.command[:60] for job in running)))
+    JOBS.stop_all("shutdown")
+    GLOBAL_MCP_MANAGER.close()
+    BROWSER_ENGINES.close()
+    threading.Thread(target=server.shutdown, daemon=True).start()
+
+
+def _watchdog_wait_step(
+    start_time: float,
+    initial_grace_seconds: float,
+    inactivity_timeout_seconds: float,
+    require_initial_connection: bool,
+) -> str | None:
+    """Espera en _WATCHDOG_COND hasta que venza el plazo actual; devuelve el mensaje de cierre o None."""
+    with _WATCHDOG_COND:
+        while not HEARTBEAT_WATCHDOG_STOP.is_set():
+            if not HEARTBEAT_INITIALIZED:
+                if not require_initial_connection:
+                    _WATCHDOG_COND.wait()
+                    continue
+                remaining = start_time + initial_grace_seconds - time.monotonic()
+                if remaining <= 0:
+                    return f"Tiempo de espera del navegador agotado ({initial_grace_seconds:.0f}s). Deteniendo servidor ZeroChat..."
+                _WATCHDOG_COND.wait(remaining)
+                continue
+            remaining = HEARTBEAT_LAST_SEEN + inactivity_timeout_seconds - time.monotonic()
+            if remaining > 0:
+                _WATCHDOG_COND.wait(remaining)
+                continue
+            return "Navegador desconectado (cierre detectado). Deteniendo servidor ZeroChat..."
+    return None
+
+
+def heartbeat_watchdog(server: ThreadingHTTPServer, initial_grace_seconds: float = DEFAULT_HEARTBEAT_GRACE, inactivity_timeout_seconds: float = DEFAULT_HEARTBEAT_TIMEOUT, require_initial_connection: bool = True):
+    """
+    Supervisa la presencia de la pestaña del navegador mediante latidos HTTP.
+    Si el navegador se cierra o deja de emitir latidos, detiene el servidor automáticamente.
+    """
+    start_time = time.monotonic()
+    run_recheck_seconds = min(_WATCHDOG_RUN_RECHECK_SECONDS, max(0.05, inactivity_timeout_seconds))
+    while not HEARTBEAT_WATCHDOG_STOP.is_set():
+        reason = _watchdog_wait_step(start_time, initial_grace_seconds, inactivity_timeout_seconds, require_initial_connection)
+        if reason is None:
+            return
+        if HEARTBEAT_INITIALIZED:
+            with _LIVE_STATE_COND:
+                seq = _LIVE_STATE_SEQ
+            runs, _ = list_server_runs()
+            if any(r.get("status") == "running" for r in runs):
+                # Hasta que termine alguna (lo avisa watch_run_exit, que list_server_runs pone en marcha) o vuelva el navegador.
+                with _WATCHDOG_COND:
+                    if not pid_exit_waitable():
+                        _WATCHDOG_COND.wait(run_recheck_seconds)
+                    elif _LIVE_STATE_SEQ == seq and not HEARTBEAT_WATCHDOG_STOP.is_set():
+                        _WATCHDOG_COND.wait()
+                continue
+        log_event(reason)
+        stop_zerochat_server(server)
+        return
+
+# --- cli.console ---
+"""Consola interactiva del servidor: una línea de ayuda tras un rato sin actividad y órdenes de teclado (abrir la interfaz, salir)."""
+
+
+
+
+CONSOLE_STATUS_IDLE_SECONDS = 8.0
+
+
+class ConsoleControl:
+    """Muestra una sola línea de ayuda tras un periodo de inactividad en consola."""
+    def __init__(self, server: ThreadingHTTPServer, parser: argparse.ArgumentParser, launch_url=None):
+        self.server = server
+        self.parser = parser
+        # Función que da la URL de la interfaz con el token vigente al pulsar n, no el del arranque.
+        self.launch_url = launch_url
+        self.last_activity = time.monotonic()
+        self.lock = threading.Lock()
+        self.enabled = bool(getattr(sys.stdout, "isatty", lambda: False)())
+        self._keyboard_enabled = bool(getattr(sys.stdin, "isatty", lambda: False)())
+        self._idle_timer: threading.Timer | None = None
+        self._keyboard_stop = threading.Event()
+        self._keyboard_thread: threading.Thread | None = None
+        self._timer_generation = 0
+        self._closed = False
+
+    def start(self):
+        if self.enabled:
+            self._reset_idle_timer()
+        if self._keyboard_enabled:
+            self._keyboard_thread = threading.Thread(target=self._keyboard_loop, name="zerochat-console-input", daemon=True)
+            self._keyboard_thread.start()
+
+    def close(self):
+        with self.lock:
+            self._closed = True
+            self._keyboard_stop.set()
+            if self._idle_timer:
+                self._idle_timer.cancel()
+                self._idle_timer = None
+
+    def _reset_idle_timer(self):
+        with self.lock:
+            if self._closed:
+                return
+            self.last_activity = time.monotonic()
+            self._timer_generation += 1
+            if self._idle_timer:
+                self._idle_timer.cancel()
+            generation = self._timer_generation
+            self._idle_timer = threading.Timer(CONSOLE_STATUS_IDLE_SECONDS, self._show_commands_once, args=(generation,))
+            self._idle_timer.daemon = True
+            self._idle_timer.start()
+
+    def _show_commands_once(self, generation: int):
+        with self.lock:
+            if self._closed or generation != self._timer_generation:
+                return
+            commands = "[h] ayuda · [n] Navegador"
+            if get_notices():
+                commands += " · [i] información"
+            print(f"Comandos de consola: {commands} · [x] salir ordenadamente", flush=True)
+            self._idle_timer = None
+
+    def log(self, message: str, *, flush: bool = True):
+        print(message, flush=flush)
+        if self.enabled:
+            self._reset_idle_timer()
+
+    def show_help(self):
+        print(self.parser.format_help().rstrip(), flush=True)
+
+    def show_notices(self):
+        notices = get_notices()
+        if not notices:
+            return
+        print("Información:", flush=True)
+        for notice in notices:
+            print(f"- {notice}", flush=True)
+
+    def _handle_command(self, command: str):
+        key = command.strip().lower()
+        if key == "h":
+            self.show_help()
+        elif key == "n" and self.launch_url:
+            launch_browser(self.launch_url())
+        elif key == "i":
+            self.show_notices()
+        elif key == "x":
+            self.log(timestamp_message("Deteniendo servidor ZeroChat..."))
+            stop_zerochat_server(self.server)
+
+    def _keyboard_loop(self):
+        """Lee comandos normales terminados con Intro, sin alterar el terminal."""
+        while not self._keyboard_stop.is_set():
+            line = sys.stdin.readline()
+            if not line:
+                return
+            self._handle_command(line)
+
+# --- run_mode.supervisor ---
+"""Supervisión de la ejecución desatendida: plazos, final del runner y arranque del runner de Node."""
+
+
+
+
+
+# Final de la salida de error del runner que acompaña al motivo de un final sin resultado.
+RUNNER_ERROR_TAIL_BYTES = 2000
+
+
+def runner_exit_reason(proc: subprocess.Popen, stderr_log: IO[bytes] | None) -> str:
+    """Por qué terminó el runner sin resultado: su código de salida y el final de su salida de error."""
+    tail = ""
+    if stderr_log is not None:
+        try:
+            size = stderr_log.seek(0, os.SEEK_END)
+            stderr_log.seek(max(0, size - RUNNER_ERROR_TAIL_BYTES))
+            tail = stderr_log.read().decode("utf-8", "replace").strip()
+        except (OSError, ValueError):
+            tail = ""
+    reason = f"El runner de Node.js terminó con el código {proc.returncode} sin resultado"
+    return f"{reason}: {tail}" if tail else f"{reason}."
+
+
+RunnerLaunch = Callable[[], "tuple[subprocess.Popen, IO[bytes]] | None"]
+
+
+def run_supervisor(server: ThreadingHTTPServer, session: RunSession, runner_proc: subprocess.Popen | None = None,
+                   runner_log: IO[bytes] | None = None, relaunch: RunnerLaunch | None = None):
+    """Detiene el servidor al recibir el resultado, si termina el runner propio o al vencer el timeout de --run-file,
+    contado desde el arranque del proceso: entonces termina el runner, y lo hecho ya está grabado. Sin timeout, lo que
+    dura una ejecución lo decide quien la lanza (la cancela o la interrumpe).
+
+    Si el turno no llegó al modelo y el perfil de respaldo también es de modelo, relaunch abre otro runner que lo
+    repite con él (take_fallback); con un respaldo CLI, lo repite quien lanzó el servidor al detenerse este."""
+    while _await_runner(session, runner_proc, runner_log):
+        if relaunch is None or runner_proc is None or profile_uses_cli(session.fallback_profile) or not take_fallback(session):
+            break
+        _kill_process_tree(runner_proc, grace_seconds=1.0)
+        if session.runner_token:
+            revoke_token(session.runner_token)
+        runner = relaunch()
+        if runner is None:
+            session.fail("No se pudo lanzar el runner de Node.js del perfil de respaldo.")
+            break
+        runner_proc, runner_log = runner
+    if session.runner_token:
+        revoke_token(session.runner_token)
+    stop_zerochat_server(server)
+
+
+def _await_runner(session: RunSession, runner_proc: subprocess.Popen | None, runner_log: IO[bytes] | None) -> bool:
+    """Espera el resultado, el final del runner o el timeout y anota el error de un final sin resultado; False si el
+    servidor ya se está deteniendo (el latido o una señal), que deja el resultado vacío."""
+    wake = threading.Event()
+    proc_done = threading.Event()
+    session.set_wake_event(wake)
+    register_shutdown_event(wake)
+    try:
+        if runner_proc is not None:
+            def _watch_proc():
+                runner_proc.wait()
+                proc_done.set()
+                wake.set()
+            threading.Thread(target=_watch_proc, name="run-proc-wait", daemon=True).start()
+        deadline = None if session.timeout_seconds is None else session.started_monotonic + session.timeout_seconds
+        woken = wake.wait(None if deadline is None else max(0.0, deadline - time.monotonic()))
+        # El latido o una señal ya detienen el servidor: el resultado queda vacío y el runner no sigue por su cuenta.
+        if _SERVER_SHUTTING_DOWN.is_set():
+            if runner_proc is not None:
+                _kill_process_tree(runner_proc, grace_seconds=1.0)
+            return False
+        if not woken and session.reach_limit(f"Límite de {session.timeout_seconds} s alcanzado."):
+            if runner_proc is not None:
+                _kill_process_tree(runner_proc, grace_seconds=1.0)
+        if proc_done.is_set() and not session.finished.wait(0.2):
+            if runner_proc is not None:
+                session.stop_reason = runner_exit_reason(runner_proc, runner_log)
+    finally:
+        unregister_shutdown_event(wake)
+        session.set_wake_event(None)
+    if session.result is None:
+        with session.lock:
+            session.status = "error"
+            session.error = session.stop_reason or ("El runner se cerró sin resultado." if runner_proc else "La ejecución se interrumpió sin resultado.")
+            write_run_state(session)
+    return True
+
+
+def _runner_cache_file() -> Path:
+    """La caché de los módulos del runner, en una carpeta privada que es lo único del disco que puede tocar."""
+    cache_dir = get_data_dir() / "cache" / "runner"
+    cache_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+    if os.name != "nt":
+        try:
+            cache_dir.chmod(0o700)
+        except OSError:
+            pass
+    return cache_dir / "modules.json"
+
+
+def launch_node_runner(url: str) -> tuple[subprocess.Popen, IO[bytes]] | None:
+    """Abre el runner de Node.js sin ventana en segundo plano con el modelo de permisos de Node; devuelve el proceso
+    y su salida de error, en un fichero temporal sin nombre, para explicar un final sin resultado (runner_exit_reason).
+
+    El cargador (runner_loader.py) descarga los módulos de la interfaz de url y solo puede leer y escribir su caché.
+    Hereda el entorno de quien lanza zerochat (NODE_EXTRA_CA_CERTS, TZ, LANG...): ejecuta código propio, no el del
+    modelo, que va al sandbox sin entorno; un runner alterado vendría con una interfaz alterada que ya puede más."""
+    node = find_node_executable()
+    if not node:
+        run_error(f"Se necesita {NODE_REQUIRED_MESSAGE} para la ejecución desatendida.")
+        return None
+    try:
+        cache_file = _runner_cache_file()
+    except OSError as exc:
+        run_error(f"No se pudo preparar la caché del runner de Node.js: {exc}")
+        return None
+    log_event("Iniciando runner de Node.js...")
+    cache_dir = cache_file.parent
+    # En desarrollo los módulos cambian sin subir la versión: se descargan siempre.
+    cache_policy = RUNNER_CACHE_ALWAYS_DOWNLOAD if get_dev_root() is not None else RUNNER_CACHE_BY_VERSION
+    # El cargador descarga los módulos y el runner habla con los proveedores: necesita red.
+    cmd = [node, "--permission", *node_allow_net_args(), f"--allow-fs-read={cache_dir}", f"--allow-fs-write={cache_dir}",
+           "-e", RUNNER_LOADER_SCRIPT, str(cache_file), cache_policy]
+    env = {**os.environ, RUNNER_URL_ENV: url}
+    try:
+        stderr_log = tempfile.TemporaryFile()  # noqa: SIM115 - vive lo que la ejecución; se cierra al salir
+        proc = subprocess.Popen(
+            cmd,
+            stdin=subprocess.PIPE,  # Nunca se escribe: al cerrarse porque este proceso muere, el runner termina.
+            stdout=subprocess.DEVNULL,
+            stderr=stderr_log,
+            env=env,
+            start_new_session=True,
+        )
+        return proc, stderr_log
+    except OSError as error:
+        run_error(f"No se pudo iniciar el proceso de Node.js ({error}).")
+        return None
+
+# --- storage.rpc ---
+"""Métodos JSON-RPC de los datos guardados en SQLite: perfiles del servidor, conversaciones y blobs."""
+
+
+
+
+
+def _guarded(handlers: dict, method: str, params: dict, failure: str) -> RpcOutcome:
+    """Atiende el método con su tabla; un ValueError es un parámetro no válido y otro fallo, un error interno."""
+    try:
+        return dispatch_table(handlers, method, params)
+    except ValueError as exc:
+        return rpc_error(INVALID_PARAMS, str(exc))
+    except Exception as exc:
+        return rpc_error(INTERNAL_ERROR, f"{failure}: {exc}", str(exc))
+
+
+# --- Perfiles del servidor -------------------------------------------------------------
+
+
+def _save_profile(params: dict) -> RpcOutcome:
+    profile_data = params.get("profile")
+    if not isinstance(profile_data, dict):
+        return rpc_error(INVALID_PARAMS, "profile debe ser un objeto.")
+    return rpc_result({"profile": save_general_profile(profile_data)})
+
+
+def _delete_profile(params: dict) -> RpcOutcome:
+    profile_id = params.get("id")
+    if not isinstance(profile_id, str) or not profile_id.strip():
+        return rpc_error(INVALID_PARAMS, "id debe ser un texto no vacío.")
+    return rpc_result({"deleted": delete_general_profile(profile_id)})
+
+
+def _reveal_profile(params: dict) -> RpcOutcome:
+    """El perfil con su API key bajo demanda cuando la interfaz ejecuta en el navegador o edita un perfil
+    cuya clave solo está en el servidor (docs/M75-apikeys.md), y deja constancia en el registro."""
+    profile_id = params.get("id")
+    profile = get_general_profile_with_key(profile_id) if isinstance(profile_id, str) else None
+    if profile is None:
+        return rpc_error(INVALID_PARAMS, "Perfil del servidor no encontrado.")
+    log_event(f"Se entrega a la interfaz el perfil del servidor {profile['name']} con su clave")
+    return rpc_result({"profile": profile})
+
+
+# El listado y lo que devuelve guardar no llevan la API key, solo hasApiKey.
+PROFILE_METHODS = {
+    "zerochat/profiles/list": lambda _params: rpc_result({"profiles": list_general_profiles()}),
+    "zerochat/profiles/reveal": _reveal_profile,
+    "zerochat/profiles/save": _save_profile,
+    "zerochat/profiles/delete": _delete_profile,
+}
+
+
+def dispatch_profiles(method: str, params: dict) -> RpcOutcome:
+    """Perfiles generales almacenados en SQLite en el backend local."""
+    return _guarded(PROFILE_METHODS, method, params if isinstance(params, dict) else {}, "Error en gestión de perfiles")
+
+
+# --- Conversaciones --------------------------------------------------------------------
+
+
+def _cancel_runs(conversation_ids):
+    """Borrar una conversación detiene su ejecución en servidor, si la hay, y el controlador de este proceso la olvida."""
+    forget_conversations(conversation_ids)
+    for conversation_id in conversation_ids:
+        try:
+            cancel_server_run(conversation_id)
+        except (ValueError, OSError):
+            pass
+
+
+def _rpc_delete_conversations(params: dict) -> RpcOutcome:
+    # En bloque, un solo historial (agents: chats o agentes) de un proyecto o de todos.
+    if params.get("all") is True or "project" in params:
+        deleted_ids = delete_conversations(None if params.get("all") is True else params.get("project"), params.get("agents"),
+                                           stop_runs=_cancel_runs)
+        return rpc_result({"deleted": True, "count": len(deleted_ids), "conversationsRev": conversations_revision()})
+    conv_id = params.get("id")
+    if isinstance(conv_id, str) and conv_id.strip():
+        _cancel_runs([conv_id])
+    return rpc_result({"deleted": delete_conversation(params.get("id")), "conversationsRev": conversations_revision()})
+
+
+def _rpc_get_conversation(params: dict) -> RpcOutcome:
+    conv_id = params.get("id")
+    known = params.get("knownUpdatedAt")
+    if isinstance(known, int) and not isinstance(known, bool) and isinstance(conv_id, str) and conv_id.strip():
+        current = get_conversation_updated_at(conv_id)
+        if current is not None and current == known:
+            return rpc_result({"unchanged": True, "updatedAt": current})
+    after_pos = params.get("afterPosition")
+    expected_prev_id = params.get("expectedPrevId")
+    return rpc_result({"conversation": get_conversation(conv_id, after_position=after_pos, expected_prev_id=expected_prev_id)})
+
+
+def _prepare_save_conversation(params: dict) -> dict | None:
+    """Valida el sobre de guardado, limpia metadatos internos y comprueba que no haya una ejecución activa."""
+    if not isinstance(params, dict):
+        raise ValueError("Los parámetros deben ser un objeto")
+    raw_conv = params.get("conversation")
+    if isinstance(raw_conv, dict) and ("launch" in raw_conv or "agent" in raw_conv):
+        raw_conv = {k: v for k, v in raw_conv.items() if k not in ("launch", "agent")}
+    conversation = run_conversation_meta(raw_conv)
+    # Una ejecución viva es la única que escribe su conversación: la copia de la interfaz la pisaría a medias.
+    # En un servidor de ejecución solo llega su runner (M87-D2), que sí guarda la suya.
+    conv_id = conversation.get("id") if isinstance(conversation, dict) else None
+    if isinstance(conv_id, str) and conv_id:
+        session = current_run_session()
+        check_no_active_run(conv_id, session.run_id if session else None)
+    return conversation
+
+
+def _rpc_save_conversation(params: dict) -> RpcOutcome:
+    conversation = _prepare_save_conversation(params)
+    saved = save_conversation(conversation, params.get("messages"))
+    return rpc_result({"conversation": saved, "conversationsRev": conversations_revision()})
+
+
+def _rpc_append_conversation(params: dict) -> RpcOutcome:
+    conversation = _prepare_save_conversation(params)
+    saved = append_conversation_messages(conversation, params.get("messages"), params.get("appendFrom"), params.get("prevMessageId"))
+    if saved is None:
+        return rpc_result({"fullSaveRequired": True})
+    return rpc_result({"conversation": saved, "conversationsRev": conversations_revision()})
+
+
+def _rpc_rename_conversation(params: dict) -> RpcOutcome:
+    conv_id = params.get("id")
+    renamed = rename_conversation(conv_id, params.get("title"))
+    updated_at = get_conversation_updated_at(conv_id) if renamed and isinstance(conv_id, str) else None
+    return rpc_result({
+        "renamed": renamed,
+        **({"updatedAt": updated_at} if updated_at is not None else {}),
+        **({"conversationsRev": conversations_revision()} if renamed else {}),
+    })
+
+
+def _rpc_list_conversations(_params: dict) -> RpcOutcome:
+    # La limpieza diaria de agentes antiguos va antes de listar, así la interfaz recibe ya la lista limpia; si falla,
+    # se registra y el listado sigue.
+    try:
+        forget_conversations(purge_agent_conversations())
+    except Exception as exc:
+        log_event(f"No se pudo limpiar las conversaciones de agentes antiguas: {exc}")
+    return rpc_result({"conversations": list_conversations()})
+
+
+CONVERSATION_METHODS = {
+    "zerochat/conversations/list": _rpc_list_conversations,
+    "zerochat/conversations/get": _rpc_get_conversation,
+    "zerochat/conversations/search": lambda params: rpc_result({"ids": search_conversations(params.get("query") or "")}),
+    "zerochat/conversations/save": _rpc_save_conversation,
+    "zerochat/conversations/append": _rpc_append_conversation,
+    "zerochat/conversations/rename": _rpc_rename_conversation,
+    "zerochat/conversations/delete": _rpc_delete_conversations,
+}
+
+
+def dispatch_conversations(method: str, params: dict) -> RpcOutcome:
+    """Conversaciones y mensajes almacenados en SQLite en el backend local."""
+    return _guarded(CONVERSATION_METHODS, method, params, "Error en gestión de conversaciones")
+
+
+# --- Blobs (imágenes y adjuntos, aparte de los mensajes) ----------------------------------
+
+
+def _put_blob(params: dict) -> RpcOutcome:
+    raw_data = params.get("data")
+    if not raw_data or not isinstance(raw_data, str):
+        raise ValueError("El parámetro 'data' debe ser una cadena en base64 no vacía")
+    mime_type = params.get("mimeType") or "application/octet-stream"
+    if raw_data.startswith("data:") and ";base64," in raw_data:
+        header, b64_part = raw_data.split(";base64,", 1)
+        if not params.get("mimeType"):
+            mime_type = header[5:]
+        raw_data = b64_part
+    try:
+        # validate: un carácter ajeno al base64 es un error, no algo que se descarta guardando otros datos.
+        data_bytes = base64.b64decode(raw_data, validate=True)
+    except Exception as decode_err:
+        raise ValueError(f"Error decodificando base64: {decode_err}") from decode_err
+    saved = put_blob(data_bytes, mime_type=mime_type, blob_id=params.get("id"))
+    return rpc_result({"id": saved["id"], "mimeType": saved["mime_type"], "size": saved["size"]})
+
+
+def _get_blob(params: dict) -> RpcOutcome:
+    blob = get_blob(params.get("id"))
+    if not blob:
+        return rpc_result({"blob": None})
+    return rpc_result({
+        "blob": {
+            "id": blob["id"],
+            "mimeType": blob["mime_type"],
+            "size": blob["size"],
+            "data": base64.b64encode(blob["data"]).decode("ascii"),
+            "createdAt": blob["created_at"],
+        }
+    })
+
+
+BLOB_METHODS = {
+    "zerochat/blobs/has": lambda params: rpc_result(has_blobs(params.get("ids") if params.get("ids") is not None else [])),
+    "zerochat/blobs/put": _put_blob,
+    "zerochat/blobs/get": _get_blob,
+}
+
+
+def dispatch_blobs(method: str, params: dict) -> RpcOutcome:
+    """Blobs desacoplados de los mensajes (imágenes y adjuntos) en SQLite."""
+    return _guarded(BLOB_METHODS, method, params if isinstance(params, dict) else {}, "Error en gestión de blobs")
+
+# --- tools.agents ---
+"""check_agents, launch_agent, stop_agent y prune_agents: las herramientas de un agente controlador. Lo es una
+ejecución --run-file con controller: true, una ejecución en segundo plano de un chat con «Subagentes» y cada
+conversación del servidor de la interfaz, que solo las ofrece al modelo con «Subagentes» encendido.
+
+check_agents lee conversaciones y ejecuciones de SQLite filtrando estrictamente por un proyecto (el de la ejecución o,
+con project, otro sobre el que sus reglas de directorio den lectura) y por tener agente: nunca chats humanos (sin agent)
+ni la conversación del propio controlador, y con wait_seconds espera sin sondeo a que cambien. launch_agent lanza un
+run-file (o un agente en línea) de ese proyecto separado del controlador, con el entorno (el guardado o, si no hay,
+el predeterminado, como en la interfaz) y los permisos del proyecto en que se ejecuta (con project, X sobre esa carpeta además de R sobre el run-file), y nunca el de otro
+controlador: no hay anidamiento. stop_agent detiene una conversación en marcha que este controlador lanzó en esta
+ejecución. prune_agents borra, solo bajo petición, las conversaciones antiguas de los agentes (nunca hay limpieza
+automática).
+"""
+
+
+
+
+AGENTS_TOOL = "check_agents"
+LAUNCH_AGENT_TOOL = "launch_agent"
+STOP_AGENT_TOOL = "stop_agent"
+PRUNE_AGENTS_TOOL = "prune_agents"
+# Las herramientas del controlador: se publican juntas en el servidor de la interfaz y en una ejecución controladora,
+# que además las autoriza; nunca en otra ejecución.
+CONTROLLER_TOOLS = (AGENTS_TOOL, LAUNCH_AGENT_TOOL, STOP_AGENT_TOOL, PRUNE_AGENTS_TOOL)
+# Tope del prompt que launch_agent pone en lugar del del run-file.
+MAX_LAUNCH_PROMPT_LENGTH = 32768
+# Respuesta final de cada agente en el listado: entera hasta AGENT_LIST_RESULT_MAX_CHARS, y entre todas como mucho
+# AGENT_LIST_TOTAL_CHARS; la que no cabe se omite con su longitud (result_chars) para leerla en el detalle.
+AGENT_LIST_RESULT_MAX_CHARS = 4000
+AGENT_LIST_TOTAL_CHARS = 24000
+# Bloque de la respuesta final que devuelve el detalle por página (offset y next_offset).
+AGENT_RESULT_PAGE_CHARS = 20000
+# Texto de los mensajes del último turno que devuelve el detalle con include_turn, entre todos.
+AGENT_TURN_MAX_CHARS = 20000
+# Tope de wait_seconds: el único de las esperas de herramientas (TOOL_WAIT_MAX_SECONDS).
+AGENT_MAX_WAIT = TOOL_WAIT_MAX_SECONDS
+# Los agentes corren en otros procesos: su final llega sin sondeo (se espera su PID, watch_run_exit), pero una
+# ejecución nueva (lanzada por cron o por un script) solo se ve en SQLite, así que la espera la relee cada tanto.
+AGENT_WAIT_RECHECK_SECONDS = 5.0
+# Estados que cortan una espera aunque otros agentes sigan en marcha: alguien tiene que mirarlos.
+AGENT_ATTENTION_STATUSES = ("needs_input", "error")
+# Tope de keep en prune_agents: cuántas conversaciones recientes de cada agente puede pedir conservar el controlador.
+AGENT_PRUNE_KEEP_MAX = 1000
+# Lo que se da al agente para cerrar antes de matarlo al detenerlo (stop_agent), y el error con que queda su ejecución.
+AGENT_STOP_GRACE_SECONDS = 2.0
+AGENT_STOPPED_ERROR = "Stopped by its controller."
+
+
+
+
+def _clip(text: str, limit: int) -> tuple[str, bool]:
+    return (text, False) if len(text) <= limit else (text[:limit], True)
+
+
+def _target_project(ctx: SecurityContext, project: str | None, access: str) -> SecurityContext:
+    """El proyecto sobre el que actúa el controlador: el suyo o, con project, otra carpeta sobre la que sus reglas de
+    directorio den `access` (R para consultar, X para lanzar, RW para borrar). ValueError con el motivo si no vale."""
+    if project is None:
+        return ctx
+    if not isinstance(project, str) or not project.strip():
+        raise ValueError("project must be the folder of a project.")
+    try:
+        folder = ctx.absolute(project.strip())
+    except ValueError as exc:
+        raise ValueError(f"project is not a valid folder: {exc}") from exc
+    if not folder.is_dir():
+        raise ValueError(f"The project folder does not exist: {folder}")
+    target = SecurityContext(workspace_dir=folder)
+    if target.key != ctx.key and not ACCESS_CONTROLLER.allows_path(access, str(folder), ctx):
+        raise ValueError(f"This project's directory rules do not give {access} access to {folder}.")
+    return target
+
+
+def _agent_conversations(ctx: SecurityContext, own_id: str, state: ControllerState) -> list[dict]:
+    """Conversaciones de agentes del proyecto, de la más reciente a la más antigua, sin la del propio controlador.
+    Incluye las que este controlador lanzó y el agente aún no ha guardado: su fila de runs ya está en marcha."""
+    project = conversation_project(ctx)
+    convs = [conv for conv in list_conversations()
+             if conv["id"] != own_id and conv.get("agent") and (conv.get("project") or "") == project]
+    saved = {conv["id"] for conv in convs}
+    pending = [{"id": conv_id, **meta, "_unsaved": True} for conv_id, meta in state.launched().items()
+               if conv_id not in saved and meta["project"] == project]
+    if not pending:
+        return convs
+    return sorted(convs + pending, key=lambda conv: conv.get("updatedAt") or 0, reverse=True)
+
+
+def _agent_state(conv: dict, run: dict) -> dict:
+    """Estado de la última ejecución de una conversación de agente, sin su respuesta final (la añaden el listado y el
+    detalle). Una en marcha cuyo proceso ya no existe terminó sin poder guardar su final: se da como error."""
+    died = run.get("status") == "running" and not run_process_alive(run)
+    return {
+        "agent": conv["agent"],
+        "conversation_id": conv["id"],
+        "status": "error" if died else run.get("status"),
+        "updated_at": run.get("updated_at") or conv.get("updatedAt"),
+        "finished_at": run.get("finished_at"),
+        "step_text": run.get("step_text") or "",
+        "pending": run.get("pending"),
+        "error": "The agent's run process ended unexpectedly." if died else run.get("error"),
+        "warnings": run.get("warnings") or [],
+        "usage": run.get("usage"),
+    }
+
+
+# Finales en los que el agente no entregó respuesta: lo que avanzó sigue en su conversación guardada.
+AGENT_CUT_STATUSES = ("limit", "error")
+
+
+def _last_turn_start(history: list[dict]) -> int:
+    """Índice del último mensaje del usuario (la evidencia visual _toolEvidence es parte del turno, no su inicio)."""
+    return max((index for index, message in enumerate(history)
+                if message.get("role") == "user" and not message.get("_toolEvidence")), default=0)
+
+
+def _final_answer(conv: dict, state: dict, run: dict) -> tuple[str, bool]:
+    """La respuesta final y si es parcial: la que entregó o, si se cortó (límite, error o proceso muerto) sin
+    entregarla, el último texto del asistente de su último turno, que dice al menos dónde se quedó."""
+    result = run.get("result_text") or ""
+    if result or state["status"] not in AGENT_CUT_STATUSES:
+        return result, False
+    history = (get_conversation(conv["id"]) or {}).get("history") or []
+    start = _last_turn_start(history)
+    partial = next((message["content"].strip() for message in reversed(history[start:]) if message.get("role") == "assistant"
+                    and isinstance(message.get("content"), str) and message["content"].strip()), "")
+    return partial, bool(partial)
+
+
+def _runs() -> dict:
+    """Ejecuciones en marcha en la máquina frente al tope, para que el controlador lance en tandas sin chocar con él."""
+    return {"running": running_run_count(), "max": MAX_CONCURRENT_RUNS}
+
+
+def _delivered_key(conv: dict, run: dict) -> tuple[str, str]:
+    """La clave de una respuesta entregada, que cambia con cada ejecución de la conversación."""
+    return conv["id"], run.get("run_id") or ""
+
+
+def _listing(selected: list[tuple[dict, dict]], state: ControllerState) -> dict:
+    """El listado con la respuesta final entera de cada agente mientras quepa (por agente y entre todos); la que no,
+    sin texto y con result_chars, y la ya entregada en esta ejecución, sin texto y con result_seen."""
+    budget, agents, omitted, seen = AGENT_LIST_TOTAL_CHARS, [], False, False
+    for conv, run in selected:
+        entry = _agent_state(conv, run)
+        key = _delivered_key(conv, run)
+        if (delivered := state.delivered(key)) is not None:
+            result_chars, partial = delivered
+            if partial:
+                entry["partial"] = True
+            entry.update(result_seen=True, result_chars=result_chars)
+            seen = True
+            agents.append(entry)
+            continue
+        result, partial = _final_answer(conv, entry, run)
+        if partial:
+            entry["partial"] = True
+        if len(result) <= min(AGENT_LIST_RESULT_MAX_CHARS, budget):
+            entry["result_text"] = result
+            budget -= len(result)
+            if result:
+                state.mark_delivered(key, (len(result), partial))
+        else:
+            entry["result_chars"] = len(result)
+            omitted = True
+        agents.append(entry)
+    notes = [note for flag, note in (
+        (omitted, "Final answers that did not fit are omitted (see result_chars): read them with check_agents(conversation_id=...)."),
+        (seen, "Final answers with result_seen were already delivered in this run: read one again with check_agents(conversation_id=...).")) if flag]
+    return {"agents": agents, **({"note": " ".join(notes)} if notes else {})}
+
+
+def _result_page(result: str, offset: int) -> dict:
+    """Un bloque de AGENT_RESULT_PAGE_CHARS de la respuesta final desde offset; next_offset es None en el último."""
+    end = offset + AGENT_RESULT_PAGE_CHARS
+    return {"result_text": result[offset:end], "result_chars": len(result), "offset": offset,
+            "next_offset": end if end < len(result) else None}
+
+
+def _last_turn(history: list[dict]) -> tuple[list[dict], bool]:
+    """Mensajes desde el último del usuario, con AGENT_TURN_MAX_CHARS de texto entre todos; True si se recortó."""
+    start = _last_turn_start(history)
+    budget, truncated, messages = AGENT_TURN_MAX_CHARS, False, []
+    for message in history[start:]:
+        content, clipped = _clip("" if message.get("content") is None else str(message["content"]), budget)
+        budget -= len(content)
+        truncated = truncated or clipped
+        entry = {"role": message.get("role"), "content": content}
+        if message.get("name"):
+            entry["name"] = message["name"]
+        calls = [call.get("function", {}).get("name") for call in message.get("tool_calls") or [] if isinstance(call, dict)]
+        if calls:
+            entry["tool_calls"] = calls
+        messages.append(entry)
+    return messages, truncated
+
+
+def _selected(ctx: SecurityContext, own_id: str, state: ControllerState, agent: str | None,
+              conversation_id: str | None) -> list[tuple[dict, dict]] | None:
+    """Las conversaciones consultadas con su ejecución: sin agent ni conversation_id, todas las que lanzó este
+    controlador en esta ejecución (varias del mismo agente si repartió el trabajo) y la más reciente de cada agente;
+    si no, la de agent o la de conversation_id. None si agent o conversation_id no es de un agente del proyecto."""
+    convs = _agent_conversations(ctx, own_id, state)
+    if conversation_id is not None:
+        picked = [conv for conv in convs if conv["id"] == conversation_id][:1]
+    elif agent is not None:
+        picked = [conv for conv in convs if conv["agent"] == agent][:1]
+    else:
+        launched = state.launched()
+        seen: set[str] = set()
+        picked = []
+        for conv in convs:  # De la más reciente a la más antigua.
+            if conv["agent"] not in seen or conv["id"] in launched:
+                picked.append(conv)
+            seen.add(conv["agent"])
+        return [(conv, get_run_state(conv["id"]) or {}) for conv in picked]
+    return [(conv, get_run_state(conv["id"]) or {}) for conv in picked] or None
+
+
+def _wait_reason(selected: list[tuple[dict, dict]] | None, attention: dict[str, str]) -> str | None:
+    """Por qué deja de esperar con lo leído, o None para seguir: ninguna consultada en marcha (not_running), o una
+    que pasa a needs_input o error durante la espera (needs_attention); attention es el estado de cada una al empezar."""
+    if selected is None:
+        return "not_running"
+    statuses = {conv["id"]: _agent_state(conv, run)["status"] for conv, run in selected}
+    if any(status in AGENT_ATTENTION_STATUSES and attention.get(conv_id) != status for conv_id, status in statuses.items()):
+        return "needs_attention"
+    if all(status != "running" for status in statuses.values()):
+        return "not_running"
+    return None
+
+
+def _wait_for_change(read, wait: float) -> tuple[list[tuple[dict, dict]] | None, str]:
+    """Relee con read() mientras alguna conversación consultada siga en marcha, como mucho wait: vuelve en cuanto
+    ninguna lo está (también al empezar, sin esperar) o cuando una pasa a necesitar a alguien. Devuelve lo último
+    leído y el motivo (not_running, needs_attention o wait_elapsed)."""
+    deadline = time.monotonic() + wait
+    seq = live_change_seq()
+    selected = read()
+    attention = {conv["id"]: _agent_state(conv, run)["status"] for conv, run in selected or ()}
+    while True:
+        reason = _wait_reason(selected, attention)
+        if reason:
+            return selected, reason
+        for _conv, run in selected or ():
+            if run.get("status") == "running" and run.get("pid"):
+                watch_run_exit(run["pid"], run.get("pid_start"))
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return selected, "wait_elapsed"
+        seq = wait_live_change(seq, min(remaining, AGENT_WAIT_RECHECK_SECONDS))
+        selected = read()
+
+
+def _prune(convs: list[dict], agent: str | None, keep: int, state: ControllerState) -> str:
+    """Borra las conversaciones de cada agente (o solo de agent) salvo las keep más recientes, con su fila
+    de runs y lo que el controlador recuerda de ellas; las que están en marcha o esperan a una persona se conservan
+    y se indican."""
+    deleted, skipped, seen = [], [], {}
+    for conv in convs:  # De la más reciente a la más antigua.
+        if conv.get("_unsaved"):
+            continue
+        if agent is not None and conv["agent"] != agent:
+            continue
+        seen[conv["agent"]] = seen.get(conv["agent"], 0) + 1
+        if seen[conv["agent"]] <= keep:
+            continue
+        status = _agent_state(conv, get_run_state(conv["id"]) or {})["status"]
+        if status in AGENT_PRUNE_PROTECTED:
+            skipped.append({"agent": conv["agent"], "conversation_id": conv["id"], "status": status})
+            continue
+        if delete_conversation(conv["id"]):
+            delete_run_state(conv["id"])
+            state.forget(conv["id"])
+            deleted.append({"agent": conv["agent"], "conversation_id": conv["id"]})
+    return json.dumps({"success": True, "deleted": deleted, "skipped": skipped}, ensure_ascii=False)
+
+
+def _controller_context(tool_name: str, ctx: SecurityContext | None, project: str | None,
+                        access: str) -> tuple[ControllerState, str, SecurityContext]:
+    """El estado y el id de la conversación del controlador, y el proyecto destino: en una ejecución, los suyos, que
+    tiene que ser controladora; en el servidor de la interfaz, su estado único y sin conversación propia."""
+    if ctx is None:
+        raise ValueError(f"{tool_name} needs the project of the call.")
+    session = current_run_session()
+    if session is not None:
+        if not session.controller:
+            raise ValueError(f"{tool_name} is only available to a controller: a --run-file run with controller: true "
+                             "or a chat with Subagents on.")
+        return session, session.conversation_id or session.new_conversation_id or "", _target_project(ctx, project, access)
+    return INTERFACE_CONTROLLER, "", _target_project(ctx, project, access)
+
+
+def _check_agents_args_error(target: SecurityContext, own_id: str, state: ControllerState, agent: str | None,
+                             conversation_id: str | None, offset, include_turn: bool) -> str | None:
+    """Por qué los argumentos de check_agents no valen juntos, o None."""
+    if (offset or include_turn) and agent is None and conversation_id is None:
+        return "offset and include_turn go with agent or conversation_id."
+    if isinstance(offset, bool) or not isinstance(offset, int) or offset < 0:
+        return "offset must be a non-negative integer."
+    if agent is not None and conversation_id is not None:
+        # Con los dos, manda conversation_id: uno que es de otro agente daría datos de un agente que no se pidió.
+        found = _selected(target, own_id, state, None, conversation_id)
+        if found and found[0][0]["agent"] != agent:
+            return f"The conversation {conversation_id} belongs to the agent {found[0][0]['agent']}, not to {agent}."
+    return None
+
+
+def check_agents(agent: str | None = None, conversation_id: str | None = None, wait_seconds: int = 0,
+                 project: str | None = None, offset: int = 0, include_turn: bool = False,
+                 ctx: SecurityContext | None = None) -> str:
+    """Sin argumentos, el estado de cada agente del proyecto (y de todos los que lanzó este controlador en esta
+    ejecución) con su respuesta final si cabe; con agent o conversation_id, su respuesta final por bloques desde offset
+    y, con include_turn, los mensajes de su último turno. Con wait_seconds, antes espera como mucho ese tiempo a que
+    cambie. Con project, los agentes de esa carpeta en lugar de los del proyecto de la ejecución."""
+    try:
+        state, own_id, target = _controller_context(AGENTS_TOOL, ctx, project, "R")
+    except ValueError as exc:
+        return _tool_error(str(exc))
+    detail = agent is not None or conversation_id is not None
+    if (args_error := _check_agents_args_error(target, own_id, state, agent, conversation_id, offset, include_turn)):
+        return _tool_error(args_error)
+
+    def read():
+        return _selected(target, own_id, state, agent, conversation_id)
+
+    wait = max(0, min(int(wait_seconds or 0), AGENT_MAX_WAIT))
+    extra = {}
+    if wait:
+        started = time.monotonic()
+        selected, reason = _wait_for_change(read, wait)
+        extra = {"returned_because": reason, "waited_s": round(time.monotonic() - started, 1)}
+    else:
+        selected = read()
+    if selected is None:
+        return _tool_error("That agent or conversation is not an agent of this project.")
+    if not detail:
+        return json.dumps({"success": True, **_listing(selected, state), "runs": _runs(), **extra}, ensure_ascii=False)
+    return _detail(*selected[0], state, offset, include_turn, extra)
+
+
+def stop_agent(conversation_id: str | None = None, project: str | None = None,
+               ctx: SecurityContext | None = None) -> str:
+    """Detiene una conversación que este controlador lanzó en esta ejecución: mata su proceso con su árbol (runner y
+    servicios MCP) y deja su fila en error, para que check_agents la muestre con lo que avanzó (respuesta parcial)."""
+    try:
+        state, own_id, target = _controller_context(STOP_AGENT_TOOL, ctx, project, "R")
+    except ValueError as exc:
+        return _tool_error(str(exc))
+    if not isinstance(conversation_id, str) or not conversation_id.strip():
+        return _tool_error("conversation_id must be a non-empty string.")
+    conv_id = conversation_id.strip()
+    launched = state.launched().get(conv_id)
+    if launched is None:
+        return _tool_error("A controller only stops the agents it launched in this run.")
+    selected = _selected(target, own_id, state, None, conv_id)
+    if selected is None:
+        return _tool_error("That conversation is not an agent of this project.")
+    conv, run = selected[0]
+    if run.get("status") != "running" or not run_process_alive(run):
+        return _tool_error(f"The conversation {conv_id} is not running (status: {_agent_state(conv, run)['status']}).")
+    # La conversación sigue siendo suya, pero quizá no la ejecución: una persona o cron pudo reanudarla después.
+    if run.get("run_id") != launched.get("run_id"):
+        return _tool_error(f"The conversation {conv_id} is running again, in a run this controller did not launch.")
+    _kill_process_tree(run["pid"], grace_seconds=AGENT_STOP_GRACE_SECONDS)
+    # Releer tras el plazo de gracia para conservar usage/warnings recientes o un resultado terminado a tiempo; una
+    # ejecución nueva que la sustituyó en ese plazo no es la que se ha parado y queda como está.
+    fresh = get_run_state(conv_id) or run
+    if fresh.get("run_id") != run.get("run_id"):
+        return _detail(conv, fresh, state, 0, False, {"stopped": True})
+    if fresh.get("status") != "running" and not (fresh.get("status") == "error" and fresh.get("error") == RUN_INTERRUPTED_ERROR):
+        return _detail(conv, fresh, state, 0, False, {"stopped": False})
+    now = int(time.time() * 1000)
+    upsert_run_state({**fresh, "status": "error", "error": AGENT_STOPPED_ERROR, "updated_at": now, "finished_at": now})
+    return _detail(conv, get_run_state(conv_id) or {}, state, 0, False, {"stopped": True})
+
+
+def prune_agents(keep: int | None = None, agent: str | None = None, project: str | None = None,
+                 ctx: SecurityContext | None = None) -> str:
+    """Borra las conversaciones antiguas de los agentes del proyecto (o solo de agent) conservando las keep más
+    recientes, nunca una en marcha o esperando respuesta, y devuelve las borradas y las conservadas."""
+    try:
+        state, own_id, target = _controller_context(PRUNE_AGENTS_TOOL, ctx, project, "RW")
+    except ValueError as exc:
+        return _tool_error(str(exc))
+    if isinstance(keep, bool) or not isinstance(keep, int) or not 0 <= keep <= AGENT_PRUNE_KEEP_MAX:
+        return _tool_error(f"keep must be an integer between 0 and {AGENT_PRUNE_KEEP_MAX}.")
+    convs = _agent_conversations(target, own_id, state)
+    if agent is not None and not any(conv["agent"] == agent for conv in convs):
+        return _tool_error("That agent is not an agent of this project.")
+    return _prune(convs, agent, keep, state)
+
+
+def _detail(conv: dict, run: dict, controller: ControllerState, offset: int, include_turn: bool, extra: dict) -> str:
+    """El detalle de una conversación: su estado, un bloque de su respuesta final y, con include_turn, su último turno."""
+    state = _agent_state(conv, run)
+    result, partial = _final_answer(conv, state, run)
+    if partial:
+        state["partial"] = True
+    if offset > len(result):
+        return _tool_error(f"offset {offset} is past the end of the final answer ({len(result)} characters).")
+    turn = {}
+    if include_turn:
+        messages, truncated = _last_turn((get_conversation(conv["id"]) or {}).get("history") or [])
+        turn = {"last_turn": messages, **({"last_turn_truncated": True} if truncated else {})}
+    page = _result_page(result, offset)
+    if result and page["next_offset"] is None:
+        controller.mark_delivered(_delivered_key(conv, run), (len(result), partial))
+    return json.dumps({"success": True, **state, **page, **turn, **extra},
+                      ensure_ascii=False)
+
+# Lo que launch_agent acepta en línea, en lugar de run_file, y el campo del run-file que ocupa cada argumento.
+INLINE_LAUNCH_FIELDS = {"agent": "agent", "system_prompt": "systemDataPrompt", "profile": "profile",
+                        "fallback_profile": "fallbackProfile", "reasoning": "reasoning",
+                        "max_steps": "maxSteps", "timeout": "timeout", "conversation_id": "conversation_id",
+                        "browser_session": "browserSession", "semaphore": "semaphore",
+                        "semaphore_timeout": "semaphoreTimeout", "notify": "notify"}
+_RUN_TO_INLINE_FIELDS = {run_key: inline_key for inline_key, run_key in INLINE_LAUNCH_FIELDS.items()}
+
+_RUN_ERROR_PHRASES = (
+    ("agent debe ser", f"agent must be <name> or <set>.<name> using lowercase letters, digits, _ or -, up to {MAX_AGENT_ID_LENGTH} characters."),
+    ("identificador de la conversación no puede estar vacío", "conversation_id must be a non-empty string."),
+    ("identificador no puede superar", f"conversation_id must not exceed {MAX_CONVERSATION_ID_LENGTH} characters."),
+    ("reasoning debe ser", f"reasoning must be one of: {', '.join(RUN_REASONING_LEVELS)}."),
+    ("no puede superar " + str(RUN_FILE_MAX_BYTES), f"The run-file must not exceed {RUN_FILE_MAX_BYTES} bytes."),
+    ("no es texto UTF-8", "The run-file is not valid UTF-8 text."),
+    ("debe empezar con su cabecera", "The run-file must start with a header between two '---' lines."),
+    ("campo desconocido en la cabecera", "Unknown field in the run-file header."),
+    ("aparece dos veces en la cabecera", "Duplicate field in the run-file header."),
+    ("aparece dos veces", "Duplicate section in the run-file."),
+    ("hay texto antes de las secciones", "Text before sections must go inside <!-- system --> or <!-- prompt -->."),
+    ("semaphore debe tener un nombre", "semaphore must have a 1-64 lowercase name of letters, digits, '-' or '_'."),
+    ("semaphore debe indicar una concurrencia", f"semaphore concurrency must be an integer between 1 and {MAX_CONCURRENT_RUNS}."),
+    ("semaphore debe ser", f"semaphore must be <name> or <name>:<1..{MAX_CONCURRENT_RUNS}>."),
+    ("notify debe ser", f"notify must be one of: {', '.join(NOTIFY_MODES)}."),
+)
+
+
+_RUN_FIELD_ERROR_TEMPLATES = (
+    ("no puede superar", f"{{field}} must not exceed {MAX_PROJECT_PROMPT_LENGTH} characters."),
+    ("debe ser true o false", "{field} must be true or false."),
+    ("debe ser un texto no vacío", "{field} must be a non-empty string."),
+    ("debe tener 1-64 caracteres", "{field} must be 1-64 characters of letters, digits, '-' or '_'."),
+    ("no puede tener saltos de línea", "{field} must not contain line breaks."),
+    ("marcador de una sección", "{field} must not contain a line with a section marker."),
+    ("bloque de código sin cerrar", "{field} must not leave an unclosed code block."),
+    ("requiere semaphore", "{field} requires semaphore."),
+)
+
+
+def _format_run_error(exc: ValueError, *, inline: bool) -> str:
+    """Normaliza al inglés (y a los nombres de argumento en línea) los errores de format/parse_run_request."""
+    msg = str(exc)
+    for needle, english in _RUN_ERROR_PHRASES:
+        if needle in msg:
+            return english
+    run_field = msg.split(" ", 1)[0]
+    field = _RUN_TO_INLINE_FIELDS.get(run_field, run_field) if inline else run_field
+    if "debe ser un entero entre 1 y" in msg:
+        maximum = SEMAPHORE_TIMEOUT_MAX if run_field == "semaphoreTimeout" else RUN_FILE_LIMIT_KEYS.get(run_field, "")
+        return f"{field} must be an integer between 1 and {maximum}."
+    for needle, template in _RUN_FIELD_ERROR_TEMPLATES:
+        if needle in msg:
+            return template.format(field=field)
+    return msg
+
+
+def _inline_request(fields: dict, prompt: str | None) -> dict:
+    """La petición de un agente dado en línea: se escribe y se lee como su run-file, así que vale lo mismo que en él
+    (nunca controller ni permisos, herramientas o servicios MCP, que no tienen argumento)."""
+    if prompt is None and not fields.get("conversation_id"):
+        raise ValueError("Without run_file, give the agent inline: a prompt (or conversation_id to continue one).")
+    if not all(isinstance(value, str) for key, value in fields.items() if key not in ("max_steps", "timeout", "semaphore_timeout")):
+        raise ValueError("agent, system_prompt, profile, fallback_profile, reasoning, conversation_id, "
+                         "browser_session, semaphore and notify must be texts.")
+    if prompt is not None and (not isinstance(prompt, str) or not prompt.strip()):
+        raise ValueError("prompt must be a non-empty text.")
+    run_fields = {INLINE_LAUNCH_FIELDS[key]: value for key, value in fields.items()}
+    if prompt is not None:
+        run_fields["prompt"] = prompt
+    try:
+        return parse_run_request(format_run_request(run_fields).encode("utf-8"))
+    except ValueError as exc:
+        raise ValueError(_format_run_error(exc, inline=True)) from None
+
+
+def _default_agent(conversation_id: str | None) -> str:
+    """El agente de un lanzamiento en línea sin agent: el de la conversación que continúa o, si es nueva, sub.<fecha y
+    hora> para que cada subagente suelto quede con un nombre propio en el historial."""
+    conv = get_conversation(conversation_id) if isinstance(conversation_id, str) and conversation_id.strip() else None
+    return conv["agent"] if conv and conv.get("agent") else time.strftime("sub.%Y%m%d-%H%M%S")
+
+
+def launch_agent(run_file: str | None = None, prompt: str | None = None, project: str | None = None,
+                 agent: str | None = None, system_prompt: str | None = None, profile: str | None = None,
+                 fallback_profile: str | None = None, reasoning: str | None = None, max_steps: int | None = None,
+                 timeout: int | None = None, conversation_id: str | None = None,
+                 browser_session: str | None = None, semaphore: str | None = None,
+                 semaphore_timeout: int | None = None, notify: str | None = None,
+                 ctx: SecurityContext | None = None) -> str:
+    """Lanza un agente separado de este controlador y devuelve su conversation_id y run_id: el de su run-file
+    `run_file` (ruta dentro del proyecto) o, sin él, el que se da en línea (agent, system_prompt y prompt, con profile,
+    fallback_profile, reasoning, max_steps, timeout, conversation_id, browser_session, semaphore, semaphore_timeout y notify opcionales).
+    Con prompt sustituye el del fichero; con project, el agente se lanza en esa carpeta, con su entorno y sus permisos."""
+    fields = {key: value for key, value in (("agent", agent), ("system_prompt", system_prompt), ("profile", profile),
+              ("fallback_profile", fallback_profile), ("reasoning", reasoning), ("max_steps", max_steps),
+              ("timeout", timeout), ("conversation_id", conversation_id), ("browser_session", browser_session),
+              ("semaphore", semaphore), ("semaphore_timeout", semaphore_timeout), ("notify", notify))
+              if value is not None}
+    # Lanzar en otra carpeta es ejecutar en ella: el agente corre con su entorno y sus permisos, y prompt sustituye
+    # las instrucciones del run-file.
+    try:
+        state, own_id, target = _controller_context(LAUNCH_AGENT_TOOL, ctx, project, "X")
+    except ValueError as exc:
+        return _tool_error(str(exc))
+    if run_file is None:
+        try:
+            fields.setdefault("agent", _default_agent(conversation_id))
+            inline_keys = {INLINE_LAUNCH_FIELDS[key] for key in fields}
+            return _launch(_inline_request(fields, prompt), prompt, target, own_id, state,
+                           inline_keys=inline_keys, explicit_reasoning="reasoning" in inline_keys)
+        except ValueError as exc:
+            return _tool_error(str(exc))
+    if fields:
+        return _tool_error(f"Give either run_file or the agent inline, not both: {', '.join(fields)} go without run_file.")
+    if not isinstance(run_file, str) or not run_file.strip():
+        return _tool_error("run_file must be the path of the agent's run-file in the project, such as agents/report.md.")
+    try:
+        path = target.absolute(run_file.strip())
+        if not path.is_relative_to(target.workspace_dir.resolve()):
+            raise ValueError(f"run_file must be inside the project folder {target.workspace_dir}.")
+        if not ACCESS_CONTROLLER.allows_path("R", str(path), ctx):
+            raise ValueError(f"This project's directory rules do not give R access to {path}.")
+        with open(path, "rb") as handle:
+            try:
+                request, explicit_reasoning = parse_run_request_explicit(handle.read(RUN_FILE_MAX_BYTES + 1))
+            except ValueError as exc:
+                raise ValueError(_format_run_error(exc, inline=False)) from None
+        return _launch(request, prompt, target, own_id, state, explicit_reasoning=explicit_reasoning)
+    except OSError as exc:
+        return _tool_error(f"Could not read the run-file: {exc}")
+    except ValueError as exc:
+        return _tool_error(str(exc))
+
+
+def _target_conversation(conv_id: str | None, agent: str, target: SecurityContext, own_id: str) -> dict | None:
+    """Conversación existente de conv_id (None si es nueva), validando que no sea del controlador ni de otro agente/proyecto."""
+    if not conv_id:
+        return None
+    if conv_id == own_id:
+        raise ValueError("A controller cannot launch its own conversation.")
+    conv = get_conversation(conv_id)
+    if conv is None:
+        return None
+    if (conv.get("project") or "") != conversation_project(target) or conv.get("agent") != agent:
+        raise ValueError(f"The conversation {conv_id} belongs to another project or agent.")
+    if (get_conversation_launch(conv_id) or {}).get("controller"):
+        raise ValueError(f"The conversation {conv_id} is of a controller: a controller only launches agents, not controllers.")
+    return conv
+
+
+def _apply_prompt(request: dict, prompt: str | None) -> str:
+    """Comprueba que la petición sea de un agente, le aplica prompt si se da y devuelve el agente."""
+    agent = request.get("agent")
+    if not agent:
+        raise ValueError("The run-file must set an agent.")
+    if request.get("controller"):
+        raise ValueError("The run-file is of another controller (controller: true): a controller only launches agents, not controllers.")
+    if prompt is not None:
+        if not isinstance(prompt, str) or not prompt.strip():
+            raise ValueError("prompt must be a non-empty text.")
+        request["prompt"] = prompt.strip()
+    if "prompt" not in request and "conversation_id" not in request:
+        raise ValueError("The run-file needs a prompt (or give one in prompt).")
+    return agent
+
+
+def _apply_stored_launch(request: dict, conv_id: str, inline_keys: set[str], explicit_reasoning: bool) -> bool:
+    stored = get_conversation_launch(conv_id) or {}
+    for key in ("profile", *RUN_LAUNCH_KEYS):
+        if key not in inline_keys and key in stored:
+            request[key] = stored[key]
+    return explicit_reasoning or ("reasoning" not in inline_keys and "reasoning" in stored)
+
+
+def _launch(request: dict, prompt: str | None, target: SecurityContext, own_id: str, state: ControllerState,
+            *, inline_keys: set[str] | None = None, explicit_reasoning: bool = False) -> str:
+    agent = _apply_prompt(request, prompt)
+    conv_id = request.get("conversation_id")
+    conv = _target_conversation(conv_id, agent, target, own_id)
+    if "prompt" not in request and conv is None:
+        raise ValueError("The conversation does not exist yet: give prompt to start it.")
+    # Lo mismo que comprobaría --run-file al arrancar, pero antes de lanzar: el controlador lo sabe al momento.
+    if "prompt" not in request and not any(m.get("role") in ("user", "tool") for m in conv.get("history") or []):
+        raise ValueError(f"The conversation {conv_id} has no turn to continue: give prompt.")
+    # Continuar en línea una conversación existente conserva el lanzamiento guardado (manual, perfil,
+    # razonamiento y límites) salvo lo que la llamada sobreescriba de forma explícita.
+    if inline_keys is not None and conv is not None:
+        explicit_reasoning = _apply_stored_launch(request, conv_id, inline_keys, explicit_reasoning)
+    raw_profile = request.get("profile")
+    effective_profile, effective_data, _, missing_warning = resolve_run_profiles(
+        raw_profile, request.get("fallbackProfile"), for_model=True)
+    if isinstance(raw_profile, str) and raw_profile.strip() and effective_data is None:
+        raise ValueError(f"The profile {raw_profile} does not exist on this server: use the name of one of its connection profiles.")
+    if missing_warning:
+        require_run_executable(effective_profile, for_model=True)
+    ignored_warning = cli_ignored_options_warning(effective_profile, request, for_model=True)
+    strip_implicit_cli_reasoning(request, effective_profile, explicit_reasoning)
+    request["conversation_id"] = conv_id or f"session_{uuid.uuid4()}"
+    try:
+        check_no_active_run(request["conversation_id"])
+    except ValueError:
+        raise ValueError(f"The conversation {request['conversation_id']} is already running: nothing was launched.") from None
+    # Con el prompt sustituido y el conversation_id añadido, el run-file puede dejar de ser válido o pasar del tope.
+    try:
+        run_request_bytes(request)
+    except ValueError as exc:
+        raise ValueError(_format_run_error(exc, inline=inline_keys is not None)) from None
+    launched = launch_run_file(request, Path(target.workspace_dir))
+    state.remember_launch(request["conversation_id"], {
+        "agent": agent, "project": conversation_project(target), "run_id": launched["run_id"],
+        "updatedAt": int(time.time() * 1000)})
+    result = {"success": True, "agent": agent, "conversation_id": request["conversation_id"], "new": conv is None,
+              "run_id": launched["run_id"], "project": target.key, "runs": _runs(),
+              "note": "It runs on its own: follow it with check_agents (with the same project), which can wait for it."}
+    warnings = [w for w in (missing_warning, ignored_warning) if w]
+    if warnings:
+        result["warning"] = " ".join(warnings)
+    return json.dumps(result, ensure_ascii=False)
 
 # --- tools.registry ---
 """Registro de las herramientas locales: definiciones publicadas al modelo, manejadores y validación de argumentos contra su esquema."""
@@ -14907,7 +15698,8 @@ LAUNCH_AGENT_DEFINITION = {
             "conversation_id": {"type": "string", "maxLength": MAX_CONVERSATION_ID_LENGTH, "description": "Inline: continue this conversation of the agent, or create it with this id (default: a new one)"},
             "browser_session": {"type": "string", "maxLength": 64, "description": "Inline: named persistent Playwright browser session for this project (letters, digits, '-' or '_')"},
             "semaphore": {"type": "string", "maxLength": MAX_SEMAPHORE_SPEC_LENGTH, "description": "Inline: named semaphore (<name> or <name>:<1..8>, default concurrency 1) shared across runs in ~/zerochat/locks"},
-            "semaphore_timeout": {"type": "integer", "description": f"Inline: max seconds to wait for semaphore (1 to {SEMAPHORE_TIMEOUT_MAX}; default: wait up to the run's total timeout)"}
+            "semaphore_timeout": {"type": "integer", "description": f"Inline: max seconds to wait for semaphore (1 to {SEMAPHORE_TIMEOUT_MAX}; default: wait up to the run's total timeout)"},
+            "notify": {"type": "string", "enum": list(NOTIFY_MODES), "description": "Inline: ntfy alert mode on finish (never, attention, always; default never)"}
         }
     }
 }
@@ -16701,304 +17493,6 @@ def run_codex_turn(request: CliTurnRequest) -> AcpTurn:
         warnings=warnings,
     )
 
-# --- tools.sandbox_script ---
-"""Proceso hijo de execute_javascript en Node. Generated from scripts/sandbox-child.js by scripts/build-sandbox-script.mjs. Do not edit."""
-
-
-NODE_SANDBOX_ARGS = ["--permission","--disallow-code-generation-from-strings"]
-NODE_SANDBOX_MAX_OUTPUT_BYTES = 1048576
-NODE_SANDBOX_SCRIPT = "'use strict';\n// Proceso hijo de execute_javascript en Node: ejecuta el c\u00f3digo del modelo en un contexto de node:vm.\n// Fuente \u00fanica: scripts/build-sandbox-script.mjs genera de aqu\u00ed py/tools/sandbox_script.py y\n// js/sandbox-node-script.js. Se lanza con `node --permission --disallow-code-generation-from-strings -e`.\n//\n// node:vm no es una frontera de seguridad, as\u00ed que hay tres capas:\n//  1. El contexto no recibe ning\u00fan objeto de este proceso: trae sus propios Object, Array, Promise\u2026, y\n//     console y el formato del resultado se definen dentro. Entre los dos lados solo cruzan cadenas, y\n//     el resultado se recoge por sondeo: ni siquiera se espera su promesa, que entregar\u00eda funciones de\n//     este lado a su `then`.\n//  2. Nadie genera c\u00f3digo desde cadenas: ni el contexto (codeGeneration) ni este proceso (el indicador\n//     de arranque). Si un objeto de aqu\u00ed se filtrara (un error de import()), su constructor de funciones\n//     no servir\u00eda para ejecutar nada.\n//  3. Antes de ejecutar el c\u00f3digo, este proceso se queda sin process, require ni module en su global.\nconst vm = require('node:vm');\n\nconst POLL_MS = 5;\nconst stdin = process.stdin;\nconst writeOut = process.stdout.write.bind(process.stdout);\n\nasync function readStdin() {\n  const chunks = [];\n  for await (const chunk of stdin) chunks.push(chunk);\n  return Buffer.concat(chunks).toString('utf8');\n}\n\nconst positiveInt = (value, fallback) => (Number.isInteger(value) && value > 0 ? value : fallback);\n\n// Se ejecuta dentro del contexto: todo lo que crea pertenece al contexto. Guarda las funciones que usa\n// antes de que el c\u00f3digo del modelo pueda cambiarlas.\nconst prelude = (maxOutputLength, maxLogEntries) => `(() => {\n  \"use strict\";\n  const stringify = JSON.stringify;\n  const toText = String;\n  const resolved = Promise.resolve.bind(Promise);\n  const then = Function.prototype.call.bind(Promise.prototype.then);\n  const push = Function.prototype.call.bind(Array.prototype.push);\n  const join = Function.prototype.call.bind(Array.prototype.join);\n  const map = Function.prototype.call.bind(Array.prototype.map);\n  const slice = Function.prototype.call.bind(String.prototype.slice);\n  const maxOut = ${maxOutputLength};\n  const maxLogs = ${maxLogEntries};\n  const logLimitNotice = \"... [console output limit reached: further logs dropped]\";\n  const logs = [];\n  let logChars = 0;\n  let logsDropped = false;\n  let outcome;\n\n  function formatValue(value) {\n    if (value === null) return \"null\";\n    if (value === undefined) return \"undefined\";\n    if (typeof value === \"bigint\") return value.toString();\n    if (typeof value !== \"object\") return toText(value);\n    try {\n      // Un toJSON que devuelve undefined deja a stringify sin texto.\n      const text = stringify(value, (_key, item) => (typeof item === \"bigint\" ? item.toString() : item), 2);\n      return text === undefined ? \"undefined\" : text;\n    } catch {\n      return toText(value);\n    }\n  }\n  const truncate = (text, limit = maxOut) => (text.length > limit ? slice(text, 0, limit) + \"... [output truncated]\" : text);\n  // La consola entera cabe en maxLogs entradas y en maxOut caracteres contando el salto de l\u00ednea que las une:\n  // la primera que no cabe deja un aviso y las siguientes se descartan.\n  function addLog(prefix, args) {\n    if (logsDropped) return;\n    if (logs.length >= maxLogs || logChars >= maxOut) {\n      logsDropped = true;\n      push(logs, logLimitNotice);\n      return;\n    }\n    const text = join(map(args, formatValue), \" \");\n    const entry = truncate(prefix ? \"[\" + prefix + \"] \" + text : text, maxOut - logChars);\n    logChars += entry.length + 1;\n    push(logs, entry);\n  }\n  const finish = value => {\n    outcome = stringify({\n      success: true,\n      result: value !== undefined ? truncate(formatValue(value)) : (logs.length > 0 ? join(logs, \"\\\\n\") : \"undefined\"),\n      logs\n    });\n  };\n  const fail = error => {\n    let message;\n    try {\n      message = error && error.message ? toText(error.message) : toText(error);\n    } catch {\n      message = \"Error\";\n    }\n    outcome = stringify({ success: false, result: \"\", logs, error: truncate(message) });\n  };\n\n  globalThis.console = {\n    log: (...args) => addLog(\"\", args),\n    info: (...args) => addLog(\"INFO\", args),\n    warn: (...args) => addLog(\"WARN\", args),\n    error: (...args) => addLog(\"ERROR\", args)\n  };\n  Object.defineProperty(globalThis, \"__sandbox\", {\n    value: Object.freeze({\n      run(fn) {\n        try {\n          then(resolved(fn()), finish, fail);\n        } catch (error) {\n          fail(error);\n        }\n      },\n      outcome: () => outcome\n    })\n  });\n})();`;\n\n(async () => {\n  const started = Date.now();\n  const payload = JSON.parse(await readStdin());\n  const code = String(payload.code ?? '');\n  const timeoutMs = positiveInt(payload.timeoutMs, 2500);\n  const maxOutputLength = positiveInt(payload.maxOutputLength, 30000);\n  const maxLogEntries = positiveInt(payload.maxLogEntries, 200);\n\n  const respond = result => writeOut(JSON.stringify({ ...result, executionTimeMs: Date.now() - started }));\n  const failure = error => respond({ success: false, result: '', logs: [], error });\n\n  // Capa 3: lo que un c\u00f3digo que alcanzara este global usar\u00eda para abrir una conexi\u00f3n o cargar m\u00f3dulos.\n  for (const key of ['process', 'require', 'module', 'exports', '__filename', '__dirname', 'fetch', 'WebSocket', 'XMLHttpRequest', 'EventSource']) {\n    delete globalThis[key];\n  }\n\n  const trimmed = code.trim();\n  const isStatement = /^(?:while|for|if|let|const|var|function|class|try|throw|switch|do)\\b/.test(trimmed)\n    || trimmed.includes(';') || trimmed.includes('\\n') || trimmed.includes('return');\n  const body = isStatement ? `\"use strict\";\\n${trimmed}` : `\"use strict\"; return (${trimmed});`;\n  const wrapper = `__sandbox.run(${/\\bawait\\b/.test(trimmed) ? 'async ' : ''}function () {\\n${body}\\n});`;\n\n  const context = vm.createContext(Object.create(null), { codeGeneration: { strings: false, wasm: false } });\n  vm.runInContext(prelude(maxOutputLength, maxLogEntries), context);\n  try {\n    new vm.Script(wrapper).runInContext(context, { timeout: timeoutMs });\n  } catch (err) {\n    const timedOut = err && err.code === 'ERR_SCRIPT_EXECUTION_TIMEOUT';\n    failure(timedOut ? `Execution timed out after ${timeoutMs}ms and was terminated.` : (err && err.message ? String(err.message) : String(err)));\n    return;\n  }\n\n  // El resultado es una cadena que deja el contexto; quien lanza este proceso lo mata al vencer el plazo.\n  const readOutcome = new vm.Script('__sandbox.outcome()');\n  const poll = setInterval(() => {\n    let raw;\n    try {\n      raw = readOutcome.runInContext(context, { timeout: 100 });\n    } catch {\n      return;\n    }\n    if (typeof raw !== 'string') return;\n    clearInterval(poll);\n    let parsed;\n    try {\n      parsed = JSON.parse(raw);\n    } catch {\n      parsed = null;\n    }\n    if (!parsed || typeof parsed !== 'object') {\n      failure('The sandbox returned an unreadable result.');\n      return;\n    }\n    // maxLogEntries entradas m\u00e1s el aviso de que no caben m\u00e1s.\n    const logs = Array.isArray(parsed.logs) ? parsed.logs.filter(item => typeof item === 'string').slice(0, maxLogEntries + 1) : [];\n    if (parsed.success === true) respond({ success: true, result: String(parsed.result ?? ''), logs });\n    else respond({ success: false, result: '', logs, error: String(parsed.error ?? 'Error') });\n  }, POLL_MS);\n})();"
-
-# --- tools.sandbox ---
-"""Ejecución aislada de JavaScript en un subproceso Node sin credenciales ni permisos."""
-
-
-
-
-DEFAULT_SANDBOX_TIMEOUT_MS = 2500
-MAX_SANDBOX_TIMEOUT_MS = 30000
-MAX_SANDBOX_OUTPUT_LENGTH = 30000
-MAX_SANDBOX_LOG_ENTRIES = 200
-
-def _normalize_timeout_ms(timeout_ms: int | float | None) -> int:
-    """Valida y acota el timeout del sandbox en milisegundos."""
-    if timeout_ms is None:
-        return DEFAULT_SANDBOX_TIMEOUT_MS
-    # json.loads admite Infinity y NaN: int() los rechazaría con OverflowError/ValueError sin este mensaje.
-    if isinstance(timeout_ms, bool) or not isinstance(timeout_ms, (int, float)) or not math.isfinite(timeout_ms) or timeout_ms <= 0:
-        raise ValueError("timeout_ms debe ser un número positivo")
-    return min(int(timeout_ms), MAX_SANDBOX_TIMEOUT_MS)
-
-
-def _failure(error: str, elapsed_ms: int) -> dict:
-    return {"success": False, "result": "", "logs": [], "executionTimeMs": elapsed_ms, "error": error}
-
-
-def _write_and_close(stream, data: bytes) -> None:
-    """Escribe el payload en stdin y cierra el flujo aunque el hijo haya terminado antes."""
-    try:
-        with contextlib.suppress(OSError):
-            stream.write(data)
-    finally:
-        with contextlib.suppress(OSError):
-            stream.close()
-
-
-def _run_child(node_path: str, payload: str, timeout_s: float) -> tuple[str, bytes, bytes, int | None]:
-    """
-    Lanza el hijo de Node, le pasa `payload` por stdin y lee stdout y stderr hasta NODE_SANDBOX_MAX_OUTPUT_BYTES
-    cada uno. Devuelve (estado, stdout, stderr, código): estado "done", "timeout" o "overflow"; al vencer el plazo
-    o pasar el tope el hijo se mata en vez de seguir leyendo.
-    """
-    popen_kwargs: dict = {"stdin": subprocess.PIPE, "stdout": subprocess.PIPE, "stderr": subprocess.PIPE,
-                          "env": minimal_child_env()}
-    if DETECTED_OS != "windows":
-        popen_kwargs["start_new_session"] = True
-    proc = subprocess.Popen([node_path, *NODE_SANDBOX_ARGS, "-e", NODE_SANDBOX_SCRIPT], **popen_kwargs)
-    outputs: dict[str, bytes] = {}
-    overflow = threading.Event()
-
-    def read_bounded(name: str, stream) -> None:
-        data = stream.read(NODE_SANDBOX_MAX_OUTPUT_BYTES + 1)
-        outputs[name] = data
-        if len(data) > NODE_SANDBOX_MAX_OUTPUT_BYTES:
-            overflow.set()
-            _kill_process_tree(proc, grace_seconds=0.05)
-
-    writer = threading.Thread(target=_write_and_close, args=(proc.stdin, payload.encode("utf-8")), daemon=True)
-    readers = [threading.Thread(target=read_bounded, args=(name, stream), daemon=True)
-               for name, stream in (("stdout", proc.stdout), ("stderr", proc.stderr))]
-    writer.start()
-    for reader in readers:
-        reader.start()
-    status = "done"
-    try:
-        try:
-            proc.wait(timeout=timeout_s)
-        except subprocess.TimeoutExpired:
-            status = "timeout"
-            _kill_process_tree(proc, grace_seconds=0.05)
-            with contextlib.suppress(subprocess.TimeoutExpired):
-                proc.wait(timeout=1.0)
-    finally:
-        writer.join(timeout=1.0)
-        for reader in readers:
-            reader.join(timeout=1.0)
-        for stream in (proc.stdin, proc.stdout, proc.stderr):
-            with contextlib.suppress(OSError):
-                stream.close()
-    if status == "done" and overflow.is_set():
-        status = "overflow"
-    return status, outputs.get("stdout", b""), outputs.get("stderr", b""), proc.returncode
-
-
-def execute_js_sandbox(code: str, timeout_ms: int | float | None = None) -> dict:
-    """Ejecuta código JavaScript en un subproceso de Node sin entorno, con el script y los indicadores de tools.sandbox_script."""
-    if not isinstance(code, str) or not code.strip():
-        return _failure("No code provided to execute.", 0)
-    resolved_timeout = _normalize_timeout_ms(timeout_ms)
-    node_path = find_node_executable()
-    if not node_path:
-        raise RuntimeError(f"{NODE_REQUIRED_TOOL_ERROR} to run execute_javascript.")
-
-    payload = json.dumps({
-        "code": code,
-        "timeoutMs": resolved_timeout,
-        "maxOutputLength": MAX_SANDBOX_OUTPUT_LENGTH,
-        "maxLogEntries": MAX_SANDBOX_LOG_ENTRIES,
-    })
-    started = time.monotonic()
-    status, stdout, stderr, returncode = _run_child(node_path, payload, (resolved_timeout + 250) / 1000.0)
-    elapsed_ms = int((time.monotonic() - started) * 1000)
-    if status == "timeout":
-        return _failure(f"Execution timed out after {resolved_timeout}ms and was terminated.", elapsed_ms)
-    if status == "overflow":
-        return _failure(f"The sandbox output exceeded {NODE_SANDBOX_MAX_OUTPUT_BYTES} bytes and was discarded.", elapsed_ms)
-    raw = stdout.decode("utf-8", errors="replace").strip()
-    if raw:
-        try:
-            parsed = json.loads(raw)
-            if isinstance(parsed, dict) and "success" in parsed:
-                return parsed
-        except json.JSONDecodeError:
-            pass
-    err_detail = (stderr.decode("utf-8", errors="replace") or raw or f"Sandbox exited with code {returncode}").strip()
-    return _failure(err_detail, elapsed_ms)
-
-# --- tools.skills ---
-"""Descubrimiento y validación del catálogo global de skills (~/zerochat/skills/*/SKILL.md, formato agentskills.io)."""
-
-
-
-
-SKILL_FILE_NAME = "SKILL.md"
-MAX_SKILLS = 50
-MAX_SKILL_HEADER_BYTES = 8192
-MAX_SKILL_NAME_CHARS = 64
-MAX_SKILL_DESCRIPTION_CHARS = 500
-_YAML_BLOCK_MARKERS = frozenset({">", ">-", ">+", "|", "|-", "|+"})
-
-
-def _is_valid_skill_name(name: str) -> bool:
-    """Identificador válido de skill: 1..64 caracteres [a-z0-9-] sin guiones iniciales, finales ni dobles."""
-    if not name or len(name) > MAX_SKILL_NAME_CHARS:
-        return False
-    if name[0] == "-" or name[-1] == "-" or "--" in name:
-        return False
-    return all(("a" <= ch <= "z") or ("0" <= ch <= "9") or ch == "-" for ch in name)
-
-
-def _unquote_yaml_scalar(value: str) -> str:
-    """Retira comillas envolventes o comentarios en línea (` #`) de un escalar YAML sencillo."""
-    if len(value) >= 2 and value[0] == '"' and value[-1] == '"':
-        inner = value[1:-1]
-        return inner.replace('\\"', '"').replace("\\\\", "\\")
-    if len(value) >= 2 and value[0] == "'" and value[-1] == "'":
-        return value[1:-1].replace("''", "'")
-    for idx, ch in enumerate(value):
-        if ch == "#" and idx > 0 and value[idx - 1] in (" ", "\t"):
-            return value[:idx].rstrip()
-    return value
-
-
-def _consume_yaml_block(lines: list[str], start: int) -> tuple[str, int]:
-    """Lee un bloque YAML indentado a partir de `start` y devuelve (texto unido por espacios, índice siguiente)."""
-    parts: list[str] = []
-    idx = start
-    while idx < len(lines):
-        raw = lines[idx]
-        if not raw.strip():
-            idx += 1
-            continue
-        if raw[0] not in (" ", "\t"):
-            break
-        parts.append(raw.strip())
-        idx += 1
-    return " ".join(parts), idx
-
-
-def _extract_frontmatter_lines(raw_text: str) -> list[str] | None:
-    """Devuelve las líneas entre las dos primeras marcas `---`, o None si no hay frontmatter cerrado."""
-    text = raw_text[1:] if raw_text.startswith("\ufeff") else raw_text
-    lines = text.splitlines()
-    if not lines or lines[0].rstrip() != "---":
-        return None
-    for idx in range(1, len(lines)):
-        marker = lines[idx].rstrip()
-        if marker in ("---", "..."):
-            return lines[1:idx]
-    return None
-
-
-def parse_skill_frontmatter(raw_text: str) -> tuple[str, str] | None:
-    """Extrae y valida `(name, description)` del frontmatter YAML de un SKILL.md, o None si no es válido."""
-    header_lines = _extract_frontmatter_lines(raw_text)
-    if header_lines is None:
-        return None
-    fields: dict[str, str] = {}
-    idx = 0
-    while idx < len(header_lines):
-        line = header_lines[idx]
-        idx += 1
-        stripped = line.strip()
-        if not stripped or stripped.startswith("#") or line[0] in (" ", "\t"):
-            continue
-        key, sep, rest = line.partition(":")
-        if not sep:
-            continue
-        key = key.strip()
-        if key not in ("name", "description"):
-            continue
-        val = rest.strip()
-        if not val or val in _YAML_BLOCK_MARKERS:
-            val, idx = _consume_yaml_block(header_lines, idx)
-        else:
-            val = _unquote_yaml_scalar(val)
-        fields[key] = val
-    name = fields.get("name", "").strip()
-    if not _is_valid_skill_name(name):
-        return None
-    description = " ".join(fields.get("description", "").split())
-    if not description:
-        return None
-    if len(description) > MAX_SKILL_DESCRIPTION_CHARS:
-        description = description[: MAX_SKILL_DESCRIPTION_CHARS - 1].rstrip() + "…"
-    return name, description
-
-
-def _read_skill_header(skill_file: Path) -> str | None:
-    """Lee como máximo MAX_SKILL_HEADER_BYTES bytes de un SKILL.md para analizar solo su cabecera."""
-    try:
-        with open(skill_file, "rb") as handle:
-            data = handle.read(MAX_SKILL_HEADER_BYTES)
-    except OSError:
-        return None
-    return data.decode("utf-8", errors="replace")
-
-
-def _can_read_skill(skill_file: Path, ctx: SecurityContext) -> bool:
-    """Solo se anuncian skills cuya lectura con read_file permite el proyecto sin abrir retos."""
-    return ACCESS_CONTROLLER.evaluate_authorization(
-        "read_file", {"path": str(skill_file)}, context=ctx, server_name="mcp-proxy", server_id=""
-    ).status == POLICY_ALLOW
-
-
-def _format_skills_block(items: list[dict[str, str]], *, truncated: bool = False) -> str:
-    """Bloque ligero del prompt de sistema con el catálogo de skills legibles (única fuente para JS, Node y CLI)."""
-    if not items:
-        return ""
-    lines = "\n".join(f"- {item['name']} ({item['path']}): {item['description']}" for item in items)
-    note = f"\n[Only the first {len(items)} skills are listed.]" if truncated else ""
-    return (
-        "*Available skills:* When a task matches one of these skills, read its SKILL.md with read_file before "
-        f"proceeding:\n{lines}{note}"
-    )
-
-
-def discover_skills(ctx: SecurityContext) -> dict:
-    """Lista ordenada de skills válidas y legibles en ~/zerochat/skills/, acotada a MAX_SKILLS, con su bloque listo."""
-    root = get_skills_dir()
-    if not root.is_dir():
-        return {"skills": [], "truncated": False, "block": ""}
-    try:
-        with os.scandir(root) as it:
-            folders = sorted(
-                (entry for entry in it if not entry.name.startswith(".")),
-                key=lambda entry: (entry.name.lower(), entry.name),
-            )
-    except OSError:
-        return {"skills": [], "truncated": False, "block": ""}
-
-    seen: set[str] = set()
-    items: list[dict[str, str]] = []
-    for entry in folders:
-        try:
-            if not entry.is_dir():
-                continue
-            skill_file = Path(entry.path) / SKILL_FILE_NAME
-            if not skill_file.is_file():
-                continue
-        except OSError:
-            continue
-        if not _can_read_skill(skill_file, ctx):
-            continue
-        header = _read_skill_header(skill_file)
-        if header is None:
-            continue
-        parsed = parse_skill_frontmatter(header)
-        if parsed is None:
-            continue
-        name, description = parsed
-        if name in seen:
-            continue
-        seen.add(name)
-        items.append({"name": name, "description": description, "path": str(skill_file)})
-
-    items.sort(key=lambda item: item["name"])
-    truncated = len(items) > MAX_SKILLS
-    visible = items[:MAX_SKILLS]
-    return {"skills": visible, "truncated": truncated, "block": _format_skills_block(visible, truncated=truncated)}
-
 # --- run_mode.acp_run ---
 """Ejecución desatendida con un perfil CLI (M103): el turno lo hace el agente por su protocolo stdio en lugar del runner
 de Node, sin servidor HTTP. Guarda la conversación con la respuesta final (y gráficos render_chart si los hubo), deja
@@ -17551,283 +18045,6 @@ def _record_turn(session: RunSession, stored: dict | None, history: list[dict], 
     else:
         session.complete(turn.text)
 
-# --- web.fetch ---
-"""Transporte web saliente del servidor (zerochat/web/fetch): anti-SSRF en la URL y en cada redirección, cuerpo acotado, cabeceras de navegador y frecuencia por dominio."""
-
-
-
-
-METADATA_HOSTS = frozenset({
-    "169.254.169.254",
-    "metadata.google.internal",
-    "instance-data",
-    "100.100.100.200",
-})
-# El User-Agent activo se sustituye por el de la primera petición del frontend (variabilidad de
-# fingerprint); sin frontend (--prompt/--conversation) se usa el último guardado o el por defecto.
-ACTIVE_USER_AGENT = DEFAULT_USER_AGENT
-# Último User-Agent real guardado en SQLite: se lee una sola vez por proceso, no en cada petición web.
-_STORED_USER_AGENT: str | None = None
-_STORED_USER_AGENT_LOADED = False
-
-
-def capture_frontend_user_agent(user_agent: str) -> None:
-    """Adopta y persiste el User-Agent de la primera petición del frontend para las salidas web y Playwright."""
-    global ACTIVE_USER_AGENT, _STORED_USER_AGENT, _STORED_USER_AGENT_LOADED
-    cleaned = user_agent.strip() if isinstance(user_agent, str) else ""
-    if ACTIVE_USER_AGENT is DEFAULT_USER_AGENT and cleaned:
-        ACTIVE_USER_AGENT = cleaned
-        set_service_user_agent(ACTIVE_USER_AGENT, from_frontend=True)
-        save_last_frontend_user_agent(cleaned)
-        _STORED_USER_AGENT, _STORED_USER_AGENT_LOADED = cleaned, True
-
-
-def effective_user_agent() -> str:
-    """User-Agent activo del servidor o, en desatendido sin frontend, el último capturado del navegador."""
-    global _STORED_USER_AGENT, _STORED_USER_AGENT_LOADED
-    if ACTIVE_USER_AGENT is not DEFAULT_USER_AGENT:
-        return ACTIVE_USER_AGENT
-    if not _STORED_USER_AGENT_LOADED:
-        _STORED_USER_AGENT, _STORED_USER_AGENT_LOADED = load_last_frontend_user_agent(), True
-    return _STORED_USER_AGENT or DEFAULT_USER_AGENT
-
-
-WEB_FETCH_MAX_BYTES = 10 * 1024 * 1024
-WEB_FETCH_MAX_REDIRECTS = 5
-WEB_FETCH_READ_CHUNK = 64 * 1024
-TEXT_CONTENT_TYPE_RE = re.compile(
-    r"^(text/|application/(json|xml|xhtml\+xml|javascript|x-javascript|ecmascript)$|[a-z]+/[^;]*\+(json|xml)$)"
-)
-# Frecuencia por dominio frente a retos anti-bot: DuckDuckGo responde con un reto (HTTP 202) a peticiones seguidas o
-# simultáneas, así que van de una en una y con 2 s desde la respuesta anterior. Vale para cualquier herramienta que
-# pida el dominio o un subdominio, no solo para search_web.
-WEB_FETCH_DOMAIN_LIMITS = {
-    "duckduckgo.com": RatePolicy(concurrency=1, min_interval_s=2.0),
-}
-
-
-def _is_public_ip(address: str) -> bool:
-    """Una dirección es pública si es global y no multicast; las IPv4 mapeadas en IPv6 se evalúan como IPv4."""
-    ip = ipaddress.ip_address(address.split("%", 1)[0])
-    if ip.version == 6 and ip.ipv4_mapped:
-        ip = ip.ipv4_mapped
-    return ip.is_global and not ip.is_multicast
-
-
-# Una dirección IPv4 en notación numérica: partes decimales o hexadecimales (0x…), de una a cuatro.
-_NUMERIC_HOST = re.compile(r"(?:0x[0-9a-f]*|\d+)(?:\.(?:0x[0-9a-f]*|\d+)){0,3}")
-
-
-def _canonical_host(hostname: str) -> str | None:
-    """Host en minúsculas, sin corchetes ni punto final; None si es una notación numérica no canónica (127.1,
-    2130706433, 0x7f.1, 0177.0.0.1), que cada resolvedor interpreta a su manera."""
-    clean_host = (hostname or "").strip().lower().strip("[]").rstrip(".")
-    if _NUMERIC_HOST.fullmatch(clean_host):
-        try:
-            ipaddress.IPv4Address(clean_host)
-        except ValueError:
-            return None
-    return clean_host
-
-
-def _resolved_addresses(clean_host: str) -> list[str]:
-    """Direcciones a las que resuelve el host; sin resolución, ninguna (la conexión fallará por sí misma)."""
-    try:
-        return [str(info[4][0]) for info in socket.getaddrinfo(clean_host, None, proto=socket.IPPROTO_TCP)]
-    except (socket.gaierror, UnicodeError):
-        return []
-
-
-def is_dangerous_host(hostname: str) -> bool:
-    """Riesgo de SSRF: metadatos cloud, nombres locales o cualquier dirección resuelta no pública."""
-    clean_host = _canonical_host(hostname)
-    if not clean_host or clean_host in METADATA_HOSTS or clean_host == "localhost":
-        return True
-    if clean_host.endswith((".localhost", ".local", ".internal")):
-        return True
-    try:
-        return not _is_public_ip(clean_host)
-    except ValueError:
-        return any(not _is_public_ip(address) for address in _resolved_addresses(clean_host))
-
-
-def _validate_web_url(url: str) -> str:
-    """Valida esquema y host de una URL de descarga (también de cada redirección)."""
-    parsed = urllib.parse.urlparse(url)
-    if parsed.scheme not in ("http", "https"):
-        raise ValueError(f"Protocolo no permitido: '{parsed.scheme}'. Solo se admite http y https.")
-    if not parsed.hostname:
-        raise ValueError("URL sin nombre de host válido.")
-    if is_dangerous_host(parsed.hostname):
-        raise PermissionError("Acceso bloqueado: intento de acceso a servicios internos o metadatos de infraestructura (SSRF).")
-    return url
-
-
-class _ValidatingRedirectHandler(urllib.request.HTTPRedirectHandler):
-    """Sigue redirecciones (hasta WEB_FETCH_MAX_REDIRECTS saltos totales, sin leer cuerpos 30x) solo si el destino
-    supera la misma validación anti-SSRF que la URL pedida."""
-    max_redirections = WEB_FETCH_MAX_REDIRECTS
-
-    def redirect_request(self, req, fp, code, msg, headers, newurl):
-        hops = getattr(req, "_zerochat_hops", 0) + 1
-        if hops > WEB_FETCH_MAX_REDIRECTS:
-            raise urllib.error.HTTPError(newurl, code, self.inf_msg + msg, headers, fp)
-        _validate_web_url(newurl)
-        new_req = super().redirect_request(req, fp, code, msg, headers, newurl)
-        if new_req is not None:
-            new_req._zerochat_hops = hops  # pyright: ignore[reportAttributeAccessIssue]
-        return new_req
-
-    def http_error_302(self, req, fp, code, msg, headers):
-        location = headers.get("location") or headers.get("uri")
-        if not location:
-            return
-        newurl = urllib.parse.urljoin(req.full_url, location.strip())
-        new_req = self.redirect_request(req, fp, code, msg, headers, newurl)
-        if not new_req:
-            return
-        fp.close()
-        return self.parent.open(new_req, timeout=req.timeout)
-
-    http_error_301 = http_error_303 = http_error_307 = http_error_308 = http_error_302
-
-
-_WEB_OPENER = urllib.request.build_opener(_ValidatingRedirectHandler)
-
-
-def _read_limited_body(stream, content_encoding: str, max_bytes: int) -> tuple[bytes, bool]:
-    """Lee el cuerpo ya descomprimido hasta `max_bytes` (y acota los bytes comprimidos leídos); indica si truncó."""
-    encoding = (content_encoding or "").strip().lower()
-    # MAX_WBITS | 32 detecta la cabecera gzip o zlib.
-    decompressor = zlib.decompressobj(zlib.MAX_WBITS | 32) if encoding in ("gzip", "x-gzip", "deflate") else None
-    data = bytearray()
-    raw_read = 0
-    max_raw = max(max_bytes, WEB_FETCH_MAX_BYTES)
-    truncated = False
-    while len(data) <= max_bytes:
-        chunk = stream.read(WEB_FETCH_READ_CHUNK)
-        if not chunk:
-            break
-        raw_read += len(chunk)
-        if decompressor:
-            # La salida se limita al hueco restante: un cuerpo comprimido no puede crecer sin tope.
-            chunk = decompressor.decompress(chunk, max_bytes + 1 - len(data))
-        data += chunk
-        if raw_read > max_raw:
-            truncated = True
-            break
-    truncated = truncated or len(data) > max_bytes
-    return bytes(data[:max_bytes]), truncated
-
-
-def is_text_content_type(content_type: str) -> bool:
-    """Tipos que se devuelven como texto; el resto viaja en base64."""
-    media_type = (content_type or "").split(";", 1)[0].strip().lower()
-    return not media_type or bool(TEXT_CONTENT_TYPE_RE.match(media_type))
-
-
-def fetch_web_resource(params: dict) -> dict:
-    """Descarga de forma segura un recurso web vía HTTP/HTTPS para el cliente web."""
-    url = params.get("url")
-    if not isinstance(url, str) or not url.strip():
-        raise ValueError("URL no válida o ausente.")
-    url = _validate_web_url(url.strip())
-
-    parsed = urllib.parse.urlsplit(url)
-    hostname = (parsed.hostname or "").lower()
-
-    timeout_s = max(0.5, min(float(params.get("timeout_s", 10.0)), 30.0))
-    limited = next((domain for domain in WEB_FETCH_DOMAIN_LIMITS if hostname == domain or hostname.endswith("." + domain)), None)
-    if limited is None:
-        return _fetch_web_resource_unpaced(url, params, hostname, parsed, timeout_s)
-    # La espera del turno sale del plazo de la petición: la interfaz no espera más que ese plazo y su margen.
-    try:
-        with RATE_LIMITER.slot(limited, WEB_FETCH_DOMAIN_LIMITS[limited], max_wait_s=timeout_s - 0.5) as waited:
-            return _fetch_web_resource_unpaced(url, params, hostname, parsed, max(0.5, timeout_s - waited))
-    except RateLimitBusy as exc:
-        return {"ok": False, "status": 0, "error": str(exc)}
-
-
-def _fetch_web_resource_unpaced(url: str, params: dict, hostname: str, parsed, timeout_s: float) -> dict:
-    """Cuerpo de fetch_web_resource sin el control de frecuencia: cabeceras, descarga y respuesta."""
-    max_bytes = max(1024, min(int(params.get("max_bytes", 2 * 1024 * 1024)), WEB_FETCH_MAX_BYTES))
-    as_binary = bool(params.get("binary", False))
-    accept = params.get("accept")
-    req_headers = {
-        "User-Agent": effective_user_agent(),
-        "Accept": accept if isinstance(accept, str) and accept else "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
-        "Accept-Language": "es-ES,es;q=0.9,en;q=0.8",
-        "Accept-Encoding": "gzip, deflate",
-        "Sec-Ch-Ua": '"Not_A Brand";v="8", "Chromium";v="131", "Google Chrome";v="131"',
-        "Sec-Ch-Ua-Mobile": "?0",
-        "Sec-Ch-Ua-Platform": '"Windows"',
-        "Sec-Fetch-Dest": "document",
-        "Sec-Fetch-Mode": "navigate",
-        "Sec-Fetch-Site": "none",
-        "Sec-Fetch-User": "?1",
-        "Upgrade-Insecure-Requests": "1",
-    }
-    if hostname == "duckduckgo.com" or hostname.endswith(".duckduckgo.com"):
-        req_headers["Referer"] = f"{parsed.scheme}://{parsed.netloc}/"
-
-    # El esquema (http/https) se valida antes, también en cada redirección.
-    req = urllib.request.Request(url, headers=req_headers)  # noqa: S310
-    try:
-        with _WEB_OPENER.open(req, timeout=timeout_s) as resp:
-            content_type = resp.headers.get("Content-Type", "")
-            raw_data, truncated = _read_limited_body(resp, resp.headers.get("Content-Encoding", ""), max_bytes)
-            # Las cabeceras de transporte ya no describen el cuerpo descomprimido.
-            resp_headers = {k: v for k, v in resp.getheaders() if k.lower() not in ("content-encoding", "content-length")}
-            # Respuestas 202 u otros retos anti-bot se marcan como error no exitoso.
-            if resp.status == 202:
-                return {
-                    "ok": False,
-                    "status": resp.status,
-                    "error": "HTTP 202: Reto anti-bot o verificación de anomalía detectada por el servidor remoto.",
-                    "text": raw_data.decode("utf-8", errors="replace")
-                }
-            result = {
-                "ok": True,
-                "status": resp.status,
-                "url": resp.geturl(),
-                "content_type": content_type,
-                "headers": resp_headers,
-                "byte_size": len(raw_data),
-                "truncated": truncated
-            }
-            if as_binary or not is_text_content_type(content_type):
-                result["base64"] = base64.b64encode(raw_data).decode("ascii")
-                return result
-            charset = resp.headers.get_content_charset() or "utf-8"
-            try:
-                result["text"] = raw_data.decode(charset, errors="replace")
-            except LookupError:
-                result["text"] = raw_data.decode("utf-8", errors="replace")
-            return result
-    except urllib.error.HTTPError as he:
-        err_body = ""
-        try:
-            err_body = he.read(2048).decode("utf-8", errors="replace")
-        except OSError:
-            pass
-        finally:
-            he.close()
-        return {
-            "ok": False,
-            "status": he.code,
-            "error": f"HTTP {he.code}: {he.reason}",
-            "text": err_body
-        }
-    except PermissionError:
-        # Una redirección hacia un destino bloqueado es el mismo rechazo anti-SSRF que la URL pedida.
-        raise
-    except Exception as exc:
-        return {
-            "ok": False,
-            "status": 0,
-            "error": str(exc)
-        }
-
 # --- server.rpc ---
 """Métodos JSON-RPC del servidor local: una tabla por método exacto y otra por grupo (prefijo).
 
@@ -18101,6 +18318,32 @@ def _sandbox_execute(params: dict, _ctx: SecurityContext) -> RpcOutcome:
         return rpc_error(INTERNAL_ERROR, f"Error en sandbox JS: {exc}", str(exc))
 
 
+def _get_notify_settings(_params: dict, _ctx: SecurityContext) -> RpcOutcome:
+    try:
+        return rpc_result(get_notify_settings())
+    except Exception as exc:
+        return rpc_error(INTERNAL_ERROR, f"No se pudo leer la configuración de notificaciones: {exc}")
+
+
+def _set_notify_settings(params: dict, _ctx: SecurityContext) -> RpcOutcome:
+    try:
+        return rpc_result(save_notify_settings(params if isinstance(params, dict) else {}))
+    except ValueError as exc:
+        return rpc_error(INVALID_PARAMS, str(exc))
+    except Exception as exc:
+        return rpc_error(INTERNAL_ERROR, f"No se pudo guardar la configuración de notificaciones: {exc}")
+
+
+def _test_notify(_params: dict, _ctx: SecurityContext) -> RpcOutcome:
+    try:
+        send_ntfy("Test notification from ZeroChat.", title="ZeroChat", priority="default")
+        return rpc_result({"sent": True})
+    except ValueError as exc:
+        return rpc_error(INVALID_PARAMS, str(exc))
+    except Exception as exc:
+        return rpc_error(INTERNAL_ERROR, str(exc))
+
+
 LOCAL_METHODS = {
     "initialize": _initialize,
     "zerochat/heartbeat": _heartbeat,
@@ -18118,6 +18361,9 @@ LOCAL_METHODS = {
     "zerochat/project/secrets/list": _list_project_secrets,
     "zerochat/project/secrets/set": _set_project_secret,
     "zerochat/project/secrets/delete": _delete_project_secret,
+    "zerochat/notify/get": _get_notify_settings,
+    "zerochat/notify/set": _set_notify_settings,
+    "zerochat/notify/test": _test_notify,
     "zerochat/diff/open": _open_diff,
     "zerochat/web/fetch": _web_fetch,
     "zerochat/cli/models": _cli_models,
@@ -18805,6 +19051,10 @@ def build_parser() -> ZeroChatArgumentParser:
     parser.add_argument("--profile", default=None, help=f"Con --prompt o --conversation, perfil (nombre o id) que se usa solo en esta ejecución, sin cambiar el activo (por defecto: {DEFAULT_RUN_PROFILE} del servidor)")
     parser.add_argument("--log", choices=("on", "off"), default=None, help="Mostrar la cabecera y el registro del servidor (default: on; off en modo ejecución)")
     parser.add_argument("--export", default=None, metavar="FICHERO", help=f"Con --prompt, --conversation o --run-file, guardar la conversación en FICHERO; el formato sale de la extensión ({', '.join(RUN_EXPORT_FORMATS)})")
+    parser.add_argument("--notify", default=None, metavar="MENSAJE", help="Enviar una notificación por ntfy (usa - para leer el mensaje de stdin) y terminar")
+    parser.add_argument("--notify-title", default=None, metavar="TÍTULO", help="Con --notify, título opcional de la notificación")
+    parser.add_argument("--notify-priority", choices=NOTIFY_PRIORITIES, default=None, help="Con --notify, prioridad de la notificación")
+    parser.add_argument("--notify-click", default=None, metavar="URL", help="Con --notify, enlace al tocar la notificación")
     parser.add_argument("--version", action="version", version=f"ZeroChat {VERSION}")
     return parser
 
@@ -19001,7 +19251,8 @@ def run_session_from_args(parser: ZeroChatArgumentParser, args) -> RunSession | 
                                 fallback_profile=fallback_profile, reasoning_explicit=explicit_reasoning,
                                 allow_project_write=allow_project_write, describe_images=describe_images,
                                 semaphore=options.get("semaphore"),
-                                semaphore_timeout_seconds=options.get("semaphoreTimeout"))
+                                semaphore_timeout_seconds=options.get("semaphoreTimeout"),
+                                notify=options.get("notify", "never"))
     for warning in filter(None, (missing_profile_warning, cli_ignored_options_warning(profile_name, options))):
         session.add_warning(warning, label="Aviso")
     return session
@@ -19191,6 +19442,67 @@ def serve(server: ThreadingHTTPServer):
             set_console_control(None)
 
 
+def _notify_run_outcome(session: RunSession, code: int, text: str | None) -> None:
+    """Envía el aviso determinista por ntfy al terminar la ejecución, sin depender de ningún modelo."""
+    mode = getattr(session, "notify", "never") or "never"
+    if mode == "never":
+        return
+    if code == RUN_EXIT_DONE and (mode != "always" or is_silent_answer(text)):
+        return
+    if not get_notify_settings().get("configured"):
+        return
+    status = (
+        "completed" if code == RUN_EXIT_DONE
+        else "needs_input" if code == RUN_EXIT_NEEDS_INPUT
+        else "limit" if code == RUN_EXIT_LIMIT
+        else "error"
+    )
+    ws = project_context().workspace_dir
+    is_general = ws.resolve() == get_no_project_dir().resolve()
+    project_param = "" if is_general else str(ws)
+    project_label = "general" if is_general else (ws.name or str(ws))
+    result = session.result or {}
+    title, body, priority = format_run_notification(
+        status,
+        agent=session.agent,
+        project_name=project_label,
+        text=text,
+        error=result.get("error") or session.stop_reason or session.error,
+        limit_msg=result.get("limit"),
+        needs_input=result.get("needs_input"),
+    )
+    click = build_conversation_url(session.state_conversation_id, project_param)
+    try:
+        send_ntfy(body, title=title, priority=priority, click=click)
+    except Exception as exc:
+        console_error(timestamp_message(f"[notify] No se pudo enviar el aviso ntfy: {exc}"))
+
+
+def _handle_cli_notify(parser: ZeroChatArgumentParser, args) -> bool:
+    """Atiende `zerochat --notify ...`: valida opciones, envía por ntfy y devuelve True si se ejecutó."""
+    notify_extras = any(getattr(args, name, None) is not None for name in ("notify_title", "notify_priority", "notify_click"))
+    if args.notify is None:
+        if notify_extras:
+            parser.error("--notify-title, --notify-priority y --notify-click solo se usan con --notify")
+        return False
+    incompatible = (
+        args.prompt is not None or args.conversation is not None or args.run_file is not None
+        or args.profile is not None or args.export is not None or args.keep_server
+        or args.no_browser or args.list_profiles or args.host is not None or args.port is not None
+    )
+    if incompatible:
+        parser.error("--notify envía un aviso y termina: no se combina con opciones de servidor ni de ejecución")
+    message = sys.stdin.read() if args.notify == "-" else args.notify
+    try:
+        send_ntfy(message, title=args.notify_title, priority=args.notify_priority, click=args.notify_click)
+    except ValueError as exc:
+        parser.error(str(exc))
+    except Exception as exc:
+        print(f"Error al enviar la notificación: {exc}", file=sys.stderr)
+        sys.exit(RUN_EXIT_ERROR)
+    return True
+
+
 def finish_run(result_out):
     """Modo ejecución: escribe la respuesta final en el stdout original y sale con su código."""
     session = current_run_session()
@@ -19199,6 +19511,7 @@ def finish_run(result_out):
     if session.new_conversation_id == session.state_conversation_id and not is_cli_run(session):
         mark_conversation_server_run(session.new_conversation_id, used_profile_id(session))
     code, text = run_outcome(session)
+    _notify_run_outcome(session, code, text)
     # El registro sigue donde estaba (stderr o nada): result_out solo recibe la respuesta.
     mute_console()
     if text is not None:
@@ -19244,6 +19557,8 @@ def main():
         return
     parser = build_parser()
     args = parser.parse_args()
+    if _handle_cli_notify(parser, args):
+        return
     # Los avisos no persisten entre ejecuciones del servidor.
     reset_notices()
     session = run_session_from_args(parser, args)
