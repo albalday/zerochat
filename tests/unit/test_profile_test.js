@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const ProfileTest = require('../../js/profile-test.js');
+const ProfileCheck = require('../../js/profile-check.js');
 
 // La prueba recorre ChatAPI y el adaptador reales; solo se simula el servidor (fetch) con respuestas en streaming.
 const SETTINGS = { apiType: 'openai', apiUrl: 'http://localhost:1234/v1', apiKey: '', model: 'gemma', temperature: '0.7', reasoningEffort: 'medium' };
@@ -24,7 +24,7 @@ function serve(t, reply) {
 test('ProfileTest - prueba la respuesta y la llamada a la herramienta e informa de lo que llega en vivo', async t => {
   const payloads = serve(t, payload => (payload.tools ? sse(toolCall) : sse({ reasoning_content: 'pienso' }, { content: 'O' }, { content: 'K' })));
   const events = [];
-  const results = await ProfileTest.run(SETTINGS, { onEvent: event => events.push(event) });
+  const results = await ProfileCheck.testConnection(SETTINGS, { onEvent: event => events.push(event) });
 
   assert.equal(results.chat.status, 'ok');
   assert.equal(results.chat.reasoning, true);
@@ -37,19 +37,19 @@ test('ProfileTest - prueba la respuesta y la llamada a la herramienta e informa 
 
 test('ProfileTest - distingue el modelo que no llama a la herramienta del servidor que la rechaza', async t => {
   serve(t, () => sse({ content: 'Son las diez' }));
-  assert.equal((await ProfileTest.run(SETTINGS)).tools.status, 'not_called');
+  assert.equal((await ProfileCheck.testConnection(SETTINGS)).tools.status, 'not_called');
 
   // Como en el chat, ChatAPI repite la petición sin herramientas si el servidor las rechaza.
   const payloads = serve(t, payload => (payload.tools
     ? new Response(JSON.stringify({ error: { message: 'tools are not supported' } }), { status: 400 })
     : sse({ content: 'OK' })));
-  assert.equal((await ProfileTest.run(SETTINGS)).tools.status, 'rejected');
+  assert.equal((await ProfileCheck.testConnection(SETTINGS)).tools.status, 'rejected');
   assert.equal(payloads.at(-1).tools, undefined);
 });
 
 test('ProfileTest - si la respuesta falla no prueba la herramienta, y detenerla la da por cancelada', async t => {
   const payloads = serve(t, () => new Response('Unauthorized', { status: 401 }));
-  const failed = await ProfileTest.run(SETTINGS);
+  const failed = await ProfileCheck.testConnection(SETTINGS);
   assert.equal(failed.chat.status, 'error');
   assert.match(failed.chat.message, /401/);
   assert.equal(failed.tools.status, 'skipped');
@@ -60,7 +60,7 @@ test('ProfileTest - si la respuesta falla no prueba la herramienta, y detenerla 
     controller.abort();
     return Promise.reject(Object.assign(new Error('aborted'), { name: 'AbortError' }));
   });
-  const cancelled = await ProfileTest.run(SETTINGS, { signal: controller.signal });
+  const cancelled = await ProfileCheck.testConnection(SETTINGS, { signal: controller.signal });
   assert.equal(cancelled.chat.status, 'cancelled');
   assert.equal(cancelled.tools.status, 'skipped');
 
@@ -73,7 +73,7 @@ test('ProfileTest - si la respuesta falla no prueba la herramienta, y detenerla 
     assert.equal(init?.signal?.aborted, true);
     throw Object.assign(new Error('aborted'), { name: 'AbortError' });
   });
-  const alreadyCancelled = await ProfileTest.run(SETTINGS, { signal: preAborted.signal });
+  const alreadyCancelled = await ProfileCheck.testConnection(SETTINGS, { signal: preAborted.signal });
   assert.equal(alreadyCancelled.chat.status, 'cancelled');
   assert.equal(alreadyCancelled.tools.status, 'skipped');
   assert.ok(preAbortedCalls <= 1);

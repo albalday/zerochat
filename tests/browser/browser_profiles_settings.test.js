@@ -413,7 +413,7 @@ test('Browser UI - un perfil agy-cli se lista siempre, sin conexión no se puede
     assert.equal(await page.locator('#chk-subagents').evaluate(el => el.closest('.settings-section-card').hidden), false);
     await page.click('#btn-close-reasoning');
     // En modo servidor el panel de conocimiento solo muestra las ramas del servidor (aquí ninguna), con una nota.
-    await page.evaluate(() => { window.ChatRagServerSource.listBranches = async () => []; });
+    await page.evaluate(() => { window.ChatRagSources.server.listBranches = async () => []; });
     await page.click('#btn-open-rag');
     await page.waitForFunction(() => document.getElementById('rag-modal').open);
     assert.equal(await page.locator('#rag-server-mode-note').isVisible(), true);

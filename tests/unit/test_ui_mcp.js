@@ -6,7 +6,7 @@ const ChatState = require('../../js/state.js');
 const ChatMCP = require('../../js/mcp.js');
 const ChatConfig = require('../../js/config-store.js');
 const ChatToolSecurity = require('../../js/tool-security.js');
-const ChatMcpStatus = require('../../js/mcp-status.js');
+const ChatMcpStatus = require('../../js/mcp-external.js');
 
 /** Estado MCP de la prueba, restaurado al terminar junto con las autorizaciones. */
 function setup(t, mcp = {}) {

@@ -4,12 +4,79 @@
  */
 (function (root, factory) {
   if (typeof exports === 'object' && typeof module !== 'undefined') {
-    module.exports = factory(require('./storage.js'), require('./profile-secrets.js'), require('./utils.js'), require('./defaults.js'));
+    module.exports = factory(require('./storage.js'), require('./utils.js'), require('./defaults.js'), require('node:crypto').webcrypto);
   } else {
-    root.ChatProfileRepository = factory(root.ChatStorage, root.ChatProfileSecrets, root.ChatUtils, root.ChatDefaults);
+    root.ChatProfileRepository = factory(root.ChatStorage, root.ChatUtils, root.ChatDefaults, root.crypto);
   }
-}(typeof self !== 'undefined' ? self : this, function (Storage, Secrets, Utils, Defaults) {
+}(typeof self !== 'undefined' ? self : this, function (Storage, Utils, Defaults, cryptoApi) {
   'use strict';
+
+  // Ofuscación local de API keys en el navegador (AES-GCM con clave integrada, como el XOR del backend, M75-D3).
+  const SECRET_FORMAT = 'zerochat-profile-secret';
+  const SECRET_VERSION = 2;
+  const DEFAULT_SECRET_KEY = 'ZeroChat local API key';
+
+  function cryptoOrThrow() {
+    if (!cryptoApi?.subtle || typeof cryptoApi.getRandomValues !== 'function') {
+      throw new Error('This browser cannot encrypt API keys.');
+    }
+    return cryptoApi;
+  }
+
+  function encodeBase64(bytes) {
+    if (typeof Buffer !== 'undefined') return Buffer.from(bytes).toString('base64');
+    let binary = '';
+    bytes.forEach(byte => { binary += String.fromCharCode(byte); });
+    return btoa(binary);
+  }
+
+  function decodeBase64(value) {
+    if (typeof value !== 'string' || !/^[A-Za-z0-9+/]*={0,2}$/.test(value) || value.length % 4 !== 0) {
+      throw new Error('The encrypted API key is not valid.');
+    }
+    if (typeof Buffer !== 'undefined') return new Uint8Array(Buffer.from(value, 'base64'));
+    const binary = atob(value);
+    return Uint8Array.from(binary, char => char.charCodeAt(0));
+  }
+
+  async function getSecretKey() {
+    const c = cryptoOrThrow();
+    const digest = new Uint8Array(await c.subtle.digest('SHA-256', new TextEncoder().encode(DEFAULT_SECRET_KEY)));
+    return c.subtle.importKey('raw', digest, { name: 'AES-GCM' }, false, ['encrypt', 'decrypt']);
+  }
+
+  async function encryptApiKey(value) {
+    const c = cryptoOrThrow();
+    const iv = c.getRandomValues(new Uint8Array(12));
+    const ciphertext = await c.subtle.encrypt({ name: 'AES-GCM', iv }, await getSecretKey(), new TextEncoder().encode(String(value || '')));
+    return { format: SECRET_FORMAT, version: SECRET_VERSION, algorithm: 'AES-GCM', iv: encodeBase64(iv), ciphertext: encodeBase64(new Uint8Array(ciphertext)) };
+  }
+
+  function validateApiKeySecret(secret) {
+    if (!secret || typeof secret !== 'object' || Array.isArray(secret) ||
+        secret.format !== SECRET_FORMAT || secret.version !== SECRET_VERSION || secret.algorithm !== 'AES-GCM') {
+      throw new Error('The encrypted API key is not valid.');
+    }
+    const iv = decodeBase64(secret.iv);
+    const ciphertext = decodeBase64(secret.ciphertext);
+    if (iv.length !== 12 || ciphertext.length < 16) throw new Error('The encrypted API key is not valid.');
+    return { iv, ciphertext };
+  }
+
+  /** API key descifrada; una que no se puede abrir (dañada o de otro cifrado) lanza API_KEY_UNREADABLE. */
+  async function decryptApiKey(secret) {
+    const { iv, ciphertext } = validateApiKeySecret(secret);
+    const subtle = cryptoOrThrow().subtle;
+    const key = await getSecretKey();
+    try {
+      const plaintext = await subtle.decrypt({ name: 'AES-GCM', iv }, key, ciphertext);
+      return new TextDecoder().decode(plaintext);
+    } catch (_) {
+      throw Object.assign(new Error('The stored API key cannot be opened.'), { code: 'API_KEY_UNREADABLE' });
+    }
+  }
+
+  const Secrets = { encryptApiKey, decryptApiKey, validateApiKeySecret };
 
   const STORAGE_KEY = 'profiles_v1';
   const SCHEMA_VERSION = 1;
@@ -401,6 +468,7 @@
   return {
     STORAGE_KEY, PROFILE_FIELDS, DEFAULT_SERVER_PROFILE_ID, NEW_PROFILE_SETTINGS: clone(NEW_PROFILE_SETTINGS),
     createId, initialize, list, get, load, findByName, save, saveEditable, remove, syncWithBackend,
-    registerSessionProfile, setSessionKeyLoader, listSessionProfiles, clearSessionProfile
+    registerSessionProfile, setSessionKeyLoader, listSessionProfiles, clearSessionProfile,
+    encryptApiKey, decryptApiKey, validateApiKeySecret
   };
 }));

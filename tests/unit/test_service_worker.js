@@ -208,13 +208,13 @@ test('Service Worker - install falla si algún recurso del precache no se descar
   let requested = [];
   const ok = await runInstall(async (requests) => { requested = requests; });
   await ok.installPromise;
-  // Instalada, queda en espera: solo se activa con el mensaje que envía js/pwa-install.js al aceptar el aviso.
+  // Instalada, queda en espera: solo se activa con el mensaje que envía js/ui-shell.js al aceptar el aviso.
   assert.equal(ok.wasSkipped(), false);
   ok.listeners.message({ data: { type: 'otro' } });
   assert.equal(ok.wasSkipped(), false);
-  const pwaCode = fs.readFileSync(path.resolve(__dirname, '../../js/pwa-install.js'), 'utf8');
+  const pwaCode = fs.readFileSync(path.resolve(__dirname, '../../js/ui-shell.js'), 'utf8');
   const sentType = pwaCode.match(/waiting\.postMessage\(\{ type: '([^']+)' \}\)/)?.[1];
-  assert.ok(sentType, 'js/pwa-install.js debe enviar el mensaje de activación al worker en espera');
+  assert.ok(sentType, 'js/ui-shell.js debe enviar el mensaje de activación al worker en espera');
   ok.listeners.message({ data: { type: sentType } });
   assert.equal(ok.wasSkipped(), true);
   assert.ok(requested.length > 1);

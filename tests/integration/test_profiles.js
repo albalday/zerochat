@@ -1,7 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const Profiles = require('../../js/profile-repository.js');
-const Secrets = require('../../js/profile-secrets.js');
+const Secrets = require('../../js/profile-repository.js');
 const Storage = require('../../js/storage.js');
 
 // Cada caso parte de un almacenamiento vacío: el repositorio real lee y escribe en él.

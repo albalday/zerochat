@@ -25,14 +25,9 @@
 
   const BUILTIN_TOOL_MODULES = [
     ['ChatBuiltinExecuteJavascriptTool', './tools/builtin/execute-javascript.tool.js'],
-    ['ChatBuiltinSearchWebTool', './tools/builtin/search-web.tool.js'],
-    ['ChatBuiltinFetchWebPageTool', './tools/builtin/fetch-web-page.tool.js'],
-    ['ChatBuiltinDownloadImageTool', './tools/builtin/download-image.tool.js'],
+    ['ChatBuiltinWebTools', './tools/builtin/web.tools.js'],
     ['ChatBuiltinRenderChartTool', './tools/builtin/render-chart.tool.js'],
-    ['ChatBuiltinKnowledgeSearchTool', './tools/builtin/knowledge-search.tool.js'],
-    ['ChatBuiltinKnowledgeDocumentsTool', './tools/builtin/knowledge-documents.tool.js'],
-    ['ChatBuiltinKnowledgeReadTool', './tools/builtin/knowledge-read.tool.js'],
-    ['ChatBuiltinKnowledgeImageTool', './tools/builtin/knowledge-image.tool.js'],
+    ['ChatBuiltinKnowledgeTools', './tools/builtin/knowledge.tools.js'],
     ['ChatBuiltinAskUserTool', './tools/builtin/ask-user.tool.js'],
     ['ChatBuiltinWaitTool', './tools/builtin/wait.tool.js'],
     ['ChatBuiltinSwitchModelTool', './tools/builtin/switch-model.tool.js'],
@@ -140,7 +135,10 @@
     id: 'builtin',
     tools: null,
     getTools() {
-      this.tools ||= BUILTIN_TOOL_MODULES.map(([globalName, modulePath]) => new Tool(resolveDep(globalName, modulePath)));
+      this.tools ||= BUILTIN_TOOL_MODULES.flatMap(([globalName, modulePath]) => {
+        const spec = resolveDep(globalName, modulePath);
+        return (Array.isArray(spec) ? spec : [spec]).map(item => new Tool(item));
+      });
       return this.tools;
     }
   };

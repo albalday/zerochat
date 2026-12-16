@@ -21,8 +21,7 @@
     ChatUIConnection: UIConnection, ChatRagUI: RagUI,
     ChatBackendSession: BackendSession, ChatServerRun: ServerRun, ChatTabAlert: TabAlert,
     ChatProfileCheck: ProfileCheck, ChatContextManager: ContextManager,
-    ChatUIGenerationStatus: UIGenerationStatus, ChatUIProfileTest: UIProfileTest,
-    ChatPwaInstall: PwaInstall
+    ChatUIProfileTest: UIProfileTest
   } = window;
   const { t } = I18n;
 
@@ -849,7 +848,7 @@
     syncMcpStatus(State.get('mcp').status);
 
     State.subscribe(state => state.ui.profileCheck, () => UIProfiles.syncActiveProfileTrigger());
-    State.subscribe(state => state.ui.generationStatus, status => UIGenerationStatus.render(elements.generationStatus, status));
+    State.subscribe(state => state.ui.generationStatus, status => UIComposer.generationStatus.render(elements.generationStatus, status));
 
     // Lo que la ejecución va grabando se trae de SQLite: la página muestra siempre la conversación grabada.
     State.subscribe(state => state.mcp.focusRun, focusRun => {
@@ -995,7 +994,7 @@
     ProfileCheck.start();
     updateNewTabLink();
     // Registro del Service Worker para aceleración de arranque y soporte offline en móvil.
-    PwaInstall.mountServiceWorker().then(async reloading => {
+    UIShell.mountServiceWorker().then(async reloading => {
       if (reloading) return;
       const connection = await startupMcpConnection;
       if (!connection.success) return;

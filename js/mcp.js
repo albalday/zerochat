@@ -12,9 +12,9 @@
 
 (function (root, factory) {
   if (typeof exports === 'object' && typeof module !== 'undefined') {
-    module.exports = factory(require('./utils.js'), require('./icons.js'), require('./defaults.js'), require('./mcp-status.js'), require('./mcp-results.js'));
+    module.exports = factory(require('./utils.js'), require('./icons.js'), require('./defaults.js'), require('./mcp-external.js'), require('./mcp-results.js'));
   } else {
-    root.ChatMCP = factory(root.ChatUtils, root.ChatIcons, root.ChatDefaults, root.ChatMcpStatus, root.ChatMcpResults);
+    root.ChatMCP = factory(root.ChatUtils, root.ChatIcons, root.ChatDefaults, root.ChatMcpExternal, root.ChatMcpResults);
   }
 })(typeof self !== 'undefined' ? self : this, function (Utils, Icons, Defaults, McpStatus, McpResults) {
   'use strict';

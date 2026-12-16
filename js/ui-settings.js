@@ -16,7 +16,7 @@
   const getState = () => resolveDep('ChatState', './state.js');
 
   const getAgentCore = () => resolveDep('ChatAgentCore', './agent-core.js');
-  const getDataResetService = () => resolveDep('ChatDataResetService', './data-reset-service.js');
+  const getStorage = () => resolveDep('ChatStorage', './storage.js');
   const getDialogs = () => resolveDep('ChatDialogs', './ui-dialogs.js');
   const getConfig = () => resolveDep('ChatConfig', './config-store.js');
   const getMCP = () => resolveDep('ChatMCP', './mcp.js');
@@ -409,7 +409,7 @@
       event.preventDefault();
       closeSettingsPanelOnly(elements);
     });
-    listen(elements.btnClearAllData, 'click', () => getDataResetService().resetAllData());
+    listen(elements.btnClearAllData, 'click', () => resetAllData());
     const notifyPane = dialog.querySelector('#settings-notifications');
     if (notifyPane) {
       listen(notifyPane, 'click', async event => {
@@ -807,6 +807,37 @@ zerochat</code></pre>
   }
 
 
+  /** Borra todos los datos locales si el usuario lo confirma; si falla, avisa y no recarga. */
+  async function resetAllData() {
+    if (!await getDialogs().confirm(t('confirm_clear_all_data'))) return { confirmed: false, success: false };
+
+    resolveDep('ChatGenerationController', './generation-controller.js').handleStopGeneration();
+    try {
+      await resolveDep('ChatWebLLM', './providers-webllm.js').adapter.deactivate();
+    } catch (error) {
+      console.warn('[ChatUISettings] Could not stop the WebLLM engine before the reset:', error);
+    }
+
+    const Storage = getStorage();
+    let success;
+    let error = null;
+    try {
+      success = await Storage.clearAllStorage();
+      if (!success) error = Storage.getLastClearAllStorageError();
+    } catch (storageError) {
+      success = false;
+      error = storageError?.message || String(storageError);
+      console.error('[ChatUISettings] Storage reset failed:', storageError);
+    }
+
+    if (!success) {
+      await getDialogs().alert(error ? t('clear_all_data_failed_detail', { detail: error }) : t('clear_all_data_failed'), { type: 'error' });
+      return { confirmed: true, success, error };
+    }
+    window.location.reload();
+    return { confirmed: true, success };
+  }
+
   /** Inserta el marcado del diálogo de ajustes, que zerochat.html deja vacío. */
   function ensureDialogMarkup() {
     const settingsDialog = document.getElementById('settings-dialog');
@@ -821,6 +852,7 @@ zerochat</code></pre>
     openSettingsSection,
     closeSettingsModal,
     ensureDialogMarkup,
+    resetAllData,
     mount
   };
 });

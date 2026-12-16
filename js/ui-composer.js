@@ -19,9 +19,82 @@
   const getAttachments = () => resolveDep('ChatAttachments', './attachments.js');
   const getFileParser = () => resolveDep('ChatFileParser', './file-parser.js');
   const getDialogs = () => resolveDep('ChatDialogs', './ui-dialogs.js');
-  const getGenerationStatus = () => resolveDep('ChatUIGenerationStatus', './ui-generation-status.js');
+  const getState = () => resolveDep('ChatState', './state.js');
   const getServerRun = () => resolveDep('ChatServerRun', './server-run.js');
   const getUpdatePlanMeta = () => resolveDep('ChatBuiltinUpdatePlanTool', './tools/builtin/update-plan.tool.js').metadata;
+
+  // --- Indicador de progreso de generación en el compositor ---
+  let elapsedStatusTimer = null;
+
+  function getGenerationStatusViewModel(status = {}, now = Date.now(), options = {}) {
+    const raw = typeof status === 'string' ? { text: status } : (status || {});
+    const phase = String(raw.phase || (raw.text || raw.message ? 'custom' : 'idle'));
+    const percent = raw.percent != null && raw.percent !== '' && Number.isFinite(Number(raw.percent))
+      ? Math.round(Math.max(0, Math.min(100, Number(raw.percent))))
+      : null;
+    const elapsed = phase === 'thinking' && raw.startedAt != null && raw.startedAt !== '' && Number.isFinite(Number(raw.startedAt))
+      ? Math.max(0, Math.floor((now - Number(raw.startedAt)) / 1000)) : null;
+    const labels = {
+      connecting: t('generation_status_connecting'),
+      preparing: t('generation_status_preparing'),
+      loading: t('generation_status_loading'),
+      compiling: t('generation_status_compiling'),
+      ready: t('generation_status_generating'),
+      thinking: t(options.compact ? 'generation_status_thinking_short' : 'generation_status_thinking'),
+      generating: t('generation_status_generating'),
+      rag: t('generation_status_rag')
+    };
+    let text = raw.text || raw.message || labels[phase] || (phase !== 'idle' ? t('generation_status_generating') : '');
+    if (phase === 'idle') text = '';
+    if (text && percent !== null) text = t('generation_status_percent', { text, percent });
+    if (text && elapsed !== null) text = t('generation_status_elapsed', { text, seconds: elapsed });
+    const active = Boolean(text) && phase !== 'idle';
+    return { active, phase, percent, text };
+  }
+
+  function renderGenerationStatus(element, status) {
+    const compact = window.matchMedia('(max-width: 640px)').matches;
+    const view = getGenerationStatusViewModel(status, Date.now(), { compact });
+    element.hidden = !view.active;
+    if (!view.active) {
+      if (elapsedStatusTimer) clearInterval(elapsedStatusTimer);
+      elapsedStatusTimer = null;
+      return;
+    }
+    element.dataset.phase = view.phase;
+    element.querySelector('.generation-status-text').textContent = view.text;
+    const progress = element.querySelector('.generation-status-progress');
+    progress.hidden = view.percent === null;
+    if (view.percent !== null) progress.value = view.percent;
+    if (elapsedStatusTimer) clearInterval(elapsedStatusTimer);
+    elapsedStatusTimer = null;
+    if (view.phase === 'thinking') {
+      elapsedStatusTimer = setInterval(() => renderGenerationStatus(element, status), 1000);
+    }
+  }
+
+  function setGenerationStatus(element, update = {}) {
+    const State = getState();
+    const raw = typeof update === 'string' ? { text: update } : update;
+    const phase = String(raw.phase || (raw.text || raw.message ? 'custom' : 'idle'));
+    // Si no se está procesando un ciclo de chat, el indicador permanece invisible y no se reactiva.
+    if (!State.isConversationBusy() && phase !== 'idle') return;
+    const next = State.setGenerationStatus(raw);
+    renderGenerationStatus(element, next);
+    return next;
+  }
+
+  function clearGenerationStatus(element) {
+    getState().clearGenerationStatus();
+    renderGenerationStatus(element, { phase: 'idle' });
+  }
+
+  const generationStatus = {
+    getViewModel: getGenerationStatusViewModel,
+    render: renderGenerationStatus,
+    setStatus: setGenerationStatus,
+    clearStatus: clearGenerationStatus
+  };
 
   // Aviso de atención: firmas conversación:estado que se ven (`shown`) y las que había al cerrarlo (`dismissed`).
   // Solo en memoria de la pestaña: al recargar o abrir otra vuelve a verse.
@@ -135,7 +208,7 @@
   function syncGenerationControls(elements, isGenerating) {
     elements.btnSend.disabled = isGenerating;
     elements.btnStopStream.hidden = !isGenerating;
-    if (!isGenerating) getGenerationStatus().clearStatus(elements.generationStatus);
+    if (!isGenerating) clearGenerationStatus(elements.generationStatus);
   }
 
   function mount(elements, { onSendMessage, onStopGeneration, getLastPrompt, onRemovePlanItem }) {
@@ -364,6 +437,7 @@
     renderAgentSupervisionNotice,
     renderPlanCard,
     renderAttentionNotice,
+    generationStatus,
     mount
   };
 }));

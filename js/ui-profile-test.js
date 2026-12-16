@@ -1,5 +1,5 @@
 /**
- * Panel de la prueba de conexión de un perfil (ChatProfileTest): muestra en vivo lo que responde el modelo en cada
+ * Panel de la prueba de conexión de un perfil (ChatProfileCheck.testConnection): muestra en vivo lo que responde el modelo en cada
  * paso y su resultado, y permite detenerla o repetirla. Las peticiones y respuestas completas van al log de depuración.
  */
 (function (root, factory) {
@@ -14,7 +14,7 @@
   const { resolveDep } = Utils;
   const { t } = I18n;
 
-  const getProfileTest = () => resolveDep('ChatProfileTest', './profile-test.js');
+  const getProfileCheck = () => resolveDep('ChatProfileCheck', './profile-check.js');
   const getDebug = () => resolveDep('ChatDebug', './debug.js');
   const getReasoningLabel = effort => resolveDep('ChatUIReasoning', './ui-reasoning.js').getReasoningLevelLabel(effort);
 
@@ -92,7 +92,7 @@
     resetSteps();
     syncButtons();
     try {
-      await getProfileTest().run(settings, {
+      await getProfileCheck().testConnection(settings, {
         signal: controller.signal,
         onEvent: event => { if (running === controller) handleEvent(event); },
         onLog: entry => getDebug().addLog(entry.type, entry.text, entry)

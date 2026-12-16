@@ -245,7 +245,7 @@
   const MAX_DOCUMENT_SIZE = 50 * 1024 * 1024; // 50 MB límite por documento
 
   /**
-   * Indexa los archivos en la rama de la base de conocimiento `source` (interfaz de js/rag-local-source.js),
+   * Indexa los archivos en la rama de la base de conocimiento `source` (interfaz de js/rag-sources.js),
    * uno tras otro. `onProgress` recibe por archivo su estado
    * (extracting, chunking, saving, completed, skipped, cancelled o error), los contadores globales y
    * en `detail` los fragmentos e imágenes indexados o el error; la interfaz redacta el mensaje.

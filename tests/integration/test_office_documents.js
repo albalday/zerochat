@@ -9,7 +9,7 @@ const RagIndex = require('../../js/rag-index.js');
 const Ingestion = require('../../js/ingestionEngine.js');
 const WebBrowser = require('../../js/web-browser.js');
 const { clearRagData } = require('../helpers/rag-data.js');
-const LocalSource = require('../../js/rag-local-source.js');
+const LocalSource = require('../../js/rag-sources.js').local;
 
 const FIXTURES = path.resolve(__dirname, '../fixtures/office');
 const fixtureBytes = name => fs.readFileSync(path.join(FIXTURES, name));

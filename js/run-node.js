@@ -36,6 +36,12 @@
     const ProfileCheck = require('./profile-check.js');
     globalThis.ChatProfileCheck = ProfileCheck;
 
+    const I18n = require('./i18n.js');
+    globalThis.ChatI18n = I18n;
+
+    const McpExternal = require('./mcp-external.js');
+    globalThis.ChatMcpExternal = McpExternal;
+
     const McpResults = require('./mcp-results.js');
     globalThis.ChatMcpResults = McpResults;
 
@@ -46,15 +52,6 @@
       get: () => ''
     };
     globalThis.ChatIcons = HeadlessIcons;
-
-    const I18n = require('./i18n.js');
-    globalThis.ChatI18n = I18n;
-
-    const McpStatus = require('./mcp-status.js');
-    globalThis.ChatMcpStatus = McpStatus;
-
-    const McpExternal = require('./mcp-external.js');
-    globalThis.ChatMcpExternal = McpExternal;
 
     let authorizationResponder = null;
     const HeadlessToolCards = {
@@ -118,14 +115,8 @@
     const WebBrowser = require('./web-browser.js');
     globalThis.ChatWebBrowser = WebBrowser;
 
-    const SearchWebTool = require('./tools/builtin/search-web.tool.js');
-    globalThis.ChatBuiltinSearchWebTool = SearchWebTool;
-
-    const FetchWebPageTool = require('./tools/builtin/fetch-web-page.tool.js');
-    globalThis.ChatBuiltinFetchWebPageTool = FetchWebPageTool;
-
-    const DownloadImageTool = require('./tools/builtin/download-image.tool.js');
-    globalThis.ChatBuiltinDownloadImageTool = DownloadImageTool;
+    const WebTools = require('./tools/builtin/web.tools.js');
+    globalThis.ChatBuiltinWebTools = WebTools;
 
     const AskUserTool = require('./tools/builtin/ask-user.tool.js');
     globalThis.ChatBuiltinAskUserTool = AskUserTool;
@@ -144,10 +135,7 @@
 
     // knowledge_*: el runner solo tiene ramas del servidor, que consultan por tools/call.
     globalThis.ChatRagService = require('./rag-service.js');
-    globalThis.ChatBuiltinKnowledgeSearchTool = require('./tools/builtin/knowledge-search.tool.js');
-    globalThis.ChatBuiltinKnowledgeDocumentsTool = require('./tools/builtin/knowledge-documents.tool.js');
-    globalThis.ChatBuiltinKnowledgeReadTool = require('./tools/builtin/knowledge-read.tool.js');
-    globalThis.ChatBuiltinKnowledgeImageTool = require('./tools/builtin/knowledge-image.tool.js');
+    globalThis.ChatBuiltinKnowledgeTools = require('./tools/builtin/knowledge.tools.js');
 
     const disabledTools = [
       // Esperar sin nadie delante no tiene sentido: es una espera optimista del chat abierto.

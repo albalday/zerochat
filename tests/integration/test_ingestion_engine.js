@@ -5,7 +5,7 @@ const RagIndex = require('../../js/rag-index.js');
 const Ingestion = require('../../js/ingestionEngine.js');
 const { toFile } = require('../helpers/files.js');
 const { clearRagData } = require('../helpers/rag-data.js');
-const LocalSource = require('../../js/rag-local-source.js');
+const LocalSource = require('../../js/rag-sources.js').local;
 
 beforeEach(async () => {
   await clearRagData();
@@ -217,7 +217,7 @@ test('IngestionEngine & FileParser - topes de descompresión: gzip en N/N+1, flu
 
   // Imágenes en Markdown: normaliza image/jpg -> image/jpeg y omite imágenes por encima de MAX_RAG_IMAGE_BYTES (6 MiB).
   const branch = await RagStorage.getLocalBranch();
-  const LocalSource = require('../../js/rag-local-source.js');
+  const LocalSource = require('../../js/rag-sources.js').local;
   const exactB64 = Buffer.alloc(Ingestion.MAX_RAG_IMAGE_BYTES, 0x41).toString('base64');
   const overB64 = Buffer.alloc(Ingestion.MAX_RAG_IMAGE_BYTES + 1, 0x42).toString('base64');
   const mdFile = toFile({
@@ -273,7 +273,7 @@ test('IngestionEngine & FileParser - topes de descompresión: gzip en N/N+1, flu
 });
 
 test('IngestionEngine - no indexa un PDF sin texto ni imágenes, pero sí uno escaneado con imagen', async () => {
-  const LocalSource = require('../../js/rag-local-source.js');
+  const LocalSource = require('../../js/rag-sources.js').local;
   const branch = await RagStorage.getLocalBranch();
   const emptyPdf = toFile({
     name: 'vacio.pdf',

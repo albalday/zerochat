@@ -26,7 +26,7 @@
   const getAttachments = () => resolveDep('ChatAttachments', './attachments.js');
   const getUIConversation = () => resolveDep('ChatUIConversation', './ui-conversation.js');
   const getUIComposer = () => resolveDep('ChatUIComposer', './ui-composer.js');
-  const getGenerationStatus = () => resolveDep('ChatUIGenerationStatus', './ui-generation-status.js');
+  const getGenerationStatus = () => resolveDep('ChatUIComposer', './ui-composer.js').generationStatus;
   const getDebug = () => resolveDep('ChatDebug', './debug.js');
   const getStorage = () => resolveDep('ChatStorage', './storage.js');
   const getTabAlert = () => resolveDep('ChatTabAlert', './tab-alert.js');

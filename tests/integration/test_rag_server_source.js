@@ -4,7 +4,7 @@ const MCP = require('../../js/mcp.js');
 const Config = require('../../js/config-store.js');
 const State = require('../../js/state.js');
 const Ingestion = require('../../js/ingestionEngine.js');
-const ServerSource = require('../../js/rag-server-source.js');
+const ServerSource = require('../../js/rag-sources.js').server;
 
 /** Sustituye manager.request por `handler` mientras dura `run`. */
 async function withRequests(handler, run) {

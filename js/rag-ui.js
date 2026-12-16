@@ -66,9 +66,9 @@
   const inServerMode = () => isServerMode() && isConnected();
   const scopeKey = () => `${isConnected()}:${inServerMode()}`;
 
-  // Ambas bases tienen la interfaz de js/rag-local-source.js; cada rama pertenece a una por su id.
-  const localSource = () => resolveDep('ChatRagLocalSource', './rag-local-source.js');
-  const serverSource = () => resolveDep('ChatRagServerSource', './rag-server-source.js');
+  // Ambas bases tienen la interfaz de js/rag-sources.js; cada rama pertenece a una por su id.
+  const localSource = () => resolveDep('ChatRagSources', './rag-sources.js').local;
+  const serverSource = () => resolveDep('ChatRagSources', './rag-sources.js').server;
   const sourceOf = branchId => (isLocal(branchId) ? localSource() : serverSource());
 
   /** Ramas visibles: la del navegador (salvo en ejecución en el servidor) y las del servidor si está conectado. */

@@ -4,7 +4,7 @@ const RagStorage = require('../../js/ragStorage.js');
 const IngestionEngine = require('../../js/ingestionEngine.js');
 const { toFile } = require('../helpers/files.js');
 const { clearRagData } = require('../helpers/rag-data.js');
-const LocalSource = require('../../js/rag-local-source.js');
+const LocalSource = require('../../js/rag-sources.js').local;
 
 beforeEach(async () => {
   await clearRagData();

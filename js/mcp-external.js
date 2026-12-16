@@ -4,12 +4,24 @@
  */
 (function (root, factory) {
   if (typeof exports === 'object' && typeof module !== 'undefined') {
-    module.exports = factory(require('./utils.js'), require('./i18n.js'), require('./mcp-status.js'));
+    module.exports = factory(require('./utils.js'), require('./i18n.js'));
   } else {
-    root.ChatMcpExternal = factory(root.ChatUtils, root.ChatI18n, root.ChatMcpStatus);
+    root.ChatMcpExternal = factory(root.ChatUtils, root.ChatI18n);
   }
-})(typeof self !== 'undefined' ? self : this, function (Utils, I18n, McpStatus) {
+})(typeof self !== 'undefined' ? self : this, function (Utils, I18n) {
   'use strict';
+
+  // Estados de service_status en py/mcp/manager.py; tests/fixtures/mcp/contract.json (serviceStatuses) es la lista
+  // común que comprueban las pruebas de los dos lados.
+  /** Arrancando: instala sus dependencias o espera el handshake (y la autorización OAuth). */
+  const isBusy = status => status === 'installing' || status === 'starting';
+  /** En marcha con sus herramientas registradas: es el único que se puede detener. */
+  const isRunning = status => status === 'running';
+  /** En marcha o arrancando: no hay que volver a arrancarlo. */
+  const isActive = status => isRunning(status) || isBusy(status);
+  /** Detenido o caído; sin conexión (status null) no se puede arrancar. */
+  const canStart = status => status === 'stopped' || status === 'error';
+  const McpStatus = Object.freeze({ isBusy, isRunning, isActive, canStart });
 
   const { resolveDep, LONG_POLL_WAIT_MS, LONG_POLL_MARGIN_MS } = Utils;
 
@@ -227,6 +239,10 @@
   }
 
   return {
+    isBusy,
+    isRunning,
+    isActive,
+    canStart,
     startExternalServer,
     stopExternalServer,
     configureExternalServer,

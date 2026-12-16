@@ -410,7 +410,7 @@ class ServiceStatusTest(unittest.TestCase):
         for record, alive, exit_code, expected in table:
             with self.subTest(phase=record.phase, alive=alive, exit_code=exit_code):
                 self.assertEqual(zerochat.service_status(record, alive, exit_code), expected)
-        # Los estados que clasifica js/mcp-status.js (tests/unit/test_ui_mcp.js).
+        # Los estados que clasifica js/mcp-external.js (tests/unit/test_ui_mcp.js).
         self.assertEqual({expected[0] for *_, expected in table}, set(CONTRACT["serviceStatuses"]))
 
     def test_el_latido_solo_vuelve_a_leer_las_definiciones_si_cambia_algun_service_json(self):

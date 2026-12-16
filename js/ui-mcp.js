@@ -4,8 +4,8 @@
  * process implementation.
  */
 (function (root, factory) {
-  if (typeof exports === 'object' && typeof module !== 'undefined') module.exports = factory(require('./utils.js'), require('./i18n.js'), require('./icons.js'), require('./mcp-status.js'));
-  else root.ChatUIMcp = factory(root.ChatUtils, root.ChatI18n, root.ChatIcons, root.ChatMcpStatus);
+  if (typeof exports === 'object' && typeof module !== 'undefined') module.exports = factory(require('./utils.js'), require('./i18n.js'), require('./icons.js'), require('./mcp-external.js'));
+  else root.ChatUIMcp = factory(root.ChatUtils, root.ChatI18n, root.ChatIcons, root.ChatMcpExternal);
 })(typeof self !== 'undefined' ? self : this, function (Utils, I18n, Icons, McpStatus) {
   'use strict';
 
