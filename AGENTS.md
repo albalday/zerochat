@@ -24,7 +24,6 @@ Use `python3 .zerochat/task.py` for daily updates instead of editing these files
 
 Only edit files by hand if Python is unavailable, and never rewrite .zerochat/plan.md or .zerochat/log.md as a whole (edit or append single lines: `- [ ] M2-T3 Short description` / `- [x] M2-T3 Short description (YYYY-MM-DD)` / `(dropped: reason)`). Never renumber or reuse an ID.
 
-Keep tasks scoped (~300 lines of code max); when a module spans several variants or formats, add a prior task for the shared base.
 Right after finishing each task, before starting the next one, run `task.py done`. Omit `-d` by default: routine code changes, bugfixes, refactors, test updates, or opening/closing milestones do not go in .zerochat/log.md. Pass `-d` only when the task establishes a system invariant, a cross-layer or security contract, an explicitly accepted risk, or why an alternative was rejected ("why not X"); if it replaces an older decision, start with `Supersedes Mn-Dm: ...` (keep `Mn-Dm` until the next compaction).
 
 Ask the user before closing a milestone or adding a new one. Every milestone has a Goal and a Done when line.
