@@ -152,6 +152,18 @@ test('Backend Higiene - paridad JS-Python de niveles de razonamiento, contexto d
   assert.ok(maxBlobMatch, 'MAX_BLOB_SIZE debe existir en storage/db.py');
   const pyMaxBlob = maxBlobMatch[1].trim().split('*').reduce((acc, part) => acc * Number(part.trim()), 1);
   assert.equal(Storage.MAX_BLOB_SIZE, pyMaxBlob);
+
+  // Paridad de catálogos de skills entre py/core/limits.py, py/tools/skills.py y js/defaults.js.
+  const skillLevelsMatch = limits.match(/^SKILL_CATALOG_LEVELS\s*=\s*\(([^)]*)\)/m);
+  assert.ok(skillLevelsMatch, 'SKILL_CATALOG_LEVELS debe existir en core/limits.py');
+  assert.deepEqual(
+    skillLevelsMatch[1].split(',').map(item => item.trim().replace(/^"|"$/g, '')).filter(Boolean),
+    Defaults.SKILL_CATALOG_LEVELS
+  );
+  const skillsPy = fs.readFileSync(path.join(PY_DIR, 'tools', 'skills.py'), 'utf8');
+  const maxBlockMatch = skillsPy.match(/^MAX_SKILLS_BLOCK_CHARS\s*=\s*(\d+)\s*$/m);
+  assert.ok(maxBlockMatch, 'MAX_SKILLS_BLOCK_CHARS debe existir en tools/skills.py');
+  assert.equal(Number(maxBlockMatch[1]), Defaults.MAX_SKILLS_BLOCK_CHARS, 'MAX_SKILLS_BLOCK_CHARS');
 });
 
 test('Backend Higiene - paridad entre CLI_PROFILE_SPECS, CLI_ADAPTERS y ChatProviders', () => {

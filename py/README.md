@@ -40,7 +40,7 @@ El backend opera de forma idéntica provenga del paquete PyPI o de la descarga c
   * `rag/`: una base SQLite por rama de conocimiento (`<branchId>.db`, `0600`, carpeta `0700`).
   * `cache/runner/`: caché de módulos JavaScript descargados por el runner de Node (`modules.json`).
   * `general/`: carpeta de trabajo por defecto para conversaciones sin proyecto (`noProjectDir`).
-  * `skills/`: catálogo global de skills (`<nombre>/SKILL.md`, formato `agentskills.io`), compartido opcionalmente con harnesses externos mediante enlaces simbólicos desde `~/.agents/skills`, `~/.claude/skills` y `~/.gemini/config/skills`.
+  * `skills/`: catálogos globales de skills (`<catálogo>/<nombre>/SKILL.md` hasta `MAX_SKILL_CATALOGS` catálogos y `MAX_SKILLS_PER_CATALOG` skills por catálogo, y skills sueltas en primer nivel como catálogo `general`; formato `agentskills.io`, más `catalog.json` opcional con `displayName`, `description`, `orientation` y `source`), compartido opcionalmente con harnesses externos mediante enlaces simbólicos desde `~/.agents/skills`, `~/.claude/skills` y `~/.gemini/config/skills`. La visibilidad por proyecto (`active`, `names`, `hidden`) parte de `orientation` frente al tipo de proyecto (`general`/`software`/`agent`) y puede personalizarse en `skillCatalogLevels`.
   * `locks/`: ficheros de cerrojo del SO (`<nombre>.<0..N-1>.lock`, `0600` en carpeta `0700`) para los semáforos nombrados de ejecuciones de agentes.
   * `services/`: servicios locales y definiciones MCP descargadas del catálogo.
   * `.venv/`: entorno virtual Python aislado donde se instalan y ejecutan exclusivamente las dependencias Python de servicios MCP (prohibido instalar en el Python global o en el entorno de PyPI; el servidor se ejecuta con el intérprete Python que lo lanzó).

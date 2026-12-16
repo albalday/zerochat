@@ -1387,7 +1387,7 @@ def _validate_skill_catalog_levels(raw) -> dict[str, str]:
     cleaned: dict[str, str] = {}
     for key, value in raw.items():
         clean_key = _clean_project_tool_id(key, "skillCatalogLevels")
-        if clean_key in (".", "..") or clean_key.startswith(".") or "/" in clean_key or "\\" in clean_key:
+        if clean_key.startswith(".") or "/" in clean_key or "\\" in clean_key:
             raise ValueError(f"Identificador de catálogo no válido: '{clean_key}'")
         if not isinstance(value, str) or value not in SKILL_CATALOG_LEVELS:
             raise ValueError(f"Nivel de catálogo no válido para '{clean_key}': {value!r}")

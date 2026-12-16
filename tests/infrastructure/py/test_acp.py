@@ -659,17 +659,29 @@ class AcpRunTest(unittest.TestCase):
             zerochat.run_acp(timed_out)
         self.assertEqual(timed_out.status, "limit")
 
-    def test_perfiles_cli_inyectan_bloque_unificado_de_skills_y_evitan_duplicar_enlace_del_harness(self):
+    def test_perfiles_cli_siempre_reciben_bloque_de_skills_y_respetan_catalogos_ocultos(self):
         skill_dir = zerochat.get_skills_dir() / "resumen"
         skill_dir.mkdir(parents=True)
         skill_file = skill_dir / "SKILL.md"
         skill_file.write_text("---\nname: resumen\ndescription: Resume informes\n---\n", encoding="utf-8")
+
+        hidden_dir = zerochat.get_skills_dir() / "oculto" / "secreta"
+        hidden_dir.mkdir(parents=True)
+        (hidden_dir / "SKILL.md").write_text("---\nname: secreta\ndescription: No anunciar\n---\n", encoding="utf-8")
+        names_dir = zerochat.get_skills_dir() / "solo-nombres" / "rapida"
+        names_dir.mkdir(parents=True)
+        (names_dir / "SKILL.md").write_text("---\nname: rapida\ndescription: Solo nombre\n---\n", encoding="utf-8")
+        zerochat.save_project_environment(self.ctx.key, {
+            "skillCatalogLevels": {"oculto": "hidden", "solo-nombres": "names"},
+        })
 
         zerochat.run_acp(self.session(prompt="Tarea con skill", new_id="session_cli_skills", project_mode=False))
         prompt_with_skill = self.prompts()[-1]
         self.assertIn("*Available skills:*", prompt_with_skill)
         self.assertIn(str(zerochat.get_skills_dir()), prompt_with_skill)
         self.assertIn("- resumen: Resume informes", prompt_with_skill)
+        self.assertIn("[solo-nombres] (names only): rapida", prompt_with_skill)
+        self.assertNotIn("secreta", prompt_with_skill)
 
         # Con read_file apagado en el proyecto, el bloque se omite igual que en JS/Node.
         zerochat.save_project_environment(self.ctx.key, {"enabledTools": {"read_file": False}})
@@ -677,28 +689,16 @@ class AcpRunTest(unittest.TestCase):
         self.assertNotIn("*Available skills:*", self.prompts()[-1])
         zerochat.save_project_environment(self.ctx.key, {"enabledTools": {}})
 
-        # Si ~/.agents/skills apunta a ~/zerochat/skills, los harnesses que lo descubren no lo reciben dos veces,
-        # mientras que claude-cli (--setting-sources "") sigue recibiéndolo.
-        fake_home = zerochat.get_data_dir() / "fake_home"
-        agents_dir = fake_home / ".agents"
-        agents_dir.mkdir(parents=True)
-        try:
-            os.symlink(zerochat.get_skills_dir(), agents_dir / "skills")
-            linked = True
-        except OSError:
-            linked = False
-        if linked:
-            with unittest.mock.patch.object(zerochat.Path, "home", return_value=fake_home):
-                agy_inst, agy_rules = zerochat._system_instructions(
-                    self.session(prompt="x", project_mode=False), self.ctx, zerochat.CLI_ADAPTERS[zerochat.AGY_CLI_TYPE]
-                )
-                claude_inst, claude_rules = zerochat._system_instructions(
-                    self.session(prompt="x", project_mode=False), self.ctx, zerochat.CLI_ADAPTERS[zerochat.CLAUDE_CLI_TYPE]
-                )
-            self.assertFalse(agy_rules)
-            self.assertFalse(claude_rules)
-            self.assertNotIn("*Available skills:*", agy_inst)
-            self.assertIn("*Available skills:*", claude_inst)
+        # Los 4 perfiles CLI reciben el bloque de ZeroChat manteniendo ocultos los catálogos marcados como hidden.
+        for cli_type in (zerochat.AGY_CLI_TYPE, zerochat.CLAUDE_CLI_TYPE, zerochat.CODEX_CLI_TYPE, zerochat.COPILOT_CLI_TYPE):
+            inst, rules = zerochat._system_instructions(
+                self.session(prompt="x", project_mode=False), self.ctx, zerochat.CLI_ADAPTERS[cli_type]
+            )
+            self.assertFalse(rules, cli_type)
+            self.assertIn("*Available skills:*", inst, cli_type)
+            self.assertIn("- resumen: Resume informes", inst, cli_type)
+            self.assertIn("[solo-nombres] (names only): rapida", inst, cli_type)
+            self.assertNotIn("secreta", inst, cli_type)
 
     def test_agy_recibe_nota_de_ask_user_solo_cuando_esta_activa(self):
         zerochat.run_acp(self.session(prompt="Primera", new_id="session_agy_ask_note", project_mode=False))

@@ -2231,6 +2231,167 @@ input.form-input[readonly]:focus-visible {
 }
 
 /* ==========================================================================
+   Panel de catálogos de skills (Ajustes > Skills)
+   ========================================================================== */
+.skills-warning-hint {
+  color: var(--warning-text);
+  margin: 0;
+}
+
+.skills-summary-card .skills-warning-hint {
+  margin-top: 0.45rem;
+}
+
+.skills-subhead {
+  font-size: 0.82rem;
+  color: var(--text-main);
+}
+
+.skills-catalogs-list,
+.skills-model-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+}
+
+.skills-catalog-card,
+.skills-model-item {
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-md);
+  padding: 0.65rem 0.8rem;
+  background: var(--bg-surface);
+}
+
+.skills-catalog-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+}
+
+.skills-catalog-info {
+  flex: 1 1 13rem;
+  min-width: 0;
+}
+
+.skills-catalog-title-row,
+.skills-model-item-header {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  flex-wrap: wrap;
+}
+
+.skills-catalog-name,
+.skills-model-item-name {
+  font-size: 0.84rem;
+  color: var(--text-main);
+  overflow-wrap: anywhere;
+}
+
+.skills-meta-badge {
+  display: inline-flex;
+  align-items: center;
+  font-size: 0.7rem;
+  font-weight: 600;
+  padding: 0.1rem 0.45rem;
+  border-radius: var(--radius-full);
+  background: var(--neutral-soft);
+  color: var(--text-secondary);
+  border: 1px solid var(--neutral-border);
+}
+
+.skills-meta-id {
+  font-family: var(--font-mono);
+}
+
+.skills-mode-active {
+  background: var(--success-soft);
+  color: var(--success-text);
+  border-color: var(--success-border);
+}
+
+.skills-mode-names {
+  background: var(--info-soft);
+  color: var(--info-text);
+  border-color: var(--info-border);
+}
+
+.skills-catalog-desc,
+.skills-model-item-desc {
+  margin-top: 0.3rem;
+}
+
+.skills-catalog-note {
+  margin: 0.3rem 0 0;
+}
+
+.skills-level-group {
+  display: inline-flex;
+  flex-shrink: 0;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+  background: var(--bg-surface-subtle);
+}
+
+.skills-level-btn {
+  border: none;
+  border-right: 1px solid var(--border-color);
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 0.74rem;
+  font-weight: 600;
+  padding: 0.3rem 0.55rem;
+  cursor: pointer;
+  transition: background var(--transition-fast), color var(--transition-fast);
+}
+
+.skills-level-btn:last-child {
+  border-right: none;
+}
+
+.skills-level-btn:hover:not(:disabled) {
+  background: var(--bg-hover);
+  color: var(--text-main);
+}
+
+.skills-level-btn.is-active {
+  background: var(--primary);
+  color: var(--text-on-primary);
+}
+
+.skills-level-btn:disabled {
+  opacity: 0.6;
+  cursor: wait;
+}
+
+.skills-model-item-path {
+  margin-top: 0.25rem;
+  font-family: var(--font-mono);
+  font-size: 0.7rem;
+  overflow-wrap: anywhere;
+}
+
+.skills-raw-block-details {
+  margin-top: 0.65rem;
+}
+
+.skills-raw-block-details summary {
+  cursor: pointer;
+  user-select: none;
+}
+
+.skills-raw-block-pre {
+  margin-top: 0.4rem;
+  max-height: 14rem;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* ==========================================================================
    Modales en Dispositivos Móviles (Ancho Completo de Pantalla)
    ========================================================================== */
 @media (max-width: 768px) {

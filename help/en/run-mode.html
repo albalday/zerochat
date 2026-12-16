@@ -83,7 +83,7 @@ Write today's report.</code></pre>
           </ul>
           With <code>project</code> they act on another project when the controller's rules grant <code>R:</code> (check/stop), <code>RX:</code> (launch) or <code>RW:</code> (prune).
         </li>
-        <li id="skills"><strong>Global skills (<code>~/zerochat/skills/&lt;name&gt;/SKILL.md</code>):</strong> follow the standard <code>agentskills.io</code> format (YAML frontmatter between <code>---</code> with lowercase <code>name</code> and <code>description</code>). When <code>read_file</code> is active, ZeroChat injects into the context (with or without project mode, including <code>general</code>) only the name, description and path of skills allowed by the project's read rules (default <code>R:~/zerochat/skills/**</code>; remove it or narrow it to one subfolder in <strong>Settings › Permissions</strong>), and the model reads the full <code>SKILL.md</code> on demand. To share the exact same folder with external CLI harnesses run directly outside ZeroChat, point symlinks from <code>~/.agents/skills</code> (Codex and Copilot), <code>~/.claude/skills</code> (Claude Code) and <code>~/.gemini/config/skills</code> (Antigravity) to <code>~/zerochat/skills</code>. Standardize on two patterns:
+        <li id="skills"><strong>Global skills (<code>~/zerochat/skills/&lt;catalog&gt;/&lt;name&gt;/SKILL.md</code>, or top-level folders as the <code>general</code> catalog):</strong> follow the standard <code>agentskills.io</code> format (YAML frontmatter between <code>---</code> with lowercase <code>name</code> and <code>description</code>). When <code>read_file</code> is active, ZeroChat injects into context (with or without project mode, including <code>general</code>) only the skills allowed by the project's directory rules (default <code>R:~/zerochat/skills/**</code>; tool-level <code>allow</code> rules on <code>read_file</code> are not enough) and according to each catalog's project level (see <a href="#skills-catalogos">skill catalogs, levels and management prompts</a>). To share the exact same folder with external CLI harnesses run directly outside ZeroChat, point symlinks from <code>~/.agents/skills</code> (Codex and Copilot), <code>~/.claude/skills</code> (Claude Code) and <code>~/.gemini/config/skills</code> (Antigravity) to <code>~/zerochat/skills</code> (keep in mind that if such a symlink exists, external harnesses such as Codex or Antigravity may also discover catalogs marked <code>hidden</code> in ZeroChat). Standardize on two patterns:
           <ul>
             <li><strong>In-context skill:</strong> general instructions or templates executed directly by the model in the current turn with the active project's tools.</li>
             <li><strong>Delegated skill (facade):</strong> when a capability needs its own project environment (<code>browserSession</code>, secrets or dedicated MCP services) or serialization (<code>semaphore</code>), keep both its implementation (<code>agents/&lt;role&gt;.md</code>) and its <code>skill/SKILL.md</code> inside its own project and link that folder from <code>~/zerochat/skills/&lt;name&gt;</code> (<code>ln -s</code> on Linux/macOS or <code>mklink /J</code> on Windows): because the link resolves to the target project, only projects with read permission on that project folder see the skill. <code>SKILL.md</code> publishes only the concise call contract offering both paths: <code>launch_agent(project=…, run_file=…, prompt=…)</code> when the caller has Subagents/controller tools, or <code>zerochat --run-file … --prompt "…"</code> for regular chats with <code>run_command</code> and external harnesses.</li>
@@ -150,6 +150,49 @@ Write today's report.</code></pre>
         <li><strong>Permissions:</strong> by default, unattended runs follow the <code>RWX:&lt;working directory&gt;/**</code>, <code>RWX:&lt;system temp folder&gt;/**</code> and <code>R:~/zerochat/skills/**</code> rules (while honoring permanent denials); as explained above, this is not isolation. To grant access to additional folders, command exceptions or full maintenance access to a specific project, configure it in <strong>Settings › Permissions</strong> while in that project.</li>
         <li><strong>Working directory:</strong> the command is launched from the directory the job works on.</li>
       </ul>
+    </div>
+
+    <div class="card" id="skills-catalogos">
+      <h2>7. Skill catalogs: levels and agent-assisted management</h2>
+      <p>Global skills live under <code>~/zerochat/skills/&lt;catalog&gt;/&lt;skill&gt;/SKILL.md</code> (up to 50 catalogs and 200 skills per catalog; top-level folders containing <code>SKILL.md</code> form the <code>general</code> catalog). A catalog may include an optional <code>catalog.json</code> (max 8192 bytes) with <code>displayName</code> (up to 64 chars), <code>description</code> (up to 200 chars), <code>orientation</code> (<code>"general"</code>, <code>"software"</code> or <code>"agent"</code>) and <code>source</code> (<code>type</code>, <code>url</code>, <code>path</code>, <code>ref</code>, <code>subpath</code>, <code>importedAt</code>).</p>
+      <ul>
+        <li><strong>Per-project levels (Settings › Skills):</strong> each catalog can be set to <code>active</code> (name and description capped at 160 chars), <code>names</code> (name only; the model reads <code>SKILL.md</code> on demand via <code>read_file</code>) or <code>hidden</code> (excluded from that project). When not overridden, ZeroChat chooses the default from the catalog's <code>orientation</code> vs the project type (<code>general</code> with no project folder, <code>agent</code> if <code>agents/</code> exists, <code>software</code> otherwise): <code>general</code> projects activate <code>general</code> and leave <code>software</code>/<code>agent</code> as <code>names</code>; <code>software</code> projects activate <code>software</code>, leave <code>general</code> as <code>names</code> and hide <code>agent</code>; <code>agent</code> projects activate <code>agent</code> and leave <code>general</code>/<code>software</code> as <code>names</code> (catalogs without <code>orientation</code> default to <code>active</code>).</li>
+        <li><strong>Prompt block budget:</strong> the injected prompt block has an 8000-character budget. If exceeded, ZeroChat demotes whole <code>active</code> catalogs to <code>names</code> (keeping <code>general</code> for last) before truncating. <strong>Settings › Skills</strong> shows the skill count, estimated block size, demotion/truncation warnings and exactly what the model sees. CLI agent runs (<code>agy</code>, <code>claude</code>, <code>codex</code>, <code>copilot</code>) receive the same filtered block.</li>
+      </ul>
+      <p>To import, update or delete catalogs without leaving ZeroChat, you can ask the agent to do it for you using one of the prompts below (replace the <code>&lt;…&gt;</code> placeholders). By default a project only grants read (<code>R:</code>) access under <code>~/zerochat/skills/**</code>, so ZeroChat will ask you to approve writes to that folder.</p>
+
+      <div class="subsection" id="prompt-importar-skills">
+        <h3>Prompt to import a catalog (git or local folder)</h3>
+        <div class="code-wrapper"><pre><code>I want to import the skill catalog from &lt;git-url-or-local-path&gt; (optional: branch/tag &lt;ref&gt;, subfolder &lt;subpath&gt;) into ZeroChat.
+Locate the user's home directory and use ~/zerochat/skills/ as the destination (absolute path).
+If the source is a git repository, shallow-clone it (--depth 1) into a temporary folder (/tmp) before copying; if local, read it directly.
+Mandatory safety and integrity rules:
+- Never run any script, installer, hook or command coming from the source.
+- Do not follow symlinks or copy anything escaping the source or destination folder.
+- Respect ZeroChat's limits: at most 50 catalogs in ~/zerochat/skills/ and 200 skills per catalog.
+- Keep source categories or subgroups (Hermes, Claude or agentskills.io) as catalogs ~/zerochat/skills/&lt;catalog&gt;/&lt;skill&gt;/SKILL.md; if the source is flat, use a single catalog &lt;catalog-name&gt;.
+- Validate each SKILL.md before copying: it must have YAML frontmatter between --- with lowercase name (1–64 chars [a-z0-9-] with no leading, trailing or double hyphens) and a non-empty description; skip invalid ones and report them at the end.
+- Write a catalog.json in each catalog (max 8192 bytes) with displayName, description (max 200 chars), orientation ("general", "software" or "agent") and source ({ "type": "git" | "local", "url" or "path", "ref", "subpath", "importedAt": ISO timestamp }).
+- Ask my approval before writing to ~/zerochat/skills/, clean up the temporary folder when done and summarize valid vs skipped skills so I can review them in Settings → Skills.</code></pre></div>
+      </div>
+
+      <div class="subsection" id="prompt-actualizar-skills">
+        <h3>Prompt to update an imported catalog</h3>
+        <div class="code-wrapper"><pre><code>I want to update the skill catalog &lt;catalog-id&gt; in ZeroChat.
+Locate ~/zerochat/skills/&lt;catalog-id&gt;/catalog.json and read its source field (type, url/path, ref, subpath).
+Fetch the latest version into a temporary folder (/tmp) without running any source scripts or following symlinks.
+Validate every SKILL.md (YAML frontmatter with [a-z0-9-] name and non-empty description) and respect the 200-skill cap.
+Replace the skills in ~/zerochat/skills/&lt;catalog-id&gt;/ with the validated ones, preserving displayName and orientation in catalog.json and updating only source.importedAt with the current ISO timestamp.
+Clean up the temporary folder, ask approval if write permission is needed and report which skills were added, updated or removed.</code></pre></div>
+      </div>
+
+      <div class="subsection" id="prompt-borrar-skills">
+        <h3>Prompt to delete a catalog</h3>
+        <div class="code-wrapper"><pre><code>I want to delete the skill catalog &lt;catalog-id&gt; from ~/zerochat/skills/.
+First inspect what is inside ~/zerochat/skills/&lt;catalog-id&gt;/ (skill count and catalog.json) and show it to me before deleting anything.
+After I confirm, remove only that catalog folder (without touching the rest of ~/zerochat/skills/ or editing SQLite databases).
+Note that any per-project visibility overrides saved for &lt;catalog-id&gt; are harmless while the folder is absent, but would apply again if another catalog with the same ID is created later.</code></pre></div>
+      </div>
     </div>
 
     <footer>

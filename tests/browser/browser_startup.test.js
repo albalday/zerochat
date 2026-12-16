@@ -75,7 +75,7 @@ test('Browser UI - humo: arranca, conversa sin perfil activo, gestiona conversac
     assert.deepEqual(await titles(), ['Segunda']);
 
     await page.click('#btn-open-settings');
-    for (const section of ['instructions', 'tools', 'mcp', 'permissions']) {
+    for (const section of ['instructions', 'tools', 'skills', 'mcp', 'permissions']) {
       await page.locator(`#sidebar-settings-nav [data-section="${section}"]`).evaluate(item => item.click());
       await page.waitForFunction(id => document.getElementById('settings-dialog').open && document.getElementById(`settings-${id}`).classList.contains('active'), section);
     }

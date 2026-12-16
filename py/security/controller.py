@@ -665,9 +665,20 @@ class AccessController:
                 if key == project and rules and session.directory_rules is not None:
                     session.directory_rules = self._append_rules(session.directory_rules, rules)
 
+    def create_read_path_checker(self, context: SecurityContext) -> typing.Callable[[Path | str], bool]:
+        """Predicado de lectura para un lote de rutas sobre una única lectura del estado efectivo del proyecto,
+        respetando deny/ask sobre read_file y allowAll/directoryRules, e ignorando reglas allow de herramienta."""
+        view = self._effective_state(context)
+        tool_policy, _ = evaluate_tool_policy("read_file", view["tools"])
+        if tool_policy in (POLICY_DENY, POLICY_ASK):
+            return lambda _path: False
+        if view["allowAll"]:
+            return lambda _path: True
+        rules = view["directoryRules"]
+        return lambda path: self.evaluate_directory_rule("R", str(path), rules, context)["allowed"]
+
     def evaluate_authorization(self, tool_name: str, raw_args: dict | None, context: SecurityContext,
-                               server_name: str = "", server_id: str = "",
-                               *, ignore_tool_allow: bool = False) -> AccessDecision:
+                               server_name: str = "", server_id: str = "") -> AccessDecision:
         """
         Evalúa si la invocación de una herramienta está permitida, denegada o requiere confirmación.
         Jerarquía:
@@ -681,15 +692,12 @@ class AccessController:
         7. Regla allow de herramienta (exacta o con comodín) o de servidor completo.
         8. Por defecto -> ask.
         """
-        status, reason, details, offer = self._evaluate(
-            tool_name, dict(raw_args or {}), context, server_id, ignore_tool_allow=ignore_tool_allow
-        )
+        status, reason, details, offer = self._evaluate(tool_name, dict(raw_args or {}), context, server_id)
         return AccessDecision(allowed=status == POLICY_ALLOW, status=status, reason=reason,
                               requires_approval=status == POLICY_ASK, tool_id=tool_name, server_name=server_name,
                               server_id=server_id, details=details, rule_offer=offer)
 
-    def _evaluate(self, tool_name: str, args: dict, ctx: SecurityContext, server_id: str,
-                  *, ignore_tool_allow: bool = False) -> tuple[str, str, str, dict | None]:
+    def _evaluate(self, tool_name: str, args: dict, ctx: SecurityContext, server_id: str) -> tuple[str, str, str, dict | None]:
         view = self._effective_state(ctx)
         tool_policy, matched_tool = evaluate_tool_policy(tool_name, view["tools"])
         server_policy = (view["servers"].get(server_id) or {}).get("policy") if server_id else None
@@ -707,14 +715,14 @@ class AccessController:
         access = get_integrated_path_access(tool_name)
         path = get_path_arg(args) or ("." if tool_name in DIRECTORY_PATH_TOOLS else "")
         if access and path:
-            if not ignore_tool_allow and tool_policy == POLICY_ALLOW and matched_tool == tool_name:
+            if tool_policy == POLICY_ALLOW and matched_tool == tool_name:
                 return POLICY_ALLOW, "granular_allow_rule", "", None
             if view["allowAll"]:
                 return POLICY_ALLOW, "project_allow_all", "", None
             return self._evaluate_path(tool_name, access, path, view, ctx)
         if view["allowAll"]:
             return POLICY_ALLOW, "project_allow_all", "", None
-        if not ignore_tool_allow and tool_policy == POLICY_ALLOW:
+        if tool_policy == POLICY_ALLOW:
             return POLICY_ALLOW, "granular_allow_rule", "", None
         if server_policy == POLICY_ALLOW:
             return POLICY_ALLOW, "server_allow_rule", "", None

@@ -77,6 +77,8 @@
 
   // Niveles de visibilidad de catálogos de skills por proyecto (py/core/limits.py SKILL_CATALOG_LEVELS).
   const SKILL_CATALOG_LEVELS = Object.freeze(['active', 'names', 'hidden']);
+  // Tope del bloque de skills (py/tools/skills.py MAX_SKILLS_BLOCK_CHARS).
+  const MAX_SKILLS_BLOCK_CHARS = 8000;
 
   // Niveles de razonamiento, de menos a más, con la clave i18n de su etiqueta: única fuente del selector,
   // de los adaptadores y de switch_model (py/run_mode/state.py RUN_REASONING_LEVELS, misma lista por paridad).
@@ -129,6 +131,7 @@
     APP_VERSION,
     REASONING_LEVEL_LABEL_KEYS,
     SKILL_CATALOG_LEVELS,
+    MAX_SKILLS_BLOCK_CHARS,
     RAG_FILE_TYPES,
     RAG_LANGUAGE_LABEL_KEYS,
     RAG_MAX_NAME_CHARS,

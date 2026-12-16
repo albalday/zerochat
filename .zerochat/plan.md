@@ -68,11 +68,12 @@ Done when: un agente con notify avisa por ntfy/webhook o por correo con el enlac
 - [x] M111-T53 Skill visibility: announce a skill only when the project's directoryRules grant R on the real path of its SKILL.md (after symlinks), ignoring tool-level read_file allow rules; read_file itself keeps the full permission engine (2026-12-16)
 - [x] M111-T54 Compact skills block: base path once in the header, grouped by catalog, shorter description cap and a total character budget that demotes whole catalogs to names-only before cutting, with truncation notice at N/N+1 (2026-12-16)
 - [x] M111-T55 Per-project catalog level (active, names, hidden) in project_environments with defaults from catalog orientation vs project type, applied by discover_skills for UI, Node runner and run-files (2026-12-16)
-- [ ] M111-T56 CLI agent parity: agy, claude, codex and copilot runs always receive ZeroChat's skills block so hidden catalogs stay hidden (no reliance on harness discovery of ~/.agents/skills)
-- [ ] M111-T57 Skill catalogs panel (es/en): catalogs with skill count, three-state level selector per project, block size estimate and per-skill view of what the model sees
-- [ ] M111-T58 Import a skill catalog (UI-only RPC) from a git repository or local folder (Hermes, Claude, agentskills): validate frontmatter, keep source categories as catalogs, copy with size and count caps, reject escaping paths and links, never execute anything
-- [ ] M111-T59 Update an imported catalog from its recorded source (atomic replace) and delete a catalog removing it from every project's catalog levels
-- [ ] M111-T60 Real test importing the 185 Hermes skills (block size in software and agents projects, a local model opens a names-only skill with one read_file) and docs: help es/en, py/README.md, docs/architecture.md and the levels decision
+- [x] M111-T56 CLI agent parity: agy, claude, codex and copilot runs always receive ZeroChat's skills block so hidden catalogs stay hidden (no reliance on harness discovery of ~/.agents/skills) (2026-12-16)
+- [x] M111-T57 Skill catalogs panel (es/en): catalogs with skill count, three-state level selector per project, block size estimate and per-skill view of what the model sees (2026-12-16)
+- [x] M111-T58 Help guide and agent prompt (es/en) to import a skill catalog from a git repository or local folder (Hermes, Claude, agentskills) into ~/zerochat/skills/ with catalog.json, caps, and non-execution/path rules (without backend RPC) (2026-12-16)
+- [x] M111-T59 Help guide and agent prompts (es/en) to update an imported catalog from catalog.json source and delete a catalog from ~/zerochat/skills/ (without backend RPC) (2026-12-16)
+- [x] M111-T60 Skill catalogs documentation (help es/en, py/README.md, js/README.md, docs/architecture.md) and levels/no-code-importer decision in .zerochat/log.md (Hermes 185-skills check left as manual verification with the guide) (2026-12-16)
+- [x] M111-T61 Fix skill catalogs audit findings F-01 to F-07 (single-read policy snapshot, catalog.json directoryRules check, general priority and scan caps, ui-skills races and read_file check, single-source skill labels/descriptions, test_acp cleanup) (2026-12-16)
 
 ## M112 Consolidación de la memoria privada de los agentes tras la compactación del 2026-12-09: closed 2026-12-09
 

@@ -88,6 +88,7 @@ const PRECACHE_ASSETS = [
   './js/ui-project.js',
   './js/ui-models.js',
   './js/ui-sidebar.js',
+  './js/ui-skills.js',
   './js/ui-settings.js',
   './js/ui-telemetry.js',
   './js/ui-mcp.js',

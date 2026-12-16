@@ -107,8 +107,8 @@ describe('Browser UI - Navegación de Configuración Móvil y Sidebar', { concur
 
       assert.deepEqual(
         await page.$$eval('.sidebar-settings-project-group .sidebar-settings-item', els => els.map(el => el.dataset.section)),
-        ['instructions', 'tools', 'mcp', 'permissions'],
-        'El bloque de proyecto agrupa exactamente las cuatro secciones de proyecto'
+        ['instructions', 'tools', 'skills', 'mcp', 'permissions'],
+        'El bloque de proyecto agrupa exactamente las cinco secciones de proyecto'
       );
 
       // En una sección global como Conexión, el distintivo de proyecto en cabecera se oculta.

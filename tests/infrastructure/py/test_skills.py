@@ -4,6 +4,7 @@ import shutil
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from backend import use_data_dir, zerochat
 
@@ -118,6 +119,8 @@ class SkillsDiscoveryTest(unittest.TestCase):
         self.assertEqual(len(by_name["desc-over"]["description"]), zerochat.MAX_SKILL_DESCRIPTION_CHARS)
         self.assertTrue(by_name["desc-over"]["description"].endswith("…"))
         self.assertEqual(by_name["blk-over"]["description"], block_over)
+        self.assertEqual(by_name["blk-over"]["blockDescription"], f"{'d' * (zerochat.MAX_SKILL_BLOCK_DESCRIPTION_CHARS - 1)}…")
+        self.assertEqual(by_name["blk-exact"]["blockDescription"], block_exact)
         self.assertIn(f"- blk-exact: {block_exact}", res["block"])
         self.assertIn(f"- blk-over: {'d' * (zerochat.MAX_SKILL_BLOCK_DESCRIPTION_CHARS - 1)}…", res["block"])
 
@@ -346,7 +349,9 @@ class SkillsDiscoveryTest(unittest.TestCase):
         self.assertEqual(by_cat["hermes"]["displayName"], "hermes")
         self.assertEqual(by_cat["hermes"]["skillCount"], 1)
         self.assertEqual(by_cat["software"]["skillCount"], 1)
-        # general agrupa sueltas (<name>) y subcarpeta general/ ([general/<name>]).
+        # general agrupa sueltas (<name>) y subcarpeta general/ ([general/<name>]), exponiendo label en skills.
+        self.assertEqual(by_name["whatsapp"]["label"], "whatsapp")
+        self.assertEqual(by_name["ntfy"]["label"], "ntfy [general/ntfy]")
         self.assertIn("- whatsapp: Mensajes de WhatsApp", result["block"])
         self.assertIn("- ntfy [general/ntfy]: Avisos push", result["block"])
 
@@ -523,6 +528,9 @@ class SkillsDiscoveryTest(unittest.TestCase):
         # Borde MAX_SKILL_CATALOGS (N sin truncar, N+1 marca catalogsTruncated).
         shutil.rmtree(self.skills_dir)
         self.skills_dir.mkdir()
+        # Carpetas vacías o sin SKILL.md no consumen cupo de MAX_SKILL_CATALOGS.
+        for idx in range(5):
+            (self.skills_dir / f"00-vacia-{idx}").mkdir()
         for idx in range(zerochat.MAX_SKILL_CATALOGS):
             _write_skill(
                 self.skills_dir / f"cat-{idx:03d}",
@@ -542,6 +550,38 @@ class SkillsDiscoveryTest(unittest.TestCase):
         self.assertEqual(len(over_catalogs_limit["catalogs"]), zerochat.MAX_SKILL_CATALOGS)
         self.assertTrue(over_catalogs_limit["catalogsTruncated"])
         self.assertNotIn("cat-999", [c["id"] for c in over_catalogs_limit["catalogs"]])
+
+    def test_una_sola_lectura_de_politicas_catalog_json_con_symlink_y_prioridad_de_general(self):
+        # F-05: general prevalece sobre un catálogo alfabéticamente anterior (aaa) y skillCount de aaa no varía.
+        _write_skill(self.skills_dir, "propia", "---\nname: compartida\ndescription: De general\n---\n")
+        _write_skill(self.skills_dir / "aaa", "dup", "---\nname: compartida\ndescription: De aaa\n---\n")
+        _write_skill(self.skills_dir / "aaa", "propia-aaa", "---\nname: propia-aaa\ndescription: Solo en aaa\n---\n")
+
+        # F-02: catalog.json enlazado fuera de ~/zerochat/skills se ignora si directoryRules no concede R:.
+        outside_meta = self.base / "secret_catalog.json"
+        outside_meta.write_text(json.dumps({"displayName": "Filtrado", "description": "Secreto"}), encoding="utf-8")
+        try:
+            os.symlink(outside_meta, self.skills_dir / "aaa" / zerochat.CATALOG_META_FILE_NAME)
+            has_symlink = True
+        except OSError:
+            has_symlink = False
+
+        # F-01: discover_skills lee _effective_state exactamente una vez aunque haya múltiples skills y catalog.json.
+        with mock.patch.object(
+            zerochat.ACCESS_CONTROLLER, "_effective_state", wraps=zerochat.ACCESS_CONTROLLER._effective_state
+        ) as spy_effective:
+            res = zerochat.discover_skills(self.ctx)
+        self.assertEqual(spy_effective.call_count, 1)
+
+        by_name = {s["name"]: s for s in res["skills"]}
+        self.assertEqual(by_name["compartida"]["catalog"], "general")
+        self.assertEqual(by_name["compartida"]["description"], "De general")
+        by_cat = {c["id"]: c for c in res["catalogs"]}
+        self.assertEqual(by_cat["general"]["skillCount"], 1)
+        self.assertEqual(by_cat["aaa"]["skillCount"], 2)
+        if has_symlink:
+            self.assertEqual(by_cat["aaa"]["displayName"], "aaa")
+            self.assertEqual(by_cat["aaa"]["description"], "")
 
 
 if __name__ == "__main__":

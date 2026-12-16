@@ -24,10 +24,11 @@
   const getToolSecurity = () => resolveDep('ChatToolSecurity', './tool-security.js');
   const getSidebar = () => resolveDep('ChatUISidebar', './ui-sidebar.js');
   const getUIConnection = () => resolveDep('ChatUIConnection', './ui-connection.js');
+  const getUISkills = () => resolveDep('ChatUISkills', './ui-skills.js');
   const getDefaultInstructions = () => resolveDep('ChatDefaults', './defaults.js').CONFIG_DEFAULTS.systemDataPrompt;
 
-  const SECTION_TITLES = { instructions: 'settings_instructions', tools: 'settings_tools', connection: 'settings_connection', notifications: 'settings_notifications', mcp: 'settings_mcp', permissions: 'settings_permissions' };
-  const PROJECT_SECTIONS = new Set(['instructions', 'tools', 'mcp', 'permissions']);
+  const SECTION_TITLES = { instructions: 'settings_instructions', tools: 'settings_tools', skills: 'settings_skills', connection: 'settings_connection', notifications: 'settings_notifications', mcp: 'settings_mcp', permissions: 'settings_permissions' };
+  const PROJECT_SECTIONS = new Set(['instructions', 'tools', 'skills', 'mcp', 'permissions']);
 
   const markActive = (buttons, attribute, value) => buttons.forEach(button => button.classList.toggle('active', button.getAttribute(attribute) === value));
 
@@ -44,6 +45,9 @@
     const target = I18n.setLanguage(lang === 'en' ? 'en' : 'es');
     markActive(elements.langButtons, 'data-lang', target);
     syncProjectScopeLabels(elements);
+    if (elements.settingsDialog?.open && elements.settingsDialog?.dataset?.section === 'skills') {
+      getUISkills().render(elements.settingsDialog);
+    }
     return target;
   }
 
@@ -136,6 +140,13 @@
   function refreshVisibleProjectSecrets(elements) {
     if (elements.settingsDialog?.open && elements.settingsDialog?.dataset?.section === 'permissions') {
       refreshProjectSecrets(elements);
+    }
+  }
+
+  /** Al conectar, desconectar o cambiar de proyecto, repinta los catálogos si la sección Skills está a la vista. */
+  function refreshVisibleSkills(elements) {
+    if (elements.settingsDialog?.open && elements.settingsDialog?.dataset?.section === 'skills') {
+      getUISkills().refresh(elements.settingsDialog);
     }
   }
 
@@ -286,6 +297,9 @@
     if (targetId === 'notifications') {
       refreshNotifySettings(elements);
     }
+    if (targetId === 'skills') {
+      getUISkills().refresh(elements.settingsDialog);
+    }
     getUIMcp().syncSecurityControls();
     elements.settingsDialog.querySelectorAll('.settings-section-pane').forEach(section => {
       section.classList.toggle('active', section.id === `settings-${targetId}`);
@@ -298,8 +312,8 @@
 
     if (!elements.settingsDialog.open) elements.settingsDialog.showModal();
     if (!preservePendingChanges) setSettingsFormDirty(elements, false);
-    // Las acciones de MCP y Notificaciones se aplican al momento: Guardar solo aparece si hay cambios de otra sección.
-    elements.btnSaveSettings.hidden = (targetId === 'mcp' || targetId === 'notifications') && !preservePendingChanges;
+    // Las acciones de MCP, Skills y Notificaciones se aplican al momento: Guardar solo aparece si hay cambios de otra sección.
+    elements.btnSaveSettings.hidden = (targetId === 'mcp' || targetId === 'notifications' || targetId === 'skills') && !preservePendingChanges;
   }
 
   /** Guarda las reglas de directorios; si alguna no es válida muestra el error y devuelve false. */
@@ -386,7 +400,7 @@
     // Los controles de la sección MCP se aplican al momento y no dejan cambios pendientes. Se mira la
     // ruta del evento porque aplicar un interruptor vuelve a pintar la lista y retira el control.
     const markFormModified = event => {
-      if (!event.composedPath().some(node => node.id === 'settings-mcp' || node.id === 'settings-notifications')) markModified();
+      if (!event.composedPath().some(node => node.id === 'settings-mcp' || node.id === 'settings-notifications' || node.id === 'settings-skills')) markModified();
     };
 
     listen(elements.btnCloseSettings, 'click', () => closeSettingsPanelOnly(elements));
@@ -410,6 +424,7 @@
       closeSettingsPanelOnly(elements);
     });
     listen(elements.btnClearAllData, 'click', () => resetAllData());
+    getUISkills().mount(dialog);
     const notifyPane = dialog.querySelector('#settings-notifications');
     if (notifyPane) {
       listen(notifyPane, 'click', async event => {
@@ -543,6 +558,52 @@
 
           <!-- Contenedor dinámico de herramientas agénticas registradas -->
           <div id="agent-tools-container" class="agent-tools-container"></div>
+        </div>
+
+        <!-- Sección: Catálogos de skills -->
+        <div id="settings-skills" class="settings-section-pane">
+          <div class="settings-section-intro">
+            <p data-i18n="skills_intro">Controla qué catálogos de skills llegan al modelo en este proyecto y cuánto ocupan en el contexto.</p>
+          </div>
+          <p id="skills-offline-hint" class="label-hint" data-i18n="skills_offline_hint" hidden>Conecta el servidor local para ver y configurar los catálogos de skills de este proyecto.</p>
+          <div id="skills-content" class="settings-pane-group" hidden>
+            <p id="skills-read-disabled-hint" class="label-hint skills-warning-hint" data-i18n="skills_read_disabled_hint" hidden>La herramienta read_file está desactivada en este proyecto: el modelo no recibirá las skills hasta que la actives.</p>
+            <div id="skills-summary-card" class="mcp-status-card skills-summary-card">
+              <div class="mcp-status-header">
+                <div class="mcp-title-group">
+                  <strong data-i18n="skills_block_size_title">Bloque en el prompt</strong>
+                  <span id="skills-project-type-badge" class="skills-meta-badge"></span>
+                </div>
+                <span id="skills-block-estimate" class="mcp-tools-counter"></span>
+              </div>
+              <p id="skills-block-warnings" class="label-hint skills-warning-hint" hidden></p>
+            </div>
+
+            <div class="skills-subhead">
+              <strong data-i18n="skills_catalogs_title">Catálogos</strong>
+            </div>
+            <div id="skills-catalogs-list" class="skills-catalogs-list"></div>
+            <p id="skills-catalogs-empty" class="label-hint" data-i18n="skills_catalogs_empty" hidden>No hay catálogos legibles en ~/zerochat/skills/ para este proyecto.</p>
+
+            <details id="skills-preview-card" class="mcp-status-card settings-collapsible-card">
+              <summary class="mcp-status-header settings-collapsible-summary">
+                <div class="mcp-title-group">
+                  <strong data-i18n="skills_model_view_title">Lo que ve el modelo</strong>
+                </div>
+                <span id="skills-visible-counter" class="mcp-tools-counter"></span>
+                ${Icons.get('chevron-right', { size: 16, className: 'settings-collapsible-chevron' })}
+              </summary>
+              <div class="settings-collapsible-body">
+                <div id="skills-model-list" class="skills-model-list"></div>
+                <p id="skills-model-empty" class="label-hint" data-i18n="skills_model_empty" hidden>Ninguna skill entra en el prompt con la configuración actual.</p>
+                <details id="skills-raw-block-details" class="skills-raw-block-details" hidden>
+                  <summary class="label-hint" data-i18n="skills_raw_block_toggle">Ver texto exacto del bloque</summary>
+                  <pre id="skills-raw-block-pre" class="mcp-command-box skills-raw-block-pre"></pre>
+                </details>
+              </div>
+            </details>
+          </div>
+          <p id="skills-feedback" class="label-hint" role="status" aria-live="polite"></p>
         </div>
 
         <!-- Sección: Conexión con el servidor local (la gestiona ChatUIConnection) -->
@@ -849,6 +910,7 @@ zerochat</code></pre>
     applyLanguage,
     syncProjectScopeLabels,
     refreshVisibleProjectSecrets,
+    refreshVisibleSkills,
     openSettingsSection,
     closeSettingsModal,
     ensureDialogMarkup,

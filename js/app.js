@@ -888,6 +888,7 @@
       updateNewTabLink();
       UISettings.syncProjectScopeLabels(elements);
       UISettings.refreshVisibleProjectSecrets(elements);
+      UISettings.refreshVisibleSkills(elements);
     });
     // Cambios en SQLite fuera de esta pestaña (p. ej. zerochat --prompt u otra pestaña) refrescan el historial.
     State.subscribe(state => state.mcp.conversationsRev, (rev, previousRev) => {

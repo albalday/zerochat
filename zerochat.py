@@ -5850,7 +5850,7 @@ def _validate_skill_catalog_levels(raw) -> dict[str, str]:
     cleaned: dict[str, str] = {}
     for key, value in raw.items():
         clean_key = _clean_project_tool_id(key, "skillCatalogLevels")
-        if clean_key in (".", "..") or clean_key.startswith(".") or "/" in clean_key or "\\" in clean_key:
+        if clean_key.startswith(".") or "/" in clean_key or "\\" in clean_key:
             raise ValueError(f"Identificador de catálogo no válido: '{clean_key}'")
         if not isinstance(value, str) or value not in SKILL_CATALOG_LEVELS:
             raise ValueError(f"Nivel de catálogo no válido para '{clean_key}': {value!r}")
@@ -10446,9 +10446,20 @@ class AccessController:
                 if key == project and rules and session.directory_rules is not None:
                     session.directory_rules = self._append_rules(session.directory_rules, rules)
 
+    def create_read_path_checker(self, context: SecurityContext) -> typing.Callable[[Path | str], bool]:
+        """Predicado de lectura para un lote de rutas sobre una única lectura del estado efectivo del proyecto,
+        respetando deny/ask sobre read_file y allowAll/directoryRules, e ignorando reglas allow de herramienta."""
+        view = self._effective_state(context)
+        tool_policy, _ = evaluate_tool_policy("read_file", view["tools"])
+        if tool_policy in (POLICY_DENY, POLICY_ASK):
+            return lambda _path: False
+        if view["allowAll"]:
+            return lambda _path: True
+        rules = view["directoryRules"]
+        return lambda path: self.evaluate_directory_rule("R", str(path), rules, context)["allowed"]
+
     def evaluate_authorization(self, tool_name: str, raw_args: dict | None, context: SecurityContext,
-                               server_name: str = "", server_id: str = "",
-                               *, ignore_tool_allow: bool = False) -> AccessDecision:
+                               server_name: str = "", server_id: str = "") -> AccessDecision:
         """
         Evalúa si la invocación de una herramienta está permitida, denegada o requiere confirmación.
         Jerarquía:
@@ -10462,15 +10473,12 @@ class AccessController:
         7. Regla allow de herramienta (exacta o con comodín) o de servidor completo.
         8. Por defecto -> ask.
         """
-        status, reason, details, offer = self._evaluate(
-            tool_name, dict(raw_args or {}), context, server_id, ignore_tool_allow=ignore_tool_allow
-        )
+        status, reason, details, offer = self._evaluate(tool_name, dict(raw_args or {}), context, server_id)
         return AccessDecision(allowed=status == POLICY_ALLOW, status=status, reason=reason,
                               requires_approval=status == POLICY_ASK, tool_id=tool_name, server_name=server_name,
                               server_id=server_id, details=details, rule_offer=offer)
 
-    def _evaluate(self, tool_name: str, args: dict, ctx: SecurityContext, server_id: str,
-                  *, ignore_tool_allow: bool = False) -> tuple[str, str, str, dict | None]:
+    def _evaluate(self, tool_name: str, args: dict, ctx: SecurityContext, server_id: str) -> tuple[str, str, str, dict | None]:
         view = self._effective_state(ctx)
         tool_policy, matched_tool = evaluate_tool_policy(tool_name, view["tools"])
         server_policy = (view["servers"].get(server_id) or {}).get("policy") if server_id else None
@@ -10488,14 +10496,14 @@ class AccessController:
         access = get_integrated_path_access(tool_name)
         path = get_path_arg(args) or ("." if tool_name in DIRECTORY_PATH_TOOLS else "")
         if access and path:
-            if not ignore_tool_allow and tool_policy == POLICY_ALLOW and matched_tool == tool_name:
+            if tool_policy == POLICY_ALLOW and matched_tool == tool_name:
                 return POLICY_ALLOW, "granular_allow_rule", "", None
             if view["allowAll"]:
                 return POLICY_ALLOW, "project_allow_all", "", None
             return self._evaluate_path(tool_name, access, path, view, ctx)
         if view["allowAll"]:
             return POLICY_ALLOW, "project_allow_all", "", None
-        if not ignore_tool_allow and tool_policy == POLICY_ALLOW:
+        if tool_policy == POLICY_ALLOW:
             return POLICY_ALLOW, "granular_allow_rule", "", None
         if server_policy == POLICY_ALLOW:
             return POLICY_ALLOW, "server_allow_rule", "", None
@@ -12164,12 +12172,17 @@ def _truncate_text(text: str, limit: int) -> str:
     return normalized
 
 
-def _read_catalog_json(catalog_dir: Path) -> dict | None:
-    """Lee y decodifica `catalog.json` si no supera MAX_CATALOG_META_BYTES y es un objeto JSON válido."""
+def _read_catalog_json(catalog_dir: Path, can_read: Callable[[Path | str], bool]) -> dict | None:
+    """Lee y decodifica `catalog.json` si las reglas de directorio conceden R sobre su ruta real y no supera el tope."""
     meta_file = catalog_dir / CATALOG_META_FILE_NAME
     try:
         if not meta_file.is_file():
             return None
+    except OSError:
+        return None
+    if not can_read(meta_file):
+        return None
+    try:
         with open(meta_file, "rb") as handle:
             raw = handle.read(MAX_CATALOG_META_BYTES + 1)
     except OSError:
@@ -12197,7 +12210,7 @@ def _parse_catalog_source(source: object) -> dict[str, str] | None:
     return cleaned if cleaned.get("type") else None
 
 
-def _read_catalog_metadata(catalog_dir: Path, catalog_id: str) -> dict:
+def _read_catalog_metadata(catalog_dir: Path, catalog_id: str, can_read: Callable[[Path | str], bool]) -> dict:
     """Lee y valida la metadata opcional de `catalog.json`, devolviendo valores por defecto si falta o excede el tope."""
     default_name = "General" if catalog_id == GENERAL_CATALOG_ID else catalog_id
     defaults = {
@@ -12207,7 +12220,7 @@ def _read_catalog_metadata(catalog_dir: Path, catalog_id: str) -> dict:
         "orientation": None,
         "source": None,
     }
-    parsed = _read_catalog_json(catalog_dir)
+    parsed = _read_catalog_json(catalog_dir, can_read)
     if parsed is None:
         return defaults
 
@@ -12241,16 +12254,9 @@ def _read_skill_header(skill_file: Path) -> str | None:
     return data.decode("utf-8", errors="replace")
 
 
-def _can_read_skill(skill_file: Path, ctx: SecurityContext) -> bool:
-    """Solo se anuncian skills cuando las reglas de directorio del proyecto conceden R sobre la ruta real
-    de SKILL.md (tras resolver enlaces), ignorando reglas allow de herramienta sobre read_file."""
-    return ACCESS_CONTROLLER.evaluate_authorization(
-        "read_file", {"path": str(skill_file)}, context=ctx, server_name="mcp-proxy", server_id="",
-        ignore_tool_allow=True,
-    ).status == POLICY_ALLOW
-
-
-def _read_skill_entry(skill_dir: Path, catalog_id: str, root: Path, ctx: SecurityContext) -> dict[str, str] | None:
+def _read_skill_entry(
+    skill_dir: Path, catalog_id: str, root: Path, can_read: Callable[[Path | str], bool]
+) -> dict[str, str] | None:
     """Valida, comprueba permiso de lectura y extrae la entrada de una skill en `skill_dir`."""
     skill_file = skill_dir / SKILL_FILE_NAME
     try:
@@ -12258,7 +12264,7 @@ def _read_skill_entry(skill_dir: Path, catalog_id: str, root: Path, ctx: Securit
             return None
     except OSError:
         return None
-    if not _can_read_skill(skill_file, ctx):
+    if not can_read(skill_file):
         return None
     header = _read_skill_header(skill_file)
     if header is None:
@@ -12427,24 +12433,47 @@ def _has_skill_file(directory: Path) -> bool:
         return False
 
 
-def _scan_catalog_dirs(top_entries: list[os.DirEntry[str]]) -> tuple[list[tuple[str, Path, Path]], bool]:
-    """Clasifica entradas de primer nivel en pares `(catalog_id, catalog_dir, skill_dir)` hasta MAX_SKILL_CATALOGS."""
-    candidates: list[tuple[str, Path, Path]] = []
-    scanned_catalogs = 0
-    catalogs_truncated = False
-    root = get_skills_dir()
+def _group_catalog_dirs(top_entries: list[os.DirEntry[str]], root: Path) -> list[tuple[str, Path, list[Path]]]:
+    """Agrupa las carpetas de skills candidatas por catálogo, colocando `general` primero y el resto ordenado."""
+    grouped: dict[str, tuple[Path, list[Path]]] = {}
     for entry in top_entries:
         entry_dir = Path(entry.path)
         if _has_skill_file(entry_dir):
-            candidates.append((GENERAL_CATALOG_ID, root / GENERAL_CATALOG_ID, entry_dir))
+            _, dirs = grouped.setdefault(GENERAL_CATALOG_ID, (root / GENERAL_CATALOG_ID, []))
+            dirs.append(entry_dir)
             continue
-        if scanned_catalogs >= MAX_SKILL_CATALOGS:
-            catalogs_truncated = True
+        subdirs = [Path(sub.path) for sub in _list_subdirs(entry_dir)]
+        if not subdirs:
             continue
-        scanned_catalogs += 1
-        for sub in _list_subdirs(entry_dir):
-            candidates.append((entry.name, entry_dir, Path(sub.path)))
-    return candidates, catalogs_truncated
+        cid = GENERAL_CATALOG_ID if entry.name == GENERAL_CATALOG_ID else entry.name
+        _, dirs = grouped.setdefault(cid, (entry_dir, []))
+        dirs.extend(subdirs)
+
+    ordered_cids = sorted(grouped, key=lambda cid: (0 if cid == GENERAL_CATALOG_ID else 1, cid.lower(), cid))
+    result: list[tuple[str, Path, list[Path]]] = []
+    for cid in ordered_cids:
+        catalog_dir, skill_dirs = grouped[cid]
+        if cid == GENERAL_CATALOG_ID:
+            skill_dirs.sort(key=lambda path: (path.name.lower(), path.name, path.as_posix()))
+        result.append((cid, catalog_dir, skill_dirs))
+    return result
+
+
+def _collect_catalog_skills(
+    cid: str, skill_dirs: list[Path], root: Path, can_read: Callable[[Path | str], bool], *, limit: int
+) -> tuple[list[dict[str, str]], bool]:
+    """Lee hasta `limit` skills válidas y legibles de un catálogo, deduplicando por nombre dentro del catálogo."""
+    found: list[dict[str, str]] = []
+    seen_names: set[str] = set()
+    for skill_dir in skill_dirs:
+        skill = _read_skill_entry(skill_dir, cid, root, can_read)
+        if skill is None or skill["name"] in seen_names:
+            continue
+        if len(found) >= limit:
+            return found, True
+        seen_names.add(skill["name"])
+        found.append(skill)
+    return found, False
 
 
 def discover_skills(ctx: SecurityContext) -> dict:
@@ -12465,50 +12494,51 @@ def discover_skills(ctx: SecurityContext) -> dict:
     if not top_entries:
         return empty
 
-    candidates, catalogs_truncated = _scan_catalog_dirs(top_entries)
+    can_read = ACCESS_CONTROLLER.create_read_path_checker(ctx)
     configured_levels = get_project_environment(ctx.key).get("skillCatalogLevels") or {}
+    grouped_catalogs = _group_catalog_dirs(top_entries, root)
+
     seen_visible: set[str] = set()
-    seen_per_catalog: dict[str, set[str]] = {}
     items_by_catalog: dict[str, list[dict[str, str]]] = {}
     catalogs_meta: dict[str, dict] = {}
     catalog_counts: dict[str, int] = {}
     catalog_truncated: dict[str, bool] = {}
+    ordered_cids: list[str] = []
+    catalogs_truncated = False
 
-    for cid, catalog_dir, skill_dir in candidates:
-        if catalog_truncated.get(cid):
+    for cid, catalog_dir, skill_dirs in grouped_catalogs:
+        if len(ordered_cids) >= MAX_SKILL_CATALOGS:
+            probe, _ = _collect_catalog_skills(cid, skill_dirs, root, can_read, limit=1)
+            if probe:
+                catalogs_truncated = True
+                break
             continue
-        if cid not in catalogs_meta:
-            meta = _read_catalog_metadata(catalog_dir, cid)
-            level, default_level = _resolve_catalog_level(meta, project_type, configured_levels)
-            catalogs_meta[cid] = {**meta, "level": level, "defaultLevel": default_level}
-            seen_per_catalog[cid] = set()
-        skill = _read_skill_entry(skill_dir, cid, root, ctx)
-        if skill is None:
-            continue
-        is_hidden = catalogs_meta[cid]["level"] == "hidden"
-        if skill["name"] in seen_per_catalog[cid] or (not is_hidden and skill["name"] in seen_visible):
-            continue
-        count = catalog_counts.get(cid, 0)
-        if count >= MAX_SKILLS_PER_CATALOG:
-            catalog_truncated[cid] = True
-            continue
-        seen_per_catalog[cid].add(skill["name"])
-        if not is_hidden:
-            seen_visible.add(skill["name"])
-            items_by_catalog.setdefault(cid, []).append(skill)
-        catalog_counts[cid] = count + 1
 
-    if not catalog_counts:
+        cat_skills, is_truncated = _collect_catalog_skills(
+            cid, skill_dirs, root, can_read, limit=MAX_SKILLS_PER_CATALOG
+        )
+        if not cat_skills:
+            continue
+
+        meta = _read_catalog_metadata(catalog_dir, cid, can_read)
+        level, default_level = _resolve_catalog_level(meta, project_type, configured_levels)
+        ordered_cids.append(cid)
+        catalogs_meta[cid] = {**meta, "level": level, "defaultLevel": default_level}
+        catalog_counts[cid] = len(cat_skills)
+        catalog_truncated[cid] = is_truncated
+
+        if level != "hidden":
+            visible_items = [item for item in cat_skills if item["name"] not in seen_visible]
+            for item in visible_items:
+                seen_visible.add(item["name"])
+            if visible_items:
+                visible_items.sort(key=lambda item: item["name"])
+                items_by_catalog[cid] = visible_items
+
+    if not ordered_cids:
         return {**empty, "catalogsTruncated": catalogs_truncated}
 
-    ordered_cids = sorted(
-        catalog_counts,
-        key=lambda cid: (0 if cid == GENERAL_CATALOG_ID else 1, cid.lower(), cid),
-    )
-    visible_cids = [cid for cid in ordered_cids if catalogs_meta[cid]["level"] != "hidden"]
-    for cid in visible_cids:
-        items_by_catalog[cid].sort(key=lambda item: item["name"])
-
+    visible_cids = [cid for cid in ordered_cids if items_by_catalog.get(cid)]
     levels_by_catalog = {cid: catalogs_meta[cid]["level"] for cid in visible_cids}
     block, truncated, effective_modes, kept_items = _format_skills_block(
         root, visible_cids, items_by_catalog, levels_by_catalog
@@ -12518,7 +12548,9 @@ def discover_skills(ctx: SecurityContext) -> dict:
     skills_out = [
         {
             "name": item["name"],
+            "label": _skill_label(item),
             "description": item["description"],
+            "blockDescription": _truncate_text(item["description"], MAX_SKILL_BLOCK_DESCRIPTION_CHARS),
             "path": item["path"],
             "catalog": item["catalog"],
             "mode": effective_modes[item["catalog"]],
@@ -12530,7 +12562,7 @@ def discover_skills(ctx: SecurityContext) -> dict:
             **catalogs_meta[cid],
             "skillCount": catalog_counts[cid],
             "truncated": catalog_truncated.get(cid, False),
-            "effectiveMode": effective_modes.get(cid, "hidden"),
+            "effectiveMode": effective_modes.get(cid, "hidden" if catalogs_meta[cid]["level"] == "hidden" else catalogs_meta[cid]["level"]),
         }
         for cid in ordered_cids
     ]
@@ -17901,7 +17933,6 @@ class CliAdapter:
     list_models: Callable[[], list[dict]]
     run_turn: Callable[[CliTurnRequest], AcpTurn]
     uses_developer_instructions: bool = False
-    discovers_agents_skills: bool = False
     ask_user_note: str = ""
 
 
@@ -17913,7 +17944,6 @@ CLI_ADAPTERS: dict[str, CliAdapter] = {
         work_dir=lambda: agy_work_dir(),
         list_models=lambda: list_agy_models(),
         run_turn=run_agy_turn,
-        discovers_agents_skills=True,
         ask_user_note=AGY_ASK_USER_NOTE,
     ),
     CODEX_CLI_TYPE: CliAdapter(
@@ -17922,7 +17952,6 @@ CLI_ADAPTERS: dict[str, CliAdapter] = {
         list_models=lambda: list_codex_models(),
         run_turn=run_codex_turn,
         uses_developer_instructions=True,
-        discovers_agents_skills=True,
     ),
     # Claude Code pide permiso también para editar dentro del proyecto y recibe el manual con --append-system-prompt.
     # Con --setting-sources "" no carga CLAUDE.md ni AGENTS.md del repositorio, haya o no modo proyecto.
@@ -17939,7 +17968,6 @@ CLI_ADAPTERS: dict[str, CliAdapter] = {
         work_dir=lambda: copilot_work_dir(),
         list_models=lambda: list_copilot_models(),
         run_turn=run_copilot_turn,
-        discovers_agents_skills=True,
     ),
 }
 
@@ -18044,17 +18072,6 @@ def _project_context_block(session: RunSession, ctx) -> str:
     )
 
 
-def _harness_discovers_skills(adapter: CliAdapter) -> bool:
-    """Si el harness CLI ya descubre por sí mismo ~/zerochat/skills vía enlace en ~/.agents/skills."""
-    if not adapter.discovers_agents_skills:
-        return False
-    try:
-        link = Path.home() / ".agents" / "skills"
-        return link.is_dir() and link.resolve() == get_skills_dir().resolve()
-    except OSError:
-        return False
-
-
 def _system_instructions(session: RunSession, ctx, adapter: CliAdapter) -> tuple[str, bool]:
     """(manual del agente, `systemDataPrompt`, más el bloque de modo proyecto si está activo y las skills legibles;
     si lleva el bloque de modo proyecto)."""
@@ -18062,8 +18079,7 @@ def _system_instructions(session: RunSession, ctx, adapter: CliAdapter) -> tuple
     system_prompt = session.system_data_prompt if session.system_data_prompt is not None else env.get("systemDataPrompt")
     project_block = _project_context_block(session, ctx)
     enabled = env.get("enabledTools") or {}
-    skills_block = ("" if enabled.get("read_file") is False or _harness_discovers_skills(adapter)
-                    else discover_skills(ctx)["block"])
+    skills_block = "" if enabled.get("read_file") is False else discover_skills(ctx)["block"]
     ask_user_note = adapter.ask_user_note if adapter.ask_user_note and enabled.get(ASK_USER_TOOL) is not False else ""
     return "\n\n---\n\n".join(
         part for part in (system_prompt, project_block, skills_block, ask_user_note) if part

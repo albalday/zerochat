@@ -12,9 +12,7 @@ import time
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass
-from pathlib import Path
 
-from core.environment import get_skills_dir
 from core.limits import RUN_REASONING_LEVELS
 from run_mode.acp import AcpError, AcpTurn, CliTurnRequest, agy_work_dir, list_agy_models, run_agy_turn
 from run_mode.acp_permissions import ACP_ALLOW, ACP_DENY, allow_acp_work_dir, decide_acp_permission
@@ -88,7 +86,6 @@ class CliAdapter:
     list_models: Callable[[], list[dict]]
     run_turn: Callable[[CliTurnRequest], AcpTurn]
     uses_developer_instructions: bool = False
-    discovers_agents_skills: bool = False
     ask_user_note: str = ""
 
 
@@ -100,7 +97,6 @@ CLI_ADAPTERS: dict[str, CliAdapter] = {
         work_dir=lambda: agy_work_dir(),
         list_models=lambda: list_agy_models(),
         run_turn=run_agy_turn,
-        discovers_agents_skills=True,
         ask_user_note=AGY_ASK_USER_NOTE,
     ),
     CODEX_CLI_TYPE: CliAdapter(
@@ -109,7 +105,6 @@ CLI_ADAPTERS: dict[str, CliAdapter] = {
         list_models=lambda: list_codex_models(),
         run_turn=run_codex_turn,
         uses_developer_instructions=True,
-        discovers_agents_skills=True,
     ),
     # Claude Code pide permiso también para editar dentro del proyecto y recibe el manual con --append-system-prompt.
     # Con --setting-sources "" no carga CLAUDE.md ni AGENTS.md del repositorio, haya o no modo proyecto.
@@ -126,7 +121,6 @@ CLI_ADAPTERS: dict[str, CliAdapter] = {
         work_dir=lambda: copilot_work_dir(),
         list_models=lambda: list_copilot_models(),
         run_turn=run_copilot_turn,
-        discovers_agents_skills=True,
     ),
 }
 
@@ -231,17 +225,6 @@ def _project_context_block(session: RunSession, ctx) -> str:
     )
 
 
-def _harness_discovers_skills(adapter: CliAdapter) -> bool:
-    """Si el harness CLI ya descubre por sí mismo ~/zerochat/skills vía enlace en ~/.agents/skills."""
-    if not adapter.discovers_agents_skills:
-        return False
-    try:
-        link = Path.home() / ".agents" / "skills"
-        return link.is_dir() and link.resolve() == get_skills_dir().resolve()
-    except OSError:
-        return False
-
-
 def _system_instructions(session: RunSession, ctx, adapter: CliAdapter) -> tuple[str, bool]:
     """(manual del agente, `systemDataPrompt`, más el bloque de modo proyecto si está activo y las skills legibles;
     si lleva el bloque de modo proyecto)."""
@@ -249,8 +232,7 @@ def _system_instructions(session: RunSession, ctx, adapter: CliAdapter) -> tuple
     system_prompt = session.system_data_prompt if session.system_data_prompt is not None else env.get("systemDataPrompt")
     project_block = _project_context_block(session, ctx)
     enabled = env.get("enabledTools") or {}
-    skills_block = ("" if enabled.get("read_file") is False or _harness_discovers_skills(adapter)
-                    else discover_skills(ctx)["block"])
+    skills_block = "" if enabled.get("read_file") is False else discover_skills(ctx)["block"]
     ask_user_note = adapter.ask_user_note if adapter.ask_user_note and enabled.get(ASK_USER_TOOL) is not False else ""
     return "\n\n---\n\n".join(
         part for part in (system_prompt, project_block, skills_block, ask_user_note) if part
