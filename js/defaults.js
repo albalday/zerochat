@@ -60,6 +60,7 @@
     localRagActive: false,
     serverRagBranchIds: Object.freeze([]),
     serverRagBranches: Object.freeze([]),
+    skillCatalogLevels: Object.freeze({}),
     mcpServers: Object.freeze([]),
     // Navegador de Playwright del proyecto: lo da el servidor con el entorno del proyecto (null sin él).
     browserConfig: null,
@@ -73,6 +74,9 @@
       prefill_chunk_size: 'default'
     })
   });
+
+  // Niveles de visibilidad de catálogos de skills por proyecto (py/core/limits.py SKILL_CATALOG_LEVELS).
+  const SKILL_CATALOG_LEVELS = Object.freeze(['active', 'names', 'hidden']);
 
   // Niveles de razonamiento, de menos a más, con la clave i18n de su etiqueta: única fuente del selector,
   // de los adaptadores y de switch_model (py/run_mode/state.py RUN_REASONING_LEVELS, misma lista por paridad).
@@ -124,6 +128,7 @@
   return Object.freeze({
     APP_VERSION,
     REASONING_LEVEL_LABEL_KEYS,
+    SKILL_CATALOG_LEVELS,
     RAG_FILE_TYPES,
     RAG_LANGUAGE_LABEL_KEYS,
     RAG_MAX_NAME_CHARS,

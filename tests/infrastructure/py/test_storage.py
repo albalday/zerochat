@@ -692,12 +692,23 @@ class StorageEngineTest(unittest.TestCase):
         _, err, _ = zerochat.dispatch_local("zerochat/project/environment/set", {"mcpServers": [max_id + "x"]}, ctx_b)
         self.assertEqual(err["code"], -32602)
 
+        max_cats = {f"cat_{i}": "names" for i in range(zerochat.MAX_PROJECT_SKILL_CATALOGS)}
+        res_cats, err, _ = zerochat.dispatch_local("zerochat/project/environment/set", {"skillCatalogLevels": max_cats}, ctx_b)
+        self.assertIsNone(err)
+        self.assertEqual(res_cats["projectEnvironment"]["skillCatalogLevels"], max_cats)
+        _, err, _ = zerochat.dispatch_local("zerochat/project/environment/set", {"skillCatalogLevels": {**max_cats, "cat_extra": "hidden"}}, ctx_b)
+        self.assertEqual(err["code"], -32602)
+
         for invalid in (
             {"unknownField": 1},
             {"browser": "playwright"},
             {"browserConfig": {"engine": "opera"}},
             {"enabledTools": {"bad": "yes"}},
             {"mcpServers": ["ok", ""]},
+            {"skillCatalogLevels": ["active"]},
+            {"skillCatalogLevels": {"hermes": "invalid"}},
+            {"skillCatalogLevels": {"../escape": "hidden"}},
+            {"skillCatalogLevels": {".hidden": "active"}},
         ):
             _, err, _ = zerochat.dispatch_local("zerochat/project/environment/set", invalid, ctx_b)
             self.assertEqual(err["code"], -32602, invalid)

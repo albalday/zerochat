@@ -21,3 +21,6 @@ RUN_USAGE_MAX = 10 ** 12
 MAX_CONCURRENT_RUNS = 8
 # Niveles de razonamiento válidos en perfiles, conversaciones y ejecuciones.
 RUN_REASONING_LEVELS = ("none", "low", "medium", "high", "xhigh")
+# Catálogos de skills: tope de escaneo y niveles configurables por proyecto en project_environments.
+MAX_SKILL_CATALOGS = 50
+SKILL_CATALOG_LEVELS = ("active", "names", "hidden")

@@ -169,7 +169,8 @@ def _set_project_directory(params: dict, ctx: SecurityContext) -> RpcOutcome:
 
 def _set_project_environment(params: dict, ctx: SecurityContext) -> RpcOutcome:
     try:
-        return rpc_result({"projectEnvironment": _project_environment_payload(ctx, save_project_environment(ctx.key, params))})
+        env = _project_environment_payload(ctx, save_project_environment(ctx.key, params))
+        return rpc_result({"projectEnvironment": env, "skills": discover_skills(ctx)})
     except ValueError as exc:
         return rpc_error(INVALID_PARAMS, str(exc))
 

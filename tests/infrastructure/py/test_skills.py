@@ -16,8 +16,15 @@ def _write_skill(skills_root: Path, folder: str, content: str) -> Path:
     return skill_file
 
 
-def _empty_skills_result() -> dict:
-    return {"skills": [], "catalogs": [], "truncated": False, "catalogsTruncated": False, "block": ""}
+def _empty_skills_result(project_type: str = "software") -> dict:
+    return {
+        "skills": [],
+        "catalogs": [],
+        "projectType": project_type,
+        "truncated": False,
+        "catalogsTruncated": False,
+        "block": "",
+    }
 
 
 class SkillsDiscoveryTest(unittest.TestCase):
@@ -72,9 +79,14 @@ class SkillsDiscoveryTest(unittest.TestCase):
         self.assertEqual(by_name["beta"]["description"], "Bloque literal con salto")
         self.assertEqual(by_name["zeta-1"]["description"], 'Primera "skill" en línea')
         self.assertEqual(by_name["alfa"]["path"], str(self.skills_dir / "alfa" / "SKILL.md"))
-        self.assertTrue(result["block"].startswith("*Available skills:* When a task matches one of these skills, read its SKILL.md with read_file before proceeding:\n"))
-        self.assertIn(f"- alfa ({by_name['alfa']['path']}): Linea uno linea dos", result["block"])
-        self.assertNotIn("Only the first", result["block"])
+        block = result["block"]
+        self.assertTrue(block.startswith(f"*Available skills:* Base path: {self.skills_dir}\n"))
+        self.assertEqual(block.count(str(self.skills_dir)), 1)
+        self.assertIn("\n[general]\n", block)
+        self.assertIn("- alfa: Linea uno linea dos", block)
+        self.assertIn("- beta: Bloque literal con salto", block)
+        self.assertIn('- zeta-1 [zeta]: Primera "skill" en línea', block)
+        self.assertNotIn("[Truncated at", block)
 
     def test_bordes_exactos_cabecera_descripcion_y_max_skills(self):
         # Borde de MAX_SKILL_HEADER_BYTES: N cabe con su cierre ---, N+1 corta el cierre fuera.
@@ -92,6 +104,12 @@ class SkillsDiscoveryTest(unittest.TestCase):
         _write_skill(self.skills_dir, "desc-exact", f"---\nname: desc-exact\ndescription: {desc_exact}\n---\n")
         _write_skill(self.skills_dir, "desc-over", f"---\nname: desc-over\ndescription: {desc_over}\n---\n")
 
+        # Borde de MAX_SKILL_BLOCK_DESCRIPTION_CHARS en block (N íntegra, N+1 recortada con …), manteniendo hasta MAX_SKILL_DESCRIPTION_CHARS en metadata.
+        block_exact = "c" * zerochat.MAX_SKILL_BLOCK_DESCRIPTION_CHARS
+        block_over = "d" * (zerochat.MAX_SKILL_BLOCK_DESCRIPTION_CHARS + 1)
+        _write_skill(self.skills_dir, "blk-exact", f"---\nname: blk-exact\ndescription: {block_exact}\n---\n")
+        _write_skill(self.skills_dir, "blk-over", f"---\nname: blk-over\ndescription: {block_over}\n---\n")
+
         res = zerochat.discover_skills(self.ctx)
         by_name = {item["name"]: item for item in res["skills"]}
         self.assertIn("borde-ok", by_name)
@@ -99,25 +117,79 @@ class SkillsDiscoveryTest(unittest.TestCase):
         self.assertEqual(by_name["desc-exact"]["description"], desc_exact)
         self.assertEqual(len(by_name["desc-over"]["description"]), zerochat.MAX_SKILL_DESCRIPTION_CHARS)
         self.assertTrue(by_name["desc-over"]["description"].endswith("…"))
+        self.assertEqual(by_name["blk-over"]["description"], block_over)
+        self.assertIn(f"- blk-exact: {block_exact}", res["block"])
+        self.assertIn(f"- blk-over: {'d' * (zerochat.MAX_SKILL_BLOCK_DESCRIPTION_CHARS - 1)}…", res["block"])
 
-        # Borde de MAX_SKILLS: N no trunca, N+1 trunca.
-        for child in list(self.skills_dir.iterdir()):
-            for f in child.iterdir():
-                f.unlink()
-            child.rmdir()
-        for idx in range(zerochat.MAX_SKILLS):
-            _write_skill(self.skills_dir, f"s-{idx:03d}", f"---\nname: s-{idx:03d}\ndescription: Skill {idx}\n---\n")
-        at_limit = zerochat.discover_skills(self.ctx)
-        self.assertEqual(len(at_limit["skills"]), zerochat.MAX_SKILLS)
-        self.assertFalse(at_limit["truncated"])
-        self.assertNotIn("Only the first", at_limit["block"])
+        # Borde exacto MAX_SKILLS_BLOCK_CHARS para degradar catálogos enteros a solo nombres (N cabe en active, N+1 degrada beta entero).
+        shutil.rmtree(self.skills_dir)
+        self.skills_dir.mkdir()
+        _write_skill(self.skills_dir, "g0", "---\nname: g0\ndescription: Skill general fija\n---\n")
+        for idx in range(25):
+            _write_skill(self.skills_dir / "alfa", f"a-{idx:02d}", f"---\nname: a-{idx:02d}\ndescription: {'a' * 120}\n---\n")
+        for idx in range(34):
+            _write_skill(self.skills_dir / "beta", f"b-{idx:02d}", f"---\nname: b-{idx:02d}\ndescription: {'b' * 120}\n---\n")
+        probe = zerochat.discover_skills(self.ctx)
+        self.assertEqual({c["id"]: c["effectiveMode"] for c in probe["catalogs"]},
+                         {"general": "active", "alfa": "active", "beta": "active"})
+        # Rellena beta hasta que el bloque en active mida exactamente MAX_SKILLS_BLOCK_CHARS (N).
+        gap = zerochat.MAX_SKILLS_BLOCK_CHARS - len(probe["block"])
+        # Línea "\n- b-34: <desc>" aporta 9 + len(desc) caracteres.
+        exact_desc = "b" * (gap - 9)
+        self.assertLessEqual(len(exact_desc), zerochat.MAX_SKILL_BLOCK_DESCRIPTION_CHARS)
+        _write_skill(self.skills_dir / "beta", "b-34", f"---\nname: b-34\ndescription: {exact_desc}\n---\n")
+        at_demote_limit = zerochat.discover_skills(self.ctx)
+        self.assertEqual(len(at_demote_limit["block"]), zerochat.MAX_SKILLS_BLOCK_CHARS)
+        self.assertFalse(at_demote_limit["truncated"])
+        self.assertEqual({c["id"]: c["effectiveMode"] for c in at_demote_limit["catalogs"]},
+                         {"general": "active", "alfa": "active", "beta": "active"})
 
-        _write_skill(self.skills_dir, "s-999", "---\nname: s-999\ndescription: Extra\n---\n")
-        over_limit = zerochat.discover_skills(self.ctx)
-        self.assertEqual(len(over_limit["skills"]), zerochat.MAX_SKILLS)
-        self.assertTrue(over_limit["truncated"])
-        self.assertNotIn("s-999", [item["name"] for item in over_limit["skills"]])
-        self.assertIn(f"[Only the first {zerochat.MAX_SKILLS} skills are listed.]", over_limit["block"])
+        # N+1: un carácter más en beta degrada todo el catálogo beta a names-only sin truncar ninguna skill.
+        _write_skill(self.skills_dir / "beta", "b-34", f"---\nname: b-34\ndescription: {exact_desc}x\n---\n")
+        over_demote_limit = zerochat.discover_skills(self.ctx)
+        self.assertLessEqual(len(over_demote_limit["block"]), zerochat.MAX_SKILLS_BLOCK_CHARS)
+        self.assertFalse(over_demote_limit["truncated"])
+        self.assertEqual(len(over_demote_limit["skills"]), 61)
+        self.assertEqual({c["id"]: c["effectiveMode"] for c in over_demote_limit["catalogs"]},
+                         {"general": "active", "alfa": "active", "beta": "names"})
+        self.assertIn("[beta] (names only): b-00, b-01", over_demote_limit["block"])
+        self.assertNotIn("[Truncated at", over_demote_limit["block"])
+
+        # Borde exacto MAX_SKILLS_BLOCK_CHARS para corte cuando todo está en names-only (N sin truncar, N+1 trunca con aviso).
+        shutil.rmtree(self.skills_dir)
+        self.skills_dir.mkdir()
+        # 5 catálogos x 110 skills de 16 caracteres (~10k chars en names-only > MAX_SKILLS_BLOCK_CHARS).
+        for cat_idx in range(5):
+            for idx in range(110):
+                name = f"sk{cat_idx}-{idx:03d}-abcdef"
+                _write_skill(self.skills_dir / f"c{cat_idx}", name, f"---\nname: {name}\ndescription: Desc\n---\n")
+        zerochat.save_project_environment(self.ctx.key, {"skillCatalogLevels": {f"c{i}": "names" for i in range(5)}})
+        self.assertTrue(zerochat.discover_skills(self.ctx)["truncated"])
+        for idx in range(109, -1, -1):
+            shutil.rmtree(self.skills_dir / "c4" / f"sk4-{idx:03d}-abcdef")
+            cur = zerochat.discover_skills(self.ctx)
+            if not cur["truncated"]:
+                if zerochat.MAX_SKILLS_BLOCK_CHARS - len(cur["block"]) < 3 and idx > 0:
+                    shutil.rmtree(self.skills_dir / "c4" / f"sk4-{idx - 1:03d}-abcdef")
+                    cur = zerochat.discover_skills(self.ctx)
+                break
+        gap = zerochat.MAX_SKILLS_BLOCK_CHARS - len(cur["block"])
+        self.assertGreaterEqual(gap, 3)
+        self.assertLessEqual(gap - 2, zerochat.MAX_SKILL_NAME_CHARS)
+        exact_name = "x" * (gap - 2)
+        _write_skill(self.skills_dir / "c4", exact_name, f"---\nname: {exact_name}\ndescription: Exact\n---\n")
+        at_cut_limit = zerochat.discover_skills(self.ctx)
+        self.assertEqual(len(at_cut_limit["block"]), zerochat.MAX_SKILLS_BLOCK_CHARS)
+        self.assertFalse(at_cut_limit["truncated"])
+        self.assertNotIn("[Truncated at", at_cut_limit["block"])
+
+        _write_skill(self.skills_dir / "c4", "zzzz-extra", "---\nname: zzzz-extra\ndescription: Extra\n---\n")
+        over_cut_limit = zerochat.discover_skills(self.ctx)
+        self.assertTrue(over_cut_limit["truncated"])
+        self.assertLessEqual(len(over_cut_limit["block"]), zerochat.MAX_SKILLS_BLOCK_CHARS)
+        self.assertIn(f"[Truncated at {zerochat.MAX_SKILLS_BLOCK_CHARS} chars:", over_cut_limit["block"])
+        self.assertNotIn("zzzz-extra", [s["name"] for s in over_cut_limit["skills"]])
+        self.assertNotIn("zzzz-extra", over_cut_limit["block"])
 
     def test_filtrado_por_directory_rules_y_symlinks(self):
         _write_skill(self.skills_dir, "alfa", "---\nname: alfa\ndescription: Skill alfa\n---\n")
@@ -149,6 +221,75 @@ class SkillsDiscoveryTest(unittest.TestCase):
             out_rule = f"R:{zerochat.normalize_directory_path(str(outside))}/**"
             zerochat.ACCESS_CONTROLLER.import_state({"directoryRules": ["RWX:./**", out_rule]}, context=self.ctx)
             self.assertEqual([item["name"] for item in zerochat.discover_skills(self.ctx)["skills"]], ["externa"])
+
+    def test_ignora_allow_de_read_file_y_mantiene_motor_completo_en_read_file(self):
+        _write_skill(self.skills_dir, "alfa", "---\nname: alfa\ndescription: Skill alfa\n---\n")
+        _write_skill(self.skills_dir / "cat", "en-cat", "---\nname: en-cat\ndescription: En catalogo\n---\n")
+        outside = self.base / "outside-skill"
+        outside.mkdir()
+        outside_file = outside / "SKILL.md"
+        outside_file.write_text("---\nname: externa\ndescription: Fuera de skills\n---\n", encoding="utf-8")
+        try:
+            os.symlink(outside, self.skills_dir / "externa")
+            file_link_dir = self.skills_dir / "cat" / "archivo-enlace"
+            file_link_dir.mkdir(parents=True)
+            os.symlink(outside_file, file_link_dir / "SKILL.md")
+            has_symlink = True
+        except OSError:
+            has_symlink = False
+
+        # Regla allow permanente de herramienta sobre read_file no abre la visibilidad sin directoryRules.
+        zerochat.ACCESS_CONTROLLER.import_state(
+            {"directoryRules": [], "tools": {"read_file": {"policy": zerochat.POLICY_ALLOW}}},
+            context=self.ctx,
+        )
+        self.assertEqual(zerochat.discover_skills(self.ctx)["skills"], [])
+        # read_file conserva el motor completo y sí queda autorizado por su regla de herramienta.
+        self.assertTrue(
+            zerochat.ACCESS_CONTROLLER.evaluate_authorization(
+                "read_file", {"path": str(self.skills_dir / "alfa" / "SKILL.md")}, context=self.ctx
+            ).allowed
+        )
+
+        # Con reglas por defecto y allow en sesión sobre read_file, los enlaces fuera de skills siguen ocultos.
+        zerochat.ACCESS_CONTROLLER.import_state({"tools": {"read_file": None}}, context=self.ctx)
+        zerochat.ACCESS_CONTROLLER.apply_session_overlay(
+            {"directoryRules": zerochat.ACCESS_CONTROLLER.get_default_directory_rules(self.ctx),
+             "tools": {"read_file": {"policy": zerochat.POLICY_ALLOW}}},
+            self.ctx,
+        )
+        visible_names = [item["name"] for item in zerochat.discover_skills(self.ctx)["skills"]]
+        self.assertEqual(visible_names, ["alfa", "en-cat"])
+        if has_symlink:
+            self.assertNotIn("externa", visible_names)
+            self.assertTrue(
+                zerochat.ACCESS_CONTROLLER.evaluate_authorization(
+                    "read_file", {"path": str(self.skills_dir / "externa" / "SKILL.md")}, context=self.ctx
+                ).allowed
+            )
+            self.assertTrue(
+                zerochat.ACCESS_CONTROLLER.evaluate_authorization(
+                    "read_file", {"path": str(self.skills_dir / "cat" / "archivo-enlace" / "SKILL.md")}, context=self.ctx
+                ).allowed
+            )
+
+        # Reglas explícitas ask y deny sobre read_file siguen ocultando las skills.
+        zerochat.reset_session_authorizations()
+        for policy in (zerochat.POLICY_ASK, zerochat.POLICY_DENY):
+            zerochat.ACCESS_CONTROLLER.import_state(
+                {"directoryRules": zerochat.ACCESS_CONTROLLER.get_default_directory_rules(self.ctx),
+                 "tools": {"read_file": {"policy": policy}}},
+                context=self.ctx,
+            )
+            self.assertEqual(zerochat.discover_skills(self.ctx)["skills"], [], policy)
+
+        # allowAll del proyecto sí habilita la visibilidad (sin deny/ask explícito en read_file).
+        zerochat.ACCESS_CONTROLLER.import_state(
+            {"allowAll": True, "directoryRules": [], "tools": {"read_file": None}},
+            context=self.ctx,
+        )
+        expected = ["alfa", "en-cat", "externa"] if has_symlink else ["alfa", "en-cat"]
+        self.assertEqual([item["name"] for item in zerochat.discover_skills(self.ctx)["skills"]], expected)
 
     def test_rpc_initialize_set_directory_list_y_runner_grant(self):
         _write_skill(self.skills_dir, "whatsapp", "---\nname: whatsapp\ndescription: Mensajes de WhatsApp\n---\n")
@@ -205,6 +346,76 @@ class SkillsDiscoveryTest(unittest.TestCase):
         self.assertEqual(by_cat["hermes"]["displayName"], "hermes")
         self.assertEqual(by_cat["hermes"]["skillCount"], 1)
         self.assertEqual(by_cat["software"]["skillCount"], 1)
+        # general agrupa sueltas (<name>) y subcarpeta general/ ([general/<name>]).
+        self.assertIn("- whatsapp: Mensajes de WhatsApp", result["block"])
+        self.assertIn("- ntfy [general/ntfy]: Avisos push", result["block"])
+
+    def test_niveles_por_proyecto_y_defaults_segun_orientacion_y_tipo_proyecto(self):
+        # Suelta sin catalog.json (general, orientation=None) + tres catálogos con orientación declarada.
+        _write_skill(self.skills_dir, "personal", "---\nname: personal\ndescription: Skill personal\n---\n")
+        for cid, orientation, skill_name in (
+            ("cat-gen", "general", "s-gen"),
+            ("cat-sw", "software", "s-sw"),
+            ("cat-ag", "agent", "s-ag"),
+        ):
+            _write_skill(self.skills_dir / cid, skill_name, f"---\nname: {skill_name}\ndescription: Desc {cid}\n---\n")
+            (self.skills_dir / cid / zerochat.CATALOG_META_FILE_NAME).write_text(
+                json.dumps({"orientation": orientation}), encoding="utf-8"
+            )
+        # Colisión de nombre entre cat-ag (oculto en software) y cat-sw (activo en software): el oculto no tapa al activo.
+        _write_skill(self.skills_dir / "cat-ag", "compartida", "---\nname: compartida\ndescription: Oculta\n---\n")
+        _write_skill(self.skills_dir / "cat-sw", "compartida", "---\nname: compartida\ndescription: Visible\n---\n")
+
+        # 1. Proyecto software (sin agents/): general=active, cat-gen=names, cat-sw=active, cat-ag=hidden.
+        sw_res = zerochat.discover_skills(self.ctx)
+        self.assertEqual(sw_res["projectType"], "software")
+        sw_cats = {c["id"]: c for c in sw_res["catalogs"]}
+        self.assertEqual({k: v["defaultLevel"] for k, v in sw_cats.items()},
+                         {"general": "active", "cat-gen": "names", "cat-sw": "active", "cat-ag": "hidden"})
+        self.assertEqual({k: v["effectiveMode"] for k, v in sw_cats.items()},
+                         {"general": "active", "cat-gen": "names", "cat-sw": "active", "cat-ag": "hidden"})
+        self.assertEqual(sw_cats["cat-ag"]["skillCount"], 2)
+        self.assertNotIn("s-ag", [s["name"] for s in sw_res["skills"]])
+        self.assertNotIn("cat-ag", sw_res["block"])
+        self.assertIn("[cat-gen] (names only): s-gen", sw_res["block"])
+        self.assertIn("- s-sw: Desc cat-sw", sw_res["block"])
+        self.assertIn("- compartida: Visible", sw_res["block"])
+
+        # 2. Proyecto general (~/zerochat/general): general=active, cat-gen=active, cat-sw=names, cat-ag=names.
+        gen_ctx = zerochat.SecurityContext(workspace_dir=zerochat.get_no_project_dir().resolve())
+        gen_res = zerochat.discover_skills(gen_ctx)
+        self.assertEqual(gen_res["projectType"], "general")
+        self.assertEqual({c["id"]: c["defaultLevel"] for c in gen_res["catalogs"]},
+                         {"general": "active", "cat-gen": "active", "cat-sw": "names", "cat-ag": "names"})
+
+        # 3. Proyecto de agentes (con carpeta agents/): general=active, cat-gen=names, cat-sw=names, cat-ag=active.
+        agent_proj = self.base / "agent-proj"
+        (agent_proj / "agents").mkdir(parents=True)
+        ag_ctx = zerochat.SecurityContext(workspace_dir=agent_proj)
+        ag_res = zerochat.discover_skills(ag_ctx)
+        self.assertEqual(ag_res["projectType"], "agent")
+        self.assertEqual({c["id"]: c["defaultLevel"] for c in ag_res["catalogs"]},
+                         {"general": "active", "cat-gen": "names", "cat-sw": "names", "cat-ag": "active"})
+        self.assertIn("- s-ag: Desc cat-ag", ag_res["block"])
+
+        # 4. Niveles guardados en project_environments por proyecto (set_project_environment devuelve skills actualizadas).
+        set_res, err, _ = zerochat.dispatch_local(
+            "zerochat/project/environment/set",
+            {"skillCatalogLevels": {"cat-ag": "active", "cat-sw": "hidden", "general": "names"}},
+            self.ctx,
+        )
+        self.assertIsNone(err)
+        updated = set_res["skills"]
+        upd_cats = {c["id"]: c for c in updated["catalogs"]}
+        self.assertEqual({k: v["level"] for k, v in upd_cats.items()},
+                         {"general": "names", "cat-gen": "names", "cat-sw": "hidden", "cat-ag": "active"})
+        self.assertIn("- s-ag: Desc cat-ag", updated["block"])
+        self.assertIn("[general] (names only): personal", updated["block"])
+        self.assertNotIn("cat-sw", updated["block"])
+        self.assertNotIn("s-sw", [s["name"] for s in updated["skills"]])
+        # Otro proyecto conserva sus defaults propios sin verse afectado.
+        self.assertEqual({c["id"]: c["level"] for c in zerochat.discover_skills(ag_ctx)["catalogs"]},
+                         {"general": "active", "cat-gen": "names", "cat-sw": "names", "cat-ag": "active"})
 
     def test_metadata_opcional_catalogo_y_bordes_n_n1(self):
         # Metadata válida con descripción multilínea normalizada a una línea, orientation y source.

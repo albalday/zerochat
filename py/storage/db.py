@@ -18,7 +18,7 @@ from pathlib import Path
 
 from browser.options import BROWSER_CONFIG_DEFAULTS, validate_browser_config
 from core.environment import DETECTED_OS, get_data_dir
-from core.limits import MAX_PATH_LENGTH, RUN_REASONING_LEVELS
+from core.limits import MAX_PATH_LENGTH, RUN_REASONING_LEVELS, SKILL_CATALOG_LEVELS
 from core.live_events import notify_live_change
 from rag.store import validate_rag_id
 from storage.obfuscation import obfuscate_secret, reveal_secret
@@ -163,12 +163,13 @@ STORAGE_MIGRATIONS: list[tuple[int, str, str]] = [
 ]
 # Tope de un secreto guardado (una API key cabe de sobra).
 MAX_SECRET_LENGTH = 4096
-PROJECT_ENVIRONMENT_FIELDS = ("systemDataPrompt", "enabledTools", "mcpServers", "browserConfig", "serverRagBranchIds")
+PROJECT_ENVIRONMENT_FIELDS = ("systemDataPrompt", "enabledTools", "mcpServers", "browserConfig", "serverRagBranchIds", "skillCatalogLevels")
 PROJECT_ENVIRONMENT_KEYS = frozenset(PROJECT_ENVIRONMENT_FIELDS)
 MAX_PROJECT_PROMPT_LENGTH = 32768
 MAX_PROJECT_MCP_SERVERS = 64
 MAX_PROJECT_RAG_BRANCHES = 64
 MAX_PROJECT_ENABLED_TOOLS = 256
+MAX_PROJECT_SKILL_CATALOGS = 64
 MAX_PROJECT_TOOL_ID_LENGTH = 128
 
 
@@ -1317,6 +1318,7 @@ def _empty_project_environment() -> dict:
         "mcpServers": [],
         "browserConfig": dict(BROWSER_CONFIG_DEFAULTS),
         "serverRagBranchIds": [],
+        "skillCatalogLevels": {},
         "saved": False,
         "updatedAt": 0,
     }
@@ -1376,12 +1378,30 @@ def _validate_rag_branch_ids(raw) -> list[str]:
     return unique_items
 
 
+def _validate_skill_catalog_levels(raw) -> dict[str, str]:
+    """Niveles de visibilidad por catálogo de skills (`active`, `names`, `hidden`)."""
+    if not isinstance(raw, dict):
+        raise ValueError("skillCatalogLevels debe ser un objeto")
+    if len(raw) > MAX_PROJECT_SKILL_CATALOGS:
+        raise ValueError(f"skillCatalogLevels no puede superar {MAX_PROJECT_SKILL_CATALOGS} catálogos")
+    cleaned: dict[str, str] = {}
+    for key, value in raw.items():
+        clean_key = _clean_project_tool_id(key, "skillCatalogLevels")
+        if clean_key in (".", "..") or clean_key.startswith(".") or "/" in clean_key or "\\" in clean_key:
+            raise ValueError(f"Identificador de catálogo no válido: '{clean_key}'")
+        if not isinstance(value, str) or value not in SKILL_CATALOG_LEVELS:
+            raise ValueError(f"Nivel de catálogo no válido para '{clean_key}': {value!r}")
+        cleaned[clean_key] = value
+    return cleaned
+
+
 _PROJECT_ENV_VALIDATORS = {
     "systemDataPrompt": validate_project_prompt,
     "enabledTools": _validate_enabled_tools,
     "mcpServers": lambda raw: _validate_project_id_list(raw, "mcpServers", MAX_PROJECT_MCP_SERVERS),
     "browserConfig": validate_browser_config,
     "serverRagBranchIds": _validate_rag_branch_ids,
+    "skillCatalogLevels": _validate_skill_catalog_levels,
 }
 
 

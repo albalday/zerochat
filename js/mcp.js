@@ -561,6 +561,7 @@
       if (Array.isArray(res.projectEnvironment?.serverRagBranches)) {
         Config.updateRuntime({ serverRagBranches: res.projectEnvironment.serverRagBranches });
       }
+      if (res.skills) this.recordSkills(directoryOfProject(project), res.skills);
       return Config.backupProjectEnvironment(project, res.projectEnvironment);
     }
 

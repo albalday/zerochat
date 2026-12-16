@@ -45,6 +45,17 @@
     return branches;
   }
 
+  /** Niveles de visibilidad de catálogos de skills por proyecto (`active`, `names`, `hidden`). */
+  function normalizeSkillCatalogLevels(value) {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) return {};
+    const levels = {};
+    for (const [key, val] of Object.entries(value)) {
+      const cleanKey = String(key || '').trim();
+      if (cleanKey && Defaults.SKILL_CATALOG_LEVELS.includes(val)) levels[cleanKey] = val;
+    }
+    return levels;
+  }
+
   /** Navegador de Playwright del proyecto tal como lo valida el servidor, o null si no lo hay. */
   const normalizeBrowserConfig = value => (value && typeof value === 'object' && !Array.isArray(value) ? clone(value) : null);
 
@@ -63,6 +74,7 @@
       mcpServers: normalizeUniqueIdList(source.mcpServers),
       browserConfig: normalizeBrowserConfig(source.browserConfig),
       serverRagBranchIds: normalizeUniqueIdList(source.serverRagBranchIds),
+      skillCatalogLevels: normalizeSkillCatalogLevels(source.skillCatalogLevels),
       updatedAt: Number.isFinite(Number(source.updatedAt)) ? Number(source.updatedAt) : 0
     };
   }
@@ -87,14 +99,16 @@
           enabledTools: clone(source.enabledTools),
           mcpServers: clone(source.mcpServers),
           browserConfig: clone(source.browserConfig),
-          serverRagBranchIds: clone(source.serverRagBranchIds)
+          serverRagBranchIds: clone(source.serverRagBranchIds),
+          skillCatalogLevels: clone(source.skillCatalogLevels)
         }
       : {
           systemDataPrompt: DEFAULTS.systemDataPrompt,
           enabledTools: {},
           mcpServers: [],
           browserConfig: DEFAULTS.browserConfig,
-          serverRagBranchIds: []
+          serverRagBranchIds: [],
+          skillCatalogLevels: {}
         };
   }
 
@@ -146,6 +160,7 @@
     next.localRagActive = next.localRagActive === true;
     next.serverRagBranchIds = normalizeUniqueIdList(next.serverRagBranchIds);
     next.serverRagBranches = normalizeServerRagBranches(next.serverRagBranches);
+    next.skillCatalogLevels = normalizeSkillCatalogLevels(next.skillCatalogLevels);
     next.mcpServers = normalizeUniqueIdList(next.mcpServers);
     next.browserConfig = normalizeBrowserConfig(next.browserConfig);
     next.modelReasoningConfig = next.modelReasoningConfig && typeof next.modelReasoningConfig === 'object' ? clone(next.modelReasoningConfig) : null;

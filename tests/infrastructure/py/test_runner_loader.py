@@ -296,12 +296,12 @@ class RealNodeRunTest(unittest.TestCase):
         FakeModel.api_keys = []
         FakeModel.before_tool_reply = None
 
-    def run_zerochat(self, *args):
+    def run_zerochat(self, *args, cwd=None):
         with socket.socket() as probe:
             probe.bind(("127.0.0.1", 0))
             port = probe.getsockname()[1]
         return subprocess.run([sys.executable, str(ZEROCHAT_PY), "--no-venv", "--port", str(port), *args],
-                              capture_output=True, text=True, timeout=120)
+                              capture_output=True, text=True, timeout=120, cwd=cwd)
 
     def test_prompt_guarda_una_conversacion_nueva_que_luego_continua(self):
         # 1. --prompt crea conversación nueva y cambia de perfil bajo demanda pidiendo solo la clave del que activa.
@@ -343,6 +343,12 @@ class RealNodeRunTest(unittest.TestCase):
         self.assertNotIn("403", tool_messages[-1]["content"])
 
     def test_prompt_y_conversation_aplican_entorno_de_proyecto_guardado(self):
+        skills_dir = zerochat.get_skills_dir()
+        for cat, name, desc in (("act", "s-act", "Skill activa"), ("nom", "s-nom", "Skill solo nombre"), ("ocu", "s-ocu", "Skill oculta")):
+            d = skills_dir / cat / name
+            d.mkdir(parents=True, exist_ok=True)
+            (d / "SKILL.md").write_text(f"---\nname: {name}\ndescription: {desc}\n---\n", encoding="utf-8")
+
         with tempfile.TemporaryDirectory() as proj_tmp:
             proj_path = Path(proj_tmp).resolve()
             proj_dir = str(proj_path)
@@ -350,15 +356,32 @@ class RealNodeRunTest(unittest.TestCase):
                 "systemDataPrompt": "Entorno exclusivo proyecto CLI",
                 "enabledTools": {"search_web": False},
                 "mcpServers": [],
+                "skillCatalogLevels": {"act": "active", "nom": "names", "ocu": "hidden"},
             })
             zerochat.save_conversation({"id": "conv_proj_env", "title": "Proyecto CLI", "project": proj_dir}, [
                 {"id": "usr_1", "role": "user", "content": "primer turno"}
             ])
             res = self.run_zerochat("--conversation", "conv_proj_env", "--prompt", "hola")
-        self.assertEqual((res.returncode, res.stdout), (0, FakeModel.REPLY + "\n"), res.stderr)
+            self.assertEqual((res.returncode, res.stdout), (0, FakeModel.REPLY + "\n"), res.stderr)
+            conv_req = next(req for req in FakeModel.requests if req.get("stream"))
+            conv_sys = "\n".join(str(m.get("content") or "") for m in conv_req["messages"] if m.get("role") == "system")
+            self.assertIn("Entorno exclusivo proyecto CLI", conv_sys)
+            self.assertIn("- s-act: Skill activa", conv_sys)
+            self.assertIn("[nom] (names only): s-nom", conv_sys)
+            self.assertNotIn("s-ocu", conv_sys)
+
+            FakeModel.requests.clear()
+            run_file = proj_path / "agente.md"
+            run_file.write_text("---\nagent: demo\n---\n<!-- prompt -->\nhola\n", encoding="utf-8")
+            rf_res = self.run_zerochat("--run-file", str(run_file), cwd=proj_path)
+            self.assertEqual((rf_res.returncode, rf_res.stdout), (0, FakeModel.REPLY + "\n"), rf_res.stderr)
+
         stream_req = next(req for req in FakeModel.requests if req.get("stream"))
         system_text = "\n".join(str(m.get("content") or "") for m in stream_req["messages"] if m.get("role") == "system")
         tool_names = [tool["function"]["name"] for tool in stream_req.get("tools", [])]
         self.assertIn("Entorno exclusivo proyecto CLI", system_text)
         self.assertNotIn("search_web", tool_names)
+        self.assertIn("- s-act: Skill activa", system_text)
+        self.assertIn("[nom] (names only): s-nom", system_text)
+        self.assertNotIn("s-ocu", system_text)
 

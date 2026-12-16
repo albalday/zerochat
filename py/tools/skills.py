@@ -7,24 +7,31 @@ import os
 from pathlib import Path
 
 from core.environment import get_skills_dir
-from security.context import SecurityContext
+from core.limits import MAX_SKILL_CATALOGS, SKILL_CATALOG_LEVELS
+from security.context import SecurityContext, conversation_project
 from security.controller import ACCESS_CONTROLLER
 from security.rules import POLICY_ALLOW
+from storage.db import get_project_environment
 
 SKILL_FILE_NAME = "SKILL.md"
 CATALOG_META_FILE_NAME = "catalog.json"
 GENERAL_CATALOG_ID = "general"
-MAX_SKILLS = 50
-MAX_SKILL_CATALOGS = 50
 MAX_SKILLS_PER_CATALOG = 200
 MAX_SKILL_HEADER_BYTES = 8192
 MAX_SKILL_NAME_CHARS = 64
 MAX_SKILL_DESCRIPTION_CHARS = 500
+MAX_SKILL_BLOCK_DESCRIPTION_CHARS = 160
+MAX_SKILLS_BLOCK_CHARS = 8000
 MAX_CATALOG_META_BYTES = 8192
 MAX_CATALOG_NAME_CHARS = 64
 MAX_CATALOG_DESCRIPTION_CHARS = 200
 MAX_CATALOG_SOURCE_FIELD_CHARS = 500
 CATALOG_ORIENTATIONS = frozenset({"general", "software", "agent"})
+_DEFAULT_LEVEL_BY_PROJECT_AND_ORIENTATION = {
+    "general": {"general": "active", "software": "names", "agent": "names"},
+    "software": {"general": "names", "software": "active", "agent": "hidden"},
+    "agent": {"general": "names", "software": "names", "agent": "active"},
+}
 _CATALOG_SOURCE_FIELDS = ("type", "url", "path", "ref", "subpath", "importedAt")
 _YAML_BLOCK_MARKERS = frozenset({">", ">-", ">+", "|", "|-", "|+"})
 
@@ -202,13 +209,15 @@ def _read_skill_header(skill_file: Path) -> str | None:
 
 
 def _can_read_skill(skill_file: Path, ctx: SecurityContext) -> bool:
-    """Solo se anuncian skills cuya lectura con read_file permite el proyecto sin abrir retos."""
+    """Solo se anuncian skills cuando las reglas de directorio del proyecto conceden R sobre la ruta real
+    de SKILL.md (tras resolver enlaces), ignorando reglas allow de herramienta sobre read_file."""
     return ACCESS_CONTROLLER.evaluate_authorization(
-        "read_file", {"path": str(skill_file)}, context=ctx, server_name="mcp-proxy", server_id=""
+        "read_file", {"path": str(skill_file)}, context=ctx, server_name="mcp-proxy", server_id="",
+        ignore_tool_allow=True,
     ).status == POLICY_ALLOW
 
 
-def _read_skill_entry(skill_dir: Path, catalog_id: str, ctx: SecurityContext) -> dict[str, str] | None:
+def _read_skill_entry(skill_dir: Path, catalog_id: str, root: Path, ctx: SecurityContext) -> dict[str, str] | None:
     """Valida, comprueba permiso de lectura y extrae la entrada de una skill en `skill_dir`."""
     skill_file = skill_dir / SKILL_FILE_NAME
     try:
@@ -225,7 +234,8 @@ def _read_skill_entry(skill_dir: Path, catalog_id: str, ctx: SecurityContext) ->
     if parsed is None:
         return None
     name, description = parsed
-    return {"name": name, "description": description, "path": str(skill_file), "catalog": catalog_id}
+    rel_dir = skill_dir.relative_to(root).as_posix()
+    return {"name": name, "description": description, "path": str(skill_file), "catalog": catalog_id, "relDir": rel_dir}
 
 
 def _list_subdirs(directory: Path) -> list[os.DirEntry[str]]:
@@ -242,16 +252,138 @@ def _list_subdirs(directory: Path) -> list[os.DirEntry[str]]:
     return entries
 
 
-def _format_skills_block(items: list[dict[str, str]], *, truncated: bool = False) -> str:
-    """Bloque ligero del prompt de sistema con el catálogo de skills legibles (única fuente para JS, Node y CLI)."""
-    if not items:
-        return ""
-    lines = "\n".join(f"- {item['name']} ({item['path']}): {item['description']}" for item in items)
-    note = f"\n[Only the first {len(items)} skills are listed.]" if truncated else ""
-    return (
-        "*Available skills:* When a task matches one of these skills, read its SKILL.md with read_file before "
-        f"proceeding:\n{lines}{note}"
+def detect_project_type(ctx: SecurityContext) -> str:
+    """Tipo de proyecto para defaults de catálogos: general (sin proyecto), agent (con agents/) o software."""
+    if conversation_project(ctx) == "":
+        return "general"
+    try:
+        if (ctx.workspace_dir / "agents").is_dir():
+            return "agent"
+    except OSError:
+        return "software"
+    return "software"
+
+
+def default_catalog_level(orientation: str | None, project_type: str) -> str:
+    """Nivel inicial de un catálogo según su orientación declarada y el tipo de proyecto."""
+    if orientation is None:
+        return "active"
+    return _DEFAULT_LEVEL_BY_PROJECT_AND_ORIENTATION.get(project_type, {}).get(orientation, "active")
+
+
+def _resolve_catalog_level(catalog_meta: dict, project_type: str, configured_levels: dict) -> tuple[str, str]:
+    """Devuelve `(level, defaultLevel)` aplicando el nivel guardado en `project_environments` si existe."""
+    default_level = default_catalog_level(catalog_meta.get("orientation"), project_type)
+    override = configured_levels.get(catalog_meta["id"])
+    level = override if isinstance(override, str) and override in SKILL_CATALOG_LEVELS else default_level
+    return level, default_level
+
+
+def _skill_label(item: dict[str, str]) -> str:
+    """Nombre de la skill con ruta relativa entre corchetes solo si difiere de la convención `<catalog>/<name>`."""
+    expected = item["name"] if item["catalog"] == GENERAL_CATALOG_ID else f"{item['catalog']}/{item['name']}"
+    return item["name"] if item["relDir"] == expected else f"{item['name']} [{item['relDir']}]"
+
+
+def _render_catalog_section(cid: str, items: list[dict[str, str]], mode: str) -> str:
+    """Formatea un catálogo como lista con descripciones acotadas (`active`) o nombres en una línea (`names`)."""
+    if mode == "names":
+        names = ", ".join(_skill_label(item) for item in items)
+        return f"[{cid}] (names only): {names}"
+    lines = "\n".join(
+        f"- {_skill_label(item)}: {_truncate_text(item['description'], MAX_SKILL_BLOCK_DESCRIPTION_CHARS)}"
+        for item in items
     )
+    return f"[{cid}]\n{lines}"
+
+
+def _assemble_block(header: str, sections: list[str], notice: str = "") -> str:
+    body = "\n".join(sections)
+    return f"{header}\n{body}{notice}" if body else f"{header}{notice}"
+
+
+def _assemble_cut_block(
+    header: str,
+    catalogs_order: list[str],
+    items_by_catalog: dict[str, list[dict[str, str]]],
+    modes: dict[str, str],
+    limit: int,
+    total_skills: int,
+) -> tuple[str, list[dict[str, str]]]:
+    """Construye el bloque conservando hasta `limit` skills en orden y añade el aviso de truncado."""
+    remaining = limit
+    sections: list[str] = []
+    kept: list[dict[str, str]] = []
+    for cid in catalogs_order:
+        if remaining <= 0:
+            break
+        cat_items = items_by_catalog[cid]
+        take = min(remaining, len(cat_items))
+        if take > 0:
+            slice_items = cat_items[:take]
+            sections.append(_render_catalog_section(cid, slice_items, modes[cid]))
+            kept.extend(slice_items)
+            remaining -= take
+    notice = f"\n[Truncated at {MAX_SKILLS_BLOCK_CHARS} chars: showing {len(kept)} of {total_skills} skills.]"
+    return _assemble_block(header, sections, notice), kept
+
+
+def _format_skills_block(
+    root: Path,
+    catalogs_order: list[str],
+    items_by_catalog: dict[str, list[dict[str, str]]],
+    levels_by_catalog: dict[str, str],
+) -> tuple[str, bool, dict[str, str], list[dict[str, str]]]:
+    """Bloque compacto del prompt de sistema agrupado por catálogo, con degradación a solo nombres y corte por presupuesto."""
+    if not catalogs_order:
+        return "", False, {}, []
+
+    header = (
+        f"*Available skills:* Base path: {root}\n"
+        "When a task matches a skill, read its SKILL.md with read_file at "
+        "<base>/<catalog>/<name>/SKILL.md (or <base>/<name>/SKILL.md in general, unless [path] is shown)."
+    )
+    modes = {cid: levels_by_catalog[cid] for cid in catalogs_order}
+    sections = {cid: _render_catalog_section(cid, items_by_catalog[cid], modes[cid]) for cid in catalogs_order}
+    block = _assemble_block(header, [sections[cid] for cid in catalogs_order])
+
+    # Si excede el presupuesto, degrada catálogos completos a solo nombres antes de cortar (general al final).
+    while len(block) > MAX_SKILLS_BLOCK_CHARS:
+        candidates = []
+        for idx, cid in enumerate(catalogs_order):
+            if modes[cid] != "active":
+                continue
+            names_sec = _render_catalog_section(cid, items_by_catalog[cid], "names")
+            savings = len(sections[cid]) - len(names_sec)
+            if savings > 0:
+                candidates.append(((0 if cid == GENERAL_CATALOG_ID else 1, savings, idx), cid, names_sec))
+        if not candidates:
+            break
+        _, demoted_cid, names_sec = max(candidates, key=lambda entry: entry[0])
+        modes[demoted_cid] = "names"
+        sections[demoted_cid] = names_sec
+        block = _assemble_block(header, [sections[cid] for cid in catalogs_order])
+
+    if len(block) <= MAX_SKILLS_BLOCK_CHARS:
+        all_items = [item for cid in catalogs_order for item in items_by_catalog[cid]]
+        return block, False, modes, all_items
+
+    total_skills = sum(len(items_by_catalog[cid]) for cid in catalogs_order)
+    lo, hi = 0, total_skills
+    best_block = ""
+    best_kept: list[dict[str, str]] = []
+    while lo <= hi:
+        mid = (lo + hi) // 2
+        candidate, kept = _assemble_cut_block(header, catalogs_order, items_by_catalog, modes, mid, total_skills)
+        if len(candidate) <= MAX_SKILLS_BLOCK_CHARS:
+            best_block = candidate
+            best_kept = kept
+            lo = mid + 1
+        else:
+            hi = mid - 1
+    if not best_block:
+        best_block, best_kept = _assemble_cut_block(header, catalogs_order, items_by_catalog, modes, 0, total_skills)
+    return best_block, True, modes, best_kept
 
 
 def _has_skill_file(directory: Path) -> bool:
@@ -284,7 +416,15 @@ def _scan_catalog_dirs(top_entries: list[os.DirEntry[str]]) -> tuple[list[tuple[
 
 def discover_skills(ctx: SecurityContext) -> dict:
     """Descubre catálogos (<catalog>/<skill>/SKILL.md) y skills sueltas (catálogo general) en ~/zerochat/skills/."""
-    empty = {"skills": [], "catalogs": [], "truncated": False, "catalogsTruncated": False, "block": ""}
+    project_type = detect_project_type(ctx)
+    empty = {
+        "skills": [],
+        "catalogs": [],
+        "projectType": project_type,
+        "truncated": False,
+        "catalogsTruncated": False,
+        "block": "",
+    }
     root = get_skills_dir()
     if not root.is_dir():
         return empty
@@ -293,8 +433,10 @@ def discover_skills(ctx: SecurityContext) -> dict:
         return empty
 
     candidates, catalogs_truncated = _scan_catalog_dirs(top_entries)
-    seen: set[str] = set()
-    items: list[dict[str, str]] = []
+    configured_levels = get_project_environment(ctx.key).get("skillCatalogLevels") or {}
+    seen_visible: set[str] = set()
+    seen_per_catalog: dict[str, set[str]] = {}
+    items_by_catalog: dict[str, list[dict[str, str]]] = {}
     catalogs_meta: dict[str, dict] = {}
     catalog_counts: dict[str, int] = {}
     catalog_truncated: dict[str, bool] = {}
@@ -303,36 +445,67 @@ def discover_skills(ctx: SecurityContext) -> dict:
         if catalog_truncated.get(cid):
             continue
         if cid not in catalogs_meta:
-            catalogs_meta[cid] = _read_catalog_metadata(catalog_dir, cid)
-        skill = _read_skill_entry(skill_dir, cid, ctx)
-        if skill is None or skill["name"] in seen:
+            meta = _read_catalog_metadata(catalog_dir, cid)
+            level, default_level = _resolve_catalog_level(meta, project_type, configured_levels)
+            catalogs_meta[cid] = {**meta, "level": level, "defaultLevel": default_level}
+            seen_per_catalog[cid] = set()
+        skill = _read_skill_entry(skill_dir, cid, root, ctx)
+        if skill is None:
+            continue
+        is_hidden = catalogs_meta[cid]["level"] == "hidden"
+        if skill["name"] in seen_per_catalog[cid] or (not is_hidden and skill["name"] in seen_visible):
             continue
         count = catalog_counts.get(cid, 0)
         if count >= MAX_SKILLS_PER_CATALOG:
             catalog_truncated[cid] = True
             continue
-        seen.add(skill["name"])
-        items.append(skill)
+        seen_per_catalog[cid].add(skill["name"])
+        if not is_hidden:
+            seen_visible.add(skill["name"])
+            items_by_catalog.setdefault(cid, []).append(skill)
         catalog_counts[cid] = count + 1
 
-    items.sort(key=lambda item: item["name"])
+    if not catalog_counts:
+        return {**empty, "catalogsTruncated": catalogs_truncated}
+
+    ordered_cids = sorted(
+        catalog_counts,
+        key=lambda cid: (0 if cid == GENERAL_CATALOG_ID else 1, cid.lower(), cid),
+    )
+    visible_cids = [cid for cid in ordered_cids if catalogs_meta[cid]["level"] != "hidden"]
+    for cid in visible_cids:
+        items_by_catalog[cid].sort(key=lambda item: item["name"])
+
+    levels_by_catalog = {cid: catalogs_meta[cid]["level"] for cid in visible_cids}
+    block, truncated, effective_modes, kept_items = _format_skills_block(
+        root, visible_cids, items_by_catalog, levels_by_catalog
+    )
+    kept_items.sort(key=lambda item: item["name"])
+
+    skills_out = [
+        {
+            "name": item["name"],
+            "description": item["description"],
+            "path": item["path"],
+            "catalog": item["catalog"],
+            "mode": effective_modes[item["catalog"]],
+        }
+        for item in kept_items
+    ]
     catalogs = [
         {
             **catalogs_meta[cid],
             "skillCount": catalog_counts[cid],
             "truncated": catalog_truncated.get(cid, False),
+            "effectiveMode": effective_modes.get(cid, "hidden"),
         }
-        for cid in sorted(
-            catalog_counts,
-            key=lambda cid: (0 if cid == GENERAL_CATALOG_ID else 1, cid.lower(), cid),
-        )
+        for cid in ordered_cids
     ]
-    truncated = len(items) > MAX_SKILLS
-    visible = items[:MAX_SKILLS]
     return {
-        "skills": visible,
+        "skills": skills_out,
         "catalogs": catalogs,
+        "projectType": project_type,
         "truncated": truncated,
         "catalogsTruncated": catalogs_truncated,
-        "block": _format_skills_block(visible, truncated=truncated),
+        "block": block,
     }

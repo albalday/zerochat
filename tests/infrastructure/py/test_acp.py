@@ -668,7 +668,8 @@ class AcpRunTest(unittest.TestCase):
         zerochat.run_acp(self.session(prompt="Tarea con skill", new_id="session_cli_skills", project_mode=False))
         prompt_with_skill = self.prompts()[-1]
         self.assertIn("*Available skills:*", prompt_with_skill)
-        self.assertIn(f"- resumen ({skill_file}): Resume informes", prompt_with_skill)
+        self.assertIn(str(zerochat.get_skills_dir()), prompt_with_skill)
+        self.assertIn("- resumen: Resume informes", prompt_with_skill)
 
         # Con read_file apagado en el proyecto, el bloque se omite igual que en JS/Node.
         zerochat.save_project_environment(self.ctx.key, {"enabledTools": {"read_file": False}})
