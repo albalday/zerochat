@@ -1,7 +1,8 @@
-"""Descubrimiento y validación del catálogo global de skills (~/zerochat/skills/*/SKILL.md, formato agentskills.io)."""
+"""Descubrimiento y validación de catálogos y skills globales (~/zerochat/skills/, formato agentskills.io)."""
 
 from __future__ import annotations
 
+import json
 import os
 from pathlib import Path
 
@@ -11,10 +12,20 @@ from security.controller import ACCESS_CONTROLLER
 from security.rules import POLICY_ALLOW
 
 SKILL_FILE_NAME = "SKILL.md"
+CATALOG_META_FILE_NAME = "catalog.json"
+GENERAL_CATALOG_ID = "general"
 MAX_SKILLS = 50
+MAX_SKILL_CATALOGS = 50
+MAX_SKILLS_PER_CATALOG = 200
 MAX_SKILL_HEADER_BYTES = 8192
 MAX_SKILL_NAME_CHARS = 64
 MAX_SKILL_DESCRIPTION_CHARS = 500
+MAX_CATALOG_META_BYTES = 8192
+MAX_CATALOG_NAME_CHARS = 64
+MAX_CATALOG_DESCRIPTION_CHARS = 200
+MAX_CATALOG_SOURCE_FIELD_CHARS = 500
+CATALOG_ORIENTATIONS = frozenset({"general", "software", "agent"})
+_CATALOG_SOURCE_FIELDS = ("type", "url", "path", "ref", "subpath", "importedAt")
 _YAML_BLOCK_MARKERS = frozenset({">", ">-", ">+", "|", "|-", "|+"})
 
 
@@ -105,6 +116,81 @@ def parse_skill_frontmatter(raw_text: str) -> tuple[str, str] | None:
     return name, description
 
 
+def _truncate_text(text: str, limit: int) -> str:
+    """Normaliza espacios en una sola línea y recorta a `limit` caracteres con `…` si excede."""
+    normalized = " ".join(text.split())
+    if len(normalized) > limit:
+        return normalized[: limit - 1].rstrip() + "…"
+    return normalized
+
+
+def _read_catalog_json(catalog_dir: Path) -> dict | None:
+    """Lee y decodifica `catalog.json` si no supera MAX_CATALOG_META_BYTES y es un objeto JSON válido."""
+    meta_file = catalog_dir / CATALOG_META_FILE_NAME
+    try:
+        if not meta_file.is_file():
+            return None
+        with open(meta_file, "rb") as handle:
+            raw = handle.read(MAX_CATALOG_META_BYTES + 1)
+    except OSError:
+        return None
+    if len(raw) > MAX_CATALOG_META_BYTES:
+        return None
+    try:
+        parsed = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        return None
+    return parsed if isinstance(parsed, dict) else None
+
+
+def _parse_catalog_source(source: object) -> dict[str, str] | None:
+    """Valida y acota los campos permitidos de `source` en `catalog.json`."""
+    if not isinstance(source, dict):
+        return None
+    cleaned: dict[str, str] = {}
+    for key in _CATALOG_SOURCE_FIELDS:
+        val = source.get(key)
+        if isinstance(val, str):
+            trimmed = val.strip()
+            if trimmed:
+                cleaned[key] = trimmed[:MAX_CATALOG_SOURCE_FIELD_CHARS]
+    return cleaned if cleaned.get("type") else None
+
+
+def _read_catalog_metadata(catalog_dir: Path, catalog_id: str) -> dict:
+    """Lee y valida la metadata opcional de `catalog.json`, devolviendo valores por defecto si falta o excede el tope."""
+    default_name = "General" if catalog_id == GENERAL_CATALOG_ID else catalog_id
+    defaults = {
+        "id": catalog_id,
+        "displayName": default_name,
+        "description": "",
+        "orientation": None,
+        "source": None,
+    }
+    parsed = _read_catalog_json(catalog_dir)
+    if parsed is None:
+        return defaults
+
+    display_name = parsed.get("displayName")
+    if isinstance(display_name, str):
+        cleaned_name = _truncate_text(display_name, MAX_CATALOG_NAME_CHARS)
+        if cleaned_name:
+            defaults["displayName"] = cleaned_name
+
+    description = parsed.get("description")
+    if isinstance(description, str):
+        defaults["description"] = _truncate_text(description, MAX_CATALOG_DESCRIPTION_CHARS)
+
+    orientation = parsed.get("orientation")
+    if isinstance(orientation, str):
+        norm_orientation = orientation.strip().lower()
+        if norm_orientation in CATALOG_ORIENTATIONS:
+            defaults["orientation"] = norm_orientation
+
+    defaults["source"] = _parse_catalog_source(parsed.get("source"))
+    return defaults
+
+
 def _read_skill_header(skill_file: Path) -> str | None:
     """Lee como máximo MAX_SKILL_HEADER_BYTES bytes de un SKILL.md para analizar solo su cabecera."""
     try:
@@ -122,6 +208,40 @@ def _can_read_skill(skill_file: Path, ctx: SecurityContext) -> bool:
     ).status == POLICY_ALLOW
 
 
+def _read_skill_entry(skill_dir: Path, catalog_id: str, ctx: SecurityContext) -> dict[str, str] | None:
+    """Valida, comprueba permiso de lectura y extrae la entrada de una skill en `skill_dir`."""
+    skill_file = skill_dir / SKILL_FILE_NAME
+    try:
+        if not skill_file.is_file():
+            return None
+    except OSError:
+        return None
+    if not _can_read_skill(skill_file, ctx):
+        return None
+    header = _read_skill_header(skill_file)
+    if header is None:
+        return None
+    parsed = parse_skill_frontmatter(header)
+    if parsed is None:
+        return None
+    name, description = parsed
+    return {"name": name, "description": description, "path": str(skill_file), "catalog": catalog_id}
+
+
+def _list_subdirs(directory: Path) -> list[os.DirEntry[str]]:
+    """Lista subdirectorios visibles de primer nivel ordenados alfabéticamente."""
+    try:
+        with os.scandir(directory) as it:
+            entries = [
+                entry for entry in it
+                if not entry.name.startswith(".") and entry.is_dir()
+            ]
+    except OSError:
+        return []
+    entries.sort(key=lambda entry: (entry.name.lower(), entry.name))
+    return entries
+
+
 def _format_skills_block(items: list[dict[str, str]], *, truncated: bool = False) -> str:
     """Bloque ligero del prompt de sistema con el catálogo de skills legibles (única fuente para JS, Node y CLI)."""
     if not items:
@@ -134,46 +254,85 @@ def _format_skills_block(items: list[dict[str, str]], *, truncated: bool = False
     )
 
 
+def _has_skill_file(directory: Path) -> bool:
+    """True si `directory` contiene directamente un SKILL.md legible como fichero."""
+    try:
+        return (directory / SKILL_FILE_NAME).is_file()
+    except OSError:
+        return False
+
+
+def _scan_catalog_dirs(top_entries: list[os.DirEntry[str]]) -> tuple[list[tuple[str, Path, Path]], bool]:
+    """Clasifica entradas de primer nivel en pares `(catalog_id, catalog_dir, skill_dir)` hasta MAX_SKILL_CATALOGS."""
+    candidates: list[tuple[str, Path, Path]] = []
+    scanned_catalogs = 0
+    catalogs_truncated = False
+    root = get_skills_dir()
+    for entry in top_entries:
+        entry_dir = Path(entry.path)
+        if _has_skill_file(entry_dir):
+            candidates.append((GENERAL_CATALOG_ID, root / GENERAL_CATALOG_ID, entry_dir))
+            continue
+        if scanned_catalogs >= MAX_SKILL_CATALOGS:
+            catalogs_truncated = True
+            continue
+        scanned_catalogs += 1
+        for sub in _list_subdirs(entry_dir):
+            candidates.append((entry.name, entry_dir, Path(sub.path)))
+    return candidates, catalogs_truncated
+
+
 def discover_skills(ctx: SecurityContext) -> dict:
-    """Lista ordenada de skills válidas y legibles en ~/zerochat/skills/, acotada a MAX_SKILLS, con su bloque listo."""
+    """Descubre catálogos (<catalog>/<skill>/SKILL.md) y skills sueltas (catálogo general) en ~/zerochat/skills/."""
+    empty = {"skills": [], "catalogs": [], "truncated": False, "catalogsTruncated": False, "block": ""}
     root = get_skills_dir()
     if not root.is_dir():
-        return {"skills": [], "truncated": False, "block": ""}
-    try:
-        with os.scandir(root) as it:
-            folders = sorted(
-                (entry for entry in it if not entry.name.startswith(".")),
-                key=lambda entry: (entry.name.lower(), entry.name),
-            )
-    except OSError:
-        return {"skills": [], "truncated": False, "block": ""}
+        return empty
+    top_entries = _list_subdirs(root)
+    if not top_entries:
+        return empty
 
+    candidates, catalogs_truncated = _scan_catalog_dirs(top_entries)
     seen: set[str] = set()
     items: list[dict[str, str]] = []
-    for entry in folders:
-        try:
-            if not entry.is_dir():
-                continue
-            skill_file = Path(entry.path) / SKILL_FILE_NAME
-            if not skill_file.is_file():
-                continue
-        except OSError:
+    catalogs_meta: dict[str, dict] = {}
+    catalog_counts: dict[str, int] = {}
+    catalog_truncated: dict[str, bool] = {}
+
+    for cid, catalog_dir, skill_dir in candidates:
+        if catalog_truncated.get(cid):
             continue
-        if not _can_read_skill(skill_file, ctx):
+        if cid not in catalogs_meta:
+            catalogs_meta[cid] = _read_catalog_metadata(catalog_dir, cid)
+        skill = _read_skill_entry(skill_dir, cid, ctx)
+        if skill is None or skill["name"] in seen:
             continue
-        header = _read_skill_header(skill_file)
-        if header is None:
+        count = catalog_counts.get(cid, 0)
+        if count >= MAX_SKILLS_PER_CATALOG:
+            catalog_truncated[cid] = True
             continue
-        parsed = parse_skill_frontmatter(header)
-        if parsed is None:
-            continue
-        name, description = parsed
-        if name in seen:
-            continue
-        seen.add(name)
-        items.append({"name": name, "description": description, "path": str(skill_file)})
+        seen.add(skill["name"])
+        items.append(skill)
+        catalog_counts[cid] = count + 1
 
     items.sort(key=lambda item: item["name"])
+    catalogs = [
+        {
+            **catalogs_meta[cid],
+            "skillCount": catalog_counts[cid],
+            "truncated": catalog_truncated.get(cid, False),
+        }
+        for cid in sorted(
+            catalog_counts,
+            key=lambda cid: (0 if cid == GENERAL_CATALOG_ID else 1, cid.lower(), cid),
+        )
+    ]
     truncated = len(items) > MAX_SKILLS
     visible = items[:MAX_SKILLS]
-    return {"skills": visible, "truncated": truncated, "block": _format_skills_block(visible, truncated=truncated)}
+    return {
+        "skills": visible,
+        "catalogs": catalogs,
+        "truncated": truncated,
+        "catalogsTruncated": catalogs_truncated,
+        "block": _format_skills_block(visible, truncated=truncated),
+    }

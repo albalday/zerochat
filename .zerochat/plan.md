@@ -64,7 +64,7 @@ Done when: un agente con notify avisa por ntfy/webhook o por correo con el enlac
 - [x] M111-T49 AgentCore: remove dead context.language and add tests for isToolCallText and image_base64 (2026-12-15)
 - [x] M111-T50 Clean up api.js: unify stats, cancel reader on [DONE], monotonic tool-call index, AbortSignal.timeout and sendRequest (2026-12-15)
 - [x] M111-T51 Consolidate small JS modules into cohesive files (2026-12-16)
-- [ ] M111-T52 Skill catalogs: discover ~/zerochat/skills/<catalog>/<skill>/SKILL.md one level deep (loose skills form catalog general), optional catalog metadata (display name, one-line description, orientation, import source) and scan caps at N/N+1
+- [x] M111-T52 Skill catalogs: discover ~/zerochat/skills/<catalog>/<skill>/SKILL.md one level deep (loose skills form catalog general), optional catalog metadata (display name, one-line description, orientation, import source) and scan caps at N/N+1 (2026-12-16)
 - [ ] M111-T53 Skill visibility: announce a skill only when the project's directoryRules grant R on the real path of its SKILL.md (after symlinks), ignoring tool-level read_file allow rules; read_file itself keeps the full permission engine
 - [ ] M111-T54 Compact skills block: base path once in the header, grouped by catalog, shorter description cap and a total character budget that demotes whole catalogs to names-only before cutting, with truncation notice at N/N+1
 - [ ] M111-T55 Per-project catalog level (active, names, hidden) in project_environments with defaults from catalog orientation vs project type, applied by discover_skills for UI, Node runner and run-files

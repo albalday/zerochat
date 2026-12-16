@@ -1,4 +1,6 @@
+import json
 import os
+import shutil
 import tempfile
 import unittest
 from pathlib import Path
@@ -14,6 +16,10 @@ def _write_skill(skills_root: Path, folder: str, content: str) -> Path:
     return skill_file
 
 
+def _empty_skills_result() -> dict:
+    return {"skills": [], "catalogs": [], "truncated": False, "catalogsTruncated": False, "block": ""}
+
+
 class SkillsDiscoveryTest(unittest.TestCase):
     def setUp(self):
         self.data_dir = use_data_dir(self)
@@ -27,10 +33,10 @@ class SkillsDiscoveryTest(unittest.TestCase):
         self.ctx = zerochat.SecurityContext(workspace_dir=self.project_dir)
 
     def test_carpeta_ausente_o_vacia_devuelve_catalogo_vacio(self):
-        self.assertEqual(zerochat.discover_skills(self.ctx), {"skills": [], "truncated": False, "block": ""})
+        self.assertEqual(zerochat.discover_skills(self.ctx), _empty_skills_result())
         self.assertFalse(self.skills_dir.exists())
         self.skills_dir.mkdir()
-        self.assertEqual(zerochat.discover_skills(self.ctx), {"skills": [], "truncated": False, "block": ""})
+        self.assertEqual(zerochat.discover_skills(self.ctx), _empty_skills_result())
 
     def test_parsea_formatos_yaml_y_omite_invalidos_y_duplicados(self):
         _write_skill(
@@ -162,7 +168,7 @@ class SkillsDiscoveryTest(unittest.TestCase):
         # Al cambiar a other_project (con directoryRules: []), set_directory devuelve skills vacías.
         switch_result, switch_err, _ = zerochat.dispatch_local("zerochat/project/set_directory", {"path": str(other_project)}, self.ctx)
         self.assertIsNone(switch_err)
-        self.assertEqual(switch_result["skills"], {"skills": [], "truncated": False, "block": ""})
+        self.assertEqual(switch_result["skills"], _empty_skills_result())
 
         # La credencial del runner puede invocar zerochat/skills/list.
         runner_grant = zerochat.TokenGrant(
@@ -170,6 +176,161 @@ class SkillsDiscoveryTest(unittest.TestCase):
             run_id="run-1", conversation_id="conv-1", project=self.ctx.key,
         )
         self.assertTrue(runner_grant.allows("zerochat/skills/list", {}))
+
+    def test_descubre_catalogos_un_nivel_y_agrupa_sueltas_en_general(self):
+        # Skills sueltas en la raíz y dentro de general/ comparten el catálogo general.
+        _write_skill(self.skills_dir, "whatsapp", "---\nname: whatsapp\ndescription: Mensajes de WhatsApp\n---\n")
+        _write_skill(self.skills_dir / "general", "ntfy", "---\nname: ntfy\ndescription: Avisos push\n---\n")
+        # Catálogos de un nivel (<catalog>/<skill>/SKILL.md).
+        _write_skill(self.skills_dir / "software", "lint", "---\nname: lint\ndescription: Revisión de código\n---\n")
+        _write_skill(self.skills_dir / "hermes", "deploy", "---\nname: deploy\ndescription: Despliegue\n---\n")
+        # Nivel más profundo (<catalog>/<subcat>/<skill>/SKILL.md) y carpetas ocultas: ignorados.
+        _write_skill(self.skills_dir / "hermes" / "nested", "deep", "---\nname: deep\ndescription: No descubrir\n---\n")
+        _write_skill(self.skills_dir / "hermes", ".oculta", "---\nname: oculta-sub\ndescription: No descubrir\n---\n")
+        _write_skill(self.skills_dir / ".oculto", "dentro", "---\nname: oculta-cat\ndescription: No descubrir\n---\n")
+
+        result = zerochat.discover_skills(self.ctx)
+        self.assertFalse(result["catalogsTruncated"])
+        by_name = {item["name"]: item for item in result["skills"]}
+        self.assertEqual(set(by_name), {"deploy", "lint", "ntfy", "whatsapp"})
+        self.assertEqual(by_name["whatsapp"]["catalog"], "general")
+        self.assertEqual(by_name["ntfy"]["catalog"], "general")
+        self.assertEqual(by_name["lint"]["catalog"], "software")
+        self.assertEqual(by_name["deploy"]["catalog"], "hermes")
+
+        self.assertEqual([cat["id"] for cat in result["catalogs"]], ["general", "hermes", "software"])
+        by_cat = {cat["id"]: cat for cat in result["catalogs"]}
+        self.assertEqual(by_cat["general"]["displayName"], "General")
+        self.assertEqual(by_cat["general"]["skillCount"], 2)
+        self.assertEqual(by_cat["hermes"]["displayName"], "hermes")
+        self.assertEqual(by_cat["hermes"]["skillCount"], 1)
+        self.assertEqual(by_cat["software"]["skillCount"], 1)
+
+    def test_metadata_opcional_catalogo_y_bordes_n_n1(self):
+        # Metadata válida con descripción multilínea normalizada a una línea, orientation y source.
+        _write_skill(self.skills_dir / "hermes", "deploy", "---\nname: deploy\ndescription: Despliegue\n---\n")
+        (self.skills_dir / "hermes" / zerochat.CATALOG_META_FILE_NAME).write_text(
+            json.dumps({
+                "displayName": "  Hermes   Skills  ",
+                "description": "Linea uno\n  linea   dos",
+                "orientation": "AGENT",
+                "source": {"type": "git", "url": "https://example.com/repo.git", "ref": "main", "ignored": 123},
+            }),
+            encoding="utf-8",
+        )
+        # Metadata con valores inválidos/corruptos no impide descubrir el catálogo.
+        _write_skill(self.skills_dir / "roto", "s1", "---\nname: s1\ndescription: Skill uno\n---\n")
+        (self.skills_dir / "roto" / zerochat.CATALOG_META_FILE_NAME).write_text("{json invalido", encoding="utf-8")
+
+        _write_skill(self.skills_dir / "bad-fields", "s2", "---\nname: s2\ndescription: Skill dos\n---\n")
+        (self.skills_dir / "bad-fields" / zerochat.CATALOG_META_FILE_NAME).write_text(
+            json.dumps({"displayName": "   ", "orientation": "desconocida", "source": {"url": "sin-tipo"}}),
+            encoding="utf-8",
+        )
+
+        # Borde exacto MAX_CATALOG_NAME_CHARS y MAX_CATALOG_DESCRIPTION_CHARS (N íntegro, N+1 truncado con …).
+        name_ok = "n" * zerochat.MAX_CATALOG_NAME_CHARS
+        name_over = "n" * (zerochat.MAX_CATALOG_NAME_CHARS + 1)
+        desc_ok = "d" * zerochat.MAX_CATALOG_DESCRIPTION_CHARS
+        desc_over = "d" * (zerochat.MAX_CATALOG_DESCRIPTION_CHARS + 1)
+        _write_skill(self.skills_dir / "edge-ok", "s3", "---\nname: s3\ndescription: Ok\n---\n")
+        (self.skills_dir / "edge-ok" / zerochat.CATALOG_META_FILE_NAME).write_text(
+            json.dumps({"displayName": name_ok, "description": desc_ok}),
+            encoding="utf-8",
+        )
+        _write_skill(self.skills_dir / "edge-over", "s4", "---\nname: s4\ndescription: Over\n---\n")
+        (self.skills_dir / "edge-over" / zerochat.CATALOG_META_FILE_NAME).write_text(
+            json.dumps({"displayName": name_over, "description": desc_over}),
+            encoding="utf-8",
+        )
+
+        # Borde exacto MAX_CATALOG_META_BYTES (N bytes se lee, N+1 se ignora).
+        _write_skill(self.skills_dir / "bytes-ok", "s5", "---\nname: s5\ndescription: Ok\n---\n")
+        prefix = '{"displayName":"Exacto","pad":"'
+        suffix = '"}'
+        pad_ok = "x" * (zerochat.MAX_CATALOG_META_BYTES - len(prefix) - len(suffix))
+        (self.skills_dir / "bytes-ok" / zerochat.CATALOG_META_FILE_NAME).write_text(
+            prefix + pad_ok + suffix, encoding="utf-8"
+        )
+        _write_skill(self.skills_dir / "bytes-over", "s6", "---\nname: s6\ndescription: Over\n---\n")
+        pad_over = "x" * (zerochat.MAX_CATALOG_META_BYTES - len(prefix) - len(suffix) + 1)
+        (self.skills_dir / "bytes-over" / zerochat.CATALOG_META_FILE_NAME).write_text(
+            prefix + pad_over + suffix, encoding="utf-8"
+        )
+
+        res = zerochat.discover_skills(self.ctx)
+        by_cat = {cat["id"]: cat for cat in res["catalogs"]}
+        self.assertEqual(by_cat["hermes"]["displayName"], "Hermes Skills")
+        self.assertEqual(by_cat["hermes"]["description"], "Linea uno linea dos")
+        self.assertEqual(by_cat["hermes"]["orientation"], "agent")
+        self.assertEqual(by_cat["hermes"]["source"], {"type": "git", "url": "https://example.com/repo.git", "ref": "main"})
+
+        self.assertEqual(by_cat["roto"]["displayName"], "roto")
+        self.assertIsNone(by_cat["roto"]["orientation"])
+        self.assertEqual(by_cat["bad-fields"]["displayName"], "bad-fields")
+        self.assertIsNone(by_cat["bad-fields"]["orientation"])
+        self.assertIsNone(by_cat["bad-fields"]["source"])
+
+        self.assertEqual(by_cat["edge-ok"]["displayName"], name_ok)
+        self.assertEqual(by_cat["edge-ok"]["description"], desc_ok)
+        self.assertEqual(len(by_cat["edge-over"]["displayName"]), zerochat.MAX_CATALOG_NAME_CHARS)
+        self.assertTrue(by_cat["edge-over"]["displayName"].endswith("…"))
+        self.assertEqual(len(by_cat["edge-over"]["description"]), zerochat.MAX_CATALOG_DESCRIPTION_CHARS)
+        self.assertTrue(by_cat["edge-over"]["description"].endswith("…"))
+
+        self.assertEqual(by_cat["bytes-ok"]["displayName"], "Exacto")
+        self.assertEqual(by_cat["bytes-over"]["displayName"], "bytes-over")
+
+    def test_topes_escaneo_catalogos_y_skills_por_catalogo(self):
+        # Borde MAX_SKILLS_PER_CATALOG en un catálogo con carpeta propia (N sin truncar, N+1 trunca).
+        cat_dir = self.skills_dir / "grande"
+        for idx in range(zerochat.MAX_SKILLS_PER_CATALOG):
+            _write_skill(cat_dir, f"k-{idx:03d}", f"---\nname: k-{idx:03d}\ndescription: Skill {idx}\n---\n")
+        at_cat_limit = zerochat.discover_skills(self.ctx)
+        self.assertEqual(at_cat_limit["catalogs"][0]["skillCount"], zerochat.MAX_SKILLS_PER_CATALOG)
+        self.assertFalse(at_cat_limit["catalogs"][0]["truncated"])
+
+        _write_skill(cat_dir, "k-999", "---\nname: k-999\ndescription: Extra\n---\n")
+        over_cat_limit = zerochat.discover_skills(self.ctx)
+        self.assertEqual(over_cat_limit["catalogs"][0]["skillCount"], zerochat.MAX_SKILLS_PER_CATALOG)
+        self.assertTrue(over_cat_limit["catalogs"][0]["truncated"])
+
+        # Borde MAX_SKILLS_PER_CATALOG para skills sueltas (general).
+        shutil.rmtree(cat_dir)
+        for idx in range(zerochat.MAX_SKILLS_PER_CATALOG):
+            _write_skill(self.skills_dir, f"g-{idx:03d}", f"---\nname: g-{idx:03d}\ndescription: General {idx}\n---\n")
+        at_general_limit = zerochat.discover_skills(self.ctx)
+        self.assertEqual(at_general_limit["catalogs"][0]["id"], "general")
+        self.assertEqual(at_general_limit["catalogs"][0]["skillCount"], zerochat.MAX_SKILLS_PER_CATALOG)
+        self.assertFalse(at_general_limit["catalogs"][0]["truncated"])
+
+        _write_skill(self.skills_dir, "g-999", "---\nname: g-999\ndescription: Extra\n---\n")
+        over_general_limit = zerochat.discover_skills(self.ctx)
+        self.assertEqual(over_general_limit["catalogs"][0]["skillCount"], zerochat.MAX_SKILLS_PER_CATALOG)
+        self.assertTrue(over_general_limit["catalogs"][0]["truncated"])
+
+        # Borde MAX_SKILL_CATALOGS (N sin truncar, N+1 marca catalogsTruncated).
+        shutil.rmtree(self.skills_dir)
+        self.skills_dir.mkdir()
+        for idx in range(zerochat.MAX_SKILL_CATALOGS):
+            _write_skill(
+                self.skills_dir / f"cat-{idx:03d}",
+                f"s-{idx:03d}",
+                f"---\nname: s-{idx:03d}\ndescription: Cat {idx}\n---\n",
+            )
+        at_catalogs_limit = zerochat.discover_skills(self.ctx)
+        self.assertEqual(len(at_catalogs_limit["catalogs"]), zerochat.MAX_SKILL_CATALOGS)
+        self.assertFalse(at_catalogs_limit["catalogsTruncated"])
+
+        _write_skill(
+            self.skills_dir / "cat-999",
+            "s-999",
+            "---\nname: s-999\ndescription: Extra cat\n---\n",
+        )
+        over_catalogs_limit = zerochat.discover_skills(self.ctx)
+        self.assertEqual(len(over_catalogs_limit["catalogs"]), zerochat.MAX_SKILL_CATALOGS)
+        self.assertTrue(over_catalogs_limit["catalogsTruncated"])
+        self.assertNotIn("cat-999", [c["id"] for c in over_catalogs_limit["catalogs"]])
 
 
 if __name__ == "__main__":
