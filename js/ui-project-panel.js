@@ -152,7 +152,10 @@
     // Sin servidor local no hay carpeta: carpeta tachada, «Sin conexión» a la vista y el diálogo no se abre.
     button.disabled = !project.cwd;
     const name = project.cwd ? projectName(project.cwd) : '';
-    elements.projectButtonName.textContent = name || t('project_offline_label');
+    const label = elements.projectButtonName;
+    if (name) label.removeAttribute('data-i18n');
+    else label.setAttribute('data-i18n', 'project_offline_label');
+    label.textContent = name || t('project_offline_label');
     const indicatorText = indicator === 'ready' ? t('welcome_project_mode_on') : indicator ? getProjectStatusText(config, project) : '';
     const place = name ? t('welcome_project', { name }) : t('project_status_offline');
     button.setAttribute('title', [t('project_btn_title'), place, indicatorText].filter(Boolean).join(' · '));

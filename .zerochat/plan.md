@@ -77,6 +77,7 @@ Done when: un agente con notify avisa por ntfy/webhook o por correo con el enlac
 - [x] M111-T62 Simplify project skill catalog selection and open shared skill files in the text editor (2026-12-17)
 - [x] M111-T63 Give Skills a dedicated bilingual help chapter linked from the help header and Skills settings (2026-12-17)
 - [x] M111-T64 List Skills and catalogs alongside the other chapters in both help indexes (2026-12-17)
+- [x] M111-T65 Keep the active project name in the header when translations are refreshed (2026-12-17)
 
 ## M112 Consolidación de la memoria privada de los agentes tras la compactación del 2026-12-09: closed 2026-12-09
 

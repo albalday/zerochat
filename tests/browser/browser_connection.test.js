@@ -123,9 +123,16 @@ test('Browser UI - Conectar pide identificarse ante un 401 y guarda el token dia
     assert.equal(await iconStatus(), 'connected');
     assert.equal(await page.getAttribute('#btn-open-connection', 'aria-label'), await page.evaluate(() => window.ChatI18n.t('btn_connection_status', { status: window.ChatI18n.t('mcp_status_connected') })));
 
+    await page.waitForFunction(() => document.getElementById('project-button-name').textContent === 'proyecto');
+    await page.evaluate(() => window.ChatI18n.setLanguage('en'));
+    assert.equal(await page.textContent('#project-button-name'), 'proyecto');
+
     // Desconectar corta la conexión, se oculta y conserva la sesión para volver a conectar sin identificarse.
     await page.click('#btn-backend-disconnect');
     await page.waitForFunction(() => document.getElementById('backend-connection-title').textContent === window.ChatI18n.t('mcp_status_disconnected'));
+    await page.waitForFunction(() => document.getElementById('btn-project').disabled);
+    await page.evaluate(() => window.ChatI18n.setLanguage('es'));
+    assert.equal(await page.textContent('#project-button-name'), await t('project_offline_label'));
     assert.equal(await iconStatus(), 'disconnected');
     assert.equal(await page.isVisible('#btn-backend-disconnect'), false);
     assert.deepEqual(await page.evaluate(() => window.ChatStorage.getBackendSession()), { token: 'token-de-hoy', url: BACKEND });
