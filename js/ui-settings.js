@@ -564,6 +564,7 @@
         <div id="settings-skills" class="settings-section-pane">
           <div class="settings-section-intro">
             <p data-i18n="skills_intro">Controla qué catálogos de skills llegan al modelo en este proyecto y cuánto ocupan en el contexto.</p>
+            <a href="help/skills.html" target="_blank" rel="noopener noreferrer" data-i18n="skills_help" data-i18n-href="skills_help_href">Abrir ayuda de Skills</a>
           </div>
           <p id="skills-offline-hint" class="label-hint" data-i18n="skills_offline_hint" hidden>Conecta el servidor local para ver y configurar los catálogos de skills de este proyecto.</p>
           <div id="skills-content" class="settings-pane-group" hidden>

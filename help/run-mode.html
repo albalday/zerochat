@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>CLI y agentes desatendidos · Ayuda de ZeroChat · 11.x</title>
-  <meta name="description" content="Automatizar tareas periódicas con cron, zerochat --prompt, --conversation y --run-file: ejecución en Node.js, agentes controladores, skills, códigos de salida y supervisión.">
+  <meta name="description" content="Automatizar tareas periódicas con cron, zerochat --prompt, --conversation y --run-file: ejecución en Node.js, agentes controladores, códigos de salida y supervisión.">
   <link rel="stylesheet" href="help.css">
 </head>
 <body>
@@ -83,12 +83,7 @@ Redacta el informe de hoy.</code></pre>
           </ul>
           Con <code>project</code> actúan en otro proyecto si las reglas del controlador conceden <code>R:</code> (consultar/detener), <code>RX:</code> (lanzar) o <code>RW:</code> (limpiar).
         </li>
-        <li id="skills"><strong>Skills globales (<code>~/zerochat/skills/&lt;catálogo&gt;/&lt;nombre&gt;/SKILL.md</code> o sueltas como catálogo <code>general</code>):</strong> siguen el formato estándar <code>agentskills.io</code> (cabecera YAML entre <code>---</code> con <code>name</code> en minúsculas y <code>description</code>). Con <code>read_file</code> activa, ZeroChat inyecta en el contexto (con o sin modo proyecto, también en <code>general</code>) solo las skills cuya lectura permitan las reglas de directorio del proyecto (por defecto <code>R:~/zerochat/skills/**</code>; las reglas <code>allow</code> de <code>read_file</code> no bastan) y según el nivel del catálogo en el proyecto (ver <a href="#skills-catalogos">catálogos de skills, niveles y prompts de gestión</a>). Para compartir la misma carpeta con harnesses CLI ejecutados directamente fuera de ZeroChat, apunta enlaces simbólicos desde <code>~/.agents/skills</code> (Codex y Copilot), <code>~/.claude/skills</code> (Claude Code) y <code>~/.gemini/config/skills</code> (Antigravity) hacia <code>~/zerochat/skills</code> (ten en cuenta que, si existe ese enlace, un harness externo como Codex o Antigravity puede descubrir también catálogos marcados como <code>hidden</code> en ZeroChat). Normaliza dos patrones:
-          <ul>
-            <li><strong>Skill en contexto:</strong> instrucciones o plantillas generales que el propio modelo ejecuta en su turno actual con las herramientas del proyecto activo.</li>
-            <li><strong>Skill delegada (fachada):</strong> cuando una capacidad requiere otro entorno de proyecto (<code>browserSession</code>, secretos o servicios MCP propios) o serialización (<code>semaphore</code>), su implementación y su <code>skill/SKILL.md</code> viven dentro de su propio proyecto (<code>agents/&lt;rol&gt;.md</code>) y se enlazan desde <code>~/zerochat/skills/&lt;nombre&gt;</code> (<code>ln -s</code> en Linux/macOS o <code>mklink /J</code> en Windows): al resolverse el enlace contra el proyecto destino, solo los proyectos con permiso sobre esa carpeta ven la skill. El <code>SKILL.md</code> expone solo el contrato breve con doble vía: <code>launch_agent(project=…, run_file=…, prompt=…)</code> cuando el llamador tiene Subagentes/controlador, o <code>zerochat --run-file … --prompt "…"</code> para chats normales con <code>run_command</code> y harnesses externos.</li>
-          </ul>
-        </li>
+        <li id="skills"><a href="skills.html">Skills</a> para el contexto del agente y la delegación a otros proyectos.</li>
         <li><strong>Seguridad:</strong> el fichero nunca lleva herramientas, servicios MCP ni permisos; salen siempre del entorno del proyecto guardado en Ajustes (si no tiene, los predeterminados, como en la interfaz).</li>
       </ul>
       <p><code>--prompt</code>, <code>--conversation</code> y <code>--run-file</code> no se combinan con <code>--no-browser</code> ni con <code>--keep-server</code>, porque la ejecución corre en Node.js y termina al devolver el resultado.</p>
@@ -150,50 +145,6 @@ Redacta el informe de hoy.</code></pre>
         <li><strong>Permisos:</strong> por defecto, las ejecuciones desatendidas siguen las reglas <code>RWX:&lt;directorio de trabajo&gt;/**</code>, <code>RWX:&lt;temporal del sistema&gt;/**</code> y <code>R:~/zerochat/skills/**</code> (respetando lo denegado de forma permanente); como se explica arriba, no es un aislamiento. Para dar acceso a otras carpetas, excepciones de comandos o acceso completo de mantenimiento a un proyecto concreto, configúralo en <strong>Ajustes › Permisos</strong> dentro de ese proyecto.</li>
         <li><strong>Directorio de trabajo:</strong> la orden se lanza desde el directorio sobre el que trabaja la tarea.</li>
       </ul>
-    </div>
-
-    <div class="card" id="skills-catalogos">
-      <h2>7. Catálogos de skills: niveles y gestión con el agente</h2>
-      <p>Las skills globales viven en <code>~/zerochat/skills/&lt;catálogo&gt;/&lt;skill&gt;/SKILL.md</code> (hasta 50 catálogos y 200 skills por catálogo; las carpetas con <code>SKILL.md</code> en el primer nivel forman el catálogo <code>general</code>). Un catálogo puede incluir un fichero opcional <code>catalog.json</code> (máx. 8192 bytes) con <code>displayName</code> (hasta 64 car.), <code>description</code> (hasta 200 car.), <code>orientation</code> (<code>"general"</code>, <code>"software"</code> o <code>"agent"</code>) y <code>source</code> (<code>type</code>, <code>url</code>, <code>path</code>, <code>ref</code>, <code>subpath</code>, <code>importedAt</code>).</p>
-      <p>Despliega el recuento de un catálogo para consultar sus skills, incluso si está oculto. <strong>Abrir SKILL.md</strong> muestra sus instrucciones en el visor de Ficheros. Si el proyecto tiene permiso de escritura, puedes editar el fichero compartido por los proyectos que usan esa skill.</p>
-      <ul>
-        <li><strong>Niveles por proyecto (Ajustes › Skills):</strong> cada catálogo puede estar en <code>active</code> (nombre y descripción acotada a 160 car.), <code>names</code> (solo nombre, el modelo abre <code>SKILL.md</code> con <code>read_file</code> bajo demanda) u <code>hidden</code> (oculto en ese proyecto). Si no se configura manualmente, ZeroChat elige el nivel según la <code>orientation</code> del catálogo y el tipo de proyecto (<code>general</code> sin carpeta propia, <code>agent</code> si tiene <code>agents/</code>, <code>software</code> en el resto): en proyectos <code>general</code> activa <code>general</code> y deja <code>software</code>/<code>agent</code> en <code>names</code>; en proyectos <code>software</code> activa <code>software</code>, deja <code>general</code> en <code>names</code> y oculta <code>agent</code>; en proyectos <code>agent</code> activa <code>agent</code> y deja <code>general</code>/<code>software</code> en <code>names</code> (sin <code>orientation</code>, empieza en <code>active</code>).</li>
-        <li><strong>Presupuesto del bloque:</strong> el bloque inyectado en el prompt tiene un tope de 8000 caracteres. Si lo supera, ZeroChat degrada catálogos <code>active</code> completos a <code>names</code> (dejando <code>general</code> para el final) antes de recortar. En <strong>Ajustes › Skills</strong> ves el recuento, el tamaño estimado, los avisos de degradación y lo que recibe exactamente el modelo. Las ejecuciones con agentes CLI (<code>agy</code>, <code>claude</code>, <code>codex</code>, <code>copilot</code>) reciben el mismo bloque filtrado.</li>
-      </ul>
-      <p>Para importar, actualizar o borrar catálogos sin salir de ZeroChat, puedes pedirle al agente que lo haga por ti con uno de estos prompts (sustituye los marcadores entre <code>&lt;…&gt;</code>). Por defecto el proyecto solo concede lectura (<code>R:</code>) en <code>~/zerochat/skills/**</code>, así que ZeroChat te pedirá aprobar las escrituras en esa carpeta.</p>
-
-      <div class="subsection" id="prompt-importar-skills">
-        <h3>Prompt para importar un catálogo (git o carpeta local)</h3>
-        <div class="code-wrapper"><pre><code>Quiero importar el catálogo de skills desde &lt;url-git-o-ruta-local&gt; (opcional: rama/tag &lt;ref&gt;, subcarpeta &lt;subpath&gt;) en ZeroChat.
-Localiza el directorio personal del usuario y usa ~/zerochat/skills/ como destino (ruta absoluta).
-Si el origen es un repositorio git, clónalo con profundidad 1 en una carpeta temporal (/tmp) antes de copiar; si es local, léelo directamente.
-Reglas obligatorias de seguridad e integridad:
-- Nunca ejecutes ningún script, instalador, hook ni comando procedente de la fuente.
-- No sigas enlaces simbólicos ni copies nada fuera de la carpeta origen o destino.
-- Respeta los límites de ZeroChat: como máximo 50 catálogos en ~/zerochat/skills/ y 200 skills por catálogo.
-- Conserva las categorías o subgrupos del origen (Hermes, Claude o agentskills.io) como catálogos ~/zerochat/skills/&lt;catálogo&gt;/&lt;skill&gt;/SKILL.md; si la fuente es plana, usa un único catálogo &lt;nombre-catálogo&gt;.
-- Valida cada SKILL.md antes de copiarlo: debe tener cabecera YAML entre --- con name (1–64 caracteres [a-z0-9-] sin guiones al inicio, final ni dobles) y description no vacía; descarta las inválidas e infórmame al terminar.
-- Escribe en cada catálogo un catalog.json (máx. 8192 bytes) con displayName, description (máx. 200 car.), orientation ("general", "software" o "agent") y source ({ "type": "git" | "local", "url" o "path", "ref", "subpath", "importedAt": fecha ISO }).
-- Pide mi aprobación al escribir en ~/zerochat/skills/, limpia el temporal al acabar y confirma cuántas skills válidas y descartadas hubo para revisarlo en Ajustes → Skills.</code></pre></div>
-      </div>
-
-      <div class="subsection" id="prompt-actualizar-skills">
-        <h3>Prompt para actualizar un catálogo importado</h3>
-        <div class="code-wrapper"><pre><code>Quiero actualizar el catálogo de skills &lt;id-catálogo&gt; en ZeroChat.
-Localiza ~/zerochat/skills/&lt;id-catálogo&gt;/catalog.json y lee su campo source (type, url/path, ref, subpath).
-Obtén la nueva versión en una carpeta temporal (/tmp) sin ejecutar ningún script de la fuente ni seguir enlaces simbólicos.
-Valida cada SKILL.md (frontmatter YAML con name en [a-z0-9-] y description no vacía) y respeta el límite de 200 skills.
-Sustituye las skills de ~/zerochat/skills/&lt;id-catálogo&gt;/ por las nuevas validadas, conserva displayName y orientation de catalog.json y actualiza solo source.importedAt con la fecha ISO actual.
-Limpia el temporal, pide aprobación si falta permiso de escritura y dime qué skills se añadieron, actualizaron o retiraron.</code></pre></div>
-      </div>
-
-      <div class="subsection" id="prompt-borrar-skills">
-        <h3>Prompt para borrar un catálogo</h3>
-        <div class="code-wrapper"><pre><code>Quiero borrar el catálogo de skills &lt;id-catálogo&gt; de ~/zerochat/skills/.
-Comprueba primero qué contiene ~/zerochat/skills/&lt;id-catálogo&gt;/ (número de skills y catalog.json) y muéstramelo antes de borrar nada.
-Tras mi confirmación, elimina únicamente esa carpeta del catálogo (sin tocar el resto de ~/zerochat/skills/ ni editar bases SQLite).
-Ten en cuenta que los niveles personalizados que hubiera guardado algún proyecto para &lt;id-catálogo&gt; no afectan mientras la carpeta no exista, pero volverían a aplicarse si creas otro catálogo con el mismo identificador.</code></pre></div>
-      </div>
     </div>
 
     <footer>
