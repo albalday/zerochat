@@ -46,6 +46,35 @@ class SkillsDiscoveryTest(unittest.TestCase):
         self.skills_dir.mkdir()
         self.assertEqual(zerochat.discover_skills(self.ctx), _empty_skills_result())
 
+    def test_hidden_skill_editor_rechecks_path_permissions_and_revision(self):
+        path = _write_skill(self.skills_dir, "ops/deploy", "---\nname: deploy\ndescription: Deploy\n---\n")
+        params = {"path": str(path)}
+        read = "zerochat/skills/read"
+        write = "zerochat/skills/write"
+        def rpc(method):
+            return zerochat.dispatch_files(method, params, self.ctx)
+
+        def rules(value):
+            zerochat.ACCESS_CONTROLLER.import_state({"directoryRules": value}, context=self.ctx)
+
+        rules([f"R:{self.skills_dir}/**"])
+        self.assertFalse(zerochat.catalog_entries("ops", self.ctx)[0]["writable"])
+        result, error, _ = rpc(read)
+        self.assertIsNone(error)
+        params.update(expected=result["sha256"], text=result["text"] + "Edited")
+        self.assertIsNotNone(rpc(write)[1])
+        rules([f"RW:{self.skills_dir}/**"])
+        self.assertTrue(zerochat.catalog_entries("ops", self.ctx)[0]["writable"])
+        self.assertIsNone(rpc(write)[1])
+        self.assertEqual(rpc(write)[1]["code"], zerochat.FILE_CONFLICT_CODE)
+        outside = self.base / "outside.md"
+        outside.write_text("private", encoding="utf-8")
+        path.unlink()
+        path.symlink_to(outside)
+        self.assertIsNotNone(rpc(read)[1])
+        self.assertIsNotNone(rpc(write)[1])
+        self.assertEqual(zerochat.catalog_entries("ops", self.ctx), [])
+
     def test_parsea_formatos_yaml_y_omite_invalidos_y_duplicados(self):
         _write_skill(
             self.skills_dir,

@@ -568,20 +568,7 @@
           <p id="skills-offline-hint" class="label-hint" data-i18n="skills_offline_hint" hidden>Conecta el servidor local para ver y configurar los catálogos de skills de este proyecto.</p>
           <div id="skills-content" class="settings-pane-group" hidden>
             <p id="skills-read-disabled-hint" class="label-hint skills-warning-hint" data-i18n="skills_read_disabled_hint" hidden>La herramienta read_file está desactivada en este proyecto: el modelo no recibirá las skills hasta que la actives.</p>
-            <div id="skills-summary-card" class="mcp-status-card skills-summary-card">
-              <div class="mcp-status-header">
-                <div class="mcp-title-group">
-                  <strong data-i18n="skills_block_size_title">Bloque en el prompt</strong>
-                  <span id="skills-project-type-badge" class="skills-meta-badge"></span>
-                </div>
-                <span id="skills-block-estimate" class="mcp-tools-counter"></span>
-              </div>
-              <p id="skills-block-warnings" class="label-hint skills-warning-hint" hidden></p>
-            </div>
-
-            <div class="skills-subhead">
-              <strong data-i18n="skills_catalogs_title">Catálogos</strong>
-            </div>
+            <h3 id="skills-project-title"></h3>
             <div id="skills-catalogs-list" class="skills-catalogs-list"></div>
             <p id="skills-catalogs-empty" class="label-hint" data-i18n="skills_catalogs_empty" hidden>No hay catálogos legibles en ~/zerochat/skills/ para este proyecto.</p>
 
@@ -594,12 +581,9 @@
                 ${Icons.get('chevron-right', { size: 16, className: 'settings-collapsible-chevron' })}
               </summary>
               <div class="settings-collapsible-body">
-                <div id="skills-model-list" class="skills-model-list"></div>
-                <p id="skills-model-empty" class="label-hint" data-i18n="skills_model_empty" hidden>Ninguna skill entra en el prompt con la configuración actual.</p>
-                <details id="skills-raw-block-details" class="skills-raw-block-details" hidden>
-                  <summary class="label-hint" data-i18n="skills_raw_block_toggle">Ver texto exacto del bloque</summary>
-                  <pre id="skills-raw-block-pre" class="mcp-command-box skills-raw-block-pre"></pre>
-                </details>
+                <span id="skills-block-estimate" class="mcp-tools-counter"></span>
+                <p id="skills-block-warnings" class="label-hint skills-warning-hint" hidden></p>
+                <pre id="skills-raw-block-pre" class="mcp-command-box skills-raw-block-pre"></pre>
               </div>
             </details>
           </div>

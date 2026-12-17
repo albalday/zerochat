@@ -665,17 +665,16 @@ class AccessController:
                 if key == project and rules and session.directory_rules is not None:
                     session.directory_rules = self._append_rules(session.directory_rules, rules)
 
-    def create_read_path_checker(self, context: SecurityContext) -> typing.Callable[[Path | str], bool]:
-        """Predicado de lectura para un lote de rutas sobre una única lectura del estado efectivo del proyecto,
-        respetando deny/ask sobre read_file y allowAll/directoryRules, e ignorando reglas allow de herramienta."""
+    def create_file_path_checker(self, context: SecurityContext, *, write: bool = False) -> typing.Callable[[Path | str], bool]:
+        """Comprueba rutas con una sola lectura de las reglas, respetando deny/ask de la herramienta correspondiente."""
         view = self._effective_state(context)
-        tool_policy, _ = evaluate_tool_policy("read_file", view["tools"])
+        tool_policy, _ = evaluate_tool_policy("write_file" if write else "read_file", view["tools"])
         if tool_policy in (POLICY_DENY, POLICY_ASK):
             return lambda _path: False
         if view["allowAll"]:
             return lambda _path: True
         rules = view["directoryRules"]
-        return lambda path: self.evaluate_directory_rule("R", str(path), rules, context)["allowed"]
+        return lambda path: self.evaluate_directory_rule("W" if write else "R", str(path), rules, context)["allowed"]
 
     def evaluate_authorization(self, tool_name: str, raw_args: dict | None, context: SecurityContext,
                                server_name: str = "", server_id: str = "") -> AccessDecision:

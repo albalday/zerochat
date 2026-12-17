@@ -2238,17 +2238,7 @@ input.form-input[readonly]:focus-visible {
   margin: 0;
 }
 
-.skills-summary-card .skills-warning-hint {
-  margin-top: 0.45rem;
-}
-
-.skills-subhead {
-  font-size: 0.82rem;
-  color: var(--text-main);
-}
-
-.skills-catalogs-list,
-.skills-model-list {
+.skills-catalogs-list {
   display: flex;
   flex-direction: column;
   gap: 0.55rem;
@@ -2275,51 +2265,37 @@ input.form-input[readonly]:focus-visible {
   min-width: 0;
 }
 
-.skills-catalog-title-row,
-.skills-model-item-header {
+.skills-catalog-title-row {
   display: flex;
   align-items: center;
   gap: 0.4rem;
   flex-wrap: wrap;
 }
 
-.skills-catalog-name,
-.skills-model-item-name {
+.skills-catalog-name {
   font-size: 0.84rem;
   color: var(--text-main);
   overflow-wrap: anywhere;
 }
 
-.skills-meta-badge {
-  display: inline-flex;
-  align-items: center;
-  font-size: 0.7rem;
-  font-weight: 600;
-  padding: 0.1rem 0.45rem;
-  border-radius: var(--radius-full);
-  background: var(--neutral-soft);
+.skills-catalog-card summary {
+  cursor: pointer;
+  margin-top: 0.45rem;
+}
+
+.skills-model-item {
+  margin-top: 0.4rem;
+  overflow-wrap: anywhere;
+}
+
+.skills-control-label {
+  display: block;
+  font-size: 0.75rem;
+  margin-bottom: 0.25rem;
   color: var(--text-secondary);
-  border: 1px solid var(--neutral-border);
 }
 
-.skills-meta-id {
-  font-family: var(--font-mono);
-}
-
-.skills-mode-active {
-  background: var(--success-soft);
-  color: var(--success-text);
-  border-color: var(--success-border);
-}
-
-.skills-mode-names {
-  background: var(--info-soft);
-  color: var(--info-text);
-  border-color: var(--info-border);
-}
-
-.skills-catalog-desc,
-.skills-model-item-desc {
+.skills-catalog-desc {
   margin-top: 0.3rem;
 }
 
@@ -2365,22 +2341,6 @@ input.form-input[readonly]:focus-visible {
 .skills-level-btn:disabled {
   opacity: 0.6;
   cursor: wait;
-}
-
-.skills-model-item-path {
-  margin-top: 0.25rem;
-  font-family: var(--font-mono);
-  font-size: 0.7rem;
-  overflow-wrap: anywhere;
-}
-
-.skills-raw-block-details {
-  margin-top: 0.65rem;
-}
-
-.skills-raw-block-details summary {
-  cursor: pointer;
-  user-select: none;
 }
 
 .skills-raw-block-pre {

@@ -59,7 +59,7 @@ from tools.knowledge import KNOWLEDGE_TOOLS, active_knowledge_branches
 from tools.project_files import dispatch_files
 from tools.registry import CONTROLLER_TOOL_DEFINITIONS, LOCAL_TOOLS_DEFINITIONS
 from tools.sandbox import execute_js_sandbox
-from tools.skills import discover_skills
+from tools.skills import catalog_entries, discover_skills
 from web.fetch import fetch_web_resource
 from web.notify import get_notify_settings, save_notify_settings, send_ntfy
 
@@ -360,6 +360,7 @@ LOCAL_METHODS = {
     "tools/list": lambda _params, _ctx: rpc_result({"tools": _local_tools() + GLOBAL_MCP_MANAGER.tools()}),
     "tools/call": call_tool,
     "zerochat/project/context": lambda _params, ctx: rpc_result(read_project_context(ctx)),
+    "zerochat/skills/catalog": lambda params, ctx: rpc_result({"entries": catalog_entries(params.get("catalog", ""), ctx)}),
     "zerochat/skills/list": lambda _params, ctx: rpc_result(discover_skills(ctx)),
     "zerochat/project/environment/set": _set_project_environment,
     "zerochat/project/set_directory": _set_project_directory,
@@ -392,6 +393,7 @@ def _server_control(method: str, params: dict, ctx: SecurityContext) -> RpcOutco
 # Grupos de métodos, por prefijo: cada despachador recibe (method, params, ctx).
 LOCAL_METHOD_GROUPS = (
     ("zerochat/jobs/", dispatch_jobs),
+    ("zerochat/skills/", dispatch_files),
     ("zerochat/files/", dispatch_files),
     ("zerochat/run/", dispatch_run),
     ("zerochat/external/servers/", _server_control),

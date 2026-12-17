@@ -22,18 +22,6 @@
   const getProjectContext = () => resolveDep('ChatProjectContext', './project-context.js');
   const getContextManager = () => resolveDep('ChatContextManager', './context-manager.js');
 
-  const PROJECT_TYPE_KEYS = {
-    general: 'skills_project_type_general',
-    software: 'skills_project_type_software',
-    agent: 'skills_project_type_agent'
-  };
-
-  const ORIENTATION_KEYS = {
-    general: 'skills_orientation_general',
-    software: 'skills_orientation_software',
-    agent: 'skills_orientation_agent'
-  };
-
   const LEVEL_LABEL_KEYS = {
     active: 'skills_level_active',
     names: 'skills_level_names',
@@ -53,20 +41,13 @@
 
   const isReadToolEnabled = () => getAgentCore().isToolEnabled(getConfig().getActive().enabledTools, 'read_file', true);
 
-  function createBadge(text, className = 'skills-meta-badge') {
-    const span = document.createElement('span');
-    span.className = className;
-    span.textContent = text;
-    return span;
-  }
-
   function setLevelButtonsDisabled(pane, disabled) {
     pane.querySelectorAll('.skills-level-btn').forEach(btn => {
       btn.disabled = disabled;
     });
   }
 
-  function buildCatalogCard(catalog) {
+  function buildCatalogCard(catalog, expanded) {
     const card = document.createElement('div');
     card.className = 'skills-catalog-card';
     card.dataset.catalogId = catalog.id;
@@ -84,19 +65,6 @@
     title.className = 'skills-catalog-name';
     title.textContent = catalog.displayName || catalog.id;
     titleRow.appendChild(title);
-
-    if (catalog.displayName && catalog.displayName !== catalog.id) {
-      titleRow.appendChild(createBadge(catalog.id, 'skills-meta-badge skills-meta-id'));
-    }
-
-    const countText = catalog.skillCount === 1
-      ? t('skills_count_one')
-      : t('skills_count_many', { count: catalog.skillCount || 0 });
-    titleRow.appendChild(createBadge(countText));
-
-    if (catalog.orientation && ORIENTATION_KEYS[catalog.orientation]) {
-      titleRow.appendChild(createBadge(t(ORIENTATION_KEYS[catalog.orientation])));
-    }
 
     info.appendChild(titleRow);
 
@@ -142,44 +110,80 @@
       group.appendChild(btn);
     }
 
-    header.append(info, group);
+    const control = document.createElement('div');
+    const label = document.createElement('span');
+    label.className = 'skills-control-label';
+    label.textContent = t('skills_model_view_title');
+    control.append(label, group);
+    header.append(info, control);
     card.appendChild(header);
+    const details = document.createElement('details');
+    const summary = document.createElement('summary');
+    summary.textContent = catalog.skillCount === 1 ? t('skills_count_one') : t('skills_count_many', { count: catalog.skillCount });
+    details.open = expanded;
+    details.appendChild(summary);
+    const cwd = activeCwd();
+    details.addEventListener('toggle', async () => {
+      if (!details.open || details.childElementCount > 1) return;
+      try {
+        const { entries } = await getMCP().manager.request('zerochat/skills/catalog', { catalog: catalog.id });
+        if (!details.isConnected || cwd !== activeCwd()) return;
+        details.replaceChildren(summary, ...entries.map(skill => buildSkillItem(skill, cwd)));
+      } catch (error) {
+        if (details.isConnected) showError(card, error);
+      }
+    });
+    card.appendChild(details);
     return card;
   }
 
-  function buildSkillItem(skill) {
+  function showError(element, error) {
+    element.closest('#settings-skills').querySelector('#skills-feedback').textContent =
+      t('skills_error', { error: error.message || String(error) });
+  }
+
+  function buildSkillItem(skill, cwd) {
     const item = document.createElement('div');
     item.className = 'skills-model-item';
-
-    const top = document.createElement('div');
-    top.className = 'skills-model-item-header';
-
     const name = document.createElement('strong');
-    name.className = 'skills-model-item-name';
-    name.textContent = skill.label || skill.name;
-    top.appendChild(name);
-
-    top.appendChild(createBadge(skill.catalog));
-    const isNamesOnly = skill.mode === 'names';
-    top.appendChild(createBadge(
-      t(isNamesOnly ? 'skills_skill_mode_names' : 'skills_skill_mode_active'),
-      `skills-meta-badge ${isNamesOnly ? 'skills-mode-names' : 'skills-mode-active'}`
-    ));
-
-    const body = document.createElement('p');
-    body.className = 'toggle-card-desc skills-model-item-desc';
-    body.textContent = isNamesOnly
-      ? t('skills_skill_names_only_hint')
-      : (skill.blockDescription ?? skill.description ?? '');
-
-    item.append(top, body);
-
-    if (skill.path) {
-      const pathEl = document.createElement('div');
-      pathEl.className = 'label-hint skills-model-item-path';
-      pathEl.textContent = skill.path;
-      item.appendChild(pathEl);
-    }
+    name.textContent = skill.name;
+    const description = document.createElement('p');
+    description.textContent = skill.description;
+    const dialog = item.ownerDocument.getElementById('settings-dialog');
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.textContent = t('skills_open');
+    button.addEventListener('click', async () => {
+      const request = (method, params) => {
+        if (cwd !== activeCwd()) throw new Error(t('skills_project_changed'));
+        return getMCP().manager.request(method, { path: skill.path, ...params });
+      };
+      let expected;
+      try {
+        await resolveDep('ChatTextView', './text-view.js').openTextInNewTab(async () => {
+          const result = await request('zerochat/skills/read');
+          if (typeof result.text !== 'string') throw new Error(t('skills_unviewable'));
+          expected = result.sha256;
+          return result.text;
+        }, {
+          title: skill.name + ' · ' + t('skills_shared'),
+          loading: t('files_loading'),
+          onSave: skill.writable ? async text => {
+            try {
+              expected = (await request('zerochat/skills/write', { text, expected })).sha256;
+            } catch (error) {
+              const key = resolveDep('ChatUIProjectPanel', './ui-project-panel.js').filesErrorKey(error);
+              if (key !== 'files_error_conflict') throw error;
+              throw Object.assign(new Error(t(key)), { conflict: true });
+            }
+            if (dialog.open && cwd === activeCwd()) await refresh(dialog);
+          } : null
+        });
+      } catch (error) {
+        if (item.isConnected) showError(item, error);
+      }
+    });
+    item.append(name, description, button);
     return item;
   }
 
@@ -190,15 +194,12 @@
     const offlineHint = pane.querySelector('#skills-offline-hint');
     const content = pane.querySelector('#skills-content');
     const readDisabledHint = pane.querySelector('#skills-read-disabled-hint');
-    const projectTypeBadge = pane.querySelector('#skills-project-type-badge');
+    const title = pane.querySelector('#skills-project-title');
     const blockEstimate = pane.querySelector('#skills-block-estimate');
     const blockWarnings = pane.querySelector('#skills-block-warnings');
     const catalogsList = pane.querySelector('#skills-catalogs-list');
     const catalogsEmpty = pane.querySelector('#skills-catalogs-empty');
     const visibleCounter = pane.querySelector('#skills-visible-counter');
-    const modelList = pane.querySelector('#skills-model-list');
-    const modelEmpty = pane.querySelector('#skills-model-empty');
-    const rawBlockDetails = pane.querySelector('#skills-raw-block-details');
     const rawBlockPre = pane.querySelector('#skills-raw-block-pre');
 
     const connected = Boolean(activeCwd());
@@ -206,18 +207,15 @@
     content.hidden = !connected || !data;
     if (!connected || !data) {
       catalogsList.replaceChildren();
-      modelList.replaceChildren();
       rawBlockPre.textContent = '';
-      rawBlockDetails.hidden = true;
       return;
     }
 
     readDisabledHint.hidden = isReadToolEnabled();
 
-    const typeKey = PROJECT_TYPE_KEYS[data.projectType] || 'skills_project_type_general';
-    projectTypeBadge.textContent = t(typeKey);
 
-    const blockText = typeof data.block === 'string' ? data.block : '';
+    title.textContent = t('skills_project_title', { name: Utils.projectName(activeCwd()) });
+    const blockText = isReadToolEnabled() && typeof data.block === 'string' ? data.block : '';
     const blockChars = blockText.length;
     const blockTokens = blockText ? getContextManager().estimateTextTokens(blockText) : 0;
     blockEstimate.textContent = t('skills_block_estimate', {
@@ -241,15 +239,14 @@
     blockWarnings.hidden = warnings.length === 0;
 
     catalogsEmpty.hidden = catalogs.length > 0;
-    catalogsList.replaceChildren(...catalogs.map(buildCatalogCard));
+    const expanded = new Set(Array.from(catalogsList.querySelectorAll('details[open]'),
+      details => details.closest('.skills-catalog-card').dataset.catalogId));
+    catalogsList.replaceChildren(...catalogs.map(catalog => buildCatalogCard(catalog, expanded.has(catalog.id))));
 
     const visibleSkills = Array.isArray(data.skills) ? data.skills : [];
-    visibleCounter.textContent = t('skills_visible_count', { count: visibleSkills.length });
-    modelEmpty.hidden = visibleSkills.length > 0;
-    modelList.replaceChildren(...visibleSkills.map(buildSkillItem));
+    visibleCounter.textContent = t('skills_visible_count', { count: isReadToolEnabled() ? visibleSkills.length : 0 });
 
     rawBlockPre.textContent = blockText;
-    rawBlockDetails.hidden = blockText.length === 0;
   }
 
   async function fetchCurrentSkills(cwd) {

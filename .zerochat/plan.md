@@ -74,6 +74,7 @@ Done when: un agente con notify avisa por ntfy/webhook o por correo con el enlac
 - [x] M111-T59 Help guide and agent prompts (es/en) to update an imported catalog from catalog.json source and delete a catalog from ~/zerochat/skills/ (without backend RPC) (2026-12-16)
 - [x] M111-T60 Skill catalogs documentation (help es/en, py/README.md, js/README.md, docs/architecture.md) and levels/no-code-importer decision in .zerochat/log.md (Hermes 185-skills check left as manual verification with the guide) (2026-12-16)
 - [x] M111-T61 Fix skill catalogs audit findings F-01 to F-07 (single-read policy snapshot, catalog.json directoryRules check, general priority and scan caps, ui-skills races and read_file check, single-source skill labels/descriptions, test_acp cleanup) (2026-12-16)
+- [x] M111-T62 Simplify project skill catalog selection and open shared skill files in the text editor (2026-12-17)
 
 ## M112 Consolidación de la memoria privada de los agentes tras la compactación del 2026-12-09: closed 2026-12-09
 

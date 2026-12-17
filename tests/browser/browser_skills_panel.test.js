@@ -105,6 +105,16 @@ describe('Browser UI - Panel de catálogos de skills', { concurrency: 1 }, () =>
           },
           async request(method, params) {
             if (method === 'zerochat/skills/list') return buildSkillsResponse();
+            if (method === 'zerochat/skills/catalog') {
+              const writable = params.catalog === 'software';
+              const name = writable ? 'code-review' : 'deploy-check';
+              return { entries: [{ name, description: name, path: '/skills/' + params.catalog + '/' + name + '/SKILL.md', writable }] };
+            }
+            if (method === 'zerochat/skills/write') {
+              window.__savedSkill = params;
+              return { sha256: 'def' };
+            }
+            if (method === 'zerochat/skills/read') return { text: '# Deploy', sha256: 'abc' };
             if (method === 'zerochat/project/environment/set') {
               window.__skillEnvPatches.push(params);
               if (params.skillCatalogLevels !== undefined) levels = { ...params.skillCatalogLevels };
@@ -138,7 +148,7 @@ describe('Browser UI - Panel de catálogos de skills', { concurrency: 1 }, () =>
       await page.waitForFunction(() => document.querySelectorAll('#skills-catalogs-list .skills-catalog-card').length === 3);
 
       assert.equal(await page.locator('#settings-project-badge').textContent(), 'Proyecto: workspace');
-      assert.equal(await page.locator('#skills-project-type-badge').textContent(), 'Proyecto de software');
+      assert.equal(await page.locator('#skills-project-title').textContent(), 'Skills del proyecto «workspace»');
       assert.equal(await page.locator('#skills-read-disabled-hint').isHidden(), true);
       assert.match(await page.locator('#skills-block-estimate').textContent(), /\/ 8[.,]?000 car\. \(~\d+ tok\)/);
       assert.match(await page.locator('#skills-block-warnings').textContent(), /solo nombres/);
@@ -168,24 +178,37 @@ describe('Browser UI - Panel de catálogos de skills', { concurrency: 1 }, () =>
         ]
       );
 
-      // Vista por skill de lo que ve el modelo (label con [relDir], blockDescription y bloque exacto).
       await page.click('#skills-preview-card summary');
-      await page.waitForFunction(() => document.querySelectorAll('#skills-model-list .skills-model-item').length === 2);
       assert.equal(await page.locator('#skills-visible-counter').textContent(), '2 en prompt');
-      assert.equal(await page.locator('#skills-model-list .skills-model-item').nth(0).locator('.skills-model-item-name').textContent(), 'code-review [software/cr]');
-      assert.match(await page.locator('#skills-model-list .skills-model-item').nth(0).textContent(), /Solo se anuncia su nombre/);
-      const opsDesc = await page.locator('#skills-model-list .skills-model-item').nth(1).locator('.skills-model-item-desc').textContent();
-      assert.equal(opsDesc.length, 160);
-      assert.equal(opsDesc.endsWith('…'), true);
       assert.match(await page.locator('#skills-raw-block-pre').textContent(), /\*Available skills:\*/);
 
       // Volver 'ops' a su nivel predeterminado ('hidden') elimina la sobreescritura.
       await page.click('.skills-catalog-card[data-catalog-id="ops"] .skills-level-btn[data-level="hidden"]');
-      await page.waitForFunction(() => document.querySelectorAll('#skills-model-list .skills-model-item').length === 1);
+      await page.waitForFunction(() => document.querySelector('#skills-visible-counter').textContent === '1 en prompt');
       assert.deepEqual(
         await page.evaluate(() => window.__skillEnvPatches.at(-1)),
         { skillCatalogLevels: { general: 'hidden' } }
       );
+
+      const hidden = page.locator('.skills-catalog-card[data-catalog-id="ops"]');
+      await hidden.locator('summary').click();
+      const [viewer] = await Promise.all([page.waitForEvent('popup'), hidden.getByRole('button', { name: 'Abrir SKILL.md' }).click()]);
+      await viewer.locator('#tv-content').waitFor();
+      assert.equal(await viewer.locator('#tv-content').textContent(), '# Deploy');
+      assert.equal(await viewer.locator('#tv-edit').count(), 0);
+      await viewer.close();
+
+      const software = page.locator('.skills-catalog-card[data-catalog-id="software"]');
+      await software.locator('summary').click();
+      const [editor] = await Promise.all([page.waitForEvent('popup'), software.getByRole('button', { name: 'Abrir SKILL.md' }).click()]);
+      await editor.click('#tv-edit');
+      await editor.fill('textarea', '# Review');
+      await editor.click('#tv-save');
+      await editor.waitForFunction(() => document.getElementById('tv-content').textContent === '# Review');
+      assert.deepEqual(await page.evaluate(() => window.__savedSkill), {
+        path: '/skills/software/code-review/SKILL.md', text: '# Review', expected: 'abc'
+      });
+      await editor.close();
 
       // Aviso cuando read_file está desactivada + cambio de idioma a inglés.
       await page.evaluate(() => {
@@ -199,9 +222,9 @@ describe('Browser UI - Panel de catálogos de skills', { concurrency: 1 }, () =>
           settingsDialog: document.getElementById('settings-dialog')
         }, 'en');
       });
-      await page.waitForFunction(() => document.getElementById('skills-project-type-badge').textContent === 'Software project');
+      await page.waitForFunction(() => document.getElementById('skills-project-title').textContent.includes('Skills for project'));
       assert.equal(await page.locator('#skills-read-disabled-hint').isVisible(), true);
-      assert.equal(await page.locator('.skills-catalog-card[data-catalog-id="software"] .skills-level-btn[data-level="active"]').textContent(), 'Active');
+      assert.equal(await page.locator('.skills-catalog-card[data-catalog-id="software"] .skills-level-btn[data-level="active"]').textContent(), 'Names and descriptions');
 
       // F-04: supervisar una conversación de otro proyecto no dispara un falso aviso de read_file desactivada.
       await page.evaluate(() => {

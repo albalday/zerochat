@@ -14,6 +14,7 @@ from pathlib import Path
 
 from security.context import SecurityContext, normalize_directory_path
 from tools.common import _atomic_write_text
+from tools.skills import resolve_skill_file
 
 # Entradas de una carpeta en una respuesta: una carpeta con más (node_modules) avisa de las que faltan.
 MAX_LIST_ENTRIES = 2000
@@ -93,8 +94,12 @@ def _regular_file(params: dict, ctx: SecurityContext) -> tuple[Path, Path]:
 def read_project_file(params: dict, ctx: SecurityContext) -> dict:
     """El texto de un fichero, o que es binario o demasiado grande para abrirlo (entonces se descarga)."""
     target, root = _regular_file(params, ctx)
+    return read_text_file(target, _relative(target, root))
+
+
+def read_text_file(target: Path, label: str) -> dict:
     size = target.stat().st_size
-    result = {"path": _relative(target, root), "size": size}
+    result = {"path": label, "size": size}
     with open(target, "rb") as handle:
         head = handle.read(TEXT_SNIFF_BYTES)
     try:
@@ -120,6 +125,10 @@ def write_project_file(params: dict, ctx: SecurityContext) -> dict:
     Un textarea entrega los saltos de línea como LF: si el fichero tenía CRLF, se guardan todos como CRLF.
     """
     target, root = _regular_file(params, ctx)
+    return write_text_file(target, _relative(target, root), params)
+
+
+def write_text_file(target: Path, label: str, params: dict) -> dict:
     text, expected = params.get("text"), params.get("expected")
     if not isinstance(text, str):
         raise ValueError("text debe ser una cadena.")
@@ -138,7 +147,7 @@ def write_project_file(params: dict, ctx: SecurityContext) -> dict:
     if len(data) > MAX_TEXT_VIEW_BYTES:
         raise ValueError(f"El texto ocupa más de {MAX_TEXT_VIEW_BYTES // (1024 * 1024)} MB y no se guarda desde aquí.")
     _atomic_write_text(target, text)
-    return {"path": _relative(target, root), "size": len(data), "sha256": hashlib.sha256(data).hexdigest()}
+    return {"path": label, "size": len(data), "sha256": hashlib.sha256(data).hexdigest()}
 
 
 def download_project_file(params: dict, ctx: SecurityContext) -> dict:
@@ -195,6 +204,8 @@ def dispatch_files(method: str, params: dict, ctx: SecurityContext) -> tuple[dic
     sobre la carpeta del proyecto."""
     params = params if isinstance(params, dict) else {}
     handlers = {
+        "zerochat/skills/read": lambda p, c: read_text_file(resolve_skill_file(p, c, write=False), p["path"]),
+        "zerochat/skills/write": lambda p, c: write_text_file(resolve_skill_file(p, c, write=True), p["path"], p),
         "zerochat/files/list": list_project_dir,
         "zerochat/files/read": read_project_file,
         "zerochat/files/download": download_project_file,

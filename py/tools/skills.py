@@ -453,7 +453,7 @@ def discover_skills(ctx: SecurityContext) -> dict:
     if not top_entries:
         return empty
 
-    can_read = ACCESS_CONTROLLER.create_read_path_checker(ctx)
+    can_read = ACCESS_CONTROLLER.create_file_path_checker(ctx)
     configured_levels = get_project_environment(ctx.key).get("skillCatalogLevels") or {}
     grouped_catalogs = _group_catalog_dirs(top_entries, root)
 
@@ -533,3 +533,28 @@ def discover_skills(ctx: SecurityContext) -> dict:
         "catalogsTruncated": catalogs_truncated,
         "block": block,
     }
+
+def catalog_entries(catalog: str, ctx: SecurityContext) -> list[dict]:
+    root = get_skills_dir()
+    for cid, _, dirs in _group_catalog_dirs(_list_subdirs(root), root):
+        if cid == catalog:
+            entries, _ = _collect_catalog_skills(
+                cid, dirs, root, ACCESS_CONTROLLER.create_file_path_checker(ctx), limit=MAX_SKILLS_PER_CATALOG
+            )
+            writable = ACCESS_CONTROLLER.create_file_path_checker(ctx, write=True)
+            return [{**item, "writable": writable(item["path"])} for item in entries]
+    return []
+
+
+def resolve_skill_file(params: dict, ctx: SecurityContext, *, write: bool) -> Path:
+    root = get_skills_dir()
+    path = Path(str(params.get("path", "")))
+    relative = path.relative_to(root)
+    if (len(relative.parts) not in (2, 3) or relative.name != SKILL_FILE_NAME
+            or any(part.startswith(".") for part in relative.parts)):
+        raise ValueError("Ruta de skill inválida.")
+    target = path.resolve(strict=True)
+    if (not target.is_file() or not ACCESS_CONTROLLER.create_file_path_checker(ctx)(target)
+            or (write and not ACCESS_CONTROLLER.create_file_path_checker(ctx, write=True)(target))):
+        raise ValueError("Acceso a la skill denegado.")
+    return target
