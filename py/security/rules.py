@@ -1191,6 +1191,30 @@ def _relative_symlink_escape(raw: str, cwd: str) -> str:
     return ""
 
 
+def agent_run_file(pc: ParsedCommand) -> str | None:
+    """Reconoce la invocación directa de un agente desde una skill."""
+    args = [word.text for word in pc.words]
+    if not args or args[0] not in ("zerochat", "zerochat.py", "zerochat.exe"):
+        return None
+    if len(args) >= 3 and args[1] == "--run-file":
+        path = args[2]
+    elif len(args) >= 2 and args[1].startswith("--run-file="):
+        path = args[1].split("=", 1)[1]
+    else:
+        return None
+    return path if path and path != "-" else None
+
+
+def _agent_read_paths(pc: ParsedCommand, cwd: str) -> list[tuple[str, str]]:
+    run_file = agent_run_file(pc)
+    if not run_file:
+        return []
+    # El análisis general de argumentos ya recoge las rutas explícitas.
+    if _extract_path_candidate(run_file):
+        return [(cwd, "R")]
+    return [(cwd, "R"), (run_file, "R")]
+
+
 def extract_command_paths(pc: ParsedCommand, cwd: str, *, expand: bool = True) -> list[tuple[str, str]]:
     """
     Extrae rutas reales de un `ParsedCommand` junto con el acceso requerido (`R`, `W` o `X`):
@@ -1217,6 +1241,7 @@ def extract_command_paths(pc: ParsedCommand, cwd: str, *, expand: bool = True) -
     words = _expand_path_words(list(pc.words), cwd) if expand else list(pc.words)
     if not words:
         return paths
+    paths.extend(_agent_read_paths(pc, cwd))
     exec_cand = _extract_path_candidate(words[0].text) or _relative_symlink_escape(words[0].text, cwd)
     if exec_cand and not _is_system_executable(exec_cand):
         paths.append((exec_cand, "X"))

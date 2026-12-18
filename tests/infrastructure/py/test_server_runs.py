@@ -1110,18 +1110,16 @@ class ServerRunsInfrastructureTest(unittest.TestCase):
                         "pid_start": zerochat._process_start_token(os.getpid())})
             self.assertIn("already running", launch(run_file="agents/fijo.md")["error"])
 
-            # Otro proyecto: consultar pide R sobre su carpeta y lanzar RX (RW para borrar), aunque no tenga entorno guardado.
+            # Otro proyecto: consultar y lanzar requieren R (RW para borrar), aunque no tenga entorno guardado.
             self.assertIn("do not give R access", check(project=str(other))["error"])
             default_rules = zerochat.AccessController.get_default_directory_rules(ctx)
-            zerochat.ACCESS_CONTROLLER.import_state({"directoryRules": [*default_rules, f"R:{other}/**"]}, ctx)
-            self.assertIn("do not give X access", launch(run_file="agents/diario.md", project=str(other))["error"])
+            self.assertIn("do not give R access", launch(agent="informes.diario", prompt="Hola", project=str(other))["error"])
             zerochat.ACCESS_CONTROLLER.import_state({"directoryRules": [*default_rules, f"X:{other}/**"]}, ctx)
             self.assertIn("do not give R access", launch(run_file="agents/diario.md", project=str(other))["error"])
-            # En línea no se lee ningún fichero: basta X.
+            zerochat.ACCESS_CONTROLLER.import_state({"directoryRules": [*default_rules, f"R:{other}/**"]}, ctx)
             other_key = zerochat.SecurityContext(workspace_dir=other).key
             inline = launch(agent="informes.diario", prompt="Hola", project=str(other))
             self.assertEqual(inline.get("project"), other_key, inline)
-            zerochat.ACCESS_CONTROLLER.import_state({"directoryRules": [*default_rules, f"RX:{other}/**"]}, ctx)
             self.assertFalse(zerochat.get_project_environment(other_key)["saved"])
             result = launch(run_file="agents/diario.md", project=str(other))
             self.assertEqual((result.get("project"), launched[-1][1], launched[-1][0]["prompt"]), (other_key, other, "Haz el informe"), result)

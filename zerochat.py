@@ -4113,6 +4113,30 @@ def _relative_symlink_escape(raw: str, cwd: str) -> str:
     return ""
 
 
+def agent_run_file(pc: ParsedCommand) -> str | None:
+    """Reconoce la invocación directa de un agente desde una skill."""
+    args = [word.text for word in pc.words]
+    if not args or args[0] not in ("zerochat", "zerochat.py", "zerochat.exe"):
+        return None
+    if len(args) >= 3 and args[1] == "--run-file":
+        path = args[2]
+    elif len(args) >= 2 and args[1].startswith("--run-file="):
+        path = args[1].split("=", 1)[1]
+    else:
+        return None
+    return path if path and path != "-" else None
+
+
+def _agent_read_paths(pc: ParsedCommand, cwd: str) -> list[tuple[str, str]]:
+    run_file = agent_run_file(pc)
+    if not run_file:
+        return []
+    # El análisis general de argumentos ya recoge las rutas explícitas.
+    if _extract_path_candidate(run_file):
+        return [(cwd, "R")]
+    return [(cwd, "R"), (run_file, "R")]
+
+
 def extract_command_paths(pc: ParsedCommand, cwd: str, *, expand: bool = True) -> list[tuple[str, str]]:
     """
     Extrae rutas reales de un `ParsedCommand` junto con el acceso requerido (`R`, `W` o `X`):
@@ -4139,6 +4163,7 @@ def extract_command_paths(pc: ParsedCommand, cwd: str, *, expand: bool = True) -
     words = _expand_path_words(list(pc.words), cwd) if expand else list(pc.words)
     if not words:
         return paths
+    paths.extend(_agent_read_paths(pc, cwd))
     exec_cand = _extract_path_candidate(words[0].text) or _relative_symlink_escape(words[0].text, cwd)
     if exec_cand and not _is_system_executable(exec_cand):
         paths.append((exec_cand, "X"))
@@ -10640,13 +10665,15 @@ class AccessController:
                 full_dir_access=full_dir_access, session_allow=session_allow, check_only=_check_only,
             )
         non_cd = [idx for idx, pc in enumerate(parsed) if pc.words and cd_target_words([w.text for w in pc.words]) is None]
-        all_commands_allowed = bool(non_cd) and all(idx in allowed_indices for idx in non_cd)
+        requires_execute = not non_cd or any(
+            idx not in allowed_indices and not agent_run_file(parsed[idx]) for idx in non_cd
+        )
         missing_paths, cd_err, missing_x_dir = self._evaluate_parsed_paths(
             parsed, raw_command, dir_rules, ctx, allowed_indices=allowed_indices
         )
         if cd_err is not None:
             return cd_err
-        if not missing_paths and not all_commands_allowed:
+        if not missing_paths and requires_execute:
             ws_has_x = self.evaluate_directory_rule("X", str(ctx.workspace_dir), dir_rules, ctx)["allowed"]
             no_x = None if ws_has_x else ctx.workspace_dir
             if no_x is None:
@@ -15268,7 +15295,7 @@ check_agents lee conversaciones y ejecuciones de SQLite filtrando estrictamente 
 con project, otro sobre el que sus reglas de directorio den lectura) y por tener agente: nunca chats humanos (sin agent)
 ni la conversación del propio controlador, y con wait_seconds espera sin sondeo a que cambien. launch_agent lanza un
 run-file (o un agente en línea) de ese proyecto separado del controlador, con el entorno (el guardado o, si no hay,
-el predeterminado, como en la interfaz) y los permisos del proyecto en que se ejecuta (con project, X sobre esa carpeta además de R sobre el run-file), y nunca el de otro
+el predeterminado, como en la interfaz) y los permisos del proyecto en que se ejecuta (con project, R sobre esa carpeta y el run-file), y nunca el de otro
 controlador: no hay anidamiento. stop_agent detiene una conversación en marcha que este controlador lanzó en esta
 ejecución. prune_agents borra, solo bajo petición, las conversaciones antiguas de los agentes (nunca hay limpieza
 automática).
@@ -15316,7 +15343,7 @@ def _clip(text: str, limit: int) -> tuple[str, bool]:
 
 def _target_project(ctx: SecurityContext, project: str | None, access: str) -> SecurityContext:
     """El proyecto sobre el que actúa el controlador: el suyo o, con project, otra carpeta sobre la que sus reglas de
-    directorio den `access` (R para consultar, X para lanzar, RW para borrar). ValueError con el motivo si no vale."""
+    directorio den `access` (R para consultar o lanzar, RW para borrar). ValueError con el motivo si no vale."""
     if project is None:
         return ctx
     if not isinstance(project, str) or not project.strip():
@@ -15773,7 +15800,7 @@ def launch_agent(run_file: str | None = None, prompt: str | None = None, project
     # Lanzar en otra carpeta es ejecutar en ella: el agente corre con su entorno y sus permisos, y prompt sustituye
     # las instrucciones del run-file.
     try:
-        state, own_id, target = _controller_context(LAUNCH_AGENT_TOOL, ctx, project, "X")
+        state, own_id, target = _controller_context(LAUNCH_AGENT_TOOL, ctx, project, "R")
     except ValueError as exc:
         return _tool_error(str(exc))
     if run_file is None:
@@ -16212,7 +16239,7 @@ LAUNCH_AGENT_DEFINITION = {
         "properties": {
             "run_file": {"type": "string", "maxLength": MAX_PATH_LENGTH, "description": "Path of the agent's run-file (.md) inside the project; leave it out to give the agent inline"},
             "prompt": {"type": "string", "maxLength": MAX_LAUNCH_PROMPT_LENGTH, "description": "Task for this run (optional when continuing an existing conversation_id; with run_file, instead of the run-file's task)"},
-            "project": {"type": "string", "maxLength": MAX_PATH_LENGTH, "description": "Folder of another project to launch the agent in (default: this project); its directory rules must give X, and R to read run_file"},
+            "project": {"type": "string", "maxLength": MAX_PATH_LENGTH, "description": "Folder of another project to launch the agent in (default: this project); its directory rules must grant R on the folder and any run_file"},
             "agent": {"type": "string", "maxLength": MAX_AGENT_ID_LENGTH, "description": "Inline: agent id (<name> or <set>.<name>); default: the agent of conversation_id, or sub.<date and time> for a new one"},
             "system_prompt": {"type": "string", "maxLength": MAX_PROJECT_PROMPT_LENGTH, "description": "Inline: the agent's manual, instead of the project's system data prompt"},
             "profile": {"type": "string", "maxLength": MAX_PROFILE_NAME_LENGTH, "description": "Inline: server profile name or id (default: local)"},

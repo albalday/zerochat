@@ -350,6 +350,10 @@ class PolicyEvaluationTest(ControllerTestCase):
         norm_rw = zerochat.normalize_directory_path(str(extra_rw.resolve()))
         set_rules(self.controller, [f"RWX:{self.norm_ws}/**", f"R:{norm_ro}/**", f"RW:{norm_rw}/**"], self.ctx)
         self.assertTrue(self.evaluate("read_file", {"path": f"{norm_ro}/a.txt"}).allowed)
+        launch = f"cd {norm_ro} && zerochat --run-file agents/whatsapp.md --prompt Hola"
+        self.assertTrue(self.evaluate("run_command", {"command": launch}).allowed)
+        for command in (launch + " && pwd", launch + " > salida.txt", launch.replace("agents/", "../outside/")):
+            self.assertEqual(self.evaluate("run_command", {"command": command}).status, "ask", command)
         self.assertTrue(self.evaluate("run_command", {"command": f"ls {norm_ro}"}).allowed)
         self.assertTrue(self.evaluate("run_command", {"command": f"cat < {norm_ro}/a.txt"}).allowed)
         self.assertEqual(self.evaluate("run_command", {"command": f"rm {norm_ro}/a.txt"}).status, "ask")

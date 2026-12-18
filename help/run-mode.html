@@ -81,7 +81,7 @@ Redacta el informe de hoy.</code></pre>
             <li><code>stop_agent</code>: detiene por <code>conversation_id</code> una ejecución en marcha lanzada por este controlador conservando su progreso parcial (sin tocar ejecuciones posteriores de esa conversación).</li>
             <li><code>prune_agents</code>: borra conversaciones antiguas manteniendo las <code>keep</code> más recientes por agente (nunca borra ejecuciones en marcha ni en <code>needs_input</code>).</li>
           </ul>
-          Con <code>project</code> actúan en otro proyecto si las reglas del controlador conceden <code>R:</code> (consultar/detener), <code>RX:</code> (lanzar) o <code>RW:</code> (limpiar).
+          Con <code>project</code> actúan en otro proyecto si las reglas del controlador conceden <code>R:</code> (consultar, detener o lanzar) o <code>RW:</code> (limpiar).
         </li>
         <li id="skills"><a href="skills.html">Skills</a> para el contexto del agente y la delegación a otros proyectos.</li>
         <li><strong>Seguridad:</strong> el fichero nunca lleva herramientas, servicios MCP ni permisos; salen siempre del entorno del proyecto guardado en Ajustes (si no tiene, los predeterminados, como en la interfaz).</li>

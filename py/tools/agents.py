@@ -6,7 +6,7 @@ check_agents lee conversaciones y ejecuciones de SQLite filtrando estrictamente 
 con project, otro sobre el que sus reglas de directorio den lectura) y por tener agente: nunca chats humanos (sin agent)
 ni la conversación del propio controlador, y con wait_seconds espera sin sondeo a que cambien. launch_agent lanza un
 run-file (o un agente en línea) de ese proyecto separado del controlador, con el entorno (el guardado o, si no hay,
-el predeterminado, como en la interfaz) y los permisos del proyecto en que se ejecuta (con project, X sobre esa carpeta además de R sobre el run-file), y nunca el de otro
+el predeterminado, como en la interfaz) y los permisos del proyecto en que se ejecuta (con project, R sobre esa carpeta y el run-file), y nunca el de otro
 controlador: no hay anidamiento. stop_agent detiene una conversación en marcha que este controlador lanzó en esta
 ejecución. prune_agents borra, solo bajo petición, las conversaciones antiguas de los agentes (nunca hay limpieza
 automática).
@@ -106,7 +106,7 @@ def _clip(text: str, limit: int) -> tuple[str, bool]:
 
 def _target_project(ctx: SecurityContext, project: str | None, access: str) -> SecurityContext:
     """El proyecto sobre el que actúa el controlador: el suyo o, con project, otra carpeta sobre la que sus reglas de
-    directorio den `access` (R para consultar, X para lanzar, RW para borrar). ValueError con el motivo si no vale."""
+    directorio den `access` (R para consultar o lanzar, RW para borrar). ValueError con el motivo si no vale."""
     if project is None:
         return ctx
     if not isinstance(project, str) or not project.strip():
@@ -563,7 +563,7 @@ def launch_agent(run_file: str | None = None, prompt: str | None = None, project
     # Lanzar en otra carpeta es ejecutar en ella: el agente corre con su entorno y sus permisos, y prompt sustituye
     # las instrucciones del run-file.
     try:
-        state, own_id, target = _controller_context(LAUNCH_AGENT_TOOL, ctx, project, "X")
+        state, own_id, target = _controller_context(LAUNCH_AGENT_TOOL, ctx, project, "R")
     except ValueError as exc:
         return _tool_error(str(exc))
     if run_file is None:

@@ -81,7 +81,7 @@ Write today's report.</code></pre>
             <li><code>stop_agent</code>: stops by <code>conversation_id</code> a running agent launched by this controller, keeping partial progress (without touching later runs of that conversation).</li>
             <li><code>prune_agents</code>: deletes older conversations keeping the <code>keep</code> most recent per agent (never deleting running or <code>needs_input</code> conversations).</li>
           </ul>
-          With <code>project</code> they act on another project when the controller's rules grant <code>R:</code> (check/stop), <code>RX:</code> (launch) or <code>RW:</code> (prune).
+          With <code>project</code> they act on another project when the controller's rules grant <code>R:</code> (check, stop or launch) or <code>RW:</code> (prune).
         </li>
         <li id="skills"><a href="skills.html">Skills</a> for agent context and delegation to other projects.</li>
         <li><strong>Security:</strong> the file never carries tools, MCP services or permissions; they always come from the project's environment saved in Settings (the defaults if none, as in the interface).</li>

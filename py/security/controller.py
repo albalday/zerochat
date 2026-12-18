@@ -28,6 +28,7 @@ from security.rules import (
     SCOPE_PERMANENT,
     SCOPE_SESSION,
     cd_target_words,
+    agent_run_file,
     check_command_pattern_limit,
     clean_pattern_list,
     command_expr_matches,
@@ -812,13 +813,15 @@ class AccessController:
                 full_dir_access=full_dir_access, session_allow=session_allow, check_only=_check_only,
             )
         non_cd = [idx for idx, pc in enumerate(parsed) if pc.words and cd_target_words([w.text for w in pc.words]) is None]
-        all_commands_allowed = bool(non_cd) and all(idx in allowed_indices for idx in non_cd)
+        requires_execute = not non_cd or any(
+            idx not in allowed_indices and not agent_run_file(parsed[idx]) for idx in non_cd
+        )
         missing_paths, cd_err, missing_x_dir = self._evaluate_parsed_paths(
             parsed, raw_command, dir_rules, ctx, allowed_indices=allowed_indices
         )
         if cd_err is not None:
             return cd_err
-        if not missing_paths and not all_commands_allowed:
+        if not missing_paths and requires_execute:
             ws_has_x = self.evaluate_directory_rule("X", str(ctx.workspace_dir), dir_rules, ctx)["allowed"]
             no_x = None if ws_has_x else ctx.workspace_dir
             if no_x is None:
