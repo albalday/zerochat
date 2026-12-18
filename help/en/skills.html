@@ -47,7 +47,9 @@
 
       <div class="subsection" id="prompt-importar-skills">
         <h3>Prompt to import a catalog (git or local folder)</h3>
-        <div class="code-wrapper"><pre><code>I want to import the skill catalog from &lt;git-url-or-local-path&gt; (optional: branch/tag &lt;ref&gt;, subfolder &lt;subpath&gt;) into ZeroChat.
+        <p>Start with the catalog name and the project that publishes it. If the agent has access to web search, it can find the official repository on its own. This example uses Hermes Agent from Nous Research. For a different catalog, change the first line to its name or provide the repository URL or local path if you know it.</p>
+        <div class="code-wrapper"><pre><code>Import the full official skill catalog for Hermes Agent from Nous Research into ZeroChat, including bundled and optional skills.
+Find the official repository and locate the catalog folders. If there are several possible sources and you cannot confirm which is official, ask me before copying.
 Locate the user's home directory and use ~/zerochat/skills/ as the destination (absolute path).
 If the source is a git repository, shallow-clone it (--depth 1) into a temporary folder (/tmp) before copying; if local, read it directly.
 Mandatory safety and integrity rules:

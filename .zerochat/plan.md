@@ -86,6 +86,7 @@ Done when: un agente con notify avisa por ntfy/webhook o por correo con el enlac
 - [x] M111-T71 acp_tools.py: prueba de paridad (tests/architecture) de esquemas y topes de ask_user/render_chart con js/tools/builtin (F-03) (2026-12-18)
 - [x] M111-T72 Corregir la traducción de permisos ACP de Copilot para comandos con varias rutas (2026-12-18)
 - [x] M111-T73 Unificar en R el lanzamiento de agentes entre proyectos por herramienta y CLI (2026-12-18)
+- [x] M111-T74 Show how to import skill catalogs by name in Spanish and English help (2026-12-18)
 
 ## M112 Consolidación de la memoria privada de los agentes tras la compactación del 2026-12-09: closed 2026-12-09
 
