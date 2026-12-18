@@ -564,7 +564,7 @@
         <div id="settings-skills" class="settings-section-pane">
           <div class="settings-section-intro">
             <p data-i18n="skills_intro">Controla qué catálogos de skills llegan al modelo en este proyecto y cuánto ocupan en el contexto.</p>
-            <a href="help/skills.html" target="_blank" rel="noopener noreferrer" data-i18n="skills_help" data-i18n-href="skills_help_href">Abrir ayuda de Skills</a>
+            <a href="help/skills.html" target="_blank" rel="noopener noreferrer" class="settings-help-link" data-i18n="skills_help" data-i18n-href="skills_help_href">Abrir ayuda de Skills</a>
           </div>
           <p id="skills-offline-hint" class="label-hint" data-i18n="skills_offline_hint" hidden>Conecta el servidor local para ver y configurar los catálogos de skills de este proyecto.</p>
           <div id="skills-content" class="settings-pane-group" hidden>
@@ -712,7 +712,7 @@ zerochat</code></pre>
               </button>
             </div>
             <p class="label-hint mcp-section-hint" data-i18n="mcp_bootstrap_direct">Alternativa sin instalación: descarga zerochat.py y ejecútalo con Python.</p>
-            <a href="help/mcp.html" target="_blank" rel="noopener noreferrer" class="mcp-bootstrap-help" data-i18n="mcp_bootstrap_help" data-i18n-href="mcp_help_href">Abrir ayuda de MCP</a>
+            <a href="help/mcp.html" target="_blank" rel="noopener noreferrer" class="settings-help-link" data-i18n="mcp_bootstrap_help" data-i18n-href="mcp_help_href">Abrir ayuda de MCP</a>
           </div>
 
           <!-- Tarjeta de Servidores MCP Disponibles (plegable) -->
@@ -730,7 +730,7 @@ zerochat</code></pre>
             <div class="settings-collapsible-body">
               <div class="mcp-section-subbar">
                 <p class="label-hint mcp-section-hint" data-i18n="mcp_servers_section_desc">Servicios MCP externos configurados en el servidor local listos para arrancar de forma individual.</p>
-                <a href="help/mcp.html#crear-mcp-con-agente" target="_blank" rel="noopener noreferrer" class="mcp-servers-create-help" data-i18n="mcp_servers_create_help" data-i18n-href="mcp_servers_create_help_href">Añadir un MCP con el agente</a>
+                <a href="help/mcp.html#crear-mcp-con-agente" target="_blank" rel="noopener noreferrer" class="settings-help-link" data-i18n="mcp_servers_create_help" data-i18n-href="mcp_servers_create_help_href">Añadir un MCP con el agente</a>
               </div>
               <div id="mcp-servers-list" class="mcp-servers-list"></div>
             </div>

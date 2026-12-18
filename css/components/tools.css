@@ -120,15 +120,12 @@
   color: var(--primary);
 }
 
-.mcp-bootstrap-help {
+.mcp-bootstrap-card .settings-help-link {
   display: inline-block;
   margin-top: 0.7rem;
-  color: var(--primary);
-  font-size: 0.82rem;
-  font-weight: 600;
 }
 
-.mcp-servers-create-help {
+.settings-help-link {
   color: var(--primary);
   font-size: 0.82rem;
   font-weight: 600;
