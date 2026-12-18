@@ -7681,6 +7681,7 @@ NotificationHandler = Callable[[str, dict], None]
 ModelResolver = Callable[["CliTurnRequest", list[str]], tuple[str | None, str | None]]
 # tool_name(tool_call) -> nombre de la herramienta cuando el agente no lo da (Copilot solo da un título).
 ToolNamer = Callable[[dict], str | None]
+PermissionNormalizer = Callable[[dict, dict], dict]
 
 
 class AcpError(RuntimeError):
@@ -8165,6 +8166,11 @@ class _TurnCollector:
             name = self._name(step, tool_call)
         return {**tool_call, "name": name} if name else tool_call
 
+    def permission_step(self, tool_call: dict) -> dict:
+        call_id = tool_call.get("toolCallId")
+        with self._lock:
+            return dict(self.steps.get(call_id, {})) if isinstance(call_id, str) else {}
+
     def snapshot(self) -> tuple[str, list[dict], tuple[int, int]]:
         with self._lock:
             steps = [dict(step) for step in self.steps.values() if step.get("status") in ("completed", "failed")]
@@ -8274,7 +8280,8 @@ def resolve_agy_model(model: str | None, reasoning: str | None = None, reasoning
 
 
 def run_acp_turn(command: list[str], request: CliTurnRequest, *, env: dict[str, str], resolve_model: ModelResolver,
-                 tool_name: ToolNamer | None = None) -> AcpTurn:
+                 tool_name: ToolNamer | None = None,
+                 normalize_permission: PermissionNormalizer | None = None) -> AcpTurn:
     """Un turno completo de un agente ACP (`command`, con el entorno `env`): lo arranca, abre (o recarga con
     `request.session_id`) su sesión, fija el modelo que da `resolve_model` y envía el prompt hasta su fin, con el
     preámbulo de `request` según la sesión se haya recargado o sea nueva (también si la guardada ya no existe): el
@@ -8287,6 +8294,8 @@ def run_acp_turn(command: list[str], request: CliTurnRequest, *, env: dict[str, 
     def handle_request(method: str, params: dict) -> dict | None:
         if method == "session/request_permission":
             tool_call = _mcp_call(params["toolCall"]) if isinstance(params.get("toolCall"), dict) else {}
+            if normalize_permission is not None:
+                tool_call = normalize_permission(tool_call, collector.permission_step(tool_call))
             return _permission_reply({**params, "toolCall": collector.with_name(tool_call)}, request.on_permission)
         return None
 
@@ -8478,6 +8487,17 @@ def copilot_tool_name(tool_call: dict) -> str | None:
     return format_mcp_step_name(ACP_TOOLS_SERVER, tool) if _COPILOT_TOOL_NAME.fullmatch(tool) else None
 
 
+def copilot_permission(tool_call: dict, step: dict) -> dict:
+    """Copilot puede pedir lectura para las rutas de un comando. Evalúa el comando del mismo paso completo."""
+    if tool_call.get("kind") != "read" or step.get("kind") != "execute":
+        return tool_call
+    raw = step.get("rawInput")
+    command = raw.get("command") if isinstance(raw, dict) else None
+    if not isinstance(command, str) or not command.strip():
+        return tool_call
+    return {**tool_call, "kind": "execute", "rawInput": {"command": command}}
+
+
 def parse_copilot_models(result: dict) -> list[dict]:
     """Los modelos de la respuesta a `session/new` en el formato del editor de perfiles, sin repetidos."""
     models = result.get("models")
@@ -8515,6 +8535,7 @@ def run_copilot_turn(request: CliTurnRequest) -> AcpTurn:
     turn = run_acp_turn(
         copilot_command(effort=effort, repo_instructions=not request.project_rules), request,
         env=copilot_environment(copilot_home()), resolve_model=resolve_copilot_model, tool_name=copilot_tool_name,
+        normalize_permission=copilot_permission,
     )
     if warning:
         turn.warnings.insert(0, warning)
@@ -10766,7 +10787,9 @@ class AccessController:
         offer = None
         if resolved is not None:
             is_dir_target = tool_name == "list_directory" or (tool_name in DIRECTORY_PATH_TOOLS and not resolved.is_file())
-            offer = directory_rule_offer(resolved if is_dir_target else resolved.parent, access)
+            folder = resolved if is_dir_target else resolved.parent
+            if access != "R" or folder.is_dir():
+                offer = directory_rule_offer(folder, access)
         return (POLICY_ASK, "directory_rule_required", f"La ruta no coincide con una regla {access}: {path}", offer)
 
 

@@ -90,8 +90,14 @@ def prompt(msg):
     command = os.environ.get("FAKE_ACP_CMD", "ls")
     call = {"sessionUpdate": "tool_call", "toolCallId": "t1", "name": "run_command", "kind": "execute", "title": command,
             "status": "pending", "rawInput": {"CommandLine": command}}
+    asked = call
+    if mode == "cppath":
+        paths = os.environ["FAKE_ACP_PATHS"]
+        call = {**call, "rawInput": {"command": command}}
+        asked = {"toolCallId": "t1", "kind": "read", "title": f"Path permission needed: {paths}",
+                 "rawInput": {"path": paths}}
     update(session, call)
-    send({"jsonrpc": "2.0", "id": "perm", "method": "session/request_permission", "params": {"sessionId": session, "toolCall": call,
+    send({"jsonrpc": "2.0", "id": "perm", "method": "session/request_permission", "params": {"sessionId": session, "toolCall": asked,
           "options": [{"optionId": "allow", "name": "Allow", "kind": "allow_once"}, {"optionId": "deny", "name": "Deny", "kind": "reject_once"}]}})
     reply = answers.setdefault("perm", threading.Event()); reply.wait(10)
     chosen = answers.get("perm_value", {}).get("outcome", {}).get("optionId")
@@ -1837,6 +1843,28 @@ class CopilotAdapterTest(unittest.TestCase):
 
     def log_items(self):
         return [json.loads(line) for line in self.log.read_text().splitlines()]
+
+    def test_permiso_de_rutas_de_un_comando_copilot_respeta_la_politica_de_ejecucion(self):
+        target = self.dir / "worker"
+        (target / "agents").mkdir(parents=True)
+        (target / "agents" / "sample.txt").touch()
+        command = f'cd "{target}" && cat agents/sample.txt'
+        rules = ["RWX:./**", f"R:{target}/**"]
+        with unittest.mock.patch.dict(os.environ, {"FAKE_ACP_MODE": "cppath", "FAKE_ACP_CMD": command,
+                                                  "FAKE_ACP_PATHS": f"{target}, agents/sample.txt"}):
+            zerochat.ACCESS_CONTROLLER.import_state({"directoryRules": rules}, self.ctx)
+            session = self.session(prompt="Lee el fichero")
+            zerochat.run_acp(session)
+            self.assertEqual(session.status, "needs_input")
+            self.assertEqual(session.pending, {"kind": "tool_approval", "text": "run_command"})
+            self.assertEqual(zerochat.get_conversation_acp("session_cp_1")["pending"],
+                             {"tool": "run_command", "args": {"command": command}})
+
+            zerochat.ACCESS_CONTROLLER.import_state({"directoryRules": [rules[0], f"RX:{target}/**"]}, self.ctx)
+            allowed = self.session(new_id="session_cp_exec", prompt="Lee el fichero")
+            zerochat.run_acp(allowed)
+            self.assertEqual(allowed.status, "completed")
+            self.assertIn("hecho", allowed.result_text)
 
     def test_su_carpeta_propia_solo_toma_la_cuenta_del_usuario(self):
         home = Path(zerochat.copilot_home())

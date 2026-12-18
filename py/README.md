@@ -137,6 +137,8 @@ El backend es la única autoridad de autorización (`AccessController`). Todas l
 
 ---
 
+Las ofertas de lectura por carpeta solo se generan cuando el directorio existe. Los permisos de escritura conservan la opción de autorizar una carpeta que la operación va a crear.
+
 ## 5. Persistencia en SQLite, secretos y sincronización (`py/storage/`)
 
 Todo el estado persistente reside en `~/zerochat/storage/zerochat.db` (`0600`):
@@ -216,6 +218,8 @@ Implementación en `py/run_mode/` (`state.py`, `run_file.py`, `run_profiles.py`,
 * **Salidas y códigos de retorno:** `stdout` recibe exclusivamente la respuesta final o, en una pausa, la pregunta de `ask_user` o la herramienta por aprobar en texto; logs y cabeceras van a `stderr` con `--log on` y se descartan con `--log off` (por defecto), salvo los motivos de fallo, la pausa y los permisos denegados, que van siempre a `stderr` para una persona, y, con `--run-file`, la línea `[run] conversation_id=<id> new=<true|false>` (`announce_run_conversation`, tras preparar el entorno) para que un orquestador de shell siga la conversación sin HTTP. Códigos de salida: `0` completado, `1` error de generación, `2` runner cerrado sin resultado (incluyendo los últimos `RUNNER_ERROR_TAIL_BYTES = 2000` de stderr del runner), `3` fallo de arranque, `4` argumentos inválidos (`ZeroChatArgumentParser`), `5` pausada en `needs_input` (`RUN_EXIT_NEEDS_INPUT`), `6` límite de `--run-file` alcanzado (`RUN_EXIT_LIMIT`), `7` la conversación ya tiene otra ejecución en marcha (`RUN_EXIT_BUSY`: `run_session_from_args` aplica `check_no_active_run` a `--conversation` y al `conversation_id` de `--run-file` antes de crear la `RunSession`, sin contar la propia del hijo de `zerochat/run/start`, que lleva su `run_id` en `ZEROCHAT_RUN_ID`).
 
 ---
+
+Copilot puede enviar un reto ACP de lectura para las rutas de una llamada de shell. Si el mismo identificador ACP corresponde a un paso de ejecución con el comando original, ZeroChat evalúa ese comando con las reglas de `run_command`, incluida la resolución de rutas relativas tras cada `cd`.
 
 ## 8. Distribución y publicación en PyPI
 

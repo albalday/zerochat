@@ -570,6 +570,11 @@ class PolicyEvaluationTest(ControllerTestCase):
         dec = self.evaluate("srv__write_file", {"path": "/tmp/x.txt"}, server_id="srv")
         self.assertEqual((dec.status, dec.rule_offer), ("ask", None))
 
+    def test_read_offer_requires_existing_directory(self):
+        target = self.base_dir / "whatsapp, agents" / "worker.md"
+        decision = self.evaluate("read_file", {"path": str(target)})
+        self.assertEqual((decision.status, decision.rule_offer), ("ask", None))
+
     def test_folder_offer_for_commands_excludes_only_root_and_entire_home(self):
         home = self.base_dir.resolve()
         outbox = home / "outbox"
@@ -714,7 +719,8 @@ class PolicyStateTest(ControllerTestCase):
         self.assertIsNotNone(tool_entry(self.controller, "tool_y"))
 
     def test_una_regla_de_carpeta_aprobada_no_permite_la_herramienta_fuera_de_ella(self):
-        outside = self.base_dir / "fuera"
+        outside = self.base_dir / "fuera, con coma"
+        outside.mkdir()
         offer = self.evaluate("read_file", {"path": str(outside / "a.txt")}).rule_offer
         challenge = self.controller.create_challenge("read_file", {"path": str(outside / "a.txt")},
                                                      self.evaluate("read_file", {"path": str(outside / "a.txt")}), context=self.ctx)

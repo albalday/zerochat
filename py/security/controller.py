@@ -959,7 +959,9 @@ class AccessController:
         offer = None
         if resolved is not None:
             is_dir_target = tool_name == "list_directory" or (tool_name in DIRECTORY_PATH_TOOLS and not resolved.is_file())
-            offer = directory_rule_offer(resolved if is_dir_target else resolved.parent, access)
+            folder = resolved if is_dir_target else resolved.parent
+            if access != "R" or folder.is_dir():
+                offer = directory_rule_offer(folder, access)
         return (POLICY_ASK, "directory_rule_required", f"La ruta no coincide con una regla {access}: {path}", offer)
 
 

@@ -123,6 +123,17 @@ def copilot_tool_name(tool_call: dict) -> str | None:
     return format_mcp_step_name(ACP_TOOLS_SERVER, tool) if _COPILOT_TOOL_NAME.fullmatch(tool) else None
 
 
+def copilot_permission(tool_call: dict, step: dict) -> dict:
+    """Copilot puede pedir lectura para las rutas de un comando. Evalúa el comando del mismo paso completo."""
+    if tool_call.get("kind") != "read" or step.get("kind") != "execute":
+        return tool_call
+    raw = step.get("rawInput")
+    command = raw.get("command") if isinstance(raw, dict) else None
+    if not isinstance(command, str) or not command.strip():
+        return tool_call
+    return {**tool_call, "kind": "execute", "rawInput": {"command": command}}
+
+
 def parse_copilot_models(result: dict) -> list[dict]:
     """Los modelos de la respuesta a `session/new` en el formato del editor de perfiles, sin repetidos."""
     models = result.get("models")
@@ -160,6 +171,7 @@ def run_copilot_turn(request: CliTurnRequest) -> AcpTurn:
     turn = run_acp_turn(
         copilot_command(effort=effort, repo_instructions=not request.project_rules), request,
         env=copilot_environment(copilot_home()), resolve_model=resolve_copilot_model, tool_name=copilot_tool_name,
+        normalize_permission=copilot_permission,
     )
     if warning:
         turn.warnings.insert(0, warning)
