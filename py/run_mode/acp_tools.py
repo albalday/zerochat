@@ -50,8 +50,19 @@ CHART_TOOL_DEFINITION = {
             "title": {"type": "string"},
             "description": {"type": "string", "description": "Short note on the data."},
             "labels": {"type": "array", "items": {"type": "string"}, "description": "Categories or X-axis labels."},
-            "datasets": {"type": "array", "items": {"type": "object", "properties": {
-                "label": {"type": "string"}, "data": {"type": "array", "items": {"type": "number"}}, "color": {"type": "string"}}}},
+            "datasets": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "label": {"type": "string"},
+                        "data": {"type": "array", "items": {"type": "number"}},
+                        "color": {"type": "string"},
+                    },
+                    "required": ["label", "data"],
+                },
+                "description": "Series; one value per label.",
+            },
         },
         "required": ["type", "title", "labels", "datasets"],
     },
