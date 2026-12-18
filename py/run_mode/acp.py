@@ -11,6 +11,7 @@ import json
 import os
 import re
 import subprocess
+import tempfile
 import threading
 import time
 from collections.abc import Callable
@@ -39,6 +40,7 @@ ACP_AGY_SETTINGS = {"toolPermission": "request-review", "permissions": {"allow":
 # de ZeroChat, que un agente externo no debe heredar.
 ACP_REMOVED_ENV_PREFIXES = ("SSH_", "ZEROCHAT_")
 ACP_METHOD_NOT_FOUND = -32601
+ACP_INTERNAL_ERROR = -32603
 # Nombre del servidor en session/new: sus herramientas son pasos mcp_<servidor>_<herramienta>.
 ACP_TOOLS_SERVER = "zerochat"
 ACP_TOOLS_PREFIX = f"mcp_{ACP_TOOLS_SERVER}_"
@@ -137,6 +139,8 @@ class AcpClient:
         self.proc: subprocess.Popen | None = None
         self._next_id = 0
         self._lock = threading.Lock()
+        # Escribir en el agente puede bloquearse si no lee: va con su propio cerrojo para no parar a los lectores.
+        self._write_lock = threading.Lock()
         self._pending: dict[int | str, dict] = {}
         self._stderr: list[str] = []
         self._stderr_chars = 0
@@ -198,7 +202,7 @@ class AcpClient:
         proc = self.proc
         if proc is None or proc.stdin is None or proc.poll() is not None:
             raise AcpError(self.format_error("The agent is not running."))
-        with self._lock:
+        with self._write_lock:
             try:
                 proc.stdin.write(json.dumps(message, ensure_ascii=False) + "\n")
                 proc.stdin.flush()
@@ -290,10 +294,14 @@ class AcpClient:
 
     def _answer(self, request_id, method: str, params: dict) -> None:
         try:
-            result = self.on_request(method, params) if self.on_request is not None else None
-            reply = ({"jsonrpc": "2.0", "id": request_id, "result": result} if result is not None else
-                     {"jsonrpc": "2.0", "id": request_id,
-                      "error": {"code": ACP_METHOD_NOT_FOUND, "message": f"{method} is not supported"}})
+            try:
+                result = self.on_request(method, params) if self.on_request is not None else None
+            except Exception as exc:  # noqa: BLE001 - un fallo al atender se contesta: el agente espera la respuesta.
+                reply = {"jsonrpc": "2.0", "id": request_id, "error": {"code": ACP_INTERNAL_ERROR, "message": str(exc)}}
+            else:
+                reply = ({"jsonrpc": "2.0", "id": request_id, "result": result} if result is not None else
+                         {"jsonrpc": "2.0", "id": request_id,
+                          "error": {"code": ACP_METHOD_NOT_FOUND, "message": f"{method} is not supported"}})
             self._send(reply)
         except AcpError:
             pass
@@ -320,7 +328,8 @@ def acp_environment() -> dict[str, str]:
 
 def ensure_agy_settings() -> str:
     """Escribe, si hace falta, los ajustes propios de ZeroChat para agy y devuelve el nombre de su carpeta bajo ~/.gemini
-    (el valor de `--cli_dir_name`)."""
+    (el valor de `--cli_dir_name`). La escritura es atómica: otra ejecución no lee un fichero a medias. AcpError si no
+    se puede escribir."""
     folder = Path.home() / ".gemini" / ACP_AGY_SETTINGS_DIR
     path = folder / "settings.json"
     wanted = json.dumps(ACP_AGY_SETTINGS, indent=2) + "\n"
@@ -329,8 +338,18 @@ def ensure_agy_settings() -> str:
     except OSError:
         current = None
     if current != wanted:
-        folder.mkdir(parents=True, exist_ok=True)
-        path.write_text(wanted, encoding="utf-8")
+        try:
+            folder.mkdir(parents=True, exist_ok=True)
+            handle, temp = tempfile.mkstemp(dir=folder, prefix="settings.", suffix=".tmp")
+            try:
+                with os.fdopen(handle, "w", encoding="utf-8") as stream:
+                    stream.write(wanted)
+                os.replace(temp, path)
+            except BaseException:
+                Path(temp).unlink(missing_ok=True)
+                raise
+        except OSError as exc:
+            raise AcpError(f"agy settings could not be written: {exc}") from exc
     return ACP_AGY_SETTINGS_DIR
 
 

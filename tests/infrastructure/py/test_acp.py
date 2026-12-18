@@ -263,6 +263,31 @@ class AcpClientTest(unittest.TestCase):
             (home / ".gemini" / "zerochat-acp" / "settings.json").write_text("{}")
             zerochat.agy_command()
             self.assertEqual(json.loads((home / ".gemini" / "zerochat-acp" / "settings.json").read_text()), settings)
+            self.assertEqual([item.name for item in (home / ".gemini" / "zerochat-acp").iterdir()], ["settings.json"])
+        blocked = self.dir / "blocked-home"
+        blocked.write_text("")
+        with unittest.mock.patch.object(Path, "home", return_value=blocked), self.assertRaises(zerochat.AcpError) as failed:
+            zerochat.agy_command()
+        self.assertIn("could not be written", str(failed.exception))
+
+    def test_el_cliente_escribe_sin_parar_a_sus_lectores_y_responde_a_una_peticion_que_falla(self):
+        # El agente vuelca stderr antes de leer: si la escritura de una petición grande tuviera tomado el cerrojo del
+        # lector de stderr, ninguno de los dos avanzaría.
+        script = ("import sys, json\n"
+                  "sys.stderr.write(('e' * 99 + '\\n') * 10000); sys.stderr.flush()\n"
+                  "request = json.loads(sys.stdin.readline())\n"
+                  "print(json.dumps({'jsonrpc': '2.0', 'id': 7, 'method': 'boom', 'params': {}}), flush=True)\n"
+                  "answer = json.loads(sys.stdin.readline())\n"
+                  "print(json.dumps({'jsonrpc': '2.0', 'id': request['id'], 'result': {'answer': answer}}), flush=True)\n")
+
+        def failing(method, params):
+            raise RuntimeError("falla al atender")
+        client = zerochat.AcpClient([sys.executable, "-c", script], str(self.dir), dict(os.environ), None, failing)
+        client.start()
+        self.addCleanup(client.close)
+        result = client.request("big", {"data": "a" * 200000}, timeout=10)
+        self.assertEqual(result["answer"]["id"], 7)
+        self.assertEqual(result["answer"]["error"], {"code": zerochat.ACP_INTERNAL_ERROR, "message": "falla al atender"})
 
     def test_topes_de_consumo_y_salida_de_pasos_en_el_borde(self):
         n_usage = zerochat.RUN_USAGE_MAX
