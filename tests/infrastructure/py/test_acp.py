@@ -766,16 +766,16 @@ class AcpRunTest(unittest.TestCase):
 
         zerochat.run_acp(self.session(prompt="Tarea con skill", new_id="session_cli_skills", project_mode=False))
         prompt_with_skill = self.prompts()[-1]
-        self.assertIn("*Available skills:*", prompt_with_skill)
+        self.assertIn("**Available skills**", prompt_with_skill)
         self.assertIn(str(zerochat.get_skills_dir()), prompt_with_skill)
         self.assertIn("- resumen: Resume informes", prompt_with_skill)
-        self.assertIn("[solo-nombres] (names only): rapida", prompt_with_skill)
+        self.assertIn("**solo-nombres**\n`rapida`", prompt_with_skill)
         self.assertNotIn("secreta", prompt_with_skill)
 
         # Con read_file apagado en el proyecto, el bloque se omite igual que en JS/Node.
         zerochat.save_project_environment(self.ctx.key, {"enabledTools": {"read_file": False}})
         zerochat.run_acp(self.session(prompt="Sin read_file", new_id="session_cli_no_read", project_mode=False))
-        self.assertNotIn("*Available skills:*", self.prompts()[-1])
+        self.assertNotIn("**Available skills**", self.prompts()[-1])
         zerochat.save_project_environment(self.ctx.key, {"enabledTools": {}})
 
         # Los 4 perfiles CLI reciben el bloque de ZeroChat manteniendo ocultos los catálogos marcados como hidden.
@@ -784,9 +784,9 @@ class AcpRunTest(unittest.TestCase):
                 self.session(prompt="x", project_mode=False), self.ctx, zerochat.CLI_ADAPTERS[cli_type]
             )
             self.assertFalse(rules, cli_type)
-            self.assertIn("*Available skills:*", inst, cli_type)
+            self.assertIn("**Available skills**", inst, cli_type)
             self.assertIn("- resumen: Resume informes", inst, cli_type)
-            self.assertIn("[solo-nombres] (names only): rapida", inst, cli_type)
+            self.assertIn("**solo-nombres**\n`rapida`", inst, cli_type)
             self.assertNotIn("secreta", inst, cli_type)
 
     def test_agy_recibe_nota_de_ask_user_solo_cuando_esta_activa(self):

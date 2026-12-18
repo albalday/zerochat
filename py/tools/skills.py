@@ -291,19 +291,20 @@ def _skill_label(item: dict[str, str]) -> str:
 
 def _render_catalog_section(cid: str, items: list[dict[str, str]], mode: str) -> str:
     """Formatea un catálogo como lista con descripciones acotadas (`active`) o nombres en una línea (`names`)."""
+    heading = "General" if cid == GENERAL_CATALOG_ID else cid
     if mode == "names":
-        names = ", ".join(_skill_label(item) for item in items)
-        return f"[{cid}] (names only): {names}"
-    lines = "\n".join(
-        f"- {_skill_label(item)}: {_truncate_text(item['description'], MAX_SKILL_BLOCK_DESCRIPTION_CHARS)}"
-        for item in items
-    )
-    return f"[{cid}]\n{lines}"
+        body = ", ".join(f"`{_skill_label(item)}`" for item in items)
+    else:
+        body = "\n".join(
+            f"- {_skill_label(item)}: {_truncate_text(item['description'], MAX_SKILL_BLOCK_DESCRIPTION_CHARS)}"
+            for item in items
+        )
+    return f"**{heading}**\n{body}"
 
 
 def _assemble_block(header: str, sections: list[str], notice: str = "") -> str:
-    body = "\n".join(sections)
-    return f"{header}\n{body}{notice}" if body else f"{header}{notice}"
+    body = "\n\n".join(sections)
+    return f"{header}\n\n{body}{notice}" if body else f"{header}{notice}"
 
 
 def _assemble_cut_block(
@@ -343,9 +344,12 @@ def _format_skills_block(
         return "", False, {}, []
 
     header = (
-        f"*Available skills:* Base path: {root}\n"
-        "When a task matches a skill, read its SKILL.md with read_file at "
-        "<base>/<catalog>/<name>/SKILL.md (or <base>/<name>/SKILL.md in general, unless [path] is shown)."
+        "**Available skills**\n\n"
+        f"When a skill is relevant to the task, use `read_file` to read its `{SKILL_FILE_NAME}` before using it. "
+        f"All paths are relative to `{root}`:\n\n"
+        f"- For skills listed under **General**, use `<name>/{SKILL_FILE_NAME}`.\n"
+        f"- For skills in any other catalog, use `<catalog>/<name>/{SKILL_FILE_NAME}`.\n"
+        f"- If a skill entry shows a path in brackets, use `<path>/{SKILL_FILE_NAME}`."
     )
     modes = {cid: levels_by_catalog[cid] for cid in catalogs_order}
     sections = {cid: _render_catalog_section(cid, items_by_catalog[cid], modes[cid]) for cid in catalogs_order}

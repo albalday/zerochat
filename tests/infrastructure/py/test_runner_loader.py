@@ -367,7 +367,7 @@ class RealNodeRunTest(unittest.TestCase):
             conv_sys = "\n".join(str(m.get("content") or "") for m in conv_req["messages"] if m.get("role") == "system")
             self.assertIn("Entorno exclusivo proyecto CLI", conv_sys)
             self.assertIn("- s-act: Skill activa", conv_sys)
-            self.assertIn("[nom] (names only): s-nom", conv_sys)
+            self.assertIn("**nom**\n`s-nom`", conv_sys)
             self.assertNotIn("s-ocu", conv_sys)
 
             FakeModel.requests.clear()
@@ -382,6 +382,6 @@ class RealNodeRunTest(unittest.TestCase):
         self.assertIn("Entorno exclusivo proyecto CLI", system_text)
         self.assertNotIn("search_web", tool_names)
         self.assertIn("- s-act: Skill activa", system_text)
-        self.assertIn("[nom] (names only): s-nom", system_text)
+        self.assertIn("**nom**\n`s-nom`", system_text)
         self.assertNotIn("s-ocu", system_text)
 

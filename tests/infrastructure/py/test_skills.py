@@ -110,9 +110,9 @@ class SkillsDiscoveryTest(unittest.TestCase):
         self.assertEqual(by_name["zeta-1"]["description"], 'Primera "skill" en línea')
         self.assertEqual(by_name["alfa"]["path"], str(self.skills_dir / "alfa" / "SKILL.md"))
         block = result["block"]
-        self.assertTrue(block.startswith(f"*Available skills:* Base path: {self.skills_dir}\n"))
+        self.assertIn(f"All paths are relative to `{self.skills_dir}`", block)
         self.assertEqual(block.count(str(self.skills_dir)), 1)
-        self.assertIn("\n[general]\n", block)
+        self.assertIn("\n**General**\n", block)
         self.assertIn("- alfa: Linea uno linea dos", block)
         self.assertIn("- beta: Bloque literal con salto", block)
         self.assertIn('- zeta-1 [zeta]: Primera "skill" en línea', block)
@@ -159,17 +159,17 @@ class SkillsDiscoveryTest(unittest.TestCase):
         _write_skill(self.skills_dir, "g0", "---\nname: g0\ndescription: Skill general fija\n---\n")
         for idx in range(25):
             _write_skill(self.skills_dir / "alfa", f"a-{idx:02d}", f"---\nname: a-{idx:02d}\ndescription: {'a' * 120}\n---\n")
-        for idx in range(34):
+        for idx in range(33):
             _write_skill(self.skills_dir / "beta", f"b-{idx:02d}", f"---\nname: b-{idx:02d}\ndescription: {'b' * 120}\n---\n")
         probe = zerochat.discover_skills(self.ctx)
         self.assertEqual({c["id"]: c["effectiveMode"] for c in probe["catalogs"]},
                          {"general": "active", "alfa": "active", "beta": "active"})
         # Rellena beta hasta que el bloque en active mida exactamente MAX_SKILLS_BLOCK_CHARS (N).
         gap = zerochat.MAX_SKILLS_BLOCK_CHARS - len(probe["block"])
-        # Línea "\n- b-34: <desc>" aporta 9 + len(desc) caracteres.
+        # Línea "\n- b-33: <desc>" aporta 9 + len(desc) caracteres.
         exact_desc = "b" * (gap - 9)
         self.assertLessEqual(len(exact_desc), zerochat.MAX_SKILL_BLOCK_DESCRIPTION_CHARS)
-        _write_skill(self.skills_dir / "beta", "b-34", f"---\nname: b-34\ndescription: {exact_desc}\n---\n")
+        _write_skill(self.skills_dir / "beta", "b-33", f"---\nname: b-33\ndescription: {exact_desc}\n---\n")
         at_demote_limit = zerochat.discover_skills(self.ctx)
         self.assertEqual(len(at_demote_limit["block"]), zerochat.MAX_SKILLS_BLOCK_CHARS)
         self.assertFalse(at_demote_limit["truncated"])
@@ -177,38 +177,40 @@ class SkillsDiscoveryTest(unittest.TestCase):
                          {"general": "active", "alfa": "active", "beta": "active"})
 
         # N+1: un carácter más en beta degrada todo el catálogo beta a names-only sin truncar ninguna skill.
-        _write_skill(self.skills_dir / "beta", "b-34", f"---\nname: b-34\ndescription: {exact_desc}x\n---\n")
+        _write_skill(self.skills_dir / "beta", "b-33", f"---\nname: b-33\ndescription: {exact_desc}x\n---\n")
         over_demote_limit = zerochat.discover_skills(self.ctx)
         self.assertLessEqual(len(over_demote_limit["block"]), zerochat.MAX_SKILLS_BLOCK_CHARS)
         self.assertFalse(over_demote_limit["truncated"])
-        self.assertEqual(len(over_demote_limit["skills"]), 61)
+        self.assertEqual(len(over_demote_limit["skills"]), 60)
         self.assertEqual({c["id"]: c["effectiveMode"] for c in over_demote_limit["catalogs"]},
                          {"general": "active", "alfa": "active", "beta": "names"})
-        self.assertIn("[beta] (names only): b-00, b-01", over_demote_limit["block"])
+        self.assertIn("**beta**\n`b-00`, `b-01`", over_demote_limit["block"])
         self.assertNotIn("[Truncated at", over_demote_limit["block"])
 
         # Borde exacto MAX_SKILLS_BLOCK_CHARS para corte cuando todo está en names-only (N sin truncar, N+1 trunca con aviso).
         shutil.rmtree(self.skills_dir)
         self.skills_dir.mkdir()
-        # 5 catálogos x 110 skills de 16 caracteres (~10k chars en names-only > MAX_SKILLS_BLOCK_CHARS).
+        # Los primeros cuatro catálogos caben. El quinto lleva el bloque al límite.
+        skills_per_catalog = 90
         for cat_idx in range(5):
-            for idx in range(110):
+            for idx in range(skills_per_catalog):
                 name = f"sk{cat_idx}-{idx:03d}-abcdef"
                 _write_skill(self.skills_dir / f"c{cat_idx}", name, f"---\nname: {name}\ndescription: Desc\n---\n")
         zerochat.save_project_environment(self.ctx.key, {"skillCatalogLevels": {f"c{i}": "names" for i in range(5)}})
         self.assertTrue(zerochat.discover_skills(self.ctx)["truncated"])
-        for idx in range(109, -1, -1):
+        for idx in range(skills_per_catalog - 1, -1, -1):
             shutil.rmtree(self.skills_dir / "c4" / f"sk4-{idx:03d}-abcdef")
             cur = zerochat.discover_skills(self.ctx)
             if not cur["truncated"]:
-                if zerochat.MAX_SKILLS_BLOCK_CHARS - len(cur["block"]) < 3 and idx > 0:
+                if zerochat.MAX_SKILLS_BLOCK_CHARS - len(cur["block"]) < 5 and idx > 0:
                     shutil.rmtree(self.skills_dir / "c4" / f"sk4-{idx - 1:03d}-abcdef")
                     cur = zerochat.discover_skills(self.ctx)
                 break
         gap = zerochat.MAX_SKILLS_BLOCK_CHARS - len(cur["block"])
-        self.assertGreaterEqual(gap, 3)
-        self.assertLessEqual(gap - 2, zerochat.MAX_SKILL_NAME_CHARS)
-        exact_name = "x" * (gap - 2)
+        # La coma, el espacio y los dos acentos graves aportan cuatro caracteres.
+        self.assertGreaterEqual(gap, 5)
+        self.assertLessEqual(gap - 4, zerochat.MAX_SKILL_NAME_CHARS)
+        exact_name = "x" * (gap - 4)
         _write_skill(self.skills_dir / "c4", exact_name, f"---\nname: {exact_name}\ndescription: Exact\n---\n")
         at_cut_limit = zerochat.discover_skills(self.ctx)
         self.assertEqual(len(at_cut_limit["block"]), zerochat.MAX_SKILLS_BLOCK_CHARS)
@@ -411,7 +413,7 @@ class SkillsDiscoveryTest(unittest.TestCase):
         self.assertEqual(sw_cats["cat-ag"]["skillCount"], 2)
         self.assertNotIn("s-ag", [s["name"] for s in sw_res["skills"]])
         self.assertNotIn("cat-ag", sw_res["block"])
-        self.assertIn("[cat-gen] (names only): s-gen", sw_res["block"])
+        self.assertIn("**cat-gen**\n`s-gen`", sw_res["block"])
         self.assertIn("- s-sw: Desc cat-sw", sw_res["block"])
         self.assertIn("- compartida: Visible", sw_res["block"])
 
@@ -444,7 +446,7 @@ class SkillsDiscoveryTest(unittest.TestCase):
         self.assertEqual({k: v["level"] for k, v in upd_cats.items()},
                          {"general": "names", "cat-gen": "names", "cat-sw": "hidden", "cat-ag": "active"})
         self.assertIn("- s-ag: Desc cat-ag", updated["block"])
-        self.assertIn("[general] (names only): personal", updated["block"])
+        self.assertIn("**General**\n`personal`", updated["block"])
         self.assertNotIn("cat-sw", updated["block"])
         self.assertNotIn("s-sw", [s["name"] for s in updated["skills"]])
         # Otro proyecto conserva sus defaults propios sin verse afectado.
