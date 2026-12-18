@@ -1,3 +1,4 @@
+import dataclasses
 import io
 import json
 import os
@@ -9,6 +10,13 @@ import unittest
 import unittest.mock
 from pathlib import Path
 from backend import ZEROCHAT_PY, use_data_dir, use_project, zerochat
+
+
+def patch_cli_models(api_type, list_models):
+    """Sustituye `list_models` del adaptador CLI `api_type` (la entrada de CLI_ADAPTERS) durante una prueba."""
+    adapter = dataclasses.replace(zerochat.CLI_ADAPTERS[api_type], list_models=list_models)
+    return unittest.mock.patch.dict(zerochat.CLI_ADAPTERS, {api_type: adapter})
+
 
 # Un agente ACP de mentira: guarda en FAKE_ACP_LOG lo que recibe y, según FAKE_ACP_MODE, pide permiso para un comando,
 # se queda esperando una cancelación o rechaza session/load. Los modos cp* imitan a Copilot: no nombra las herramientas
@@ -1121,9 +1129,9 @@ class AgyModelsTest(unittest.TestCase):
         with unittest.mock.patch.object(zerochat, "ACP_AGY_EXECUTABLE", str(Path(folder.name) / "no-existe")), \
                 self.assertRaises(zerochat.AcpError):
             zerochat.list_agy_models()
-        with unittest.mock.patch.object(zerochat, "list_agy_models", return_value=[{"id": "m", "name": "M"}]):
+        with patch_cli_models("agy-cli", list_models=lambda: [{"id": "m", "name": "M"}]):
             self.assertEqual(zerochat.LOCAL_METHODS["zerochat/cli/models"]({"type": "agy-cli"}, None)[0], {"models": [{"id": "m", "name": "M"}]})
-        with unittest.mock.patch.object(zerochat, "list_agy_models", side_effect=zerochat.AcpError("agy models failed")):
+        with patch_cli_models("agy-cli", list_models=unittest.mock.Mock(side_effect=zerochat.AcpError("agy models failed"))):
             self.assertIn("agy models failed", zerochat.LOCAL_METHODS["zerochat/cli/models"]({"type": "agy-cli"}, None)[1]["message"])
         self.assertEqual(zerochat.LOCAL_METHODS["zerochat/cli/models"]({"type": "otro"}, None)[1]["code"], zerochat.INVALID_PARAMS)
 
@@ -1315,7 +1323,7 @@ class CodexAdapterTest(unittest.TestCase):
         self.assertEqual(zerochat.list_codex_models(), [
             {"id": "gpt-6-luna", "name": "GPT-6-Luna", "reasoningLevels": ["low", "medium", "high"]},
         ])
-        with unittest.mock.patch.object(zerochat, "list_codex_models", return_value=[{"id": "gpt-6-luna", "name": "GPT-6-Luna"}]):
+        with patch_cli_models("codex-cli", list_models=lambda: [{"id": "gpt-6-luna", "name": "GPT-6-Luna"}]):
             self.assertEqual(zerochat.LOCAL_METHODS["zerochat/cli/models"]({"type": "codex-cli"}, None)[0],
                              {"models": [{"id": "gpt-6-luna", "name": "GPT-6-Luna"}]})
         cmd = zerochat._codex_mcp_override([{"name": "zerochat", "command": "/usr/bin/py", "args": ["z.py"],
@@ -1450,11 +1458,33 @@ class CodexAdapterTest(unittest.TestCase):
         self.assertEqual(events[1], {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "hola"}})
         self.assertEqual(len(collector.finished_steps()[0]["output"]), zerochat.ACP_STEP_OUTPUT_MAX)
 
+    def test_pausa_de_la_ejecucion_conserva_solo_la_primera_llamada_concurrente(self):
+        approval = json.dumps({"awaitingApproval": True, "toolName": "run_command", "arguments": {"command": "x"}})
+        question = json.dumps({"askUser": True, "question": "¿Plan?", "options": [{"label": "A"}, {"label": "B"}]})
+        for _ in range(200):
+            blocked, cancel = {}, threading.Event()
+            _, on_step = zerochat._cli_handlers(zerochat.RunSession(), None, cancel, blocked, {"events": 0})
+            barrier = threading.Barrier(2)
+
+            def step(call_id, output):
+                barrier.wait()
+                on_step({"sessionUpdate": "tool_call_update", "toolCallId": call_id, "rawOutput": output})
+            threads = [threading.Thread(target=step, args=("a", approval)), threading.Thread(target=step, args=("q", question))]
+            for thread in threads:
+                thread.start()
+            for thread in threads:
+                thread.join()
+            self.assertTrue(cancel.is_set())
+            if blocked["kind"] == "ask_user":
+                self.assertEqual((blocked["id"], blocked["tool"], blocked["args"]["question"]), ("q", "ask_user", "¿Plan?"))
+            else:
+                self.assertEqual((blocked["id"], blocked["tool"], blocked["args"]), ("a", "run_command", {"command": "x"}))
+
     def test_progreso_en_vivo_cli_acota_bufer_y_espacia_escrituras(self):
         published = []
         clock = [10.0]
         with unittest.mock.patch.object(zerochat.time, "monotonic", side_effect=lambda: clock[0]):
-            buf = zerochat._CliProgressBuffer(published.append, limit=zerochat.RUN_PROGRESS_TEXT_MAX, flush_interval=0.5)
+            buf = zerochat._CliProgressBuffer(published.append)
             # El primer texto sale al instante; los siguientes dentro del intervalo se agrupan.
             buf.add_text("hola ")
             buf.add_text("mundo")
@@ -1472,11 +1502,14 @@ class CodexAdapterTest(unittest.TestCase):
         # Borde exacto del búfer rodante: N entra entero, N+1 recorta por delante con "…" dejando N chars.
         n = zerochat.RUN_PROGRESS_TEXT_MAX
         exact = []
-        buf_exact = zerochat._CliProgressBuffer(exact.append, limit=n, flush_interval=0.0)
-        buf_exact.add_text("a" * n)
-        self.assertEqual(exact[-1], "a" * n)
-        self.assertNotIn("…", exact[-1])
-        buf_exact.add_text("b")
+        clock = [10.0]
+        with unittest.mock.patch.object(zerochat.time, "monotonic", side_effect=lambda: clock[0]):
+            buf_exact = zerochat._CliProgressBuffer(exact.append)
+            buf_exact.add_text("a" * n)
+            self.assertEqual(exact[-1], "a" * n)
+            self.assertNotIn("…", exact[-1])
+            clock[0] += 1.0
+            buf_exact.add_text("b")
         self.assertEqual(len(exact[-1]), n)
         self.assertTrue(exact[-1].startswith("…"))
         self.assertEqual(exact[-1], "…" + ("a" * (n - 2)) + "b")

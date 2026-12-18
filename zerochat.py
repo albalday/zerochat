@@ -17995,16 +17995,16 @@ CLI_ADAPTERS: dict[str, CliAdapter] = {
     # modo proyecto recibe las normas dos veces.
     AGY_CLI_TYPE: CliAdapter(
         requires_project_write=True,
-        work_dir=lambda: agy_work_dir(),
-        list_models=lambda: list_agy_models(),
+        work_dir=agy_work_dir,
+        list_models=list_agy_models,
         run_turn=run_agy_turn,
         slash_mode=("-p",),
         ask_user_note=AGY_ASK_USER_NOTE,
     ),
     CODEX_CLI_TYPE: CliAdapter(
         requires_project_write=False,
-        work_dir=lambda: codex_work_dir(),
-        list_models=lambda: list_codex_models(),
+        work_dir=codex_work_dir,
+        list_models=list_codex_models,
         run_turn=run_codex_turn,
         slash_mode=("exec", "--skip-git-repo-check"),
         uses_developer_instructions=True,
@@ -18013,8 +18013,8 @@ CLI_ADAPTERS: dict[str, CliAdapter] = {
     # Con --setting-sources "" no carga CLAUDE.md ni AGENTS.md del repositorio, haya o no modo proyecto.
     CLAUDE_CLI_TYPE: CliAdapter(
         requires_project_write=False,
-        work_dir=lambda: claude_work_dir(),
-        list_models=lambda: list_claude_models(),
+        work_dir=claude_work_dir,
+        list_models=list_claude_models,
         run_turn=run_claude_turn,
         slash_mode=("-p",),
         uses_developer_instructions=True,
@@ -18022,8 +18022,8 @@ CLI_ADAPTERS: dict[str, CliAdapter] = {
     # Copilot pide permiso también para editar dentro del proyecto; el manual va en el preámbulo, como con agy.
     COPILOT_CLI_TYPE: CliAdapter(
         requires_project_write=False,
-        work_dir=lambda: copilot_work_dir(),
-        list_models=lambda: list_copilot_models(),
+        work_dir=copilot_work_dir,
+        list_models=list_copilot_models,
         run_turn=run_copilot_turn,
         slash_mode=("-p",),
     ),
@@ -18220,11 +18220,8 @@ def _save(session: RunSession, stored: dict | None, history: list[dict]) -> str:
 class _CliProgressBuffer:
     """Búfer rodante en texto plano del progreso de un turno CLI, acotado al final en RUN_PROGRESS_TEXT_MAX."""
 
-    def __init__(self, publish: Callable[[str], None], *, limit: int = RUN_PROGRESS_TEXT_MAX,
-                 flush_interval: float = CLI_PROGRESS_FLUSH_SECONDS):
+    def __init__(self, publish: Callable[[str], None]):
         self._publish = publish
-        self._limit = limit
-        self._flush_interval = flush_interval
         self._lock = threading.Lock()
         self._text = ""
         self._after_tool = False
@@ -18237,8 +18234,8 @@ class _CliProgressBuffer:
         if not chunk:
             return
         self._text += chunk
-        if len(self._text) > self._limit:
-            self._text = "…" + self._text[-(self._limit - 1):]
+        if len(self._text) > RUN_PROGRESS_TEXT_MAX:
+            self._text = "…" + self._text[-(RUN_PROGRESS_TEXT_MAX - 1):]
 
     def add_tool(self, title: str) -> None:
         clean = title.strip()
@@ -18264,7 +18261,7 @@ class _CliProgressBuffer:
         if not snapshot or snapshot == self._last_published:
             return
         now = time.monotonic()
-        if not force and self._last_flush > 0 and (now - self._last_flush) < self._flush_interval:
+        if not force and self._last_flush > 0 and (now - self._last_flush) < CLI_PROGRESS_FLUSH_SECONDS:
             return
         self._last_published = snapshot
         self._last_flush = now
@@ -18275,6 +18272,16 @@ def _cli_handlers(session: RunSession, ctx, cancel: threading.Event, blocked: di
     """Callbacks de permisos y progreso en vivo de un turno CLI; `activity["events"]` cuenta lo que el agente hizo
     (pasos, texto o permisos), para saber si un fallo llegó antes de que hiciera nada."""
     progress = _CliProgressBuffer(session.set_step)
+    block_lock = threading.Lock()
+
+    def block(**fields) -> None:
+        """Registra la primera llamada que pausa la ejecución y cancela el turno: los permisos y los pasos llegan de
+        hilos distintos y una segunda no debe mezclarse con la primera."""
+        with block_lock:
+            if blocked:
+                return
+            blocked.update(fields)
+        cancel.set()
 
     def on_permission(call: dict) -> str:
         activity["events"] += 1
@@ -18282,9 +18289,7 @@ def _cli_handlers(session: RunSession, ctx, cancel: threading.Event, blocked: di
             # La llamada que la persona aprobó al reanudar pasa; otra que las reglas no decidan pausa la ejecución.
             if session.take_approved_call(tool, args):
                 return ACP_ALLOW
-            if not blocked:
-                blocked.update(id=call.get("toolCallId"), tool=tool, args=args, decision=decision)
-                cancel.set()
+            block(id=call.get("toolCallId"), tool=tool, args=args, decision=decision)
             return ACP_DENY
         return decide_acp_permission(
             call, ctx, ask, on_deny=lambda tool, reason: session.add_warning(f"{tool}: {reason}"),
@@ -18305,19 +18310,15 @@ def _cli_handlers(session: RunSession, ctx, cancel: threading.Event, blocked: di
         # agente, con su nombre, sus argumentos y la regla que se ofrece; ask_user cede el turno con la pregunta.
         raw_output = update.get("rawOutput")
         waiting = awaiting_approval_of(raw_output)
-        if waiting and not blocked:
-            blocked.update(id=update.get("toolCallId"), kind="tool_approval",
-                           tool=str(waiting.get("toolName") or ""),
-                           args=waiting.get("arguments") if isinstance(waiting.get("arguments"), dict) else {},
-                           payload=waiting)
-            cancel.set()
+        if waiting:
+            block(id=update.get("toolCallId"), kind="tool_approval", tool=str(waiting.get("toolName") or ""),
+                  args=waiting.get("arguments") if isinstance(waiting.get("arguments"), dict) else {}, payload=waiting)
             return
         asked = ask_user_of(raw_output)
-        if asked and not blocked:
-            blocked.update(id=update.get("toolCallId"), kind="ask_user", tool=ASK_USER_TOOL,
-                           args={"question": asked["question"], "options": asked["options"]},
-                           payload={"status": "shown_to_user", "note": str(asked.get("note") or "")})
-            cancel.set()
+        if asked:
+            block(id=update.get("toolCallId"), kind="ask_user", tool=ASK_USER_TOOL,
+                  args={"question": asked["question"], "options": asked["options"]},
+                  payload={"status": "shown_to_user", "note": str(asked.get("note") or "")})
 
     return on_permission, on_step
 
