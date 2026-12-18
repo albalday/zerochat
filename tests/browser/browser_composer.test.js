@@ -24,7 +24,7 @@ test('Browser UI - el modo proyecto se activa desde el diálogo de proyecto de l
     assert.equal(await page.textContent('#project-button-name'), await page.evaluate(() => window.ChatI18n.t('project_offline_label')));
 
     // Al abrir, el diálogo relee el proyecto (sin servidor vuelve a quedar sin carpeta): se fija antes de cada clic.
-    const setReady = () => page.evaluate(() => window.ChatState.setProjectContext({ status: 'ready', cwd: '/home/u/zerochat', rules: { content: 'r' } }));
+    const setReady = () => page.evaluate(() => window.ChatState.setProjectContext({ status: 'ready', cwd: '/home/u/zerochat' }));
     await setReady();
     await page.click('#btn-project');
     assert.equal(await page.locator('#project-modal').evaluate(el => el.open), true, 'El diálogo modal se abre con showModal');
@@ -118,7 +118,7 @@ test('Browser UI - el modo proyecto se activa desde el diálogo de proyecto de l
         window.__realRefresh = window.ChatProjectContext.refresh;
         window.ChatProjectContext.refresh = async () => window.ChatState.get('project');
       });
-      await page.evaluate(() => window.ChatState.setProjectContext({ status: 'ready', cwd: '/home/u/repo', rules: { content: 'r' } }));
+      await page.evaluate(() => window.ChatState.setProjectContext({ status: 'ready', cwd: '/home/u/repo' }));
       assert.equal(await page.locator('[data-project-action="updateRules"], [data-project-action="compact"], [data-project-action="reload"]').count(), 0,
         'Sin herramientas de escritura no hay acciones de normas; leer se refresca solo');
       await page.evaluate(() => {

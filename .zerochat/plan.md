@@ -82,7 +82,7 @@ Done when: un agente con notify avisa por ntfy/webhook o por correo con el enlac
 - [x] M111-T67 Fix skills audit F-01 to F-03: preserve catalog IDs, isolate invalid metadata and bound directory scans (2026-12-18)
 - [x] M111-T68 acp_run.py: cerrojo y block_once para blocked en _cli_handlers con prueba de concurrencia (audit-acp F-01); quitar de _CliProgressBuffer y CLI_ADAPTERS el código que solo usan las pruebas (F-05) (2026-12-18)
 - [x] M111-T69 acp.py: _write_lock propio en AcpClient con prueba de tuberías llenas (F-04); ensure_agy_settings atómico y OSError como AcpError (F-06); _answer responde error JSON-RPC ante cualquier excepción (2026-12-18)
-- [ ] M111-T70 Bloque de modo proyecto con una sola fuente en el backend, compartido por acp_run.py y el runner de Node (F-02)
+- [x] M111-T70 Bloque de modo proyecto con una sola fuente en el backend, compartido por acp_run.py y el runner de Node (F-02) (2026-12-18)
 - [ ] M111-T71 acp_tools.py: prueba de paridad (tests/architecture) de esquemas y topes de ask_user/render_chart con js/tools/builtin (F-03)
 
 ## M112 Consolidación de la memoria privada de los agentes tras la compactación del 2026-12-09: closed 2026-12-09

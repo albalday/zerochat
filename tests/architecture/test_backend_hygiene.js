@@ -90,18 +90,12 @@ test('Backend Higiene - el proceso no cambia de directorio ni lee el suyo fuera 
   assert.deepEqual(offenders, [], `Usa el SecurityContext del proyecto en lugar del directorio del proceso:\n${offenders.join('\n')}`);
 });
 
-test('Backend Higiene - paridad JS-Python de niveles de razonamiento, contexto de proyecto y contratos RAG', () => {
+test('Backend Higiene - paridad JS-Python de niveles de razonamiento y contratos RAG', () => {
   const Defaults = require('../../js/defaults.js');
-  const ProjectContext = require('../../js/project-context.js');
   const limits = fs.readFileSync(path.join(PY_DIR, 'core', 'limits.py'), 'utf8');
   const levels = limits.match(/^RUN_REASONING_LEVELS\s*=\s*\(([^)]*)\)/m);
   assert.ok(levels, 'RUN_REASONING_LEVELS debe existir en core/limits.py');
   assert.deepEqual(levels[1].split(',').map(level => level.trim().replace(/^"|"$/g, '')).filter(Boolean), Object.keys(Defaults.REASONING_LEVEL_LABEL_KEYS));
-  const filesystem = fs.readFileSync(path.join(PY_DIR, 'tools', 'filesystem.py'), 'utf8');
-  const cap = filesystem.match(/^PROJECT_CONTEXT_MAX_BYTES\s*=\s*(\d+)\s*$/m);
-  assert.ok(cap, 'PROJECT_CONTEXT_MAX_BYTES debe existir en tools/filesystem.py');
-  assert.equal(Number(cap[1]), ProjectContext.MAX_FILE_BYTES);
-
   const ragStore = fs.readFileSync(path.join(PY_DIR, 'rag', 'store.py'), 'utf8');
   const parsePySet = name => {
     const match = ragStore.match(new RegExp(`^${name}\\s*=\\s*frozenset\\(\\{([^}]*)\\}\\)`, 'm'));

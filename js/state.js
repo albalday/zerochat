@@ -103,8 +103,7 @@
         cwd: '',
         status: 'disabled',
         error: '',
-        rules: { content: '', truncated: false },
-        state: { content: '', truncated: false },
+        block: '',
         checkedAt: null
       }
     };
@@ -453,10 +452,6 @@
       return { ok: true, state: getState() };
     }
 
-    function normalizeProjectFile(file) {
-      return { content: typeof file?.content === 'string' ? file.content : '', truncated: file?.truncated === true };
-    }
-
     function setProjectContext(patch) {
       if (!patch || typeof patch !== 'object') throw new TypeError('[ChatState] setProjectContext: patch must be an object.');
       const next = Object.assign({}, state.project);
@@ -466,8 +461,7 @@
       }
       if (patch.cwd !== undefined) next.cwd = String(patch.cwd || '');
       if (patch.error !== undefined) next.error = String(patch.error || '');
-      if (patch.rules !== undefined) next.rules = normalizeProjectFile(patch.rules);
-      if (patch.state !== undefined) next.state = normalizeProjectFile(patch.state);
+      if (patch.block !== undefined) next.block = typeof patch.block === 'string' ? patch.block : '';
       if (patch.checkedAt !== undefined) next.checkedAt = Number.isFinite(patch.checkedAt) ? patch.checkedAt : null;
       setState({ project: next });
       return { ok: true, state: getState() };

@@ -147,13 +147,11 @@ test('ChatState - setProjectContext valida el estado y el cambio de conversació
   assert.throws(() => store.setProjectContext({ status: 'unknown' }), /invalid status/);
   assert.throws(() => store.setProjectContext(null), /must be an object/);
 
-  store.setProjectContext({ status: 'ready', cwd: '/repo', rules: { content: 'r', truncated: 'yes' } });
-  assert.deepEqual(store.get('project').rules, { content: 'r', truncated: false });
-  assert.deepEqual(store.get('project').state, { content: '', truncated: false });
-
+  store.setProjectContext({ status: 'ready', cwd: '/repo', block: 'Normas y estado' });
   store.replaceConversation({ sessionId: 'session_next', sessions: [], messages: [] });
   assert.equal(store.get('project').status, 'ready');
   assert.equal(store.get('project').cwd, '/repo');
+  assert.equal(store.get('project').block, 'Normas y estado');
 });
 
 test('ChatState - notificaciones reentrantes entre slices entregan el cambio y cortan bucles infinitos', () => {

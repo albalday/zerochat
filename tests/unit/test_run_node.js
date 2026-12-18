@@ -193,7 +193,7 @@ test('RunNode - submitComposerText pasa al bucle la carpeta del proyecto y, con 
   await RunNode.startHeadlessRun(['--port', '8284', '--token', 'test_tok', '--run', 'run_project_context']);
 
   t.mock.method(MCP.manager, 'request', async () => ({ success: true }));
-  const project = { cwd: '/repo/proyecto-b', status: 'ready', rules: { content: 'Normas', truncated: false }, state: { content: 'Estado', truncated: false } };
+  const project = { cwd: '/repo/proyecto-b', status: 'ready', block: 'Normas y estado' };
   const refresh = t.mock.method(ProjectContext, 'refresh', async () => {
     State.setProjectContext(project);
     return project;
@@ -220,8 +220,7 @@ test('RunNode - submitComposerText pasa al bucle la carpeta del proyecto y, con 
   assert.equal(refresh.mock.callCount(), 1, 'Solo con projectMode lee las normas y el estado antes del turno');
   assert.deepEqual(loops[0], { projectContext: null, projectDirectory: '/repo/proyecto-b' });
   assert.equal(loops[1].projectDirectory, '/repo/proyecto-b');
-  assert.equal(loops[1].projectContext.rules.content, 'Normas');
-  assert.equal(loops[1].projectContext.state.content, 'Estado');
+  assert.equal(loops[1].projectContext.block, project.block);
 });
 
 test('RunNode - submitComposerText devuelve errorKind model_unavailable solo sin pasos previos', async t => {

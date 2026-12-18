@@ -32,7 +32,7 @@ test('ContextCache - Jerarquía de prefijo en system prompt coloca base primero 
 test('ContextCache - el bloque del proyecto es estable: sigue a la base y precede a RAG y fecha', () => {
   const sys = ChatEngine.buildEffectiveMessages([{ role: 'user', content: 'Consulta' }], require('../../js/config-store.js').normalize({ systemDataPrompt: 'INSTRUCCION_BASE_MAESTRA' }), {
     currentRagSystemContext: 'CONTEXTO_RAG_VARIABLE',
-    projectContext: { status: 'ready', cwd: '/repo', rules: { content: 'NORMAS_PROYECTO' }, state: { content: '' } }
+    projectContext: { status: 'ready', cwd: '/repo', block: 'NORMAS_PROYECTO' }
   }).find(m => m.role === 'system').content;
 
   const baseIdx = sys.indexOf('INSTRUCCION_BASE_MAESTRA');

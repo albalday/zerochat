@@ -217,8 +217,7 @@ test('ChatEngine - executeAgentTurnLoop conserva evidencia RAG multimodal, orden
       projectContext: {
         status: 'ready',
         cwd: '/home/u/repo',
-        rules: { content: 'Project rules: AGENTS.md', truncated: false },
-        state: { content: '- Next step: tests', truncated: false }
+        block: '*Project mode:* rooted at /home/u/repo\nProject rules: AGENTS.md\n- Next step: tests'
       }
     });
 
@@ -338,8 +337,7 @@ test('ChatEngine - la siguiente petición tras deshacer el último turno con too
 const READY_PROJECT = {
   status: 'ready',
   cwd: '/home/u/repo',
-  rules: { content: 'Project rules: AGENTS.md', truncated: false },
-  state: { content: '- Next step: tests', truncated: false }
+  block: '*Project mode:* rooted at /home/u/repo\nProject rules: AGENTS.md\n- Next step: tests'
 };
 
 test('ChatEngine - el bloque del proyecto sigue tras compactación y antepone la nota de comandos terminados, también con imágenes', () => {

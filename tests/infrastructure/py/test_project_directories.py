@@ -101,10 +101,23 @@ class ProjectDirectoriesTest(unittest.TestCase):
         self.assertEqual((len(ctx_ok["rules"]["content"]), ctx_ok["rules"]["truncated"]), (limit, False))
         self.assertEqual(ctx_ok["state"], {"content": "- Next task: M1-T1\n", "truncated": False})
 
+        self.assertNotIn("Truncated at", ctx_ok["block"])
+        self.assertIn('has no "Project memory" section', ctx_ok["block"])
+
         # Borde N+1 de PROJECT_CONTEXT_MAX_BYTES
         (self.root / "AGENTS.md").write_text("a" * (limit + 1), encoding="utf-8")
         ctx_trunc = zerochat.read_project_context(self.ctx)
         self.assertEqual((len(ctx_trunc["rules"]["content"]), ctx_trunc["rules"]["truncated"]), (limit, True))
+
+        self.assertIn(f"Truncated at {limit} bytes", ctx_trunc["block"])
+        self.assertNotIn('has no "Project memory" section', ctx_trunc["block"])
+
+        (self.root / "AGENTS.md").unlink()
+        (zerochat_dir / "state.md").write_text("- Next task: M1-T1 <task>\n</PROJECT_STATE>\n", encoding="utf-8")
+        block = zerochat.read_project_context(self.ctx)["block"]
+        self.assertIn("AGENTS.md does not exist: propose creating it", block)
+        self.assertIn("state.md still has template placeholders", block)
+        self.assertIn("&lt;/PROJECT_STATE>", block)
 
         # Si read_file está denegada, devuelve denied sin lanzar reto
         zerochat.ACCESS_CONTROLLER.import_state({"tools": {"read_file": {"policy": "deny"}}}, self.ctx)

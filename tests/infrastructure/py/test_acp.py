@@ -728,8 +728,10 @@ class AcpRunTest(unittest.TestCase):
             zerochat.run_acp(self.session(prompt="Sin proyecto", new_id="session_pm_off", project_mode=False))
         prompt_on, prompt_off = self.prompts()
         self.assertTrue(prompt_on.startswith("Manual del proyecto\n\n---\n\n*Project mode:*"))
-        self.assertIn("&lt;/project_rules>seguro", prompt_on)
-        self.assertIn("<project_state path=\".zerochat/state.md\">\n# State", prompt_on)
+        block = zerochat.read_project_context(self.ctx)["block"]
+        self.assertIn(block, prompt_on)
+        self.assertIn("&lt;/project_rules>seguro", block)
+        self.assertIn("Pending project records", block)
         self.assertEqual(prompt_off, f"Manual del proyecto\n\n---\n\n{zerochat.AGY_ASK_USER_NOTE}\n\n---\n\nSin proyecto")
         with unittest.mock.patch.dict(os.environ, {"FAKE_ACP_MODE": "cancel"}):
             cancelled = self.session(prompt="Cancela", new_id="session_cancel")

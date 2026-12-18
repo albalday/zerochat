@@ -29,17 +29,7 @@ function contextResponse(files, cwd, decide) {
   const rawState = files[statePath];
   if (rawState instanceof Error) throw rawState;
   if (typeof rawState === 'object' && rawState.success === false) return { status: 'error', error: rawState.error };
-  const toEntry = val => {
-    if (!val) return { content: '', truncated: false };
-    return typeof val === 'string' ? { content: val, truncated: false } : { content: val.content || '', truncated: Boolean(val.truncated) };
-  };
-  const rulesPath = `${cwd}/AGENTS.md`;
-  const rawRules = decide({ path: rulesPath }) === 'allow' ? files[rulesPath] : null;
-  return {
-    status: 'ok',
-    rules: rawRules && typeof rawRules === 'object' && rawRules.success === false ? { content: '', truncated: false } : toEntry(rawRules),
-    state: toEntry(rawState)
-  };
+  return { status: 'ok', block: 'Bloque devuelto por el servidor' };
 }
 
 function mockTemplateFetch() {
@@ -114,39 +104,24 @@ test('ProjectContext.refresh - estados previos (desactivado, sin servidor o read
   assert.equal(missing.state.get('project').cwd, '/repo');
 });
 
-test('ProjectContext.refresh - lee normas y estado en una sola llamada zerochat/project/context, o usa la instantánea de initialize/set_directory, y sin AGENTS.md sigue activo', async () => {
+test('ProjectContext.refresh - usa el bloque del servidor en una sola llamada o desde la instantánea de initialize/set_directory', async () => {
   const { context, calls, state } = createHarness({
     files: {
       '/repo/.zerochat/task.py': '# helper',
-      '/repo/AGENTS.md': { success: true, content: '# Rules', truncated: true },
       '/repo/.zerochat/state.md': '- Next task: M1-T2 tests'
     }
   });
   await context.refresh();
   const project = state.get('project');
   assert.equal(project.status, 'ready');
-  assert.deepEqual(project.rules, { content: '# Rules', truncated: true });
-  assert.deepEqual(project.state, { content: '- Next task: M1-T2 tests', truncated: false });
   assert.deepEqual(calls, [{ method: 'zerochat/project/context', params: {} }]);
-  assert.match(ProjectContext.buildPromptBlock(project), /- Next task: M1-T2 tests/);
+  assert.equal(ProjectContext.buildPromptBlock(project), 'Bloque devuelto por el servidor');
 
-  // Si initialize o set_directory entregó la instantánea del proyecto, refresh la consume sin llamar por red
-  const fromSnapshot = createHarness({
-    snapshot: {
-      status: 'ok',
-      rules: { content: '# Rules from init', truncated: false },
-      state: { content: '- Next task: M1-T3', truncated: false }
-    }
-  });
+  const block = 'Bloque de la instantánea';
+  const fromSnapshot = createHarness({ snapshot: { status: 'ok', block } });
   await fromSnapshot.context.refresh();
   assert.equal(fromSnapshot.calls.length, 0);
-  assert.equal(fromSnapshot.state.get('project').rules.content, '# Rules from init');
-
-  // Sin AGENTS.md el proyecto sigue activo con normas vacías (el bloque pide crearlo).
-  const noRules = createHarness({ files: { '/repo/.zerochat/task.py': 'helper', '/repo/.zerochat/state.md': 'state' } });
-  await noRules.context.refresh();
-  assert.equal(noRules.state.get('project').status, 'ready');
-  assert.equal(noRules.state.get('project').rules.content, '');
+  assert.equal(ProjectContext.buildPromptBlock(fromSnapshot.state.get('project')), block);
 });
 
 test('ProjectContext.refresh - si la lectura de state.md falla, es denegada o queda unavailable, no publica estado listo', async (t) => {
