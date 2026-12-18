@@ -4,19 +4,21 @@ from __future__ import annotations
 
 import json
 import os
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from pathlib import Path
 
 from core.environment import get_skills_dir
 from core.limits import MAX_SKILL_CATALOGS, SKILL_CATALOG_LEVELS
 from security.context import SecurityContext, conversation_project
 from security.controller import ACCESS_CONTROLLER
-from storage.db import get_project_environment
+from storage.db import get_project_environment, valid_skill_catalog_id
 
 SKILL_FILE_NAME = "SKILL.md"
 CATALOG_META_FILE_NAME = "catalog.json"
 GENERAL_CATALOG_ID = "general"
 MAX_SKILLS_PER_CATALOG = 200
+# Margen para carpetas no válidas, duplicados y archivos auxiliares en cada directorio.
+MAX_SKILL_SCAN_ENTRIES = 2 * (MAX_SKILL_CATALOGS + MAX_SKILLS_PER_CATALOG)
 MAX_SKILL_HEADER_BYTES = 8192
 MAX_SKILL_NAME_CHARS = 64
 MAX_SKILL_DESCRIPTION_CHARS = 500
@@ -150,7 +152,7 @@ def _read_catalog_json(catalog_dir: Path, can_read: Callable[[Path | str], bool]
         return None
     try:
         parsed = json.loads(raw.decode("utf-8"))
-    except (UnicodeDecodeError, json.JSONDecodeError):
+    except (ValueError, RecursionError):
         return None
     return parsed if isinstance(parsed, dict) else None
 
@@ -236,18 +238,22 @@ def _read_skill_entry(
     return {"name": name, "description": description, "path": str(skill_file), "catalog": catalog_id, "relDir": rel_dir}
 
 
-def _list_subdirs(directory: Path) -> list[os.DirEntry[str]]:
-    """Lista subdirectorios visibles de primer nivel ordenados alfabéticamente."""
+def _skill_subdirs(directory: Path) -> tuple[list[Path], bool]:
+    """Acota las entradas examinadas antes de consultar el tipo o de ordenar las carpetas."""
+    dirs: list[Path] = []
+    truncated = False
     try:
-        with os.scandir(directory) as it:
-            entries = [
-                entry for entry in it
-                if not entry.name.startswith(".") and entry.is_dir()
-            ]
+        with os.scandir(directory) as entries:
+            for index, entry in enumerate(entries):
+                if index == MAX_SKILL_SCAN_ENTRIES:
+                    truncated = True
+                    break
+                if not entry.name.startswith(".") and entry.is_dir():
+                    dirs.append(Path(entry.path))
     except OSError:
-        return []
-    entries.sort(key=lambda entry: (entry.name.lower(), entry.name))
-    return entries
+        return [], False
+    dirs.sort(key=lambda path: (path.name.lower(), path.name))
+    return dirs, truncated
 
 
 def detect_project_type(ctx: SecurityContext) -> str:
@@ -392,30 +398,31 @@ def _has_skill_file(directory: Path) -> bool:
         return False
 
 
-def _group_catalog_dirs(top_entries: list[os.DirEntry[str]], root: Path) -> list[tuple[str, Path, list[Path]]]:
-    """Agrupa las carpetas de skills candidatas por catálogo, colocando `general` primero y el resto ordenado."""
-    grouped: dict[str, tuple[Path, list[Path]]] = {}
-    for entry in top_entries:
-        entry_dir = Path(entry.path)
-        if _has_skill_file(entry_dir):
-            _, dirs = grouped.setdefault(GENERAL_CATALOG_ID, (root / GENERAL_CATALOG_ID, []))
-            dirs.append(entry_dir)
+def _catalog_dirs(top: list[Path], requested: str | None = None) -> Iterator[tuple[str, list[Path], bool]]:
+    """Agrupa las sueltas con general y abre los demás catálogos de uno en uno."""
+    loose: list[Path] = []
+    catalogs: list[Path] = []
+    general = None
+    for path in top:
+        if requested not in (None, GENERAL_CATALOG_ID, path.name):
             continue
-        subdirs = [Path(sub.path) for sub in _list_subdirs(entry_dir)]
-        if not subdirs:
-            continue
-        cid = GENERAL_CATALOG_ID if entry.name == GENERAL_CATALOG_ID else entry.name
-        _, dirs = grouped.setdefault(cid, (entry_dir, []))
-        dirs.extend(subdirs)
+        if _has_skill_file(path):
+            loose.append(path)
+        elif path.name == GENERAL_CATALOG_ID:
+            general = path
+        elif requested != GENERAL_CATALOG_ID and valid_skill_catalog_id(path.name):
+            catalogs.append(path)
 
-    ordered_cids = sorted(grouped, key=lambda cid: (0 if cid == GENERAL_CATALOG_ID else 1, cid.lower(), cid))
-    result: list[tuple[str, Path, list[Path]]] = []
-    for cid in ordered_cids:
-        catalog_dir, skill_dirs = grouped[cid]
-        if cid == GENERAL_CATALOG_ID:
-            skill_dirs.sort(key=lambda path: (path.name.lower(), path.name, path.as_posix()))
-        result.append((cid, catalog_dir, skill_dirs))
-    return result
+    if requested is None or requested == GENERAL_CATALOG_ID:
+        truncated = False
+        if general is not None:
+            nested, truncated = _skill_subdirs(general)
+            loose.extend(nested)
+            loose.sort(key=lambda path: (path.name.lower(), path.name, path.as_posix()))
+        yield GENERAL_CATALOG_ID, loose, truncated
+    for path in catalogs:
+        dirs, truncated = _skill_subdirs(path)
+        yield path.name, dirs, truncated
 
 
 def _collect_catalog_skills(
@@ -449,13 +456,12 @@ def discover_skills(ctx: SecurityContext) -> dict:
     root = get_skills_dir()
     if not root.is_dir():
         return empty
-    top_entries = _list_subdirs(root)
+    top_entries, catalogs_truncated = _skill_subdirs(root)
     if not top_entries:
-        return empty
+        return {**empty, "catalogsTruncated": catalogs_truncated}
 
     can_read = ACCESS_CONTROLLER.create_file_path_checker(ctx)
     configured_levels = get_project_environment(ctx.key).get("skillCatalogLevels") or {}
-    grouped_catalogs = _group_catalog_dirs(top_entries, root)
 
     seen_visible: set[str] = set()
     items_by_catalog: dict[str, list[dict[str, str]]] = {}
@@ -463,9 +469,9 @@ def discover_skills(ctx: SecurityContext) -> dict:
     catalog_counts: dict[str, int] = {}
     catalog_truncated: dict[str, bool] = {}
     ordered_cids: list[str] = []
-    catalogs_truncated = False
 
-    for cid, catalog_dir, skill_dirs in grouped_catalogs:
+    for cid, skill_dirs, scan_cut in _catalog_dirs(top_entries):
+        catalogs_truncated |= scan_cut
         if len(ordered_cids) >= MAX_SKILL_CATALOGS:
             probe, _ = _collect_catalog_skills(cid, skill_dirs, root, can_read, limit=1)
             if probe:
@@ -479,12 +485,12 @@ def discover_skills(ctx: SecurityContext) -> dict:
         if not cat_skills:
             continue
 
-        meta = _read_catalog_metadata(catalog_dir, cid, can_read)
+        meta = _read_catalog_metadata(root / cid, cid, can_read)
         level, default_level = _resolve_catalog_level(meta, project_type, configured_levels)
         ordered_cids.append(cid)
         catalogs_meta[cid] = {**meta, "level": level, "defaultLevel": default_level}
         catalog_counts[cid] = len(cat_skills)
-        catalog_truncated[cid] = is_truncated
+        catalog_truncated[cid] = is_truncated or scan_cut
 
         if level != "hidden":
             visible_items = [item for item in cat_skills if item["name"] not in seen_visible]
@@ -534,15 +540,18 @@ def discover_skills(ctx: SecurityContext) -> dict:
         "block": block,
     }
 
+
 def catalog_entries(catalog: str, ctx: SecurityContext) -> list[dict]:
+    if not isinstance(catalog, str) or not valid_skill_catalog_id(catalog):
+        return []
     root = get_skills_dir()
-    for cid, _, dirs in _group_catalog_dirs(_list_subdirs(root), root):
-        if cid == catalog:
-            entries, _ = _collect_catalog_skills(
-                cid, dirs, root, ACCESS_CONTROLLER.create_file_path_checker(ctx), limit=MAX_SKILLS_PER_CATALOG
-            )
-            writable = ACCESS_CONTROLLER.create_file_path_checker(ctx, write=True)
-            return [{**item, "writable": writable(item["path"])} for item in entries]
+    top, _ = _skill_subdirs(root)
+    for cid, dirs, _ in _catalog_dirs(top, catalog):
+        entries, _ = _collect_catalog_skills(
+            cid, dirs, root, ACCESS_CONTROLLER.create_file_path_checker(ctx), limit=MAX_SKILLS_PER_CATALOG
+        )
+        writable = ACCESS_CONTROLLER.create_file_path_checker(ctx, write=True)
+        return [{**item, "writable": writable(item["path"])} for item in entries]
     return []
 
 

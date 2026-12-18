@@ -1,5 +1,9 @@
 # Auditoría desde M111-T52 · 18 de diciembre de 2026
 
+## Seguimiento
+
+M111-T67 corrigió F-01, F-02 y F-03 con pruebas de regresión. El usuario confirmó que el comportamiento de los comandos `/` descrito en F-04 ya estaba asumido según M114-D1. Se conserva debajo el diagnóstico original.
+
 ## Alcance y línea base
 
 ZeroChat 11.49.1 en `dev`. Comparación desde `b689a9b3`, padre de la planificación `86731ab2`, hasta `ea0d8d98` más los 17 archivos con cambios locales de M114. El rango abarca 60 archivos. Se revisaron el descubrimiento, los permisos, la edición y la persistencia de skills, la interfaz y el envío de comandos CLI.

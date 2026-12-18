@@ -526,6 +526,55 @@ class SkillsDiscoveryTest(unittest.TestCase):
         self.assertEqual(by_cat["bytes-ok"]["displayName"], "Exacto")
         self.assertEqual(by_cat["bytes-over"]["displayName"], "bytes-over")
 
+    @unittest.skipIf(os.name == "nt", "Windows normaliza los espacios finales")
+    def test_ocultar_catalogo_con_espacio_no_cambia_otro(self):
+        for catalog, name in (("ops", "first"), ("ops ", "second")):
+            _write_skill(self.skills_dir, f"{catalog}/{name}", f"---\nname: {name}\ndescription: Skill\n---\n")
+        zerochat.save_project_environment(self.ctx.key, {"skillCatalogLevels": {"ops ": "hidden"}})
+        data = zerochat.discover_skills(self.ctx)
+        self.assertEqual({cat["id"]: cat["level"] for cat in data["catalogs"]}, {"ops": "active", "ops ": "hidden"})
+        self.assertEqual([skill["name"] for skill in data["skills"]], ["first"])
+
+    def test_metadatos_no_decodificables_no_interrumpen_guardado(self):
+        for name in ("ops", "other"):
+            _write_skill(self.skills_dir, f"{name}/{name}", f"---\nname: {name}\ndescription: Skill\n---\n")
+        meta = self.skills_dir / "ops" / zerochat.CATALOG_META_FILE_NAME
+        meta.write_text('{"extra":' + "1" * 5000 + "}", encoding="utf-8")
+        levels = {"other": "names"}
+        result, error, _ = zerochat.dispatch_local(
+            "zerochat/project/environment/set", {"skillCatalogLevels": levels}, self.ctx)
+        self.assertIsNone(error)
+        self.assertEqual(result["projectEnvironment"]["skillCatalogLevels"], levels)
+        self.assertEqual([item["name"] for item in result["skills"]["skills"]], ["ops", "other"])
+
+    def test_escaneo_acotado_antes_de_filtrar_y_consulta_aislada(self):
+        limit = zerochat.MAX_SKILL_SCAN_ENTRIES
+        catalog = self.skills_dir / "ops"
+        for index in range(limit):
+            _write_skill(catalog, str(index), "---\nname: dup\ndescription: Duplicada\n---\n")
+        _write_skill(self.skills_dir, "other/extra", "---\nname: extra\ndescription: Otra\n---\n")
+        exact = zerochat.discover_skills(self.ctx)
+        self.assertFalse(exact["catalogsTruncated"])
+        self.assertFalse(exact["catalogs"][0]["truncated"])
+        (catalog / "empty").mkdir()
+        with mock.patch.object(zerochat, "_read_skill_entry", wraps=zerochat._read_skill_entry) as read:
+            over = zerochat.discover_skills(self.ctx)
+        self.assertLessEqual(read.call_count, limit + 1)  # Incluye la skill de other.
+        self.assertTrue(over["catalogsTruncated"])
+        self.assertTrue(over["catalogs"][0]["truncated"])
+        with mock.patch.object(os, "scandir", wraps=os.scandir) as scan:
+            entries = zerochat.catalog_entries("other", self.ctx)
+        self.assertEqual([item["name"] for item in entries], ["extra"])
+        self.assertNotIn(mock.call(catalog), scan.call_args_list)
+
+        shutil.rmtree(self.skills_dir)
+        self.skills_dir.mkdir()
+        for index in range(limit):
+            (self.skills_dir / str(index)).touch()
+        self.assertFalse(zerochat.discover_skills(self.ctx)["catalogsTruncated"])
+        (self.skills_dir / "extra").touch()
+        self.assertTrue(zerochat.discover_skills(self.ctx)["catalogsTruncated"])
+
     def test_topes_escaneo_catalogos_y_skills_por_catalogo(self):
         # Borde MAX_SKILLS_PER_CATALOG en un catálogo con carpeta propia (N sin truncar, N+1 trunca).
         cat_dir = self.skills_dir / "grande"

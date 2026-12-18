@@ -148,7 +148,7 @@ test('ChatConfig - solo el entorno de general se respalda, normalizado, para usa
     enabledTools: { search_web: false, bad: 'nope' },
     mcpServers: [' mail ', 'mail', 'brave'],
     browserConfig: ['no es un objeto'],
-    skillCatalogLevels: { hermes: 'names', bad: 'other' },
+    skillCatalogLevels: { hermes: 'names', 'hermes ': 'hidden', ['__proto__']: 'active', bad: 'other' },
     updatedAt: 100
   });
   assert.deepEqual(ChatConfig.getGeneralEnvironment(), {
@@ -157,7 +157,7 @@ test('ChatConfig - solo el entorno de general se respalda, normalizado, para usa
     mcpServers: ['mail', 'brave'],
     browserConfig: null,
     serverRagBranchIds: [],
-    skillCatalogLevels: { hermes: 'names' },
+    skillCatalogLevels: { hermes: 'names', 'hermes ': 'hidden', ['__proto__']: 'active' },
     updatedAt: 100
   });
 });

@@ -304,9 +304,8 @@
     const feedback = pane.querySelector('#skills-feedback');
     feedback.textContent = '';
     const currentLevels = getConfig().getActive().skillCatalogLevels || {};
-    const nextLevels = { ...currentLevels };
+    const nextLevels = { ...currentLevels, [catalogId]: level };
     if (defaultLevel && level === defaultLevel) delete nextLevels[catalogId];
-    else nextLevels[catalogId] = level;
 
     const sequence = ++refreshSequence;
     saving = true;

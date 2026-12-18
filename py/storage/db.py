@@ -1378,6 +1378,11 @@ def _validate_rag_branch_ids(raw) -> list[str]:
     return unique_items
 
 
+def valid_skill_catalog_id(key: str) -> bool:
+    """La clave representa el nombre literal de una carpeta, incluidos los espacios."""
+    return bool(key.strip()) and len(key) <= MAX_PROJECT_TOOL_ID_LENGTH and not key.startswith(".") and "/" not in key and "\\" not in key
+
+
 def _validate_skill_catalog_levels(raw) -> dict[str, str]:
     """Niveles de visibilidad por catálogo de skills (`active`, `names`, `hidden`)."""
     if not isinstance(raw, dict):
@@ -1386,12 +1391,11 @@ def _validate_skill_catalog_levels(raw) -> dict[str, str]:
         raise ValueError(f"skillCatalogLevels no puede superar {MAX_PROJECT_SKILL_CATALOGS} catálogos")
     cleaned: dict[str, str] = {}
     for key, value in raw.items():
-        clean_key = _clean_project_tool_id(key, "skillCatalogLevels")
-        if clean_key.startswith(".") or "/" in clean_key or "\\" in clean_key:
-            raise ValueError(f"Identificador de catálogo no válido: '{clean_key}'")
+        if not isinstance(key, str) or not valid_skill_catalog_id(key):
+            raise ValueError(f"Identificador de catálogo no válido: '{key}'")
         if not isinstance(value, str) or value not in SKILL_CATALOG_LEVELS:
-            raise ValueError(f"Nivel de catálogo no válido para '{clean_key}': {value!r}")
-        cleaned[clean_key] = value
+            raise ValueError(f"Nivel de catálogo no válido para '{key}': {value!r}")
+        cleaned[key] = value
     return cleaned
 
 

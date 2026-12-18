@@ -48,12 +48,9 @@
   /** Niveles de visibilidad de catálogos de skills por proyecto (`active`, `names`, `hidden`). */
   function normalizeSkillCatalogLevels(value) {
     if (!value || typeof value !== 'object' || Array.isArray(value)) return {};
-    const levels = {};
-    for (const [key, val] of Object.entries(value)) {
-      const cleanKey = String(key || '').trim();
-      if (cleanKey && Defaults.SKILL_CATALOG_LEVELS.includes(val)) levels[cleanKey] = val;
-    }
-    return levels;
+    return Object.fromEntries(Object.entries(value).filter(
+      ([key, level]) => key.trim() && Defaults.SKILL_CATALOG_LEVELS.includes(level)
+    ));
   }
 
   /** Navegador de Playwright del proyecto tal como lo valida el servidor, o null si no lo hay. */
