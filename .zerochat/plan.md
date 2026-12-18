@@ -97,4 +97,4 @@ Done when: un comando compatible se ejecuta en la sesión CLI de la conversació
 - [x] M114-T2 Enrutar los comandos escritos en el chat al adaptador y a la sesión del perfil seleccionado, respetando los permisos del proyecto y mostrando el resultado o el motivo por el que el comando no está disponible. (2026-12-18)
 - [ ] M114-T3 Verificar /usage donde esté disponible, los comandos no admitidos y la continuidad de la sesión. Documentar el uso y la cobertura por perfil en la ayuda en español e inglés.
 - [x] M114-T4 Publicar la versión 11.51.0 en master y PyPI (2026-12-18)
-- [ ] M114-T5 Publicar versión 11.52.0 en master y PyPI
+- [x] M114-T5 Publicar versión 11.52.0 en master y PyPI (2026-12-18)
