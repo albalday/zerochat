@@ -1114,7 +1114,7 @@
         connection: { endpoint, endpointReadOnly: true, credentials: false },
         capabilities: {
           modelListing: true, temperature: false, contextWindow: false,
-          reasoning: true, serverOnly: true, modelOptional: true, requiresProjectWrite
+          reasoning: true, serverOnly: true, modelOptional: true, requiresProjectWrite, slashCommands: true
         }
       });
     }

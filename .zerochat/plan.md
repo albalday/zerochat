@@ -88,6 +88,6 @@ Done when: un agente con notify avisa por ntfy/webhook o por correo con el enlac
 ## M114 Comandos `/` en perfiles CLI
 Goal: Ejecutar desde el chat de ZeroChat los comandos nativos que admite el perfil CLI seleccionado, como `/usage` para consultar el consumo cuando esté disponible.
 Done when: un comando compatible se ejecuta en la sesión CLI de la conversación y su resultado aparece en el chat. Los comandos no disponibles tienen una respuesta explícita y se mantienen las reglas de permisos del proyecto. La ayuda en español e inglés recoge los comandos admitidos y sus límites por perfil.
-- [ ] M114-T1 Comprobar qué comandos y argumentos exponen por protocolo agy-cli, codex-cli, claude-cli y copilot-cli, empezando por /usage.
-- [ ] M114-T2 Enrutar los comandos escritos en el chat al adaptador y a la sesión del perfil seleccionado, respetando los permisos del proyecto y mostrando el resultado o el motivo por el que el comando no está disponible.
+- [x] M114-T1 Comprobar qué comandos y argumentos exponen por protocolo agy-cli, codex-cli, claude-cli y copilot-cli, empezando por /usage. (2026-12-18)
+- [x] M114-T2 Enrutar los comandos escritos en el chat al adaptador y a la sesión del perfil seleccionado, respetando los permisos del proyecto y mostrando el resultado o el motivo por el que el comando no está disponible. (2026-12-18)
 - [ ] M114-T3 Verificar /usage donde esté disponible, los comandos no admitidos y la continuidad de la sesión. Documentar el uso y la cobertura por perfil en la ayuda en español e inglés.

@@ -52,6 +52,10 @@
       <li><strong>Repository instructions.</strong> In project mode ZeroChat passes the agent <code>AGENTS.md</code> and the project state. Outside it, <code>codex</code> and <code>copilot</code> read the repository's <code>AGENTS.md</code> by themselves (<code>copilot</code> also <code>CLAUDE.md</code>, <code>GEMINI.md</code> and <code>.github/instructions</code>), and in project mode they do not, so they do not get them twice. <code>agy</code> always reads <code>AGENTS.md</code> and <code>GEMINI.md</code>, in project mode too, because it cannot be turned off. <code>claude</code> never reads <code>CLAUDE.md</code> or <code>AGENTS.md</code>: it loads nothing from the project's configuration.</li>
       <li><strong>Agy over SSH.</strong> If you start the server from an SSH session, <code>agy</code> may not find its session (it looks for its token in the desktop keyring); the error shows in the run.</li>
       </ul>
+      <h3 id="cli-slash">Commands that start with <code>/</code></h3>
+      <p>Type <code>/usage</code> in a chat with a CLI profile to pass it as a single argument to the program from the project directory. Agy, Claude and Copilot run with <code>-p</code> and Codex runs with <code>exec</code>. The chat shows <code>stdout</code> and <code>stderr</code> together as plain text.</p>
+      <p>The CLI decides how to interpret the argument. In testing, Agy returned quota figures and Claude reported that it was using the subscription. Codex treated <code>/status</code> as a message to the model and can consume quota. Support for <code>/usage</code> in Copilot is unverified.</p>
+      <p>Project rules authorize the launch through <code>run_command</code>. The process uses the CLI’s native settings and permissions for that call. The chat’s agent session remains available for regular messages. On Windows, this feature requires the CLI’s <code>.exe</code> executable.</p>
     </div>
 
     <div class="card">

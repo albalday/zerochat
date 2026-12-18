@@ -917,4 +917,21 @@ test('GenerationController - agy-cli pide confirmacion modal cuando falta permis
   assert.equal(confirmCalls, 2);
   assert.equal(savedCalls, 1);
   assert.equal(startPayload.allowProjectWrite, true);
+
+  State.set('mcp', { serverRuns: [], focusRun: null });
+  const command = '/usage "literal"  ';
+  const slash = await GenerationController.handleSendMessage({
+    elements: { userInput: { value: command }, generationStatus: {} },
+    runOnServer: true,
+    appendUserMessage: () => 'u3',
+    createAssistantMessagePlaceholder: () => ({}),
+    saveCurrentSession: async () => { savedCalls += 1; },
+    startServerRun: async payload => { startPayload = payload; return { run_id: 'r3' }; }
+  });
+  assert.equal(slash.serverRun, true);
+  assert.equal(confirmCalls, 2);
+  assert.equal(startPayload.allowProjectWrite, false);
+  assert.deepEqual(State.get('messages').at(-1), {
+    id: 'u3', role: 'user', content: command, cliCommand: true
+  });
 });

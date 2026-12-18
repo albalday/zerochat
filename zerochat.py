@@ -9528,7 +9528,8 @@ class JobManager:
             except OSError:
                 pass
 
-    def start(self, command: str, background: bool, project: SecurityContext, key: str | None = None) -> CommandJob:
+    def start(self, command: str, background: bool, project: SecurityContext, key: str | None = None,
+              *, invocation: tuple[list[str], dict[str, str]] | None = None) -> CommandJob:
         if not isinstance(command, str) or not command.strip():
             raise ValueError("The command is empty.")
         if key is not None and not (isinstance(key, str) and JOB_KEY_PATTERN.fullmatch(key)):
@@ -9555,7 +9556,7 @@ class JobManager:
             job = CommandJob(job_id, key, command, project, background, self._session_dir() / f"job-{job_id}.log")
             self._jobs[job_id] = job
         try:
-            self._launch(job)
+            self._launch(job, invocation)
         except Exception:
             with self._lock:
                 self._jobs.pop(job_id, None)
@@ -9567,8 +9568,11 @@ class JobManager:
         notify_live_change()
         return job
 
-    def _launch(self, job: CommandJob):
-        if DETECTED_OS == "windows":
+    def _launch(self, job: CommandJob, invocation: tuple[list[str], dict[str, str]] | None):
+        env = {**{k: v for k, v in os.environ.items() if not k.startswith("ZEROCHAT_RUN_")}, "PYTHONUNBUFFERED": "1"}
+        if invocation is not None:
+            argv, env = invocation
+        elif DETECTED_OS == "windows":
             job.runner_path = job.log_path.with_suffix(".ps1")
             job.runner_path.write_text(_powershell_runner(job.command), encoding="utf-8")
             argv = [_powershell_executable(), "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", str(job.runner_path)]
@@ -9583,7 +9587,7 @@ class JobManager:
             stderr=subprocess.STDOUT,
             # La salida va a un pipe, no a una terminal: sin esto Python la retiene en el búfer hasta salir
             # y ni la tarjeta, ni check_command, ni su pattern ven nada mientras el programa trabaja.
-            env={**{k: v for k, v in os.environ.items() if not k.startswith("ZEROCHAT_RUN_")}, "PYTHONUNBUFFERED": "1"},
+            env=env,
             start_new_session=DETECTED_OS != "windows" and hasattr(os, "setsid")
         )
         if DETECTED_OS == "windows":
@@ -13397,6 +13401,7 @@ ZEROCHAT_RUN_SUBAGENTS_ENV = "ZEROCHAT_RUN_SUBAGENTS"
 # Nivel de razonamiento que pasa start_server_run al hijo de un chat en servidor.
 ZEROCHAT_RUN_REASONING_ENV = "ZEROCHAT_RUN_REASONING"
 # Aprobación explícita en el modal de la interfaz para que agy escriba en el proyecto sin regla W.
+ZEROCHAT_RUN_CHAT_ENV = "ZEROCHAT_RUN_CHAT"
 ZEROCHAT_RUN_PROJECT_WRITE_ENV = "ZEROCHAT_RUN_PROJECT_WRITE"
 # Error que escribe el runner al interrumpirse sin resultado (p. ej. SIGTERM); stop_agent lo reconoce para marcar parada.
 RUN_INTERRUPTED_ERROR = "El runner se cerró o la ejecución se interrumpió sin resultado."
@@ -13680,6 +13685,7 @@ def start_server_run(params: dict) -> dict:
     if tool_security:
         env["ZEROCHAT_RUN_SECURITY"] = json.dumps(tool_security, ensure_ascii=False)
     is_chat = not conv.get("agent")
+    env[ZEROCHAT_RUN_CHAT_ENV] = "1"
     _set_run_flag(env, ZEROCHAT_RUN_SUBAGENTS_ENV, "1" if subagents and is_chat else None)
     _set_run_flag(env, ZEROCHAT_RUN_REASONING_ENV, reasoning if reasoning and is_chat else None)
     _set_run_flag(env, ZEROCHAT_RUN_PROJECT_WRITE_ENV, "1" if allow_project_write else None)
@@ -17979,6 +17985,7 @@ class CliAdapter:
     work_dir: Callable[[], str]
     list_models: Callable[[], list[dict]]
     run_turn: Callable[[CliTurnRequest], AcpTurn]
+    slash_mode: tuple[str, ...]
     uses_developer_instructions: bool = False
     ask_user_note: str = ""
 
@@ -17991,6 +17998,7 @@ CLI_ADAPTERS: dict[str, CliAdapter] = {
         work_dir=lambda: agy_work_dir(),
         list_models=lambda: list_agy_models(),
         run_turn=run_agy_turn,
+        slash_mode=("-p",),
         ask_user_note=AGY_ASK_USER_NOTE,
     ),
     CODEX_CLI_TYPE: CliAdapter(
@@ -17998,6 +18006,7 @@ CLI_ADAPTERS: dict[str, CliAdapter] = {
         work_dir=lambda: codex_work_dir(),
         list_models=lambda: list_codex_models(),
         run_turn=run_codex_turn,
+        slash_mode=("exec", "--skip-git-repo-check"),
         uses_developer_instructions=True,
     ),
     # Claude Code pide permiso también para editar dentro del proyecto y recibe el manual con --append-system-prompt.
@@ -18007,6 +18016,7 @@ CLI_ADAPTERS: dict[str, CliAdapter] = {
         work_dir=lambda: claude_work_dir(),
         list_models=lambda: list_claude_models(),
         run_turn=run_claude_turn,
+        slash_mode=("-p",),
         uses_developer_instructions=True,
     ),
     # Copilot pide permiso también para editar dentro del proyecto; el manual va en el preámbulo, como con agy.
@@ -18015,6 +18025,7 @@ CLI_ADAPTERS: dict[str, CliAdapter] = {
         work_dir=lambda: copilot_work_dir(),
         list_models=lambda: list_copilot_models(),
         run_turn=run_copilot_turn,
+        slash_mode=("-p",),
     ),
 }
 
@@ -18071,7 +18082,7 @@ def history_transcript(messages: list[dict]) -> str:
     entries = []
     for message in messages:
         content = message.get("content")
-        if (message.get("role") not in ("user", "assistant") or message.get("_toolEvidence")
+        if (message.get("role") not in ("user", "assistant") or message.get("_toolEvidence") or message.get("cliCommand")
                 or not isinstance(content, str) or not content.strip()):
             continue
         text = content.strip()
@@ -18347,6 +18358,42 @@ def _project_write_allowed(session: RunSession, ctx, stored: dict | None, histor
     return False
 
 
+def _slash_output(session: RunSession, ctx: SecurityContext, adapter: CliAdapter, task: str) -> str:
+    """Ejecuta el texto del usuario como un único argumento y conserva la salida de terminal."""
+    api_type = (session.profile_data or {})["settings"]["apiType"]
+    executable = CLI_PROFILE_SPECS[api_type]["executable"]
+    args = [executable, *adapter.slash_mode, task]
+    if DETECTED_OS == "windows":
+        # cmd.exe puede reinterpretar argumentos de un .cmd incluso con shell=False.
+        native = shutil.which(f"{executable}.exe")
+        if native is None:
+            return f"{executable}: a native Windows executable (.exe) is required."
+        invocation = [native, *args[1:]]
+        command = " ".join("'" + re.sub(r"['‘’‚‛]", lambda match: match[0] * 2, arg) + "'" for arg in args)
+    else:
+        invocation = ["/bin/sh", "-c", 'exec "$@"', "zerochat", *args]
+        command = shlex.join(args)
+    apply_run_security(session.tool_security, ctx)
+    decision = ACCESS_CONTROLLER.evaluate_authorization(COMMAND_TOOL, {"command": command}, ctx)
+    if not decision.allowed:
+        return f"CLI command blocked by project permissions. {decision.details or decision.reason}"
+    try:
+        job = JOBS.start(command, False, ctx, invocation=(invocation, acp_environment()))
+    except (OSError, ValueError) as exc:
+        return str(exc)
+    timeout = COMMAND_DEFAULT_TIMEOUT if session.timeout_seconds is None else max(
+        0.0, session.started_monotonic + session.timeout_seconds - time.monotonic())
+    timed_out = not job.done.wait(timeout)
+    if timed_out:
+        JOBS.stop(job, "timeout")
+    output = job.output_since(0)
+    if timed_out:
+        return f"{output}\n[CLI command timed out.]" if output else "CLI command timed out."
+    if output:
+        return output
+    return f"CLI exited with code {job.exit_code}." if job.exit_code else "The CLI returned no output."
+
+
 def run_acp(session: RunSession) -> None:
     """Hace el turno de la ejecución con el adaptador CLI del perfil y deja en la sesión su resultado: la respuesta, el
     motivo del fallo, el plazo agotado como límite o la pausa por un permiso."""
@@ -18358,6 +18405,15 @@ def run_acp(session: RunSession) -> None:
     conversation_id = session.conversation_id or session.new_conversation_id or ""
     stored = get_conversation(conversation_id) if session.conversation_id else None
     history = list((stored or {}).get("history") or [])
+    last = history[-1] if history else {}
+    command = last.get("content")
+    if (session.prompt is None and last.get("role") == "user" and last.get("cliCommand") is True
+            and isinstance(command, str) and command.startswith("/") and os.environ.get(ZEROCHAT_RUN_CHAT_ENV) == "1"):
+        output = _slash_output(session, ctx, adapter, command)
+        history.append(_message("assistant", output, cliCommand=True))
+        _save(session, stored, history)
+        session.complete(output)
+        return
     state = get_conversation_acp(conversation_id) if stored else {}
     agent_session = state.get("session") if isinstance(state.get("session"), str) else None
     pending_state = state.get("pending") if isinstance(state.get("pending"), dict) else None

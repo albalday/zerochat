@@ -121,10 +121,10 @@
     const profileSettings = options.serverProfile
       ? ProfileRepo.get(options.serverProfile)?.settings
       : (activeProfile ? config : ProfileRepo.get(savedSession?.profileId)?.settings);
-    const requiresProjectWrite = profileSettings
-      ? resolveDep('ChatProviders', './providers.js').registry.resolve(profileSettings.apiUrl, profileSettings.apiType).getCapabilities().requiresProjectWrite === true
-      : false;
-    return { targetProfile, requiresProjectWrite };
+    const capabilities = profileSettings
+      ? resolveDep('ChatProviders', './providers.js').registry.resolve(profileSettings.apiUrl, profileSettings.apiType).getCapabilities()
+      : {};
+    return { targetProfile, capabilities };
   }
 
   async function confirmAgyProjectWrite({ requiresProjectWrite, conversationId, toolDecision }) {
@@ -154,7 +154,8 @@
     const Debug = getDebug();
     const status = getGenerationStatus();
 
-    const rawText = elements.userInput.value.trim();
+    const inputText = elements.userInput.value;
+    const rawText = inputText.trim();
     const currentFiles = Attachments.getFiles();
     const getSessionId = () => State.get('sessions').activeId;
     const generationSessionId = getSessionId();
@@ -171,15 +172,17 @@
     const config = getConfig().getActive();
     let serverTargetProfile = '';
     let allowProjectWrite = false;
+    let slashCommand = false;
     let rollbackServerRun = null;
     let pendingEntry = null;
     if (options.runOnServer) {
       const savedSession = State.get('sessions')?.list?.find(s => s.id === generationSessionId);
       const target = resolveServerRunTarget(config, options, savedSession);
       serverTargetProfile = target.targetProfile;
-      if (target.requiresProjectWrite && !options.toolDecision) {
+      slashCommand = !resume && target.capabilities.slashCommands === true && inputText.startsWith('/');
+      if (target.capabilities.requiresProjectWrite && !slashCommand && !options.toolDecision) {
         const writeApproval = await confirmAgyProjectWrite({
-          requiresProjectWrite: target.requiresProjectWrite,
+          requiresProjectWrite: true,
           conversationId: generationSessionId,
           toolDecision: options.toolDecision
         });
@@ -230,7 +233,9 @@
     let userMsgId = null;
     try {
       if (!resume) {
-        const { fullPrompt, displayText, imageAttachments } = Attachments.buildAttachmentsPayload(rawText, currentFiles);
+        const { fullPrompt, displayText, imageAttachments } = Attachments.buildAttachmentsPayload(
+          slashCommand ? inputText : rawText, slashCommand ? [] : currentFiles
+        );
         if (imageAttachments.length > 0) {
           const Storage = getStorage();
           await Promise.all(imageAttachments.map(async img => {
@@ -247,12 +252,12 @@
             }
           }));
         }
-        userMsgId = options.appendUserMessage(displayText, rawText, imageAttachments);
-        State.appendMessage({ id: userMsgId, role: 'user', content: fullPrompt, ...(imageAttachments.length > 0 ? { images: imageAttachments } : {}) });
+        userMsgId = options.appendUserMessage(displayText, slashCommand ? inputText : rawText, imageAttachments);
+        State.appendMessage({ id: userMsgId, role: 'user', content: fullPrompt, ...(slashCommand ? { cliCommand: true } : {}), ...(imageAttachments.length > 0 ? { images: imageAttachments } : {}) });
       }
 
       elements.userInput.value = '';
-      getUIComposer().clearAttachedFiles(elements);
+      if (!slashCommand) getUIComposer().clearAttachedFiles(elements);
       getUIComposer().autoResizeTextarea(elements);
       resolveDep('ChatUIReasoning', './ui-reasoning.js').closeReasoningMenu(elements);
 

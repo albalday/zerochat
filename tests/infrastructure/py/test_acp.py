@@ -292,6 +292,54 @@ class AcpRunTest(unittest.TestCase):
         return zerochat.RunSession(profile="Agy", profile_data=data, conversation_id=conversation_id,
                                    new_conversation_id=None if conversation_id else new_id, **options)
 
+    @unittest.skipIf(os.name == "nt", "Usa ejecutables POSIX de prueba")
+    def test_comandos_cli_preservan_argumento_carpeta_salida_y_sesion(self):
+        cli_dir = self.dir / "bin"
+        cli_dir.mkdir()
+        task = """/usage ' " ; $(touch injected) `touch injected`  """
+        script = (
+            f"#!{sys.executable}\n"
+            "import json, os, sys\n"
+            "print(json.dumps([os.getcwd(), sys.argv[1:]]), flush=True)\n"
+            "print('stderr <output>', file=sys.stderr)\n"
+            "sys.exit(2)\n"
+        )
+        with unittest.mock.patch.dict(os.environ, {
+            zerochat.ZEROCHAT_RUN_CHAT_ENV: "1",
+            "PATH": str(cli_dir) + os.pathsep + os.environ.get("PATH", ""),
+        }):
+            for cli, mode in (("agy", ["-p"]), ("codex", ["exec", "--skip-git-repo-check"]),
+                              ("claude", ["-p"]), ("copilot", ["-p"])):
+                with self.subTest(cli=cli):
+                    executable = cli_dir / cli
+                    executable.write_text(script, encoding="utf-8")
+                    executable.chmod(0o700)
+                    conversation_id = f"session_{cli}_slash"
+                    zerochat.save_conversation({"id": conversation_id}, [
+                        {"id": "u1", "role": "user", "content": task, "cliCommand": True}])
+                    previous = {"session": f"{cli}-existing", "seen": 0}
+                    zerochat.set_conversation_acp(conversation_id, previous)
+                    run = zerochat.RunSession(conversation_id=conversation_id, profile_data={
+                        "id": f"profile:{cli}", "settings": {"apiType": f"{cli}-cli"}})
+                    zerochat.run_acp(run)
+                    self.assertEqual(run.status, "completed")
+                    output = zerochat.get_conversation(conversation_id)["history"][-1]
+                    self.assertTrue(output["cliCommand"])
+                    line, errors = output["content"].split("\n", 1)
+                    self.assertEqual(json.loads(line), [str(self.ctx.workspace_dir), [*mode, task]])
+                    self.assertEqual(errors, "stderr <output>\n")
+                    self.assertFalse((self.ctx.workspace_dir / "injected").exists())
+                    self.assertEqual(zerochat.get_conversation_acp(conversation_id), previous)
+                    self.assertEqual(zerochat.history_transcript(zerochat.get_conversation(conversation_id)["history"]), "")
+
+            zerochat.ACCESS_CONTROLLER.import_state({"directoryRules": ["R:./**"]}, self.ctx)
+            zerochat.save_conversation({"id": "session_slash_denied"}, [
+                {"id": "u1", "role": "user", "content": "/usage", "cliCommand": True}])
+            denied = self.session(conversation_id="session_slash_denied")
+            with unittest.mock.patch.object(zerochat.JOBS, "start", side_effect=AssertionError("permission bypass")):
+                zerochat.run_acp(denied)
+            self.assertIn("blocked by project permissions", denied.result["text"])
+
     def test_el_perfil_agy_cli_se_reconoce_por_su_tipo(self):
         zerochat.save_general_profile({"name": "Agy", "settings": {"apiType": "agy-cli", "apiUrl": "agy-cli://local"}})
         zerochat.save_general_profile({"name": "Otro", "settings": {"apiType": "openai"}})
@@ -801,6 +849,7 @@ class AcpLaunchTest(unittest.TestCase):
         result, popen = self.start("Agy", node=None, agy="/usr/bin/agy")
         self.assertEqual(result["status"], "running")
         self.assertIn("--profile=Agy", popen.call_args.args[0])
+        self.assertEqual(popen.call_args.kwargs["env"][zerochat.ZEROCHAT_RUN_CHAT_ENV], "1")
         with self.assertRaisesRegex(ValueError, "agy no está instalado"):
             self.start("Agy", node="/usr/bin/node", agy=None)
         with self.assertRaisesRegex(ValueError, "Node"):

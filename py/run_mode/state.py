@@ -74,6 +74,7 @@ ZEROCHAT_RUN_SUBAGENTS_ENV = "ZEROCHAT_RUN_SUBAGENTS"
 # Nivel de razonamiento que pasa start_server_run al hijo de un chat en servidor.
 ZEROCHAT_RUN_REASONING_ENV = "ZEROCHAT_RUN_REASONING"
 # Aprobación explícita en el modal de la interfaz para que agy escriba en el proyecto sin regla W.
+ZEROCHAT_RUN_CHAT_ENV = "ZEROCHAT_RUN_CHAT"
 ZEROCHAT_RUN_PROJECT_WRITE_ENV = "ZEROCHAT_RUN_PROJECT_WRITE"
 # Error que escribe el runner al interrumpirse sin resultado (p. ej. SIGTERM); stop_agent lo reconoce para marcar parada.
 RUN_INTERRUPTED_ERROR = "El runner se cerró o la ejecución se interrumpió sin resultado."
@@ -357,6 +358,7 @@ def start_server_run(params: dict) -> dict:
     if tool_security:
         env["ZEROCHAT_RUN_SECURITY"] = json.dumps(tool_security, ensure_ascii=False)
     is_chat = not conv.get("agent")
+    env[ZEROCHAT_RUN_CHAT_ENV] = "1"
     _set_run_flag(env, ZEROCHAT_RUN_SUBAGENTS_ENV, "1" if subagents and is_chat else None)
     _set_run_flag(env, ZEROCHAT_RUN_REASONING_ENV, reasoning if reasoning and is_chat else None)
     _set_run_flag(env, ZEROCHAT_RUN_PROJECT_WRITE_ENV, "1" if allow_project_write else None)

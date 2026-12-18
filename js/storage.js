@@ -20,7 +20,7 @@
   const BACKEND_SESSION_COOKIE_PREFIX = 'zerochat_backend_session_v2_';
   const BACKEND_SESSION_MAX_AGE_SECONDS = 26 * 60 * 60;
   // Campos opcionales de un mensaje que se guardan cuando están presentes.
-  const OPTIONAL_MESSAGE_FIELDS = ['tool_calls', 'tool_call_id', 'name', 'stats', 'contextDateAnchor', 'images', 'commandNotes', '_isSummaryBlock', '_plan', '_compressedMetadata'];
+  const OPTIONAL_MESSAGE_FIELDS = ['tool_calls', 'tool_call_id', 'name', 'stats', 'contextDateAnchor', 'images', 'commandNotes', 'cliCommand', '_isSummaryBlock', '_plan', '_compressedMetadata'];
   // Tope de tamaño de un blob en bytes: coincide con MAX_BLOB_SIZE en py/storage/db.py.
   const MAX_BLOB_SIZE = 50 * 1024 * 1024;
   const BLOB_ID_PATTERN = /^[0-9a-f]{64}$/;

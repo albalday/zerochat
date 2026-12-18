@@ -6,15 +6,19 @@ deciden, pausa la ejecución (needs_input) con la tarjeta de aprobación de la i
 from __future__ import annotations
 
 import json
+import os
 import re
+import shlex
+import shutil
 import threading
 import time
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass
 
+from core.environment import DETECTED_OS
 from core.limits import RUN_REASONING_LEVELS
-from run_mode.acp import AcpError, AcpTurn, CliTurnRequest, agy_work_dir, list_agy_models, run_agy_turn
+from run_mode.acp import AcpError, AcpTurn, CliTurnRequest, acp_environment, agy_work_dir, list_agy_models, run_agy_turn
 from run_mode.acp_permissions import ACP_ALLOW, ACP_DENY, allow_acp_work_dir, decide_acp_permission
 from run_mode.acp_tools import (
     ASK_USER_TOOL,
@@ -31,15 +35,18 @@ from run_mode.state import (
     RUN_ERROR_MODEL_UNAVAILABLE,
     RUN_PROGRESS_TEXT_MAX,
     RunSession,
+    ZEROCHAT_RUN_CHAT_ENV,
     run_conversation_meta,
     used_profile_id,
 )
-from security.context import conversation_project, project_context
-from security.rules import POLICY_DENY, POLICY_ASK
-from server.tool_calls import awaiting_approval_payload, evaluate_project_write
+from security.context import SecurityContext, conversation_project, project_context
+from security.controller import ACCESS_CONTROLLER
+from security.rules import COMMAND_TOOL, POLICY_DENY, POLICY_ASK
+from server.tool_calls import apply_run_security, awaiting_approval_payload, evaluate_project_write
 from storage.db import (
     AGY_CLI_TYPE,
     CLAUDE_CLI_TYPE,
+    CLI_PROFILE_SPECS,
     CODEX_CLI_TYPE,
     COPILOT_CLI_TYPE,
     MAX_CONVERSATION_TITLE_LENGTH,
@@ -50,6 +57,7 @@ from storage.db import (
     set_conversation_acp,
 )
 from tools.filesystem import PROJECT_CONTEXT_MAX_BYTES, read_project_context
+from tools.jobs import COMMAND_DEFAULT_TIMEOUT, JOBS
 from tools.skills import discover_skills
 
 ACP_NO_TASK_ERROR = "The conversation has no task to run."
@@ -85,6 +93,7 @@ class CliAdapter:
     work_dir: Callable[[], str]
     list_models: Callable[[], list[dict]]
     run_turn: Callable[[CliTurnRequest], AcpTurn]
+    slash_mode: tuple[str, ...]
     uses_developer_instructions: bool = False
     ask_user_note: str = ""
 
@@ -97,6 +106,7 @@ CLI_ADAPTERS: dict[str, CliAdapter] = {
         work_dir=lambda: agy_work_dir(),
         list_models=lambda: list_agy_models(),
         run_turn=run_agy_turn,
+        slash_mode=("-p",),
         ask_user_note=AGY_ASK_USER_NOTE,
     ),
     CODEX_CLI_TYPE: CliAdapter(
@@ -104,6 +114,7 @@ CLI_ADAPTERS: dict[str, CliAdapter] = {
         work_dir=lambda: codex_work_dir(),
         list_models=lambda: list_codex_models(),
         run_turn=run_codex_turn,
+        slash_mode=("exec", "--skip-git-repo-check"),
         uses_developer_instructions=True,
     ),
     # Claude Code pide permiso también para editar dentro del proyecto y recibe el manual con --append-system-prompt.
@@ -113,6 +124,7 @@ CLI_ADAPTERS: dict[str, CliAdapter] = {
         work_dir=lambda: claude_work_dir(),
         list_models=lambda: list_claude_models(),
         run_turn=run_claude_turn,
+        slash_mode=("-p",),
         uses_developer_instructions=True,
     ),
     # Copilot pide permiso también para editar dentro del proyecto; el manual va en el preámbulo, como con agy.
@@ -121,6 +133,7 @@ CLI_ADAPTERS: dict[str, CliAdapter] = {
         work_dir=lambda: copilot_work_dir(),
         list_models=lambda: list_copilot_models(),
         run_turn=run_copilot_turn,
+        slash_mode=("-p",),
     ),
 }
 
@@ -177,7 +190,7 @@ def history_transcript(messages: list[dict]) -> str:
     entries = []
     for message in messages:
         content = message.get("content")
-        if (message.get("role") not in ("user", "assistant") or message.get("_toolEvidence")
+        if (message.get("role") not in ("user", "assistant") or message.get("_toolEvidence") or message.get("cliCommand")
                 or not isinstance(content, str) or not content.strip()):
             continue
         text = content.strip()
@@ -453,6 +466,42 @@ def _project_write_allowed(session: RunSession, ctx, stored: dict | None, histor
     return False
 
 
+def _slash_output(session: RunSession, ctx: SecurityContext, adapter: CliAdapter, task: str) -> str:
+    """Ejecuta el texto del usuario como un único argumento y conserva la salida de terminal."""
+    api_type = (session.profile_data or {})["settings"]["apiType"]
+    executable = CLI_PROFILE_SPECS[api_type]["executable"]
+    args = [executable, *adapter.slash_mode, task]
+    if DETECTED_OS == "windows":
+        # cmd.exe puede reinterpretar argumentos de un .cmd incluso con shell=False.
+        native = shutil.which(f"{executable}.exe")
+        if native is None:
+            return f"{executable}: a native Windows executable (.exe) is required."
+        invocation = [native, *args[1:]]
+        command = " ".join("'" + re.sub(r"['‘’‚‛]", lambda match: match[0] * 2, arg) + "'" for arg in args)
+    else:
+        invocation = ["/bin/sh", "-c", 'exec "$@"', "zerochat", *args]
+        command = shlex.join(args)
+    apply_run_security(session.tool_security, ctx)
+    decision = ACCESS_CONTROLLER.evaluate_authorization(COMMAND_TOOL, {"command": command}, ctx)
+    if not decision.allowed:
+        return f"CLI command blocked by project permissions. {decision.details or decision.reason}"
+    try:
+        job = JOBS.start(command, False, ctx, invocation=(invocation, acp_environment()))
+    except (OSError, ValueError) as exc:
+        return str(exc)
+    timeout = COMMAND_DEFAULT_TIMEOUT if session.timeout_seconds is None else max(
+        0.0, session.started_monotonic + session.timeout_seconds - time.monotonic())
+    timed_out = not job.done.wait(timeout)
+    if timed_out:
+        JOBS.stop(job, "timeout")
+    output = job.output_since(0)
+    if timed_out:
+        return f"{output}\n[CLI command timed out.]" if output else "CLI command timed out."
+    if output:
+        return output
+    return f"CLI exited with code {job.exit_code}." if job.exit_code else "The CLI returned no output."
+
+
 def run_acp(session: RunSession) -> None:
     """Hace el turno de la ejecución con el adaptador CLI del perfil y deja en la sesión su resultado: la respuesta, el
     motivo del fallo, el plazo agotado como límite o la pausa por un permiso."""
@@ -464,6 +513,15 @@ def run_acp(session: RunSession) -> None:
     conversation_id = session.conversation_id or session.new_conversation_id or ""
     stored = get_conversation(conversation_id) if session.conversation_id else None
     history = list((stored or {}).get("history") or [])
+    last = history[-1] if history else {}
+    command = last.get("content")
+    if (session.prompt is None and last.get("role") == "user" and last.get("cliCommand") is True
+            and isinstance(command, str) and command.startswith("/") and os.environ.get(ZEROCHAT_RUN_CHAT_ENV) == "1"):
+        output = _slash_output(session, ctx, adapter, command)
+        history.append(_message("assistant", output, cliCommand=True))
+        _save(session, stored, history)
+        session.complete(output)
+        return
     state = get_conversation_acp(conversation_id) if stored else {}
     agent_session = state.get("session") if isinstance(state.get("session"), str) else None
     pending_state = state.get("pending") if isinstance(state.get("pending"), dict) else None

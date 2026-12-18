@@ -186,6 +186,16 @@ class RunCommandTest(unittest.TestCase):
         output, truncated = zerochat.truncate_terminal_output("".join(f"{index:05}{'y' * 85}\n" for index in range(100)))
         self.assertTrue(truncated and output.startswith("00000") and "omitted 20 lines" in output)
 
+        limit = 2 * zerochat.MODEL_OUTPUT_READ_BYTES
+        for size in (limit, limit + 1):
+            with self.subTest(size=size):
+                result = run(f"python3 -c \"import sys; sys.stdout.write('x' * {size})\"")
+                job = zerochat.JOBS.get(str(self.project), job_id=result["job_id"])
+                expected = "x" * limit if size == limit else (
+                    "x" * (limit // 2) + "\n[... 1 bytes omitted ...]\n" + "x" * (limit // 2)
+                )
+                self.assertEqual(job.output_since(0), expected)
+
         # Un log que supera el tope conserva comienzo y final, con una marca en medio.
         with patch.object(zerochat, "JOB_LOG_HEAD_BYTES", 1000), patch.object(zerochat, "JOB_LOG_TAIL_BYTES", 1000):
             result = run("seq 1 20000")

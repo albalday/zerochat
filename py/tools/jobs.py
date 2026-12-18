@@ -476,7 +476,8 @@ class JobManager:
             except OSError:
                 pass
 
-    def start(self, command: str, background: bool, project: SecurityContext, key: str | None = None) -> CommandJob:
+    def start(self, command: str, background: bool, project: SecurityContext, key: str | None = None,
+              *, invocation: tuple[list[str], dict[str, str]] | None = None) -> CommandJob:
         if not isinstance(command, str) or not command.strip():
             raise ValueError("The command is empty.")
         if key is not None and not (isinstance(key, str) and JOB_KEY_PATTERN.fullmatch(key)):
@@ -503,7 +504,7 @@ class JobManager:
             job = CommandJob(job_id, key, command, project, background, self._session_dir() / f"job-{job_id}.log")
             self._jobs[job_id] = job
         try:
-            self._launch(job)
+            self._launch(job, invocation)
         except Exception:
             with self._lock:
                 self._jobs.pop(job_id, None)
@@ -515,8 +516,11 @@ class JobManager:
         notify_live_change()
         return job
 
-    def _launch(self, job: CommandJob):
-        if DETECTED_OS == "windows":
+    def _launch(self, job: CommandJob, invocation: tuple[list[str], dict[str, str]] | None):
+        env = {**{k: v for k, v in os.environ.items() if not k.startswith("ZEROCHAT_RUN_")}, "PYTHONUNBUFFERED": "1"}
+        if invocation is not None:
+            argv, env = invocation
+        elif DETECTED_OS == "windows":
             job.runner_path = job.log_path.with_suffix(".ps1")
             job.runner_path.write_text(_powershell_runner(job.command), encoding="utf-8")
             argv = [_powershell_executable(), "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", str(job.runner_path)]
@@ -531,7 +535,7 @@ class JobManager:
             stderr=subprocess.STDOUT,
             # La salida va a un pipe, no a una terminal: sin esto Python la retiene en el búfer hasta salir
             # y ni la tarjeta, ni check_command, ni su pattern ven nada mientras el programa trabaja.
-            env={**{k: v for k, v in os.environ.items() if not k.startswith("ZEROCHAT_RUN_")}, "PYTHONUNBUFFERED": "1"},
+            env=env,
             start_new_session=DETECTED_OS != "windows" and hasattr(os, "setsid")
         )
         if DETECTED_OS == "windows":

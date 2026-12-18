@@ -617,7 +617,15 @@
     for (const [index, item] of group.entries()) {
       if (item.role !== 'assistant') continue;
       if (item.content) {
-        renderAssistantBlock(createAssistantBlock(content), item.content);
+        const block = createAssistantBlock(content);
+        if (item.cliCommand === true) {
+          const output = block.ownerDocument.createElement('pre');
+          output.className = 'tool-result-pre';
+          output.textContent = item.content;
+          block.appendChild(output);
+        } else {
+          renderAssistantBlock(block, item.content);
+        }
         markdownParts.push(item.content);
       }
       const onAuthorizationDecision = item === lastAssistant ? callbacks.onToolAuthorization : null;
