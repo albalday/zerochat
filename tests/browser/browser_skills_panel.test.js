@@ -29,33 +29,26 @@ describe('Browser UI - Panel de catálogos de skills', { concurrency: 1 }, () =>
 
       await page.evaluate(() => {
         const longDescription = `${'A'.repeat(170)} final`;
-        let levels = {};
+        let levels = { general: 'names', ops: 'hidden' };
+        window.ChatConfig.updateRuntime({ skillCatalogLevels: levels });
         window.__skillEnvPatches = [];
 
         const buildSkillsResponse = () => {
           const softwareLevel = levels.software || 'active';
-          const generalLevel = levels.general || 'names';
-          const opsLevel = levels.ops || 'hidden';
+          const generalLevel = levels.general || 'active';
+          const opsLevel = levels.ops || 'active';
 
           const catalogs = [
             {
               id: 'general',
-              displayName: 'General',
-              description: '',
-              orientation: 'general',
-              source: null,
               level: generalLevel,
-              defaultLevel: 'names',
+              defaultLevel: 'active',
               skillCount: 1,
               truncated: false,
               effectiveMode: generalLevel
             },
             {
               id: 'software',
-              displayName: 'Software Craft',
-              description: 'Skills de desarrollo <img src=x onerror=window.__xss=1>',
-              orientation: 'software',
-              source: null,
               level: softwareLevel,
               defaultLevel: 'active',
               skillCount: 2,
@@ -64,12 +57,8 @@ describe('Browser UI - Panel de catálogos de skills', { concurrency: 1 }, () =>
             },
             {
               id: 'ops',
-              displayName: 'ops',
-              description: 'Operaciones',
-              orientation: 'agent',
-              source: null,
               level: opsLevel,
-              defaultLevel: 'hidden',
+              defaultLevel: 'active',
               skillCount: 3,
               truncated: true,
               effectiveMode: opsLevel
@@ -92,7 +81,6 @@ describe('Browser UI - Panel de catálogos de skills', { concurrency: 1 }, () =>
           return {
             skills,
             catalogs,
-            projectType: 'software',
             truncated: softwareLevel === 'active',
             catalogsTruncated: false,
             block
@@ -154,9 +142,6 @@ describe('Browser UI - Panel de catálogos de skills', { concurrency: 1 }, () =>
       assert.match(await page.locator('#skills-block-warnings').textContent(), /solo nombres/);
       assert.match(await page.locator('#skills-block-warnings').textContent(), /se recortó/);
 
-      // Seguridad XSS: descripciones con HTML quedan como texto literal.
-      assert.equal(await page.evaluate(() => window.__xss === undefined && document.querySelector('#settings-skills img') === null), true);
-
       // Botón activo inicial del selector de 3 estados y recuento de skills.
       assert.equal(await page.locator('.skills-catalog-card[data-catalog-id="software"] .skills-level-btn[data-level="active"]').getAttribute('aria-pressed'), 'true');
       assert.equal(await page.locator('.skills-catalog-card[data-catalog-id="general"] .skills-level-btn[data-level="names"]').getAttribute('aria-pressed'), 'true');
@@ -173,8 +158,8 @@ describe('Browser UI - Panel de catálogos de skills', { concurrency: 1 }, () =>
       assert.deepEqual(
         await page.evaluate(() => window.__skillEnvPatches),
         [
-          { skillCatalogLevels: { ops: 'active' } },
-          { skillCatalogLevels: { ops: 'active', general: 'hidden' } }
+          { skillCatalogLevels: { general: 'names' } },
+          { skillCatalogLevels: { general: 'hidden' } }
         ]
       );
 
@@ -182,12 +167,12 @@ describe('Browser UI - Panel de catálogos de skills', { concurrency: 1 }, () =>
       assert.equal(await page.locator('#skills-visible-counter').textContent(), '2 en prompt');
       assert.match(await page.locator('#skills-raw-block-pre').textContent(), /\*Available skills:\*/);
 
-      // Volver 'ops' a su nivel predeterminado ('hidden') elimina la sobreescritura.
+      // Ocultar ops conserva el nivel del otro catálogo.
       await page.click('.skills-catalog-card[data-catalog-id="ops"] .skills-level-btn[data-level="hidden"]');
       await page.waitForFunction(() => document.querySelector('#skills-visible-counter').textContent === '1 en prompt');
       assert.deepEqual(
         await page.evaluate(() => window.__skillEnvPatches.at(-1)),
-        { skillCatalogLevels: { general: 'hidden' } }
+        { skillCatalogLevels: { general: 'hidden', ops: 'hidden' } }
       );
 
       const hidden = page.locator('.skills-catalog-card[data-catalog-id="ops"]');
@@ -254,7 +239,7 @@ describe('Browser UI - Panel de catálogos de skills', { concurrency: 1 }, () =>
             saved: true,
             updatedAt: Date.now()
           },
-          skills: { skills: [], catalogs: [], projectType: 'software', truncated: false, catalogsTruncated: false, block: '' }
+          skills: { skills: [], catalogs: [], truncated: false, catalogsTruncated: false, block: '' }
         });
         window.ChatMCP.manager.client = {
           async request(method) {

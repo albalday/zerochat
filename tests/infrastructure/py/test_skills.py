@@ -1,4 +1,3 @@
-import json
 import os
 import shutil
 import tempfile
@@ -17,11 +16,10 @@ def _write_skill(skills_root: Path, folder: str, content: str) -> Path:
     return skill_file
 
 
-def _empty_skills_result(project_type: str = "software") -> dict:
+def _empty_skills_result() -> dict:
     return {
         "skills": [],
         "catalogs": [],
-        "projectType": project_type,
         "truncated": False,
         "catalogsTruncated": False,
         "block": "",
@@ -375,9 +373,7 @@ class SkillsDiscoveryTest(unittest.TestCase):
 
         self.assertEqual([cat["id"] for cat in result["catalogs"]], ["general", "hermes", "software"])
         by_cat = {cat["id"]: cat for cat in result["catalogs"]}
-        self.assertEqual(by_cat["general"]["displayName"], "General")
         self.assertEqual(by_cat["general"]["skillCount"], 2)
-        self.assertEqual(by_cat["hermes"]["displayName"], "hermes")
         self.assertEqual(by_cat["hermes"]["skillCount"], 1)
         self.assertEqual(by_cat["software"]["skillCount"], 1)
         # general agrupa sueltas (<name>) y subcarpeta general/ ([general/<name>]), exponiendo label en skills.
@@ -386,28 +382,16 @@ class SkillsDiscoveryTest(unittest.TestCase):
         self.assertIn("- whatsapp: Mensajes de WhatsApp", result["block"])
         self.assertIn("- ntfy [general/ntfy]: Avisos push", result["block"])
 
-    def test_niveles_por_proyecto_y_defaults_segun_orientacion_y_tipo_proyecto(self):
-        # Suelta sin catalog.json (general, orientation=None) + tres catálogos con orientación declarada.
+    def test_niveles_por_proyecto_y_colision_con_catalogo_oculto(self):
         _write_skill(self.skills_dir, "personal", "---\nname: personal\ndescription: Skill personal\n---\n")
-        for cid, orientation, skill_name in (
-            ("cat-gen", "general", "s-gen"),
-            ("cat-sw", "software", "s-sw"),
-            ("cat-ag", "agent", "s-ag"),
-        ):
+        for cid, skill_name in (("cat-gen", "s-gen"), ("cat-sw", "s-sw"), ("cat-ag", "s-ag")):
             _write_skill(self.skills_dir / cid, skill_name, f"---\nname: {skill_name}\ndescription: Desc {cid}\n---\n")
-            (self.skills_dir / cid / zerochat.CATALOG_META_FILE_NAME).write_text(
-                json.dumps({"orientation": orientation}), encoding="utf-8"
-            )
-        # Colisión de nombre entre cat-ag (oculto en software) y cat-sw (activo en software): el oculto no tapa al activo.
         _write_skill(self.skills_dir / "cat-ag", "compartida", "---\nname: compartida\ndescription: Oculta\n---\n")
         _write_skill(self.skills_dir / "cat-sw", "compartida", "---\nname: compartida\ndescription: Visible\n---\n")
 
-        # 1. Proyecto software (sin agents/): general=active, cat-gen=names, cat-sw=active, cat-ag=hidden.
+        zerochat.save_project_environment(self.ctx.key, {"skillCatalogLevels": {"cat-ag": "hidden", "cat-gen": "names"}})
         sw_res = zerochat.discover_skills(self.ctx)
-        self.assertEqual(sw_res["projectType"], "software")
         sw_cats = {c["id"]: c for c in sw_res["catalogs"]}
-        self.assertEqual({k: v["defaultLevel"] for k, v in sw_cats.items()},
-                         {"general": "active", "cat-gen": "names", "cat-sw": "active", "cat-ag": "hidden"})
         self.assertEqual({k: v["effectiveMode"] for k, v in sw_cats.items()},
                          {"general": "active", "cat-gen": "names", "cat-sw": "active", "cat-ag": "hidden"})
         self.assertEqual(sw_cats["cat-ag"]["skillCount"], 2)
@@ -417,24 +401,6 @@ class SkillsDiscoveryTest(unittest.TestCase):
         self.assertIn("- s-sw: Desc cat-sw", sw_res["block"])
         self.assertIn("- compartida: Visible", sw_res["block"])
 
-        # 2. Proyecto general (~/zerochat/general): general=active, cat-gen=active, cat-sw=names, cat-ag=names.
-        gen_ctx = zerochat.SecurityContext(workspace_dir=zerochat.get_no_project_dir().resolve())
-        gen_res = zerochat.discover_skills(gen_ctx)
-        self.assertEqual(gen_res["projectType"], "general")
-        self.assertEqual({c["id"]: c["defaultLevel"] for c in gen_res["catalogs"]},
-                         {"general": "active", "cat-gen": "active", "cat-sw": "names", "cat-ag": "names"})
-
-        # 3. Proyecto de agentes (con carpeta agents/): general=active, cat-gen=names, cat-sw=names, cat-ag=active.
-        agent_proj = self.base / "agent-proj"
-        (agent_proj / "agents").mkdir(parents=True)
-        ag_ctx = zerochat.SecurityContext(workspace_dir=agent_proj)
-        ag_res = zerochat.discover_skills(ag_ctx)
-        self.assertEqual(ag_res["projectType"], "agent")
-        self.assertEqual({c["id"]: c["defaultLevel"] for c in ag_res["catalogs"]},
-                         {"general": "active", "cat-gen": "names", "cat-sw": "names", "cat-ag": "active"})
-        self.assertIn("- s-ag: Desc cat-ag", ag_res["block"])
-
-        # 4. Niveles guardados en project_environments por proyecto (set_project_environment devuelve skills actualizadas).
         set_res, err, _ = zerochat.dispatch_local(
             "zerochat/project/environment/set",
             {"skillCatalogLevels": {"cat-ag": "active", "cat-sw": "hidden", "general": "names"}},
@@ -444,89 +410,14 @@ class SkillsDiscoveryTest(unittest.TestCase):
         updated = set_res["skills"]
         upd_cats = {c["id"]: c for c in updated["catalogs"]}
         self.assertEqual({k: v["level"] for k, v in upd_cats.items()},
-                         {"general": "names", "cat-gen": "names", "cat-sw": "hidden", "cat-ag": "active"})
+                         {"general": "names", "cat-gen": "active", "cat-sw": "hidden", "cat-ag": "active"})
         self.assertIn("- s-ag: Desc cat-ag", updated["block"])
         self.assertIn("**General**\n`personal`", updated["block"])
         self.assertNotIn("cat-sw", updated["block"])
         self.assertNotIn("s-sw", [s["name"] for s in updated["skills"]])
-        # Otro proyecto conserva sus defaults propios sin verse afectado.
-        self.assertEqual({c["id"]: c["level"] for c in zerochat.discover_skills(ag_ctx)["catalogs"]},
-                         {"general": "active", "cat-gen": "names", "cat-sw": "names", "cat-ag": "active"})
-
-    def test_metadata_opcional_catalogo_y_bordes_n_n1(self):
-        # Metadata válida con descripción multilínea normalizada a una línea, orientation y source.
-        _write_skill(self.skills_dir / "hermes", "deploy", "---\nname: deploy\ndescription: Despliegue\n---\n")
-        (self.skills_dir / "hermes" / zerochat.CATALOG_META_FILE_NAME).write_text(
-            json.dumps({
-                "displayName": "  Hermes   Skills  ",
-                "description": "Linea uno\n  linea   dos",
-                "orientation": "AGENT",
-                "source": {"type": "git", "url": "https://example.com/repo.git", "ref": "main", "ignored": 123},
-            }),
-            encoding="utf-8",
-        )
-        # Metadata con valores inválidos/corruptos no impide descubrir el catálogo.
-        _write_skill(self.skills_dir / "roto", "s1", "---\nname: s1\ndescription: Skill uno\n---\n")
-        (self.skills_dir / "roto" / zerochat.CATALOG_META_FILE_NAME).write_text("{json invalido", encoding="utf-8")
-
-        _write_skill(self.skills_dir / "bad-fields", "s2", "---\nname: s2\ndescription: Skill dos\n---\n")
-        (self.skills_dir / "bad-fields" / zerochat.CATALOG_META_FILE_NAME).write_text(
-            json.dumps({"displayName": "   ", "orientation": "desconocida", "source": {"url": "sin-tipo"}}),
-            encoding="utf-8",
-        )
-
-        # Borde exacto MAX_CATALOG_NAME_CHARS y MAX_CATALOG_DESCRIPTION_CHARS (N íntegro, N+1 truncado con …).
-        name_ok = "n" * zerochat.MAX_CATALOG_NAME_CHARS
-        name_over = "n" * (zerochat.MAX_CATALOG_NAME_CHARS + 1)
-        desc_ok = "d" * zerochat.MAX_CATALOG_DESCRIPTION_CHARS
-        desc_over = "d" * (zerochat.MAX_CATALOG_DESCRIPTION_CHARS + 1)
-        _write_skill(self.skills_dir / "edge-ok", "s3", "---\nname: s3\ndescription: Ok\n---\n")
-        (self.skills_dir / "edge-ok" / zerochat.CATALOG_META_FILE_NAME).write_text(
-            json.dumps({"displayName": name_ok, "description": desc_ok}),
-            encoding="utf-8",
-        )
-        _write_skill(self.skills_dir / "edge-over", "s4", "---\nname: s4\ndescription: Over\n---\n")
-        (self.skills_dir / "edge-over" / zerochat.CATALOG_META_FILE_NAME).write_text(
-            json.dumps({"displayName": name_over, "description": desc_over}),
-            encoding="utf-8",
-        )
-
-        # Borde exacto MAX_CATALOG_META_BYTES (N bytes se lee, N+1 se ignora).
-        _write_skill(self.skills_dir / "bytes-ok", "s5", "---\nname: s5\ndescription: Ok\n---\n")
-        prefix = '{"displayName":"Exacto","pad":"'
-        suffix = '"}'
-        pad_ok = "x" * (zerochat.MAX_CATALOG_META_BYTES - len(prefix) - len(suffix))
-        (self.skills_dir / "bytes-ok" / zerochat.CATALOG_META_FILE_NAME).write_text(
-            prefix + pad_ok + suffix, encoding="utf-8"
-        )
-        _write_skill(self.skills_dir / "bytes-over", "s6", "---\nname: s6\ndescription: Over\n---\n")
-        pad_over = "x" * (zerochat.MAX_CATALOG_META_BYTES - len(prefix) - len(suffix) + 1)
-        (self.skills_dir / "bytes-over" / zerochat.CATALOG_META_FILE_NAME).write_text(
-            prefix + pad_over + suffix, encoding="utf-8"
-        )
-
-        res = zerochat.discover_skills(self.ctx)
-        by_cat = {cat["id"]: cat for cat in res["catalogs"]}
-        self.assertEqual(by_cat["hermes"]["displayName"], "Hermes Skills")
-        self.assertEqual(by_cat["hermes"]["description"], "Linea uno linea dos")
-        self.assertEqual(by_cat["hermes"]["orientation"], "agent")
-        self.assertEqual(by_cat["hermes"]["source"], {"type": "git", "url": "https://example.com/repo.git", "ref": "main"})
-
-        self.assertEqual(by_cat["roto"]["displayName"], "roto")
-        self.assertIsNone(by_cat["roto"]["orientation"])
-        self.assertEqual(by_cat["bad-fields"]["displayName"], "bad-fields")
-        self.assertIsNone(by_cat["bad-fields"]["orientation"])
-        self.assertIsNone(by_cat["bad-fields"]["source"])
-
-        self.assertEqual(by_cat["edge-ok"]["displayName"], name_ok)
-        self.assertEqual(by_cat["edge-ok"]["description"], desc_ok)
-        self.assertEqual(len(by_cat["edge-over"]["displayName"]), zerochat.MAX_CATALOG_NAME_CHARS)
-        self.assertTrue(by_cat["edge-over"]["displayName"].endswith("…"))
-        self.assertEqual(len(by_cat["edge-over"]["description"]), zerochat.MAX_CATALOG_DESCRIPTION_CHARS)
-        self.assertTrue(by_cat["edge-over"]["description"].endswith("…"))
-
-        self.assertEqual(by_cat["bytes-ok"]["displayName"], "Exacto")
-        self.assertEqual(by_cat["bytes-over"]["displayName"], "bytes-over")
+        other = zerochat.SecurityContext(workspace_dir=zerochat.get_no_project_dir().resolve())
+        self.assertEqual({c["id"]: c["level"] for c in zerochat.discover_skills(other)["catalogs"]},
+                         dict.fromkeys(upd_cats, "active"))
 
     @unittest.skipIf(os.name == "nt", "Windows normaliza los espacios finales")
     def test_ocultar_catalogo_con_espacio_no_cambia_otro(self):
@@ -536,18 +427,6 @@ class SkillsDiscoveryTest(unittest.TestCase):
         data = zerochat.discover_skills(self.ctx)
         self.assertEqual({cat["id"]: cat["level"] for cat in data["catalogs"]}, {"ops": "active", "ops ": "hidden"})
         self.assertEqual([skill["name"] for skill in data["skills"]], ["first"])
-
-    def test_metadatos_no_decodificables_no_interrumpen_guardado(self):
-        for name in ("ops", "other"):
-            _write_skill(self.skills_dir, f"{name}/{name}", f"---\nname: {name}\ndescription: Skill\n---\n")
-        meta = self.skills_dir / "ops" / zerochat.CATALOG_META_FILE_NAME
-        meta.write_text('{"extra":' + "1" * 5000 + "}", encoding="utf-8")
-        levels = {"other": "names"}
-        result, error, _ = zerochat.dispatch_local(
-            "zerochat/project/environment/set", {"skillCatalogLevels": levels}, self.ctx)
-        self.assertIsNone(error)
-        self.assertEqual(result["projectEnvironment"]["skillCatalogLevels"], levels)
-        self.assertEqual([item["name"] for item in result["skills"]["skills"]], ["ops", "other"])
 
     def test_escaneo_acotado_antes_de_filtrar_y_consulta_aislada(self):
         limit = zerochat.MAX_SKILL_SCAN_ENTRIES
@@ -631,22 +510,13 @@ class SkillsDiscoveryTest(unittest.TestCase):
         self.assertTrue(over_catalogs_limit["catalogsTruncated"])
         self.assertNotIn("cat-999", [c["id"] for c in over_catalogs_limit["catalogs"]])
 
-    def test_una_sola_lectura_de_politicas_catalog_json_con_symlink_y_prioridad_de_general(self):
+    def test_una_sola_lectura_de_politicas_y_prioridad_de_general(self):
         # F-05: general prevalece sobre un catálogo alfabéticamente anterior (aaa) y skillCount de aaa no varía.
         _write_skill(self.skills_dir, "propia", "---\nname: compartida\ndescription: De general\n---\n")
         _write_skill(self.skills_dir / "aaa", "dup", "---\nname: compartida\ndescription: De aaa\n---\n")
         _write_skill(self.skills_dir / "aaa", "propia-aaa", "---\nname: propia-aaa\ndescription: Solo en aaa\n---\n")
 
-        # F-02: catalog.json enlazado fuera de ~/zerochat/skills se ignora si directoryRules no concede R:.
-        outside_meta = self.base / "secret_catalog.json"
-        outside_meta.write_text(json.dumps({"displayName": "Filtrado", "description": "Secreto"}), encoding="utf-8")
-        try:
-            os.symlink(outside_meta, self.skills_dir / "aaa" / zerochat.CATALOG_META_FILE_NAME)
-            has_symlink = True
-        except OSError:
-            has_symlink = False
-
-        # F-01: discover_skills lee _effective_state exactamente una vez aunque haya múltiples skills y catalog.json.
+        # F-01: discover_skills lee _effective_state exactamente una vez aunque haya múltiples skills..
         with mock.patch.object(
             zerochat.ACCESS_CONTROLLER, "_effective_state", wraps=zerochat.ACCESS_CONTROLLER._effective_state
         ) as spy_effective:
@@ -659,9 +529,6 @@ class SkillsDiscoveryTest(unittest.TestCase):
         by_cat = {c["id"]: c for c in res["catalogs"]}
         self.assertEqual(by_cat["general"]["skillCount"], 1)
         self.assertEqual(by_cat["aaa"]["skillCount"], 2)
-        if has_symlink:
-            self.assertEqual(by_cat["aaa"]["displayName"], "aaa")
-            self.assertEqual(by_cat["aaa"]["description"], "")
 
 
 if __name__ == "__main__":

@@ -11978,7 +11978,6 @@ def execute_js_sandbox(code: str, timeout_ms: int | float | None = None) -> dict
 
 
 SKILL_FILE_NAME = "SKILL.md"
-CATALOG_META_FILE_NAME = "catalog.json"
 GENERAL_CATALOG_ID = "general"
 MAX_SKILLS_PER_CATALOG = 200
 # Margen para carpetas no válidas, duplicados y archivos auxiliares en cada directorio.
@@ -11988,17 +11987,7 @@ MAX_SKILL_NAME_CHARS = 64
 MAX_SKILL_DESCRIPTION_CHARS = 500
 MAX_SKILL_BLOCK_DESCRIPTION_CHARS = 160
 MAX_SKILLS_BLOCK_CHARS = 8000
-MAX_CATALOG_META_BYTES = 8192
-MAX_CATALOG_NAME_CHARS = 64
-MAX_CATALOG_DESCRIPTION_CHARS = 200
-MAX_CATALOG_SOURCE_FIELD_CHARS = 500
-CATALOG_ORIENTATIONS = frozenset({"general", "software", "agent"})
-_DEFAULT_LEVEL_BY_PROJECT_AND_ORIENTATION = {
-    "general": {"general": "active", "software": "names", "agent": "names"},
-    "software": {"general": "names", "software": "active", "agent": "hidden"},
-    "agent": {"general": "names", "software": "names", "agent": "active"},
-}
-_CATALOG_SOURCE_FIELDS = ("type", "url", "path", "ref", "subpath", "importedAt")
+DEFAULT_SKILL_CATALOG_LEVEL = "active"
 _YAML_BLOCK_MARKERS = frozenset({">", ">-", ">+", "|", "|-", "|+"})
 
 
@@ -12097,78 +12086,6 @@ def _truncate_text(text: str, limit: int) -> str:
     return normalized
 
 
-def _read_catalog_json(catalog_dir: Path, can_read: Callable[[Path | str], bool]) -> dict | None:
-    """Lee y decodifica `catalog.json` si las reglas de directorio conceden R sobre su ruta real y no supera el tope."""
-    meta_file = catalog_dir / CATALOG_META_FILE_NAME
-    try:
-        if not meta_file.is_file():
-            return None
-    except OSError:
-        return None
-    if not can_read(meta_file):
-        return None
-    try:
-        with open(meta_file, "rb") as handle:
-            raw = handle.read(MAX_CATALOG_META_BYTES + 1)
-    except OSError:
-        return None
-    if len(raw) > MAX_CATALOG_META_BYTES:
-        return None
-    try:
-        parsed = json.loads(raw.decode("utf-8"))
-    except (ValueError, RecursionError):
-        return None
-    return parsed if isinstance(parsed, dict) else None
-
-
-def _parse_catalog_source(source: object) -> dict[str, str] | None:
-    """Valida y acota los campos permitidos de `source` en `catalog.json`."""
-    if not isinstance(source, dict):
-        return None
-    cleaned: dict[str, str] = {}
-    for key in _CATALOG_SOURCE_FIELDS:
-        val = source.get(key)
-        if isinstance(val, str):
-            trimmed = val.strip()
-            if trimmed:
-                cleaned[key] = trimmed[:MAX_CATALOG_SOURCE_FIELD_CHARS]
-    return cleaned if cleaned.get("type") else None
-
-
-def _read_catalog_metadata(catalog_dir: Path, catalog_id: str, can_read: Callable[[Path | str], bool]) -> dict:
-    """Lee y valida la metadata opcional de `catalog.json`, devolviendo valores por defecto si falta o excede el tope."""
-    default_name = "General" if catalog_id == GENERAL_CATALOG_ID else catalog_id
-    defaults = {
-        "id": catalog_id,
-        "displayName": default_name,
-        "description": "",
-        "orientation": None,
-        "source": None,
-    }
-    parsed = _read_catalog_json(catalog_dir, can_read)
-    if parsed is None:
-        return defaults
-
-    display_name = parsed.get("displayName")
-    if isinstance(display_name, str):
-        cleaned_name = _truncate_text(display_name, MAX_CATALOG_NAME_CHARS)
-        if cleaned_name:
-            defaults["displayName"] = cleaned_name
-
-    description = parsed.get("description")
-    if isinstance(description, str):
-        defaults["description"] = _truncate_text(description, MAX_CATALOG_DESCRIPTION_CHARS)
-
-    orientation = parsed.get("orientation")
-    if isinstance(orientation, str):
-        norm_orientation = orientation.strip().lower()
-        if norm_orientation in CATALOG_ORIENTATIONS:
-            defaults["orientation"] = norm_orientation
-
-    defaults["source"] = _parse_catalog_source(parsed.get("source"))
-    return defaults
-
-
 def _read_skill_header(skill_file: Path) -> str | None:
     """Lee como máximo MAX_SKILL_HEADER_BYTES bytes de un SKILL.md para analizar solo su cabecera."""
     try:
@@ -12218,33 +12135,6 @@ def _skill_subdirs(directory: Path) -> tuple[list[Path], bool]:
         return [], False
     dirs.sort(key=lambda path: (path.name.lower(), path.name))
     return dirs, truncated
-
-
-def detect_project_type(ctx: SecurityContext) -> str:
-    """Tipo de proyecto para defaults de catálogos: general (sin proyecto), agent (con agents/) o software."""
-    if conversation_project(ctx) == "":
-        return "general"
-    try:
-        if (ctx.workspace_dir / "agents").is_dir():
-            return "agent"
-    except OSError:
-        return "software"
-    return "software"
-
-
-def default_catalog_level(orientation: str | None, project_type: str) -> str:
-    """Nivel inicial de un catálogo según su orientación declarada y el tipo de proyecto."""
-    if orientation is None:
-        return "active"
-    return _DEFAULT_LEVEL_BY_PROJECT_AND_ORIENTATION.get(project_type, {}).get(orientation, "active")
-
-
-def _resolve_catalog_level(catalog_meta: dict, project_type: str, configured_levels: dict) -> tuple[str, str]:
-    """Devuelve `(level, defaultLevel)` aplicando el nivel guardado en `project_environments` si existe."""
-    default_level = default_catalog_level(catalog_meta.get("orientation"), project_type)
-    override = configured_levels.get(catalog_meta["id"])
-    level = override if isinstance(override, str) and override in SKILL_CATALOG_LEVELS else default_level
-    return level, default_level
 
 
 def _skill_label(item: dict[str, str]) -> str:
@@ -12412,11 +12302,9 @@ def _collect_catalog_skills(
 
 def discover_skills(ctx: SecurityContext) -> dict:
     """Descubre catálogos (<catalog>/<skill>/SKILL.md) y skills sueltas (catálogo general) en ~/zerochat/skills/."""
-    project_type = detect_project_type(ctx)
     empty = {
         "skills": [],
         "catalogs": [],
-        "projectType": project_type,
         "truncated": False,
         "catalogsTruncated": False,
         "block": "",
@@ -12453,10 +12341,10 @@ def discover_skills(ctx: SecurityContext) -> dict:
         if not cat_skills:
             continue
 
-        meta = _read_catalog_metadata(root / cid, cid, can_read)
-        level, default_level = _resolve_catalog_level(meta, project_type, configured_levels)
+        override = configured_levels.get(cid)
+        level = override if isinstance(override, str) and override in SKILL_CATALOG_LEVELS else DEFAULT_SKILL_CATALOG_LEVEL
         ordered_cids.append(cid)
-        catalogs_meta[cid] = {**meta, "level": level, "defaultLevel": default_level}
+        catalogs_meta[cid] = {"id": cid, "level": level, "defaultLevel": DEFAULT_SKILL_CATALOG_LEVEL}
         catalog_counts[cid] = len(cat_skills)
         catalog_truncated[cid] = is_truncated or scan_cut
 
@@ -12495,14 +12383,13 @@ def discover_skills(ctx: SecurityContext) -> dict:
             **catalogs_meta[cid],
             "skillCount": catalog_counts[cid],
             "truncated": catalog_truncated.get(cid, False),
-            "effectiveMode": effective_modes.get(cid, "hidden" if catalogs_meta[cid]["level"] == "hidden" else catalogs_meta[cid]["level"]),
+            "effectiveMode": effective_modes.get(cid, catalogs_meta[cid]["level"]),
         }
         for cid in ordered_cids
     ]
     return {
         "skills": skills_out,
         "catalogs": catalogs,
-        "projectType": project_type,
         "truncated": truncated,
         "catalogsTruncated": catalogs_truncated,
         "block": block,

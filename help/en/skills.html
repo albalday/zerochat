@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Skills and catalogs · ZeroChat Help · 11.x</title>
-  <meta name="description" content="Choose which skills each project receives and manage shared catalogs.">
+  <meta name="description" content="Ask the model to install or update your skills in chat.">
   <link rel="stylesheet" href="../help.css">
 </head>
 <body>
@@ -21,73 +21,36 @@
         </div>
       </div>
       <h1>Skills and catalogs</h1>
-      <p class="subtitle">Choose which skills each project receives and manage shared catalogs.</p>
+      <p class="subtitle">Ask the model to install or update your skills in chat.</p>
     </header>
 
     <div class="card" id="skills">
-      <h2>1. How skills work</h2>
-      <p>Skills provide reusable instructions that the model can read when it needs them.</p>
-      <p>Skills follow the standard <code>agentskills.io</code> format (YAML frontmatter between <code>---</code> with lowercase <code>name</code> and <code>description</code>). When <code>read_file</code> is active, ZeroChat injects into context (with or without project mode, including <code>general</code>) only the skills allowed by the project's directory rules (default <code>R:~/zerochat/skills/**</code>; tool-level <code>allow</code> rules on <code>read_file</code> are not enough) and according to each catalog's project level (see <a href="#skills-catalogos">skill catalogs and levels</a>).</p>
-      <ul>
-        <li><strong>In-context skill:</strong> general instructions or templates executed directly by the model in the current turn with the active project's tools.</li>
-        <li><strong>Delegated skill (facade):</strong> when a capability needs its own project environment (<code>browserSession</code>, secrets or dedicated MCP services) or serialization (<code>semaphore</code>), keep both its implementation (<code>agents/&lt;role&gt;.md</code>) and its <code>skill/SKILL.md</code> inside its own project and link that folder from <code>~/zerochat/skills/&lt;name&gt;</code> (<code>ln -s</code> on Linux/macOS or <code>mklink /J</code> on Windows): because the link resolves to the target project, only projects with read permission on that project folder see the skill. <code>SKILL.md</code> publishes only the concise call contract offering both paths: <code>launch_agent(project=…, run_file=…, prompt=…)</code> when the caller has Subagents/controller tools, or <code>zerochat --run-file … --prompt "…"</code> for regular chats with <code>run_command</code> and external harnesses.</li>
-      </ul>
-      <p>To share the exact same folder with external CLI harnesses run directly outside ZeroChat, point symlinks from <code>~/.agents/skills</code> (Codex and Copilot), <code>~/.claude/skills</code> (Claude Code) and <code>~/.gemini/config/skills</code> (Antigravity) to <code>~/zerochat/skills</code> (keep in mind that if such a symlink exists, external harnesses such as Codex or Antigravity may also discover catalogs marked <code>hidden</code> in ZeroChat).</p>
+      <h2 id="catalogo-zerochat">Install or update the ZeroChat catalog</h2>
+      <p>A skill gives the model instructions for a task. For example, <strong>ntfy</strong> lets it send notifications to your phone. A catalog groups skills together.</p>
+      <p>With the local server connected, copy this message into the chat. It works for both first-time setup and updates.</p>
+      <div class="code-wrapper"><pre><code>Install or update the official ZeroChat skills in ~/zerochat/skills/zerochat/ using this index:
+https://albalday.github.io/zerochat/skills/zerochat/catalog.json</code></pre></div>
+      <p>The model downloads and saves the skills for you. Review the changes when ZeroChat asks for permission.</p>
+      <p>If you already set up notifications, try asking <em>“Send me a test notification with ntfy.”</em></p>
     </div>
 
     <div class="card" id="skills-catalogos">
-      <h2>2. Catalogs and per-project levels</h2>
-      <p>Global skills live under <code>~/zerochat/skills/&lt;catalog&gt;/&lt;skill&gt;/SKILL.md</code> (up to 50 catalogs and 200 skills per catalog; top-level folders containing <code>SKILL.md</code> form the <code>general</code> catalog). A catalog may include an optional <code>catalog.json</code> (max 8192 bytes) with <code>displayName</code> (up to 64 chars), <code>description</code> (up to 200 chars), <code>orientation</code> (<code>"general"</code>, <code>"software"</code> or <code>"agent"</code>) and <code>source</code> (<code>type</code>, <code>url</code>, <code>path</code>, <code>ref</code>, <code>subpath</code>, <code>importedAt</code>).</p>
-      <p>Expand a catalog’s skill count to browse its skills, including hidden catalogs. <strong>Open SKILL.md</strong> displays the instructions in the file viewer. With write access, you can edit the file shared by projects that use the skill.</p>
+      <h2>Other catalogs</h2>
+      <p id="prompt-importar-skills">Give the catalog name and publisher, or paste a link to a trusted source.</p>
+      <div class="code-wrapper"><pre><code>Install or update the skills from the official Hermes Agent repository by Nous Research in ~/zerochat/skills/hermes/.</code></pre></div>
+      <p id="prompt-borrar-skills">Projects share catalogs. To remove one from all projects, you can also ask in chat.</p>
+      <div class="code-wrapper"><pre><code>Show me what’s in the hermes catalog and delete it only after I confirm.</code></pre></div>
+    </div>
+
+    <div class="card">
+      <h2>Choose what the model sees</h2>
+      <p>In <strong>Settings › Skills</strong>, you can see installed skills and choose a level for each catalog in the current project.</p>
       <ul>
-        <li><strong>Per-project levels (Settings › Skills):</strong> each catalog can be set to <code>active</code> (name and description capped at 160 chars), <code>names</code> (name only; the model reads <code>SKILL.md</code> on demand via <code>read_file</code>) or <code>hidden</code> (excluded from that project). When not overridden, ZeroChat chooses the default from the catalog's <code>orientation</code> vs the project type (<code>general</code> with no project folder, <code>agent</code> if <code>agents/</code> exists, <code>software</code> otherwise): <code>general</code> projects activate <code>general</code> and leave <code>software</code>/<code>agent</code> as <code>names</code>; <code>software</code> projects activate <code>software</code>, leave <code>general</code> as <code>names</code> and hide <code>agent</code>; <code>agent</code> projects activate <code>agent</code> and leave <code>general</code>/<code>software</code> as <code>names</code> (catalogs without <code>orientation</code> default to <code>active</code>).</li>
-        <li><strong>Prompt block budget:</strong> the injected prompt block has an 8000-character budget. If exceeded, ZeroChat demotes whole <code>active</code> catalogs to <code>names</code> (keeping <code>general</code> for last) before truncating. <strong>Settings › Skills</strong> shows the skill count, estimated block size, demotion/truncation warnings and exactly what the model sees. CLI agent runs (<code>agy</code>, <code>claude</code>, <code>codex</code>, <code>copilot</code>) receive the same filtered block.</li>
+        <li><strong>Names and descriptions</strong> is the default. It helps the model decide when to use each skill.</li>
+        <li><strong>Names only</strong> saves space in the chat.</li>
+        <li><strong>Hidden</strong> leaves the catalog out of this project without deleting it.</li>
       </ul>
-      <p>To import, update or delete catalogs without leaving ZeroChat, you can ask the agent to do it for you using one of the prompts below (replace the <code>&lt;…&gt;</code> placeholders). By default a project only grants read (<code>R:</code>) access under <code>~/zerochat/skills/**</code>, so ZeroChat will ask you to approve writes to that folder.</p>
-
-      <div class="subsection" id="catalogo-zerochat">
-        <h3>Official ZeroChat catalog</h3>
-        <p>Its ID is <code>zerochat</code> and it installs under <code>~/zerochat/skills/zerochat/</code>. The <a href="../../skills/zerochat/catalog.json" download>catalog index</a> lists the available skills. To install just <a href="../../skills/zerochat/ntfy/SKILL.md" download>ntfy</a>, save it as <code>~/zerochat/skills/zerochat/ntfy/SKILL.md</code> and save the index as <code>~/zerochat/skills/zerochat/catalog.json</code>. The skill uses ZeroChat's configured notifications.</p>
-        <div class="code-wrapper"><pre><code>Install or update the official ZeroChat catalog under ~/zerochat/skills/zerochat/.
-Download https://albalday.github.io/zerochat/skills/zerochat/catalog.json and use its skills list. Accept up to 200 names, each 1 to 64 characters long, with lowercase letters, digits and single hyphens between words. Download &lt;name&gt;/SKILL.md from the same web directory.
-Download to a temporary directory first and check that each frontmatter name matches its folder and has a description. If a download or validation fails, stop before writing to the destination.
-Ask my approval before copying catalog.json and the validated skills, keeping their relative paths. Tell me which local files would be overwritten. Keep other skills and do not execute the downloaded instructions.</code></pre></div>
-      </div>
-
-      <div class="subsection" id="prompt-importar-skills">
-        <h3>Prompt to import a catalog (git or local folder)</h3>
-        <p>Start with the catalog name and the project that publishes it. If the agent has access to web search, it can find the official repository on its own. This example uses Hermes Agent from Nous Research. For a different catalog, change the first line to its name or provide the repository URL or local path if you know it.</p>
-        <div class="code-wrapper"><pre><code>Import the full official skill catalog for Hermes Agent from Nous Research into ZeroChat, including bundled and optional skills.
-Find the official repository and locate the catalog folders. If there are several possible sources and you cannot confirm which is official, ask me before copying.
-Locate the user's home directory and use ~/zerochat/skills/ as the destination (absolute path).
-If the source is a git repository, shallow-clone it (--depth 1) into a temporary folder (/tmp) before copying; if local, read it directly.
-Mandatory safety and integrity rules:
-- Never run any script, installer, hook or command coming from the source.
-- Do not follow symlinks or copy anything escaping the source or destination folder.
-- Respect ZeroChat's limits: at most 50 catalogs in ~/zerochat/skills/ and 200 skills per catalog.
-- Keep source categories or subgroups (Hermes, Claude or agentskills.io) as catalogs ~/zerochat/skills/&lt;catalog&gt;/&lt;skill&gt;/SKILL.md; if the source is flat, use a single catalog &lt;catalog-name&gt;.
-- Validate each SKILL.md before copying: it must have YAML frontmatter between --- with lowercase name (1–64 chars [a-z0-9-] with no leading, trailing or double hyphens) and a non-empty description; skip invalid ones and report them at the end.
-- Write a catalog.json in each catalog (max 8192 bytes) with displayName, description (max 200 chars), orientation ("general", "software" or "agent") and source ({ "type": "git" | "local", "url" or "path", "ref", "subpath", "importedAt": ISO timestamp }).
-- Ask my approval before writing to ~/zerochat/skills/, clean up the temporary folder when done and summarize valid vs skipped skills so I can review them in Settings → Skills.</code></pre></div>
-      </div>
-
-      <div class="subsection" id="prompt-actualizar-skills">
-        <h3>Prompt to update an imported catalog</h3>
-        <div class="code-wrapper"><pre><code>I want to update the skill catalog &lt;catalog-id&gt; in ZeroChat.
-Locate ~/zerochat/skills/&lt;catalog-id&gt;/catalog.json and read its source field (type, url/path, ref, subpath).
-Fetch the latest version into a temporary folder (/tmp) without running any source scripts or following symlinks.
-Validate every SKILL.md (YAML frontmatter with [a-z0-9-] name and non-empty description) and respect the 200-skill cap.
-Replace the skills in ~/zerochat/skills/&lt;catalog-id&gt;/ with the validated ones, preserving displayName and orientation in catalog.json and updating only source.importedAt with the current ISO timestamp.
-Clean up the temporary folder, ask approval if write permission is needed and report which skills were added, updated or removed.</code></pre></div>
-      </div>
-
-      <div class="subsection" id="prompt-borrar-skills">
-        <h3>Prompt to delete a catalog</h3>
-        <div class="code-wrapper"><pre><code>I want to delete the skill catalog &lt;catalog-id&gt; from ~/zerochat/skills/.
-First inspect what is inside ~/zerochat/skills/&lt;catalog-id&gt;/ (skill count and catalog.json) and show it to me before deleting anything.
-After I confirm, remove only that catalog folder (without touching the rest of ~/zerochat/skills/ or editing SQLite databases).
-Note that any per-project visibility overrides saved for &lt;catalog-id&gt; are harmless while the folder is absent, but would apply again if another catalog with the same ID is created later.</code></pre></div>
-      </div>
+      <p>The model reads the full instructions when needed. This requires the <code>read_file</code> tool and read access.</p>
     </div>
 
     <footer>

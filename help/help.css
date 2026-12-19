@@ -445,6 +445,12 @@ pre code {
   margin-bottom: 0;
 }
 
+#skills pre,
+#skills-catalogos pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 .btn-copy {
   align-self: flex-end;
   margin-top: 0.5rem;

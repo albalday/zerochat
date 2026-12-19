@@ -2295,10 +2295,6 @@ input.form-input[readonly]:focus-visible {
   color: var(--text-secondary);
 }
 
-.skills-catalog-desc {
-  margin-top: 0.3rem;
-}
-
 .skills-catalog-note {
   margin: 0.3rem 0 0;
 }

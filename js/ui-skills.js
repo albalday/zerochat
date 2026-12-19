@@ -63,17 +63,10 @@
 
     const title = document.createElement('strong');
     title.className = 'skills-catalog-name';
-    title.textContent = catalog.displayName || catalog.id;
+    title.textContent = catalog.id;
     titleRow.appendChild(title);
 
     info.appendChild(titleRow);
-
-    if (catalog.description) {
-      const desc = document.createElement('p');
-      desc.className = 'toggle-card-desc skills-catalog-desc';
-      desc.textContent = catalog.description;
-      info.appendChild(desc);
-    }
 
     const notes = [];
     if (catalog.level === 'active' && catalog.effectiveMode === 'names') {
@@ -95,7 +88,7 @@
     const group = document.createElement('div');
     group.className = 'skills-level-group';
     group.setAttribute('role', 'group');
-    group.setAttribute('aria-label', t('skills_level_group_aria', { name: catalog.displayName || catalog.id }));
+    group.setAttribute('aria-label', t('skills_level_group_aria', { name: catalog.id }));
 
     for (const level of Defaults.SKILL_CATALOG_LEVELS) {
       const btn = document.createElement('button');
