@@ -230,12 +230,14 @@ class AccessController:
             raise ValueError(f"{kind} debe ser un diccionario de {kind_desc}.")
         clean_map = {}
         for item_id, entry in raw_entries.items():
-            clean_key = normalize_tool_pattern(str(item_id)) if kind == "tools" and str(item_id).strip() else str(item_id).strip()
+            clean_key = str(item_id).strip()
             if not clean_key:
                 continue
             if entry is None:
                 clean_map[clean_key] = None
                 continue
+            if kind == "tools":
+                clean_key = normalize_tool_pattern(clean_key)
             if not isinstance(entry, dict):
                 raise ValueError(f"La entrada para {kind_label} '{item_id}' debe ser un diccionario o None.")
             pol = entry.get("policy")
@@ -472,7 +474,7 @@ class AccessController:
         with self._lock:
             self.sessions.pop(project_key, None)
 
-    def apply_tool_decision(self, tool_decision: dict | None, context: SecurityContext, server_id: str = "") -> None:
+    def apply_tool_decision(self, tool_decision: dict | None, context: SecurityContext, tool_offer: dict | None = None) -> None:
         """Aplica en AccessController la decisión aprobada por el usuario antes de reanudar una ejecución."""
         if not isinstance(tool_decision, dict):
             return
@@ -493,9 +495,11 @@ class AccessController:
         # con ella el reto de esa misma llamada, que se ejecuta y se consume. Tampoco vuelve con la rotación del token.
         if dec_type == "allow_once":
             return
+        server_id = tool_offer["serverId"] if tool_offer else ""
         args = tool_decision.get("args")
         challenge = {
             "toolName": tool_name,
+            "ruleOffer": tool_offer,
             "serverName": server_id or "mcp-proxy",
             "serverId": server_id,
             "arguments": args if isinstance(args, dict) else {},
@@ -524,6 +528,7 @@ class AccessController:
 
             challenge_data = {
                 "id": challenge_id,
+                "ruleOffer": decision.rule_offer,
                 "toolName": tool_name,
                 "arguments": args,
                 "serverName": server_name or decision.server_name,
@@ -581,7 +586,11 @@ class AccessController:
             raise ValueError("allow_once no admite una regla de carpeta.")
         if rules and command_pattern:
             raise ValueError("Una decisión lleva un patrón de comando o una regla de carpeta, no los dos.")
-        return (None if rules else self._validate_command_pattern(decision, command_pattern, challenge)), rules
+        pattern = None if rules else self._validate_command_pattern(decision, command_pattern, challenge)
+        if not rules and not pattern and decision != "allow_once":
+            if (challenge.get("ruleOffer") or {}).get("type") != "tool":
+                return None
+        return pattern, rules
 
     @staticmethod
     def _validate_command_pattern(decision: str, raw_pattern: str | None, challenge: dict) -> str | None:

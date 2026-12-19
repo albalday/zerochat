@@ -26,7 +26,7 @@ test('Browser UI - autorización de Composio muestra y devuelve únicamente su s
       const call = { function: { name: tool.name, arguments: '{}' } };
       const card = window.ChatToolCards.createLiveToolCard(tool.name, {});
       document.body.appendChild(card);
-      const pending = window.ChatToolCards.promptToolAuthorization(card, call, { serverId: tool.metadata.mcpServerId, serverName: tool.metadata.mcpServerId, args: {} });
+      const pending = window.ChatToolCards.promptToolAuthorization(card, call, { ruleOffer: { type: 'tool', serverId: tool.metadata.mcpServerId }, args: {} });
       const button = card.querySelector('.btn-auth-allow-server');
       const label = button.textContent;
       const title = button.title;
@@ -47,18 +47,18 @@ test('Browser UI - autorización de Composio muestra y devuelve únicamente su s
         serverName: localTool.metadata.mcpServerName,
         args: {}
       });
-      const hasLocalServerButton = Boolean(localCard.querySelector('.btn-auth-allow-server'));
+      const hasExtraPermissions = Boolean(localCard.querySelector('.btn-auth-more'));
       localCard.querySelector('.btn-auth-deny').click();
       await localPending;
       localCard.remove();
 
-      return { label, title, decision, hasLocalServerButton };
+      return { label, title, decision, hasExtraPermissions };
     });
     assert.ok(result.label.includes('composio'));
     assert.ok(result.title.includes('composio'));
     assert.ok(!result.label.includes('External MCP Host'));
     assert.deepEqual(result.decision, { decision: 'allow_server_always' });
-    assert.equal(result.hasLocalServerButton, false);
+    assert.equal(result.hasExtraPermissions, false);
   } finally { await browser.close(); }
 });
 
@@ -123,6 +123,7 @@ test('Browser UI - autorización de comando concede la línea editable con alcan
       const pendingGeneric = window.ChatToolCards.promptToolAuthorization(cardGeneric, {
         function: { name: 'browser_fill_secret', arguments: JSON.stringify({ target: 'e1', secret: 'API' }) }
       }, {
+        ruleOffer: { type: 'tool', serverId: '' },
         args: { target: 'e1', secret: 'API' }
       });
       const hasGenericAlwaysInGeneric = Boolean(cardGeneric.querySelector('.btn-auth-allow-always'));
@@ -398,7 +399,7 @@ test('Browser UI - la petición de permisos agrupa las autorizaciones ampliadas 
     assert.equal(expanded.hasCommandScope, true);
     assert.ok(expanded.cmdInputWidth >= 150, `El campo del patrón es demasiado estrecho: ${expanded.cmdInputWidth}px`);
     assert.equal(expanded.cmdLayout, true);
-    assert.equal(expanded.hasServerTrust, true);
+    assert.equal(expanded.hasServerTrust, false);
     assert.equal(expanded.panelVisible, true);
 
     // Con oferta familia/subcomando, el chip cambia la expresión y admite comodín '*' inicial

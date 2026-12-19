@@ -1049,7 +1049,9 @@ class AcpToolServerTest(unittest.TestCase):
         second = zerochat.awaiting_approval_of(invoke(approved, "browser_session", args)["content"][0]["text"])
         self.assertEqual(second["toolName"], "browser_session", "Solo una vez")
         self.assertIsNone(zerochat.awaiting_approval_of("pong"))
-        with unittest.mock.patch.object(zerochat.GLOBAL_MCP_MANAGER, "server_of", return_value="mail"):
+        catalog = [{"name": "mail_send", "metadata": {"mcpServerId": "mail"}}]
+        with unittest.mock.patch.object(zerochat.GLOBAL_MCP_MANAGER, "server_of", return_value="mail"), \
+                unittest.mock.patch.object(zerochat.GLOBAL_MCP_MANAGER, "tools", return_value=catalog):
             self.server(toolSecurity={"tool_decision": {
                 "toolName": "mail_send", "args": {}, "decision": {"decision": "allow_server_always"},
             }})
@@ -1185,6 +1187,28 @@ class AcpPermissionTest(unittest.TestCase):
         self.assertEqual(zerochat.acp_tool({"kind": "other", "name": "zc_ping"}), ("zc_ping", {}))
         self.assertEqual(zerochat.acp_tool({"kind": "other", "name": "WebFetch", "rawInput": {"url": "https://a.com"}}),
                          ("WebFetch", {"url": "https://a.com"}))
+
+    def test_un_titulo_no_identifica_una_herramienta_ni_autoriza_otra_url(self):
+        title = "Consultar versión publicada"
+        call = {"kind": "fetch", "title": title, "rawInput": {"url": "https://a.example"}}
+        tool, args = zerochat.acp_tool(call)
+        self.assertEqual(args["title"], title)
+        for name in (title, tool):
+            zerochat.apply_run_security({"tool_decision": {
+                "toolName": name, "args": args, "decision": "allow_always",
+            }}, self.ctx)
+        self.assertEqual(zerochat.ACCESS_CONTROLLER.export_state(self.ctx)["tools"], {})
+        zerochat.update_security_policy_data(self.ctx.key, lambda _, project: (
+            {"tools": {title: {"policy": "allow", "scope": "permanent"}}}, project))
+        self.assertEqual(zerochat.decide_acp_permission(call, self.ctx), zerochat.ACP_DENY)
+        state = zerochat.ACCESS_CONTROLLER.import_state({"tools": {title: None}}, self.ctx)
+        self.assertNotIn(title, state["tools"])
+        session = zerochat.RunSession(tool_security={"tool_decision": {
+            "toolName": tool, "args": args, "decision": "allow_once",
+        }})
+        other = {**call, "rawInput": {"url": "https://b.example"}}
+        self.assertFalse(session.take_approved_call(*zerochat.acp_tool(other)))
+        self.assertTrue(session.take_approved_call(tool, args))
 
     def test_la_carpeta_de_trabajo_del_agente_se_concede_en_sesion_sin_persistir(self):
         expected = {
@@ -1865,6 +1889,14 @@ class CopilotAdapterTest(unittest.TestCase):
             zerochat.run_acp(allowed)
             self.assertEqual(allowed.status, "completed")
             self.assertIn("hecho", allowed.result_text)
+
+    def test_el_permiso_de_url_se_distingue_del_comando_y_de_una_herramienta_mcp(self):
+        step = {"kind": "execute", "rawInput": {"command": "curl https://a.example"}}
+        request = {"kind": "other", "title": "Consultar", "rawInput": {"url": "https://a.example"}}
+        call = zerochat.copilot_permission(request, step)
+        tool, args = zerochat.acp_tool(call)
+        self.assertEqual(tool, zerochat.ACP_UNNAMED_TOOL)
+        self.assertEqual((args["command"], args["request"]), ("curl https://a.example", request["rawInput"]))
 
     def test_su_carpeta_propia_solo_toma_la_cuenta_del_usuario(self):
         home = Path(zerochat.copilot_home())

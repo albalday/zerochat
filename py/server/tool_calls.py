@@ -21,7 +21,7 @@ from mcp.manager import GLOBAL_MCP_MANAGER, public_tool_name
 from run_mode.state import current_run_session
 from security.context import SecurityContext
 from security.controller import ACCESS_CONTROLLER
-from security.rules import COMMAND_TOOL, JOB_CONTROL_TOOL, POLICY_ALLOW, POLICY_ASK, POLICY_DENY
+from security.rules import COMMAND_TOOL, JOB_CONTROL_TOOL, POLICY_ALLOW, POLICY_ASK, POLICY_DENY, get_integrated_path_access
 from server.state import BROWSER_LEASES, BROWSER_LEASE_IDLE_SECONDS
 from storage.db import get_conversation_acp
 from tools.agents import CONTROLLER_TOOLS
@@ -162,6 +162,19 @@ def _awaiting_approval(tool_name: str, args: dict, server_name: str, server_id: 
     return awaiting_approval_payload(tool_name, args, server_name, server_id, decision), None, ""
 
 
+def _tool_rule_offer(tool_name: str, server_id: str) -> dict | None:
+    """Solo una herramienta del catálogo admite permisos reutilizables por nombre."""
+    if tool_name in LOCAL_TOOL_HANDLERS:
+        if tool_name == COMMAND_TOOL or get_integrated_path_access(tool_name):
+            return None
+    elif not server_id or not any(
+        tool["name"] == tool_name and tool["metadata"]["mcpServerId"] == server_id
+        for tool in GLOBAL_MCP_MANAGER.tools()
+    ):
+        return None
+    return {"type": "tool", "serverId": server_id}
+
+
 def apply_run_security(tool_security: dict | None, ctx: SecurityContext) -> None:
     """Aplica la capa de seguridad de sesión y la decisión de la tarjeta pausada (regla permanente o de sesión)."""
     if not isinstance(tool_security, dict):
@@ -170,8 +183,12 @@ def apply_run_security(tool_security: dict | None, ctx: SecurityContext) -> None
     tool_decision = tool_security.get("tool_decision")
     if isinstance(tool_decision, dict):
         tool_name = tool_decision.get("toolName") or ""
-        server_id = GLOBAL_MCP_MANAGER.server_of(tool_name) or ""
-        ACCESS_CONTROLLER.apply_tool_decision(tool_decision, ctx, server_id=server_id)
+        if not isinstance(tool_name, str):
+            return
+        server_id = "" if tool_name in LOCAL_TOOL_HANDLERS else GLOBAL_MCP_MANAGER.server_of(tool_name) or ""
+        offer = _tool_rule_offer(tool_name, server_id)
+        if offer or tool_name in LOCAL_TOOL_HANDLERS:
+            ACCESS_CONTROLLER.apply_tool_decision(tool_decision, ctx, tool_offer=offer)
 
 
 def authorize_or_challenge(origin: str, tool_name: str, args: dict, ctx: SecurityContext,
@@ -189,6 +206,8 @@ def authorize_or_challenge(origin: str, tool_name: str, args: dict, ctx: Securit
     if decision.status == POLICY_DENY:
         return _denied(tool_name, decision.reason)
     if decision.status == POLICY_ASK:
+        if decision.rule_offer is None:
+            decision.rule_offer = _tool_rule_offer(tool_name, server_id)
         session = current_run_session()
         if session is not None:
             if session.take_approved_call(tool_name, args):

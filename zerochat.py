@@ -7688,6 +7688,7 @@ ACP_METHOD_NOT_FOUND = -32601
 ACP_INTERNAL_ERROR = -32603
 # Nombre del servidor en session/new: sus herramientas son pasos mcp_<servidor>_<herramienta>.
 ACP_TOOLS_SERVER = "zerochat"
+ACP_UNNAMED_TOOL = "agent_tool"
 ACP_TOOLS_PREFIX = f"mcp_{ACP_TOOLS_SERVER}_"
 # Cómo nombra agy cualquier llamada a una herramienta MCP (la herramienta real va en rawInput).
 ACP_AGY_MCP_CALL = "call_mcp_tool"
@@ -8502,7 +8503,7 @@ def resolve_copilot_model(request: CliTurnRequest, available_models: list[str]) 
 def copilot_tool_name(tool_call: dict) -> str | None:
     """El nombre de ZeroChat (`mcp_zerochat_<herramienta>`) de una llamada MCP de Copilot, que no las nombra: su petición
     de permiso la titula `<herramienta>` y su `tool_call`, `zerochat-<herramienta>` o la descripción que le dio el modelo.
-    Copilot solo pide permiso con `kind: other` para herramientas MCP y, con su COPILOT_HOME propio, sin MCP integrados y
+    Con su COPILOT_HOME propio, sin MCP integrados y
     sin confiar en la carpeta (no carga `.mcp.json` del proyecto), el único servidor MCP que tiene es el de ZeroChat, cuyo
     `call_tool` decide cada llamada con las reglas del proyecto."""
     title = tool_call.get("title")
@@ -8513,14 +8514,22 @@ def copilot_tool_name(tool_call: dict) -> str | None:
 
 
 def copilot_permission(tool_call: dict, step: dict) -> dict:
-    """Copilot puede pedir lectura para las rutas de un comando. Evalúa el comando del mismo paso completo."""
-    if tool_call.get("kind") != "read" or step.get("kind") != "execute":
+    """Las rutas se evalúan con el comando. Los permisos adicionales conservan su propio destino."""
+    if step.get("kind") != "execute":
         return tool_call
     raw = step.get("rawInput")
     command = raw.get("command") if isinstance(raw, dict) else None
     if not isinstance(command, str) or not command.strip():
         return tool_call
-    return {**tool_call, "kind": "execute", "rawInput": {"command": command}}
+    kind = tool_call.get("kind")
+    if kind == "read":
+        return {**tool_call, "kind": "execute", "rawInput": {"command": command}}
+    if kind in ("fetch", "url", "other"):
+        # Una petición del shell con título de una palabra tampoco es una herramienta MCP.
+        return {**tool_call, "name": ACP_UNNAMED_TOOL,
+                "rawInput": {"kind": kind, "title": tool_call.get("title"), "command": command,
+                             "request": tool_call.get("rawInput")}}
+    return tool_call
 
 
 def parse_copilot_models(result: dict) -> list[dict]:
@@ -10082,12 +10091,14 @@ class AccessController:
             raise ValueError(f"{kind} debe ser un diccionario de {kind_desc}.")
         clean_map = {}
         for item_id, entry in raw_entries.items():
-            clean_key = normalize_tool_pattern(str(item_id)) if kind == "tools" and str(item_id).strip() else str(item_id).strip()
+            clean_key = str(item_id).strip()
             if not clean_key:
                 continue
             if entry is None:
                 clean_map[clean_key] = None
                 continue
+            if kind == "tools":
+                clean_key = normalize_tool_pattern(clean_key)
             if not isinstance(entry, dict):
                 raise ValueError(f"La entrada para {kind_label} '{item_id}' debe ser un diccionario o None.")
             pol = entry.get("policy")
@@ -10324,7 +10335,7 @@ class AccessController:
         with self._lock:
             self.sessions.pop(project_key, None)
 
-    def apply_tool_decision(self, tool_decision: dict | None, context: SecurityContext, server_id: str = "") -> None:
+    def apply_tool_decision(self, tool_decision: dict | None, context: SecurityContext, tool_offer: dict | None = None) -> None:
         """Aplica en AccessController la decisión aprobada por el usuario antes de reanudar una ejecución."""
         if not isinstance(tool_decision, dict):
             return
@@ -10345,9 +10356,11 @@ class AccessController:
         # con ella el reto de esa misma llamada, que se ejecuta y se consume. Tampoco vuelve con la rotación del token.
         if dec_type == "allow_once":
             return
+        server_id = tool_offer["serverId"] if tool_offer else ""
         args = tool_decision.get("args")
         challenge = {
             "toolName": tool_name,
+            "ruleOffer": tool_offer,
             "serverName": server_id or "mcp-proxy",
             "serverId": server_id,
             "arguments": args if isinstance(args, dict) else {},
@@ -10376,6 +10389,7 @@ class AccessController:
 
             challenge_data = {
                 "id": challenge_id,
+                "ruleOffer": decision.rule_offer,
                 "toolName": tool_name,
                 "arguments": args,
                 "serverName": server_name or decision.server_name,
@@ -10433,7 +10447,11 @@ class AccessController:
             raise ValueError("allow_once no admite una regla de carpeta.")
         if rules and command_pattern:
             raise ValueError("Una decisión lleva un patrón de comando o una regla de carpeta, no los dos.")
-        return (None if rules else self._validate_command_pattern(decision, command_pattern, challenge)), rules
+        pattern = None if rules else self._validate_command_pattern(decision, command_pattern, challenge)
+        if not rules and not pattern and decision != "allow_once":
+            if (challenge.get("ruleOffer") or {}).get("type") != "tool":
+                return None
+        return pattern, rules
 
     @staticmethod
     def _validate_command_pattern(decision: str, raw_pattern: str | None, challenge: dict) -> str | None:
@@ -13892,7 +13910,7 @@ def _approved_call(tool_security) -> tuple[str, dict] | None:
         return None
     tool_name, args, choice = decision.get("toolName"), decision.get("args"), decision.get("decision")
     choice = choice.get("decision") if isinstance(choice, dict) else choice
-    if not isinstance(tool_name, str) or not tool_name or not isinstance(args, dict) or choice in (None, "deny"):
+    if not isinstance(tool_name, str) or not tool_name or not isinstance(args, dict) or choice not in AUTHORIZE_DECISIONS:
         return None
     return tool_name, args
 
@@ -16463,6 +16481,19 @@ def _awaiting_approval(tool_name: str, args: dict, server_name: str, server_id: 
     return awaiting_approval_payload(tool_name, args, server_name, server_id, decision), None, ""
 
 
+def _tool_rule_offer(tool_name: str, server_id: str) -> dict | None:
+    """Solo una herramienta del catálogo admite permisos reutilizables por nombre."""
+    if tool_name in LOCAL_TOOL_HANDLERS:
+        if tool_name == COMMAND_TOOL or get_integrated_path_access(tool_name):
+            return None
+    elif not server_id or not any(
+        tool["name"] == tool_name and tool["metadata"]["mcpServerId"] == server_id
+        for tool in GLOBAL_MCP_MANAGER.tools()
+    ):
+        return None
+    return {"type": "tool", "serverId": server_id}
+
+
 def apply_run_security(tool_security: dict | None, ctx: SecurityContext) -> None:
     """Aplica la capa de seguridad de sesión y la decisión de la tarjeta pausada (regla permanente o de sesión)."""
     if not isinstance(tool_security, dict):
@@ -16471,8 +16502,12 @@ def apply_run_security(tool_security: dict | None, ctx: SecurityContext) -> None
     tool_decision = tool_security.get("tool_decision")
     if isinstance(tool_decision, dict):
         tool_name = tool_decision.get("toolName") or ""
-        server_id = GLOBAL_MCP_MANAGER.server_of(tool_name) or ""
-        ACCESS_CONTROLLER.apply_tool_decision(tool_decision, ctx, server_id=server_id)
+        if not isinstance(tool_name, str):
+            return
+        server_id = "" if tool_name in LOCAL_TOOL_HANDLERS else GLOBAL_MCP_MANAGER.server_of(tool_name) or ""
+        offer = _tool_rule_offer(tool_name, server_id)
+        if offer or tool_name in LOCAL_TOOL_HANDLERS:
+            ACCESS_CONTROLLER.apply_tool_decision(tool_decision, ctx, tool_offer=offer)
 
 
 def authorize_or_challenge(origin: str, tool_name: str, args: dict, ctx: SecurityContext,
@@ -16490,6 +16525,8 @@ def authorize_or_challenge(origin: str, tool_name: str, args: dict, ctx: Securit
     if decision.status == POLICY_DENY:
         return _denied(tool_name, decision.reason)
     if decision.status == POLICY_ASK:
+        if decision.rule_offer is None:
+            decision.rule_offer = _tool_rule_offer(tool_name, server_id)
         session = current_run_session()
         if session is not None:
             if session.take_approved_call(tool_name, args):
@@ -16993,7 +17030,7 @@ equivalente de ZeroChat (run_command, write_file, read_file) y se decide con las
 ACP_ALLOW = "allow"
 ACP_DENY = "deny"
 # Tipos de herramienta de ACP (tool_call.kind) y la herramienta de ZeroChat con la que se evalúan. Lo demás (buscar,
-# traer una web, otras) no tiene equivalente con reglas propias y se evalúa por su nombre: sin regla, pregunta.
+# traer una web, otras) solo tiene nombre si lo da el protocolo. El título describe la llamada.
 ACP_KIND_TOOLS = {"execute": "run_command", "edit": "write_file", "delete": "write_file", "move": "write_file", "read": "read_file"}
 
 # ask(tool, args, decision) -> 'allow' | 'deny': lo que no deciden las reglas (una ejecución sin nadie delante deniega).
@@ -17008,8 +17045,10 @@ def acp_tool(tool_call: dict) -> tuple[str, dict]:
     kind = tool_call.get("kind")
     name = ACP_KIND_TOOLS.get(kind) if isinstance(kind, str) else None
     if name is None:
-        fallback = tool_call.get("name") or tool_call.get("title") or "agent_tool"
-        return str(fallback), dict(raw)
+        native_name = tool_call.get("name")
+        if isinstance(native_name, str) and native_name.strip():
+            return native_name, dict(raw)
+        return ACP_UNNAMED_TOOL, {"kind": kind, "title": tool_call.get("title"), "rawInput": raw}
     if name == "run_command":
         command = raw.get("CommandLine") or raw.get("command") or tool_call.get("title") or ""
         return name, {"command": str(command)}
@@ -18171,7 +18210,7 @@ def list_cli_models(api_type: str | None) -> list[dict]:
 
 
 def _describe(tool: str, args: dict) -> str:
-    detail = args.get("command") or args.get("path") or ""
+    detail = args.get("command") or args.get("path") or args.get("title") or ""
     return f"{tool} {detail}".strip()
 
 

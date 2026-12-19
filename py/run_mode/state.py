@@ -24,6 +24,7 @@ from core.rpc import INTERNAL_ERROR, INVALID_PARAMS, METHOD_NOT_FOUND, RpcOutcom
 from rag.store import rag_describe_image, rag_image_for_description, rag_image_stats, rag_pending_images
 from run_mode.run_file import run_request_bytes
 from run_mode.run_profiles import require_run_executable, resolve_run_profiles
+from security.rules import AUTHORIZE_DECISIONS
 from security.context import SecurityContext
 from storage.db import (
     _validate_conversation_id,
@@ -458,7 +459,7 @@ def _approved_call(tool_security) -> tuple[str, dict] | None:
         return None
     tool_name, args, choice = decision.get("toolName"), decision.get("args"), decision.get("decision")
     choice = choice.get("decision") if isinstance(choice, dict) else choice
-    if not isinstance(tool_name, str) or not tool_name or not isinstance(args, dict) or choice in (None, "deny"):
+    if not isinstance(tool_name, str) or not tool_name or not isinstance(args, dict) or choice not in AUTHORIZE_DECISIONS:
         return None
     return tool_name, args
 

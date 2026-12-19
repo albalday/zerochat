@@ -161,7 +161,7 @@ def list_cli_models(api_type: str | None) -> list[dict]:
 
 
 def _describe(tool: str, args: dict) -> str:
-    detail = args.get("command") or args.get("path") or ""
+    detail = args.get("command") or args.get("path") or args.get("title") or ""
     return f"{tool} {detail}".strip()
 
 

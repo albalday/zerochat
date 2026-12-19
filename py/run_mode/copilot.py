@@ -20,6 +20,7 @@ from core.environment import get_data_dir
 from run_mode.acp import (
     ACP_PROTOCOL_VERSION,
     ACP_TOOLS_SERVER,
+    ACP_UNNAMED_TOOL,
     format_mcp_step_name,
     AcpClient,
     AcpError,
@@ -113,7 +114,7 @@ def resolve_copilot_model(request: CliTurnRequest, available_models: list[str]) 
 def copilot_tool_name(tool_call: dict) -> str | None:
     """El nombre de ZeroChat (`mcp_zerochat_<herramienta>`) de una llamada MCP de Copilot, que no las nombra: su petición
     de permiso la titula `<herramienta>` y su `tool_call`, `zerochat-<herramienta>` o la descripción que le dio el modelo.
-    Copilot solo pide permiso con `kind: other` para herramientas MCP y, con su COPILOT_HOME propio, sin MCP integrados y
+    Con su COPILOT_HOME propio, sin MCP integrados y
     sin confiar en la carpeta (no carga `.mcp.json` del proyecto), el único servidor MCP que tiene es el de ZeroChat, cuyo
     `call_tool` decide cada llamada con las reglas del proyecto."""
     title = tool_call.get("title")
@@ -124,14 +125,22 @@ def copilot_tool_name(tool_call: dict) -> str | None:
 
 
 def copilot_permission(tool_call: dict, step: dict) -> dict:
-    """Copilot puede pedir lectura para las rutas de un comando. Evalúa el comando del mismo paso completo."""
-    if tool_call.get("kind") != "read" or step.get("kind") != "execute":
+    """Las rutas se evalúan con el comando. Los permisos adicionales conservan su propio destino."""
+    if step.get("kind") != "execute":
         return tool_call
     raw = step.get("rawInput")
     command = raw.get("command") if isinstance(raw, dict) else None
     if not isinstance(command, str) or not command.strip():
         return tool_call
-    return {**tool_call, "kind": "execute", "rawInput": {"command": command}}
+    kind = tool_call.get("kind")
+    if kind == "read":
+        return {**tool_call, "kind": "execute", "rawInput": {"command": command}}
+    if kind in ("fetch", "url", "other"):
+        # Una petición del shell con título de una palabra tampoco es una herramienta MCP.
+        return {**tool_call, "name": ACP_UNNAMED_TOOL,
+                "rawInput": {"kind": kind, "title": tool_call.get("title"), "command": command,
+                             "request": tool_call.get("rawInput")}}
+    return tool_call
 
 
 def parse_copilot_models(result: dict) -> list[dict]:

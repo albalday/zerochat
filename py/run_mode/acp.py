@@ -43,6 +43,7 @@ ACP_METHOD_NOT_FOUND = -32601
 ACP_INTERNAL_ERROR = -32603
 # Nombre del servidor en session/new: sus herramientas son pasos mcp_<servidor>_<herramienta>.
 ACP_TOOLS_SERVER = "zerochat"
+ACP_UNNAMED_TOOL = "agent_tool"
 ACP_TOOLS_PREFIX = f"mcp_{ACP_TOOLS_SERVER}_"
 # Cómo nombra agy cualquier llamada a una herramienta MCP (la herramienta real va en rawInput).
 ACP_AGY_MCP_CALL = "call_mcp_tool"

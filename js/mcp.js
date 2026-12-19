@@ -122,8 +122,6 @@
 
   // Escrituras del servidor local cuyo resultado lleva la ruta absoluta del fichero (botón Diff).
   const FILE_WRITE_TOOLS = new Set(['write_file', 'edit_file']);
-  // Herramientas integradas de ficheros/carpetas: en tarjetas se autorizan por carpeta, no como permiso global.
-  const LOCAL_PATH_TOOLS = new Set([...FILE_WRITE_TOOLS, 'read_file', 'list_directory', 'search_files']);
   const WEB_FETCH_CONTROL_MARGIN_MS = 5000;
 
   /**
@@ -1383,7 +1381,6 @@
     withCommandJobStop,
     LOCAL_SERVER_ID,
     PROJECT_GONE_CODE,
-    LOCAL_COMMAND_TOOL,
-    LOCAL_PATH_TOOLS
+    LOCAL_COMMAND_TOOL
   };
 });

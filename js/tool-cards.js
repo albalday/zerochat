@@ -504,12 +504,8 @@
       card.dataset.toolCallStatus = 'pending_auth';
       expandCard(card);
       if (typeof options.onAuthorizationDecision === 'function') {
-        const metadata = getRegistry().getTool(toolName)?.metadata || {};
         promptToolAuthorization(card, call, {
           args,
-          serverName: metadata.mcpServerName || '',
-          serverId: metadata.mcpServerId || '',
-          toolName,
           ruleOffer: parsedMessage.ruleOffer,
           interactive: true
         }).then(decision => {
@@ -533,8 +529,6 @@
    */
   function promptToolAuthorization(card, toolCall, options = {}) {
     const toolName = toolCall.function.name;
-    const serverName = options.serverName || '';
-    const serverId = options.serverId && options.serverId !== 'mcp_proxy' ? options.serverId : '';
     const signal = options.signal;
 
     // La tarjeta sale del historial plegado de su grupo y se despliega para que la petición quede a
@@ -613,24 +607,20 @@
     }
 
     let serverButtonHtml = '';
-    if (serverId) {
-      const sLabel = serverName || serverId;
+    const isToolOffer = ruleOffer?.type === 'tool';
+    if (isToolOffer && ruleOffer.serverId) {
+      const sLabel = ruleOffer.serverId;
       serverButtonHtml = `
         <button type="button" class="btn-auth-action btn-auth-allow-server" title="${escapeHtml(t('tool_auth_allow_server_title', { server: sLabel }))}">${SERVER_SVG} <span>${escapeHtml(t('tool_auth_allow_server_btn', { server: sLabel }))}</span></button>
       `;
     }
 
-    // En un comando, sesión y "siempre" se conceden sobre la línea de la caja, no sobre run_command entero.
-    const isCommandOffer = ruleOffer?.type === 'command';
-    const allowSessionButtonHtml = isCommandOffer
-      ? ''
-      : `<button type="button" class="btn-auth-action btn-auth-allow-session" title="${escapeHtml(t('tool_auth_allow_session'))}">${CLOCK_SVG} <span>${t('tool_auth_allow_session')}</span></button>`;
-    // run_command y las herramientas locales de ficheros se autorizan para siempre por patrón o carpeta, no de forma global.
-    const mcp = getMcp();
-    const isScopedLocalTool = !serverId && (toolName === mcp.LOCAL_COMMAND_TOOL || mcp.LOCAL_PATH_TOOLS.has(toolName));
-    const allowAlwaysButtonHtml = isCommandOffer || isScopedLocalTool
-      ? ''
-      : `<button type="button" class="btn-auth-action btn-auth-allow-always" title="${escapeHtml(t('tool_auth_allow_always'))}">${SHIELD_SVG} <span>${t('tool_auth_allow_always')}</span></button>`;
+    const allowSessionButtonHtml = isToolOffer
+      ? `<button type="button" class="btn-auth-action btn-auth-allow-session" title="${escapeHtml(t('tool_auth_allow_session'))}">${CLOCK_SVG} <span>${t('tool_auth_allow_session')}</span></button>`
+      : '';
+    const allowAlwaysButtonHtml = isToolOffer
+      ? `<button type="button" class="btn-auth-action btn-auth-allow-always" title="${escapeHtml(t('tool_auth_allow_always'))}">${SHIELD_SVG} <span>${t('tool_auth_allow_always')}</span></button>`
+      : '';
 
     const morePermissionsLabel = t('tool_auth_more_permissions');
     const morePermissionsTitle = escapeHtml(t('tool_auth_more_permissions_title'));
@@ -644,7 +634,7 @@
       </div>
       <div class="tool-auth-actions">
         <button type="button" class="btn-auth-action btn-auth-allow-once" title="${escapeHtml(t('tool_auth_allow_once'))}">${CHECK_SVG} <span>${t('tool_auth_allow_once')}</span></button>
-        <div class="tool-auth-more">
+        ${isToolOffer || contextualButtonsHtml ? `<div class="tool-auth-more">
           <button type="button" class="btn-auth-action btn-auth-more" title="${morePermissionsTitle}" aria-label="${morePermissionsTitle}" aria-expanded="false">${CHEVRON_SVG} <span class="btn-auth-more-label">${morePermissionsLabel}</span></button>
           <div class="tool-auth-more-menu" role="group" aria-label="${morePermissionsTitle}" hidden>
             ${allowSessionButtonHtml}
@@ -652,7 +642,7 @@
             ${contextualButtonsHtml}
             ${serverButtonHtml}
           </div>
-        </div>
+        </div>` : ''}
         <button type="button" class="btn-auth-action btn-auth-deny" title="${escapeHtml(t('tool_auth_deny'))}">${ERROR_SVG} <span>${t('tool_auth_deny')}</span></button>
       </div>
     `;

@@ -234,3 +234,4 @@
 - 2026-12-18 M111-D14 The backend composes the project-mode prompt block in read_project_context after read_file authorization. ACP runs, the browser and the Node runner consume the same block, including truncation and project-memory notices. (M111-T70)
 - 2026-12-18 M111-D15 Copilot ACP read approvals tied to an observed shell call by toolCallId use the original command and run_command policy. Read directory offers require an existing directory. (M111-T72)
 - 2026-12-18 M111-D16 Cross-project launch_agent and direct zerochat --run-file invocations require R on the destination project and run-file. The agent runs with destination permissions. Pruning still requires RW. (M111-T73)
+- 2026-12-19 M111-D17 Authorization cards render the backend ruleOffer. Only an explicit tool offer from the local or MCP catalog permits grants by name. With no offer, the card allows a single call or denial. ACP descriptions are call data. (M111-T76)

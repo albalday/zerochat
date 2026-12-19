@@ -707,7 +707,9 @@ class PolicyStateTest(ControllerTestCase):
         self.assertIsNone(tool_entry(self.controller, "tool_shared"))
 
     def decide(self, tool, decision, **kwargs):
-        ch = self.controller.create_challenge(tool, {}, self.evaluate(tool), context=self.ctx)
+        evaluation = self.evaluate(tool)
+        evaluation.rule_offer = {"type": "tool", "serverId": ""}
+        ch = self.controller.create_challenge(tool, {}, evaluation, context=self.ctx)
         return self.controller.authorize_challenge(ch["id"], decision, context=self.ctx, **kwargs)
 
     def test_decisions_keep_session_in_memory_and_persist_permanent_atomically(self):
@@ -783,14 +785,28 @@ class PolicyStateTest(ControllerTestCase):
 
 
 class ChallengeTest(HandlerTestCase):
+    def test_solo_una_oferta_de_herramienta_permite_guardar_su_nombre(self):
+        for tool, args in (("read_file", {"path": "/etc/hosts"}), ("run_command", {"command": "ls /"})):
+            gate = self.call_local(tool, args)
+            for choice in ("allow_session", "allow_always"):
+                result, error = self.authorize(gate["challengeId"], choice)
+                self.assertIsNone(result)
+                self.assertIsNotNone(error)
+                zerochat.apply_run_security({"tool_decision": {"toolName": tool, "args": args, "decision": choice}}, self.ctx)
+                self.assertIsNone(tool_entry(self.controller, tool))
+        gate = self.call_local("browser_session", {})
+        self.assertEqual(gate["ruleOffer"], {"type": "tool", "serverId": ""})
+        zerochat.apply_run_security({"tool_decision": {"toolName": "browser_session", "decision": "allow_always"}}, self.ctx)
+        self.assertIn("browser_session", stored("tools"))
+
     def test_challenge_is_single_use_and_tools_call_ignores_challenge_ids(self):
         set_rules(self.controller, [], self.ctx)
         gate = self.call_local("list_directory", {"path": str(self.base_dir)})
         cid = gate["challengeId"]
-        res, err = self.authorize(cid, "allow_session")
+        res, err = self.authorize(cid, "allow_once")
         self.assertIsNone(err)
         self.assertTrue(res["authorized"])
-        res, err = self.authorize(cid, "allow_session")
+        res, err = self.authorize(cid, "allow_once")
         self.assertIsNone(res)
         self.assertEqual(err["code"], -32002)
 
@@ -899,11 +915,12 @@ class ChallengeTest(HandlerTestCase):
         self.assertEqual(stored("servers"), {})
 
     def test_authorize_validates_rule_reports_storage_failure_and_forwards_job_key(self):
-        ch = self.controller.create_challenge("custom_tool", {}, self.evaluate("custom_tool"), context=cwd())
+        gate = self.call_local("browser_session", {})
+        ch = challenges(self.controller)[gate["challengeId"]]
         res, err = self.authorize(ch["id"], "allow_always", directoryRule="INVALID_RULE")
         self.assertEqual((res, err["code"]), (None, -32602))
         self.assertIn(ch["id"], challenges(self.controller))
-        self.assertIsNone(tool_entry(self.controller, "custom_tool"))
+        self.assertIsNone(tool_entry(self.controller, "browser_session"))
 
         res, err = self.authorize(ch["id"], "allow_once", directoryRule=f"R:{self.norm_ws}/**")
         self.assertEqual((res, err["code"]), (None, -32602))

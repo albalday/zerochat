@@ -5,6 +5,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 
+from run_mode.acp import ACP_UNNAMED_TOOL
 from run_mode.acp_tools import acp_tool_name
 from security.context import SecurityContext, normalize_directory_path
 from security.controller import ACCESS_CONTROLLER
@@ -13,7 +14,7 @@ from security.rules import POLICY_ALLOW, POLICY_DENY
 ACP_ALLOW = "allow"
 ACP_DENY = "deny"
 # Tipos de herramienta de ACP (tool_call.kind) y la herramienta de ZeroChat con la que se evalúan. Lo demás (buscar,
-# traer una web, otras) no tiene equivalente con reglas propias y se evalúa por su nombre: sin regla, pregunta.
+# traer una web, otras) solo tiene nombre si lo da el protocolo. El título describe la llamada.
 ACP_KIND_TOOLS = {"execute": "run_command", "edit": "write_file", "delete": "write_file", "move": "write_file", "read": "read_file"}
 
 # ask(tool, args, decision) -> 'allow' | 'deny': lo que no deciden las reglas (una ejecución sin nadie delante deniega).
@@ -28,8 +29,10 @@ def acp_tool(tool_call: dict) -> tuple[str, dict]:
     kind = tool_call.get("kind")
     name = ACP_KIND_TOOLS.get(kind) if isinstance(kind, str) else None
     if name is None:
-        fallback = tool_call.get("name") or tool_call.get("title") or "agent_tool"
-        return str(fallback), dict(raw)
+        native_name = tool_call.get("name")
+        if isinstance(native_name, str) and native_name.strip():
+            return native_name, dict(raw)
+        return ACP_UNNAMED_TOOL, {"kind": kind, "title": tool_call.get("title"), "rawInput": raw}
     if name == "run_command":
         command = raw.get("CommandLine") or raw.get("command") or tool_call.get("title") or ""
         return name, {"command": str(command)}
