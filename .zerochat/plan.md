@@ -16,3 +16,9 @@ Goal: revisar y ajustar los permisos por defecto de los proyectos y la oferta de
 Done when: se han resuelto ambas tareas y se han validado los comportamientos acordados.
 - [ ] M116-T1 Revisar los permisos por defecto de un proyecto y decidir entre resetearlos o asumirlos siempre.
 - [ ] M116-T2 Revisar la oferta de regla cuando hay varios problemas de autorización y valorar un bucle o un permiso de sesión.
+
+## M117 Gestión de memoria e instrucciones de sistema generales y por proyecto
+Goal: definir la gestión de la memoria y de las instrucciones de sistema generales y por proyecto.
+Done when: se han definido ambas áreas y acordado sus siguientes pasos.
+- [ ] M117-T1 Definir la gestión de la memoria general y por proyecto.
+- [ ] M117-T2 Definir la gestión de las instrucciones de sistema generales y por proyecto.
