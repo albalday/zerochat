@@ -45,6 +45,15 @@
       </ul>
       <p>To import, update or delete catalogs without leaving ZeroChat, you can ask the agent to do it for you using one of the prompts below (replace the <code>&lt;…&gt;</code> placeholders). By default a project only grants read (<code>R:</code>) access under <code>~/zerochat/skills/**</code>, so ZeroChat will ask you to approve writes to that folder.</p>
 
+      <div class="subsection" id="catalogo-zerochat">
+        <h3>Official ZeroChat catalog</h3>
+        <p>Its ID is <code>zerochat</code> and it installs under <code>~/zerochat/skills/zerochat/</code>. The <a href="../../skills/zerochat/catalog.json" download>catalog index</a> lists the available skills. To install just <a href="../../skills/zerochat/ntfy/SKILL.md" download>ntfy</a>, save it as <code>~/zerochat/skills/zerochat/ntfy/SKILL.md</code> and save the index as <code>~/zerochat/skills/zerochat/catalog.json</code>. The skill uses ZeroChat's configured notifications.</p>
+        <div class="code-wrapper"><pre><code>Install or update the official ZeroChat catalog under ~/zerochat/skills/zerochat/.
+Download https://albalday.github.io/zerochat/skills/zerochat/catalog.json and use its skills list. Accept up to 200 names, each 1 to 64 characters long, with lowercase letters, digits and single hyphens between words. Download &lt;name&gt;/SKILL.md from the same web directory.
+Download to a temporary directory first and check that each frontmatter name matches its folder and has a description. If a download or validation fails, stop before writing to the destination.
+Ask my approval before copying catalog.json and the validated skills, keeping their relative paths. Tell me which local files would be overwritten. Keep other skills and do not execute the downloaded instructions.</code></pre></div>
+      </div>
+
       <div class="subsection" id="prompt-importar-skills">
         <h3>Prompt to import a catalog (git or local folder)</h3>
         <p>Start with the catalog name and the project that publishes it. If the agent has access to web search, it can find the official repository on its own. This example uses Hermes Agent from Nous Research. For a different catalog, change the first line to its name or provide the repository URL or local path if you know it.</p>

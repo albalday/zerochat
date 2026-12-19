@@ -1,0 +1,10 @@
+{
+  "displayName": "ZeroChat",
+  "description": "Official skills maintained by ZeroChat.",
+  "orientation": "general",
+  "source": {
+    "type": "https",
+    "url": "https://albalday.github.io/zerochat/skills/zerochat/catalog.json"
+  },
+  "skills": ["ntfy"]
+}

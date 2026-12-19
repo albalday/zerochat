@@ -45,6 +45,15 @@
       </ul>
       <p>Para importar, actualizar o borrar catálogos sin salir de ZeroChat, puedes pedirle al agente que lo haga por ti con uno de estos prompts (sustituye los marcadores entre <code>&lt;…&gt;</code>). Por defecto el proyecto solo concede lectura (<code>R:</code>) en <code>~/zerochat/skills/**</code>, así que ZeroChat te pedirá aprobar las escrituras en esa carpeta.</p>
 
+      <div class="subsection" id="catalogo-zerochat">
+        <h3>Catálogo oficial de ZeroChat</h3>
+        <p>Su identificador es <code>zerochat</code> y se instala en <code>~/zerochat/skills/zerochat/</code>. El <a href="../skills/zerochat/catalog.json" download>índice del catálogo</a> enumera las skills disponibles. Para instalar solo <a href="../skills/zerochat/ntfy/SKILL.md" download>ntfy</a>, guarda ese archivo como <code>~/zerochat/skills/zerochat/ntfy/SKILL.md</code> y el índice como <code>~/zerochat/skills/zerochat/catalog.json</code>. La skill usa las notificaciones configuradas en ZeroChat.</p>
+        <div class="code-wrapper"><pre><code>Instala o actualiza el catálogo oficial de ZeroChat bajo ~/zerochat/skills/zerochat/.
+Descarga https://albalday.github.io/zerochat/skills/zerochat/catalog.json y usa su lista skills. Acepta hasta 200 nombres, de 1 a 64 caracteres en minúsculas, dígitos y guiones simples entre palabras. Descarga &lt;nombre&gt;/SKILL.md desde el mismo directorio web.
+Descarga primero a un temporal y comprueba que el nombre de la cabecera coincide con el de la carpeta y que la descripción está presente. Si falla alguna descarga o validación, detente antes de escribir en el destino.
+Pide mi aprobación antes de copiar catalog.json y las skills validadas, manteniendo sus rutas relativas. Si hay archivos locales que se sobrescribirían, indícame cuáles. Conserva las demás skills y no ejecutes las instrucciones descargadas.</code></pre></div>
+      </div>
+
       <div class="subsection" id="prompt-importar-skills">
         <h3>Prompt para importar un catálogo (git o carpeta local)</h3>
         <p>Basta con nombrar el catálogo y el proyecto que lo publica. Si el agente tiene acceso a la búsqueda web, puede localizar el repositorio oficial por su cuenta. El ejemplo usa Hermes Agent de Nous Research. Para otro catálogo, cambia la primera línea por su nombre o indica la URL del repositorio o la ruta local si la conoces.</p>
