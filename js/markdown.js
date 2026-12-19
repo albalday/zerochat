@@ -78,6 +78,12 @@
     p = p.replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, (match, linkText, url) => {
       const safeHref = validateLinkUrl(url);
       if (!safeHref) return linkText;
+      if (/^zerochat-file:/i.test(safeHref)) {
+        let relPath = safeHref.slice(safeHref.indexOf(':') + 1);
+        try { relPath = decodeURIComponent(relPath); } catch { return linkText; }
+        if (!relPath || relPath.startsWith('/') || relPath.includes('\\') || relPath.split('/').includes('..')) return linkText;
+        return `${keep(`<a href="#" data-zerochat-file="${escapeHtml(relPath)}">`)}${linkText}</a>`;
+      }
       return `${keep(`<a href="${safeHref}" target="_blank" rel="noopener noreferrer">`)}${linkText}</a>`;
     });
     // Negrita y cursiva
@@ -798,6 +804,18 @@
     });
   }
 
+  function bindProjectFileLinks(container) {
+    container.querySelectorAll('a[data-zerochat-file]:not([data-listener-attached])').forEach(link => {
+      link.dataset.listenerAttached = 'true';
+      link.addEventListener('click', event => {
+        event.preventDefault();
+        resolveDep('ChatUIProjectPanel', './ui-project-panel.js')
+          .openProjectFile(link.dataset.zerochatFile)
+          .catch(error => resolveDep('ChatDialogs', './ui-dialogs.js').alert(error?.message || String(error), { type: 'error' }));
+      });
+    });
+  }
+
   /**
    * Activa el contenido generado por parseMarkdown y las tarjetas de herramientas: copiar y
    * ejecutar código, plegar tarjetas y cargar las imágenes de la base de conocimiento. Es seguro
@@ -807,6 +825,7 @@
     bindCopyButtons(container);
     bindPreviewButtons(container);
     bindTableActions(container);
+    bindProjectFileLinks(container);
     bindCollapsibleCards(container);
     resolveRagImages(container);
     bindImagePreview(container);

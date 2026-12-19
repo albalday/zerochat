@@ -166,6 +166,15 @@ test('Markdown - enlaces e imágenes: conservan URL/consulta, no aplican formato
   assert.equal(Markdown.parseMarkdown('[x](\x03javascript:void%280%29)'), '<p>x</p>');
 });
 
+test('Markdown - enlaces a ficheros del proyecto usan rutas relativas y no esquemas externos', () => {
+  assert.equal(
+    Markdown.parseMarkdown('[Informe](zerochat-file:exports/informe.pdf)'),
+    '<p><a href="#" data-zerochat-file="exports/informe.pdf">Informe</a></p>'
+  );
+  assert.equal(Markdown.parseMarkdown('[Fichero](zerochat-file:/etc/passwd)'), '<p>Fichero</p>');
+  assert.equal(Markdown.parseMarkdown('[Fichero](zerochat-file:../secreto.txt)'), '<p>Fichero</p>');
+});
+
 test('Markdown - resolvedRagImagesCache respeta el tope N/N+1 y clearRagImagesCache invalida por documento o todo', async t => {
   const RagStorage = require('../../js/ragStorage.js');
   let reads = 0;
