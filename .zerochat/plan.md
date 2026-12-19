@@ -94,6 +94,7 @@ Done when: un agente con notify avisa por ntfy/webhook o por correo con el enlac
 - [ ] M111-T79 Retirar desde los controles de permisos las seis entradas globales de Copilot confirmadas por nombre exacto. Comprobar el inventario antes y después y conservar los permisos legítimos, incluidas reglas glob deliberadas y reglas de servicios MCP que estén desconectados. Hacer la limpieza después de corregir el flujo que generó las entradas.
 - [ ] M111-T80 Verificar con pruebas de regresión los flujos en directo y al reanudar, con cobertura de comandos, carpetas, herramientas registradas y accesos a URL de Copilot. Comprobar las opciones visibles, el alcance efectivo, la continuidad de la sesión y que títulos repetidos o respuestas alteradas no conceden permisos. Documentar el contrato en el backend y los alcances de aprobación en la ayuda en español e inglés.
 - [x] M111-T81 Skill for links to files in ZeroChat chats (2026-12-19)
+- [x] M111-T82 Revert chat file link code to master while retaining the installed skill (2026-12-19)
 
 ## M112 Consolidación de la memoria privada de los agentes tras la compactación del 2026-12-09: closed 2026-12-09
 

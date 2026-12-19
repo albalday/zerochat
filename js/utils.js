@@ -38,7 +38,6 @@
     if (!rawUrl || typeof rawUrl !== 'string') return '';
     const cleaned = rawUrl.replace(/[\u0000-\u001F\u007F]/g, '').trim();
     if (/^(?:https?:\/\/|mailto:|tel:)/i.test(cleaned)) return cleaned;
-    if (/^zerochat-file:/i.test(cleaned)) return cleaned;
     if (cleaned && !/^[a-z][a-z0-9+.-]*:/i.test(cleaned) && !/^[\\/]{2}/.test(cleaned)) return cleaned;
     return '';
   }

@@ -617,36 +617,6 @@
     }
   }
 
-  async function openProjectFile(relPath) {
-    if (typeof relPath !== 'string' || !relPath.trim()) throw new Error('Falta la ruta del fichero.');
-    const path = relPath.trim();
-    let download = false;
-    let expected = '';
-    await resolveDep('ChatTextView', './text-view.js').openTextInNewTab(async () => {
-      const result = await request('zerochat/files/read', { path });
-      if (result.binary || result.too_large) {
-        download = true;
-        return null;
-      }
-      expected = result.sha256;
-      return result.text;
-    }, {
-      title: path.split('/').pop(),
-      loading: t('files_loading'),
-      onDownload: async () => {
-        const file = await fetchFileBytes(path);
-        downloadFile(file.blob, file.name);
-      },
-      onSave: async text => {
-        expected = (await request('zerochat/files/write', { path, text, expected })).sha256;
-      }
-    });
-    if (download) {
-      const file = await fetchFileBytes(path);
-      downloadFile(file.blob, file.name);
-    }
-  }
-
   /**
    * Conecta el botón y el diálogo: `onOpen` se llama al abrirlo (para pintarlo y releer el proyecto) y el panel
    * llama a `handlers` (toggle, selectDirectory, initialize, compact, updateRules, deleteProject).
@@ -840,7 +810,6 @@
     fileBreadcrumbs,
     childPath,
     recentProjectsList,
-    filesErrorKey,
-    openProjectFile
+    filesErrorKey
   };
 });
