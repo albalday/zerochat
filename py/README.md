@@ -41,7 +41,7 @@ El backend opera de forma idéntica provenga del paquete PyPI o de la descarga c
   * `cache/runner/`: caché de módulos JavaScript descargados por el runner de Node (`modules.json`).
   * `general/`: carpeta de trabajo por defecto para conversaciones sin proyecto (`noProjectDir`).
   * `skills/`: catálogos globales de skills (`<catálogo>/<nombre>/SKILL.md` hasta `MAX_SKILL_CATALOGS` catálogos y `MAX_SKILLS_PER_CATALOG` skills por catálogo, y skills sueltas en primer nivel como catálogo `general`; formato `agentskills.io`), compartido opcionalmente con harnesses externos mediante enlaces simbólicos desde `~/.agents/skills`, `~/.claude/skills` y `~/.gemini/config/skills`. La visibilidad por proyecto (`active`, `names`, `hidden`) parte de `active` y puede personalizarse en `skillCatalogLevels`.
-    * Las claves conservan el nombre literal de la carpeta, incluidos los espacios. Si no se puede decodificar `catalog.json`, se usan los valores por defecto.
+    * Las claves conservan el nombre literal de la carpeta, incluidos los espacios.
     * El descubrimiento examina hasta `MAX_SKILL_SCAN_ENTRIES` entradas por directorio en el orden del sistema de archivos, incluidos archivos auxiliares y duplicados. Ordena las carpetas obtenidas, procesa primero `general` y avisa mediante `catalogsTruncated` cuando el recorrido queda incompleto. La consulta de un catálogo evita abrir los demás.
   * `locks/`: ficheros de cerrojo del SO (`<nombre>.<0..N-1>.lock`, `0600` en carpeta `0700`) para los semáforos nombrados de ejecuciones de agentes.
   * `services/`: servicios locales y definiciones MCP descargadas del catálogo.
