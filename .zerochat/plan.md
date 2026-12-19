@@ -109,4 +109,4 @@ Done when: un comando compatible se ejecuta en la sesión CLI de la conversació
 - [x] M114-T5 Publicar versión 11.52.0 en master y PyPI (2026-12-18)
 - [x] M114-T6 Publicar los cambios actuales de dev en master y PyPI (2026-12-18)
 - [x] M114-T7 Publicar los cambios pendientes de dev en master y PyPI (2026-12-18)
-- [ ] M114-T8 Publicar los cambios de permisos de dev en master y PyPI.
+- [x] M114-T8 Publicar los cambios de permisos de dev en master y PyPI. (2026-12-19)
