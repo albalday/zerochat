@@ -96,6 +96,8 @@ Done when: un agente con notify avisa por ntfy/webhook o por correo con el enlac
 - [x] M111-T81 Skill for links to files in ZeroChat chats (2026-12-19)
 - [x] M111-T82 Revert chat file link code to master while retaining the installed skill (2026-12-19)
 - [x] M111-T83 Align present-files with the current project file panel and remove the superseded audit (2026-12-19)
+- [x] M111-T84 Remove the installed present-files skill (dropped: Duplicate of M111-T85)
+- [x] M111-T85 Remove the installed present-files skill (2026-12-19)
 
 ## M112 Consolidación de la memoria privada de los agentes tras la compactación del 2026-12-09: closed 2026-12-09
 
