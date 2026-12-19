@@ -100,6 +100,7 @@ Done when: un agente con notify avisa por ntfy/webhook o por correo con el enlac
 - [x] M111-T85 Remove the installed present-files skill (2026-12-19)
 - [x] M111-T86 Retirar informes de auditoría obsoletos (2026-12-19)
 - [x] M111-T87 Publish the official ZeroChat skill catalog on GitHub Pages with ntfy and document on-demand installation (2026-12-19)
+- [x] M111-T88 Prepare the 11.55.1 web release with the official skill catalog (2026-12-19)
 
 ## M112 Consolidación de la memoria privada de los agentes tras la compactación del 2026-12-09: closed 2026-12-09
 
