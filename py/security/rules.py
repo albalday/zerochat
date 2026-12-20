@@ -1055,7 +1055,7 @@ def _looks_like_path(text: str) -> bool:
     return text.startswith("/") and Path(*Path(text).parts[:2]).exists()
 
 
-def _is_system_executable(path: str) -> bool:
+def is_system_executable(path: str) -> bool:
     if COMMAND_SHELL == "powershell":
         low = path.lower().replace("/", "\\")
         return low.startswith(("c:\\windows\\system32\\", "c:\\windows\\syswow64\\"))
@@ -1243,7 +1243,7 @@ def extract_command_paths(pc: ParsedCommand, cwd: str, *, expand: bool = True) -
         return paths
     paths.extend(_agent_read_paths(pc, cwd))
     exec_cand = _extract_path_candidate(words[0].text) or _relative_symlink_escape(words[0].text, cwd)
-    if exec_cand and not _is_system_executable(exec_cand):
+    if exec_cand and not is_system_executable(exec_cand):
         paths.append((exec_cand, "X"))
     if _command_writes_paths(words):
         paths.extend(_extract_write_command_args(words))
@@ -1487,9 +1487,8 @@ def suggest_command_prefix(command: str) -> str:
 
 def command_rule_offer(commands: list[str]) -> dict | None:
     """
-    Oferta de patrón de comando que cubre todos los subcomandos sin autorizar: prefiere el prefijo con subcomando
-    (`git push *`) e incluye además la familia (`family: 'git *'`) cuando difiere, o cae a la familia común si hay
-    varios subcomandos del mismo ejecutable.
+    Oferta de patrón de comando para subcomandos sin autorizar: prefiere el prefijo o la familia común a todos
+    (`git push *`, `family: 'git *'`), y si combinan ejecutables distintos cae al primero para ofrecer una regla editable.
     """
     if not commands:
         return None
@@ -1499,11 +1498,19 @@ def command_rule_offer(commands: list[str]) -> dict | None:
     candidates = [*prefixes, *families, *exact]
     pattern = next((p for p in candidates
                     if _is_valid_pattern(p) and all(command_expr_matches(c, p) for c in commands)), None)
+    target_commands = commands
+    if not pattern:
+        first = commands[0]
+        target_commands = [first]
+        first_candidates = [f"{suggest_command_prefix(first)} *", f"{suggest_command_family(first)} *", first]
+        pattern = next((p for p in first_candidates
+                        if _is_valid_pattern(p) and command_expr_matches(first, p)), None)
     if not pattern:
         return None
     offer: dict[str, str] = {"type": "command", "command": pattern}
-    family = next((f for f in families
-                   if f != pattern and _is_valid_pattern(f) and all(command_expr_matches(c, f) for c in commands)), None)
+    target_families = list(dict.fromkeys(f"{suggest_command_family(c)} *" for c in target_commands))
+    family = next((f for f in target_families
+                   if f != pattern and _is_valid_pattern(f) and all(command_expr_matches(c, f) for c in target_commands)), None)
     if family:
         offer["family"] = family
     return offer

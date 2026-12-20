@@ -26,6 +26,7 @@ from run_mode.run_file import run_request_bytes
 from run_mode.run_profiles import require_run_executable, resolve_run_profiles
 from security.rules import AUTHORIZE_DECISIONS
 from security.context import SecurityContext
+from security.controller import ACCESS_CONTROLLER
 from storage.db import (
     _validate_conversation_id,
     get_conversation_launch,
@@ -348,6 +349,13 @@ def start_server_run(params: dict) -> dict:
     project = conv.get("project")
     if project and not Path(project).is_dir():
         raise ValueError(f"La carpeta del proyecto de la conversación ya no existe: {project}")
+    run_cwd = Path(project) if project else get_no_project_dir()
+    if isinstance(tool_security, dict):
+        tool_decision = tool_security.get("tool_decision")
+        raw_dec = tool_decision.get("decision") if isinstance(tool_decision, dict) else None
+        dec_type = raw_dec.get("decision") if isinstance(raw_dec, dict) else raw_dec
+        if dec_type == "allow_session":
+            ACCESS_CONTROLLER.apply_tool_decision(tool_decision, SecurityContext(run_cwd))
 
     run_id = secrets.token_urlsafe(24)
     cmd = [sys.executable, str(Path(__file__).resolve()), "--conversation", clean_conv_id, f"--profile={profile_name}"]
@@ -374,7 +382,7 @@ def start_server_run(params: dict) -> dict:
         stderr=subprocess.DEVNULL,
         start_new_session=DETECTED_OS != "windows" and hasattr(os, "setsid"),
         env=env,
-        cwd=project or str(get_no_project_dir())
+        cwd=str(run_cwd)
     )
 
     payload = {

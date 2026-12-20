@@ -187,8 +187,7 @@ def apply_run_security(tool_security: dict | None, ctx: SecurityContext) -> None
             return
         server_id = "" if tool_name in LOCAL_TOOL_HANDLERS else GLOBAL_MCP_MANAGER.server_of(tool_name) or ""
         offer = _tool_rule_offer(tool_name, server_id)
-        if offer or tool_name in LOCAL_TOOL_HANDLERS:
-            ACCESS_CONTROLLER.apply_tool_decision(tool_decision, ctx, tool_offer=offer)
+        ACCESS_CONTROLLER.apply_tool_decision(tool_decision, ctx, tool_offer=offer)
 
 
 def authorize_or_challenge(origin: str, tool_name: str, args: dict, ctx: SecurityContext,

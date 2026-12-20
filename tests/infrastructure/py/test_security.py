@@ -1,4 +1,5 @@
 import os
+import shutil
 import sqlite3
 import unittest
 import unittest.mock
@@ -524,17 +525,31 @@ class PolicyEvaluationTest(ControllerTestCase):
         for command in (f"cd {self.norm_ws} && git status", f"cd {self.norm_ws} ; git status; ls",
                         "cd src && ls && cd .. && git status", 'cd "a dir" && ls'):
             self.assertTrue(self.evaluate("run_command", {"command": command}).allowed, command)
-        # La carpeta se acumula: tras 'cd src', '..' y '..' salen del proyecto
-        for command in ("cd /etc && git status", "git status && cd /etc && ls", "cd src && cd .. && cd .. && ls"):
+        # La carpeta se acumula: tras 'cd src', '..' y '..' salen del proyecto; ofrece RWX en carpetas concretas existentes (nunca / ni ~)
+        other_dir = self.base_dir / "other_repo"
+        other_dir.mkdir()
+        norm_other = zerochat.normalize_directory_path(str(other_dir.resolve()))
+        for command in (f"cd {norm_other} && git status", f"git status && cd {norm_other} && ls"):
             dec = self.evaluate("run_command", {"command": command})
-            self.assertEqual((dec.reason, dec.rule_offer), ("command_directory_outside_rules", None), command)
-        # Un cd a ~, sin argumentos o tras wrappers se resuelve y se valida frente a las reglas de directorio
-        with unittest.mock.patch.object(zerochat, "COMMAND_SHELL", "posix"):
-            for command in ("cd ~ && ls", "cd && ls", "x=1 cd /etc && ls", "command cd /etc; ls", "command -p cd /etc; ls",
-                            "pushd /etc && ls"):
+            self.assertEqual((dec.reason, dec.rule_offer),
+                             ("command_directory_outside_rules", {"type": "directory", "access": "RWX", "directoryRule": f"RWX:{norm_other}/**"}),
+                             command)
+        dec_escape = self.evaluate("run_command", {"command": "cd src && cd .. && cd .. && ls"})
+        self.assertEqual(dec_escape.reason, "command_directory_outside_rules")
+        # Un cd a ~, a / o tras wrappers se resuelve y se valida frente a las reglas de directorio (sin ofrecer / ni ~)
+        with unittest.mock.patch.object(zerochat, "COMMAND_SHELL", "posix"), \
+             unittest.mock.patch.object(Path, "home", return_value=self.base_dir.resolve()):
+            for command in ("cd ~ && ls", "cd && ls", "cd / && ls"):
+                dec = self.evaluate("run_command", {"command": command})
+                self.assertEqual((dec.reason, dec.rule_offer), ("command_directory_outside_rules", None), command)
+            for command in (f"x=1 cd {norm_other} && ls", f"command cd {norm_other}; ls", f"command -p cd {norm_other}; ls",
+                            f"pushd {norm_other} && ls"):
                 self.assertEqual(self.evaluate("run_command", {"command": command}).reason, "command_directory_outside_rules", command)
 
     def test_rule_offer_for_commands_and_directories(self):
+        ext_dir = self.base_dir / "ext_proj" / "app"
+        ext_dir.mkdir(parents=True)
+        norm_ext = zerochat.normalize_directory_path(str(ext_dir.resolve()))
         set_rules(self.controller, [f"RX:{self.norm_ws}/**"], self.ctx)
         offers = {
             "sudo ./myui --port 8080": ("sudo ./myui *", None),
@@ -542,28 +557,35 @@ class PolicyEvaluationTest(ControllerTestCase):
             "sudo npm a && sudo npm b": ("sudo npm *", None),                              # un patrón común a los subcomandos
             "sudo -u postgres psql mydb": ("sudo -u postgres psql mydb *", "sudo -u postgres psql *"),
             "sudo cp a.txt /etc/nginx/a.txt": ("sudo cp a.txt *", "sudo cp *"),            # sudo + ruta externa ofrece patrón
+            "sudo npm test && cat /etc/hosts": ("sudo npm test *", "sudo npm *"),          # varios problemas: ofrece el primer bloqueo
+            "sudo echo x > /etc/out.txt": ("sudo echo x *", "sudo echo *"),
         }
         for command, (pattern, family) in offers.items():
             offer = self.evaluate("run_command", {"command": command}).rule_offer
             self.assertEqual((offer["type"], offer["command"], offer.get("family")), ("command", pattern, family), command)
-        # Sin patrón común a los subcomandos, o con un cd fuera de las reglas, no hay oferta
-        for command in ("sudo npm test && cat /etc/hosts", "cd /tmp && git status", "sudo echo x > /etc/out.txt"):
-            self.assertIsNone(self.evaluate("run_command", {"command": command}).rule_offer, command)
+        self.assertEqual(
+            self.evaluate("run_command", {"command": f"cd {norm_ext} && git status"}).rule_offer,
+            {"type": "directory", "access": "RWX", "directoryRule": f"RWX:{norm_ext}/**"},
+        )
 
-        # En proyecto sin X (RW:), un comando interno ofrece su patrón, pero uno con rutas fuera no ofrece patrón amplio
+        # En proyecto sin X (RW:), comandos internos ofrecen patrón (el primero si combinan varios ejecutables)
+        # y comandos con ruta externa siguen ofreciendo la carpeta externa aunque falte X en el proyecto
         set_rules(self.controller, [f"RW:{self.norm_ws}/**"], self.ctx)
         no_x_dec = self.evaluate("run_command", {"command": "git status --short"})
         self.assertEqual((no_x_dec.reason, no_x_dec.rule_offer),
                          ("command_directory_without_execute", {"type": "command", "command": "git status *", "family": "git *"}))
-        self.assertIsNone(self.evaluate("run_command", {"command": "cat /etc/hosts"}).rule_offer)
+        chained_no_x = self.evaluate("run_command", {"command": "ls -la && echo ok && cat README.md"})
+        self.assertEqual((chained_no_x.reason, chained_no_x.rule_offer),
+                         ("command_directory_without_execute", {"type": "command", "command": "ls *"}))
+        self.assertEqual(
+            self.evaluate("run_command", {"command": f"cat {norm_ext}/a.txt"}).rule_offer,
+            {"type": "directory", "access": "R", "directoryRule": f"R:{norm_ext}/**"},
+        )
         set_rules(self.controller, [f"RX:{self.norm_ws}/**"], self.ctx)
 
         offer = self.evaluate("write_file", {"path": f"{self.norm_ws}/src/app.py"}).rule_offer
         self.assertEqual((offer["type"], offer["access"], offer["directoryRule"]), ("directory", "W", f"W:{self.norm_ws}/src/**"))
         # search_files sobre una carpeta ofrece esa carpeta, no la carpeta padre
-        ext_dir = self.base_dir / "ext_proj" / "app"
-        ext_dir.mkdir(parents=True)
-        norm_ext = zerochat.normalize_directory_path(str(ext_dir.resolve()))
         search_offer = self.evaluate("search_files", {"path": str(ext_dir), "query": "todo"}).rule_offer
         self.assertEqual(search_offer, {"type": "directory", "access": "R", "directoryRule": f"R:{norm_ext}/**"})
         # Nunca ofrece `/` ni `~` enteras ni rutas con referencias sin resolver
@@ -603,10 +625,31 @@ class PolicyEvaluationTest(ControllerTestCase):
             with unittest.mock.patch.object(zerochat, "COMMAND_SHELL", "posix"):
                 self.assertEqual(self.evaluate("run_command", {"command": f"sudo ls {norm_out}"}).rule_offer,
                                  {"type": "command", "command": "sudo ls *"})
-            # Nunca ofrece `/` ni la carpeta personal entera (`~`)
-            for command in (f"ls {home}", "ls /", f"cp {norm_out}/a ~/b"):
+            # Nunca ofrece `/` ni la carpeta personal entera (`~`); si hay dos rutas bajo `~`, ofrece la primera subcarpeta válida
+            for command in (f"ls {home}", "ls /"):
                 with unittest.mock.patch.object(zerochat, "COMMAND_SHELL", "posix"):
                     self.assertIsNone(self.evaluate("run_command", {"command": command}).rule_offer, command)
+            with unittest.mock.patch.object(zerochat, "COMMAND_SHELL", "posix"):
+                self.assertEqual(
+                    self.evaluate("run_command", {"command": f"cp {norm_out}/a ~/b"}).rule_offer,
+                    {"type": "directory", "access": "R", "directoryRule": f"R:{norm_out}/**"},
+                )
+                self.assertEqual(
+                    self.evaluate("run_command", {"command": f"ls {norm_out} {norm_ssh}"}).rule_offer,
+                    {"type": "directory", "access": "R", "directoryRule": f"R:{norm_out}/**"},
+                )
+
+            # Un enlace simbólico en un venv hacia un ejecutable del sistema (/usr/bin/...) queda exento igual que el binario real
+            venv_bin = home / "venv" / "bin"
+            venv_bin.mkdir(parents=True)
+            sys_py = shutil.which("python3") or "/usr/bin/python3"
+            if os.name != "nt" and sys_py.startswith(zerochat._SYSTEM_EXEC_PREFIXES_POSIX):
+                (venv_bin / "python").symlink_to(sys_py)
+                (venv_bin / "zerochat").write_text("#!/bin/sh\n", encoding="utf-8")
+                norm_venv = zerochat.normalize_directory_path(str(venv_bin.resolve()))
+                self.assertTrue(self.evaluate("run_command", {"command": f"{venv_bin}/python -V"}).allowed)
+                venv_chain = self.evaluate("run_command", {"command": f"{venv_bin}/python -m pip show x && {venv_bin}/zerochat --version"})
+                self.assertEqual(venv_chain.rule_offer, {"type": "directory", "access": "RW", "directoryRule": f"RW:{norm_venv}/**"})
 
     @unittest.skipIf(os.name == "nt", "~, $HOME y $PWD son de sh")
     def test_home_and_working_folder_expand_to_paths_checked_against_directory_rules(self):
@@ -788,15 +831,33 @@ class PolicyStateTest(ControllerTestCase):
 
 
 class ChallengeTest(HandlerTestCase):
-    def test_solo_una_oferta_de_herramienta_permite_guardar_su_nombre(self):
-        for tool, args in (("read_file", {"path": "/etc/hosts"}), ("run_command", {"command": "ls /"})):
+    def test_solo_una_oferta_de_herramienta_permite_guardar_su_nombre_permanente_y_sesion_vale_en_todas(self):
+        outside_file = self.base_dir / "outside_read.txt"
+        outside_file.write_text("ok", encoding="utf-8")
+        for tool, args in (("read_file", {"path": str(outside_file)}), ("run_command", {"command": f"echo ok && cat {outside_file}"})):
             gate = self.call_local(tool, args)
-            for choice in ("allow_session", "allow_always"):
-                result, error = self.authorize(gate["challengeId"], choice)
-                self.assertIsNone(result)
-                self.assertIsNotNone(error)
-                zerochat.apply_run_security({"tool_decision": {"toolName": tool, "args": args, "decision": choice}}, self.ctx)
-                self.assertIsNone(tool_entry(self.controller, tool))
+            # Permanente sin patrón ni carpeta sigue prohibido fuera de ofertas de herramienta del catálogo
+            result, error = self.authorize(gate["challengeId"], "allow_always")
+            self.assertIsNone(result)
+            self.assertIsNotNone(error)
+            zerochat.apply_run_security({"tool_decision": {"toolName": tool, "args": args, "decision": "allow_always"}}, self.ctx)
+            self.assertIsNone(tool_entry(self.controller, tool))
+            # En cambio, permitir en la sesión sí se acepta en memoria sin persistir en SQLite
+            res_sess, err_sess = self.authorize(gate["challengeId"], "allow_session")
+            self.assertIsNone(err_sess)
+            self.assertTrue(res_sess["authorized"])
+            self.assertEqual(tool_entry(self.controller, tool)["scope"], "session")
+            self.assertNotIn(tool, stored("tools"))
+            self.controller.clear_session()
+
+        # También para solicitudes ACP anónimas (acp_request) al reanudar: vale en sesión, nunca permanente en SQLite
+        zerochat.apply_run_security({"tool_decision": {"toolName": zerochat.ACP_UNNAMED_TOOL, "args": {}, "decision": "allow_always"}}, self.ctx)
+        self.assertIsNone(tool_entry(self.controller, zerochat.ACP_UNNAMED_TOOL))
+        zerochat.apply_run_security({"tool_decision": {"toolName": zerochat.ACP_UNNAMED_TOOL, "args": {}, "decision": "allow_session"}}, self.ctx)
+        self.assertEqual(tool_entry(self.controller, zerochat.ACP_UNNAMED_TOOL)["scope"], "session")
+        self.assertNotIn(zerochat.ACP_UNNAMED_TOOL, stored("tools"))
+        self.controller.clear_session()
+
         gate = self.call_local("browser_session", {})
         self.assertEqual(gate["ruleOffer"], {"type": "tool", "serverId": ""})
         zerochat.apply_run_security({"tool_decision": {"toolName": "browser_session", "decision": "allow_always"}}, self.ctx)

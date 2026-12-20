@@ -48,17 +48,23 @@ test('Browser UI - autorización de Composio muestra y devuelve únicamente su s
         args: {}
       });
       const hasExtraPermissions = Boolean(localCard.querySelector('.btn-auth-more'));
+      const hasServerInLocal = Boolean(localCard.querySelector('.btn-auth-allow-server'));
+      const hasAlwaysInLocal = Boolean(localCard.querySelector('.btn-auth-allow-always'));
+      const hasSessionInLocal = Boolean(localCard.querySelector('.btn-auth-allow-session'));
       localCard.querySelector('.btn-auth-deny').click();
       await localPending;
       localCard.remove();
 
-      return { label, title, decision, hasExtraPermissions };
+      return { label, title, decision, hasExtraPermissions, hasServerInLocal, hasAlwaysInLocal, hasSessionInLocal };
     });
     assert.ok(result.label.includes('composio'));
     assert.ok(result.title.includes('composio'));
     assert.ok(!result.label.includes('External MCP Host'));
     assert.deepEqual(result.decision, { decision: 'allow_server_always' });
-    assert.equal(result.hasExtraPermissions, false);
+    assert.equal(result.hasExtraPermissions, true);
+    assert.equal(result.hasServerInLocal, false);
+    assert.equal(result.hasAlwaysInLocal, false);
+    assert.equal(result.hasSessionInLocal, true);
   } finally { await browser.close(); }
 });
 
@@ -131,22 +137,24 @@ test('Browser UI - autorización de comando concede la línea editable con alcan
       await pendingGeneric;
       cardGeneric.remove();
 
-      // 3. run_command compuesto, sin oferta: no hay "siempre" sin patrón
+      // 3. run_command compuesto, sin oferta: no hay "siempre" sin patrón, pero sí permiso de comandos en sesión
       const cardChained = window.ChatToolCards.createLiveToolCard('run_command', {});
       document.body.appendChild(cardChained);
       const pendingChained = window.ChatToolCards.promptToolAuthorization(cardChained, {
         function: { name: 'run_command', arguments: JSON.stringify({ command: 'ls && pwd' }) }
       }, { args: { command: 'ls && pwd' } });
       const hasGenericAlwaysInChained = Boolean(cardChained.querySelector('.btn-auth-allow-always'));
-      cardChained.querySelector('.btn-auth-deny').click();
-      await pendingChained;
+      cardChained.querySelector('.btn-auth-more').click();
+      cardChained.querySelector('.btn-auth-allow-session').click();
+      const chainedSessionDecision = await pendingChained;
       cardChained.remove();
 
-      return { hasGenericAlwaysInChained, hasGenericAlwaysInCmd, hasGenericSessionInCmd, scopes, hasGenericAlwaysInFile, hasGenericAlwaysInGeneric, proposedPattern, rejected, stillPending, enabledAgain, cmdDecision };
+      return { hasGenericAlwaysInChained, chainedSessionDecision, hasGenericAlwaysInCmd, hasGenericSessionInCmd, scopes, hasGenericAlwaysInFile, hasGenericAlwaysInGeneric, proposedPattern, rejected, stillPending, enabledAgain, cmdDecision };
     });
     assert.deepEqual(result.scopes, ['allow_session', 'allow_project', 'allow_always']);
     assert.equal(result.hasGenericAlwaysInChained, false, 'run_command solo se permite para siempre con un patrón');
-    assert.equal(result.hasGenericSessionInCmd, false, 'En un comando la sesión se concede sobre la línea, no sobre run_command entero');
+    assert.equal(result.chainedSessionDecision, 'allow_session');
+    assert.equal(result.hasGenericSessionInCmd, true, 'En un comando también se ofrece permitir comandos en toda la sesión');
     assert.equal(result.proposedPattern, 'ls *');
     assert.deepEqual(result.rejected, { '  ': true, 'git; rm': true, 'git | sh': true, 'git > out': true, 'ask: git *': true, 'deny: sudo *': true, 'allow:   ': true });
     assert.equal(result.stillPending, true, 'Una línea no válida no decide la autorización');

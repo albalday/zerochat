@@ -1696,8 +1696,15 @@ class ServerRunsInfrastructureTest(unittest.TestCase):
              mock.patch.object(zerochat, "_process_start_token", return_value=start_token), \
              mock.patch("subprocess.Popen", return_value=mock_proc) as mock_popen, \
              mock.patch.object(zerochat, "watch_run_exit") as watch_exit:
-            zerochat.start_server_run({"conversation_id": "conv_proj", "profile": "valid-profile"})
+            zerochat.start_server_run({
+                "conversation_id": "conv_proj",
+                "profile": "valid-profile",
+                "tool_security": {"tool_decision": {"toolName": "run_command", "args": {"command": "ls /"}, "decision": "allow_session"}},
+            })
             self.assertEqual(mock_popen.call_args.kwargs["cwd"], project)
+            proj_ctx = zerochat.SecurityContext(Path(project))
+            self.assertEqual(zerochat.ACCESS_CONTROLLER.export_state(proj_ctx)["tools"]["run_command"]["scope"], "session")
+            zerochat.ACCESS_CONTROLLER.clear_session()
             # Espera su final con el Popen que lanzó, que así recoge (prueba de abajo).
             watch_exit.assert_called_once_with(mock_proc.pid, start_token, mock_proc)
             zerochat.remove_run_state("conv_proj")

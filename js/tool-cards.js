@@ -615,9 +615,10 @@
       `;
     }
 
-    const allowSessionButtonHtml = isToolOffer
-      ? `<button type="button" class="btn-auth-action btn-auth-allow-session" title="${escapeHtml(t('tool_auth_allow_session'))}">${CLOCK_SVG} <span>${t('tool_auth_allow_session')}</span></button>`
-      : '';
+    const isCommandTool = toolName === 'run_command';
+    const sessionLabel = t(isCommandTool ? 'tool_auth_allow_cmd_all_session' : 'tool_auth_allow_session');
+    const sessionTitle = escapeHtml(isCommandTool ? t('tool_auth_allow_cmd_all_session_title') : sessionLabel);
+    const allowSessionButtonHtml = `<button type="button" class="btn-auth-action btn-auth-allow-session" title="${sessionTitle}">${CLOCK_SVG} <span>${escapeHtml(sessionLabel)}</span></button>`;
     const allowAlwaysButtonHtml = isToolOffer
       ? `<button type="button" class="btn-auth-action btn-auth-allow-always" title="${escapeHtml(t('tool_auth_allow_always'))}">${SHIELD_SVG} <span>${t('tool_auth_allow_always')}</span></button>`
       : '';
@@ -634,15 +635,15 @@
       </div>
       <div class="tool-auth-actions">
         <button type="button" class="btn-auth-action btn-auth-allow-once" title="${escapeHtml(t('tool_auth_allow_once'))}">${CHECK_SVG} <span>${t('tool_auth_allow_once')}</span></button>
-        ${isToolOffer || contextualButtonsHtml ? `<div class="tool-auth-more">
+        <div class="tool-auth-more">
           <button type="button" class="btn-auth-action btn-auth-more" title="${morePermissionsTitle}" aria-label="${morePermissionsTitle}" aria-expanded="false">${CHEVRON_SVG} <span class="btn-auth-more-label">${morePermissionsLabel}</span></button>
           <div class="tool-auth-more-menu" role="group" aria-label="${morePermissionsTitle}" hidden>
+            ${contextualButtonsHtml}
             ${allowSessionButtonHtml}
             ${allowAlwaysButtonHtml}
-            ${contextualButtonsHtml}
             ${serverButtonHtml}
           </div>
-        </div>` : ''}
+        </div>
         <button type="button" class="btn-auth-action btn-auth-deny" title="${escapeHtml(t('tool_auth_deny'))}">${ERROR_SVG} <span>${t('tool_auth_deny')}</span></button>
       </div>
     `;
