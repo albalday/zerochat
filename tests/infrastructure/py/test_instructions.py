@@ -1,7 +1,10 @@
 import hashlib
+import io
 import os
 import stat
 import unittest
+from contextlib import redirect_stdout
+from unittest.mock import patch
 
 from backend import use_data_dir, zerochat
 
@@ -120,3 +123,35 @@ class InstructionsTest(unittest.TestCase):
         (self.directory / "format.md").symlink_to(target / "format.md")
         self.assertEqual(self.call("read", id="format")[1]["code"], -32602)
         self.assertEqual(self.call("write", id="format", reset=True, expected="stale")[1]["code"], -32602)
+
+    def test_cli_learn_flag(self):
+        parser = zerochat.build_parser()
+        out = io.StringIO()
+        with redirect_stdout(out):
+            self.assertTrue(zerochat._handle_cli_learn(parser, parser.parse_args(["--learn"])))
+        self.assertEqual(out.getvalue(), "")
+
+        self.assertTrue(zerochat._handle_cli_learn(parser, parser.parse_args(["--learn", "- Prefiere castellano"])))
+        out = io.StringIO()
+        with redirect_stdout(out):
+            self.assertTrue(zerochat._handle_cli_learn(parser, parser.parse_args(["--learn"])))
+        self.assertEqual(out.getvalue(), "- Prefiere castellano\n")
+
+        limit = zerochat.MAX_LEARNED_INSTRUCTIONS_CHARS
+        exact = "a" * limit
+        with patch("sys.stdin", io.StringIO(exact)):
+            self.assertTrue(zerochat._handle_cli_learn(parser, parser.parse_args(["--learn", "-"])))
+        self.assertEqual(self.call("read", id="learned")[0]["text"], exact)
+
+        with patch("sys.stdin", io.StringIO(exact + "x")), self.assertRaises(SystemExit) as exc:
+            zerochat._handle_cli_learn(parser, parser.parse_args(["--learn", "-"]))
+        self.assertEqual(exc.exception.code, zerochat.RUN_EXIT_ARGS)
+        self.assertEqual(self.call("read", id="learned")[0]["text"], exact)
+
+        self.assertTrue(zerochat._handle_cli_learn(parser, parser.parse_args(["--learn", ""])))
+        self.assertFalse((self.directory / "learned-instructions.md").exists())
+
+        for bad in (["--learn", "--prompt", "hola"], ["--learn", "--notify", "hola"]):
+            with self.assertRaises(SystemExit) as exc:
+                zerochat._handle_cli_learn(parser, parser.parse_args(bad))
+            self.assertEqual(exc.exception.code, zerochat.RUN_EXIT_ARGS)

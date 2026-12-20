@@ -125,3 +125,9 @@ def write_instruction_file(params: dict) -> dict:
         else:
             path.unlink(missing_ok=True)
         return {**entry, "instructions": get_effective_instructions(saved=entry)}
+
+
+def write_learned_instructions(text: str) -> dict:
+    with _INSTRUCTIONS_LOCK:
+        expected = read_instruction_file({"id": "learned"})["sha256"]
+        return write_instruction_file({"id": "learned", "text": text, "expected": expected})

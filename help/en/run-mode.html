@@ -50,6 +50,7 @@
           <tr><td><code>--log on|off</code></td><td>Shows the startup banner and the server log on standard error. Defaults to <code>off</code> with <code>--prompt</code>.</td></tr>
           <tr><td><code>--port PORT</code></td><td>Listening port; if it is in use, the run does not start. Without <code>--port</code>, uses a free OS-assigned port (never <code>6388</code> or <code>ZEROCHAT_PORT</code>). Always listens on <code>127.0.0.1</code> (no <code>--host</code> or <code>ZEROCHAT_HOST</code>) and accepts only its own runner token.</td></tr>
           <tr><td><code>--notify MESSAGE</code></td><td>Sends a push notification via ntfy using the URL and token configured in <strong>Settings › Notifications</strong> and exits (use <code>-</code> to read the message from standard input). Supports <code>--notify-title TITLE</code>, <code>--notify-priority min|low|default|high|urgent</code> and <code>--notify-click URL</code>.</td></tr>
+          <tr><td><code>--learn [TEXT]</code></td><td>With no argument prints <code>learned-instructions.md</code>; with <code>TEXT</code> (<code>-</code> for standard input, <code>""</code> to clear) replaces it enforcing the 4096-character limit and exits.</td></tr>
         </tbody>
       </table></div>
       <h3>The <code>--run-file</code> file</h3>

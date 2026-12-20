@@ -9191,6 +9191,12 @@ def write_instruction_file(params: dict) -> dict:
             path.unlink(missing_ok=True)
         return {**entry, "instructions": get_effective_instructions(saved=entry)}
 
+
+def write_learned_instructions(text: str) -> dict:
+    with _INSTRUCTIONS_LOCK:
+        expected = read_instruction_file({"id": "learned"})["sha256"]
+        return write_instruction_file({"id": "learned", "text": text, "expected": expected})
+
 # --- tools.job_waits ---
 """Esperas de check_command a un comando: vuelven cuando termina, cuando una línea nueva de su salida contiene un
 texto o al agotar el plazo, que es un máximo. La persona puede cortarlas con la clave de la invocación."""
@@ -19697,6 +19703,7 @@ def build_parser() -> ZeroChatArgumentParser:
     parser.add_argument("--notify-title", default=None, metavar="TÍTULO", help="Con --notify, título opcional de la notificación")
     parser.add_argument("--notify-priority", choices=NOTIFY_PRIORITIES, default=None, help="Con --notify, prioridad de la notificación")
     parser.add_argument("--notify-click", default=None, metavar="URL", help="Con --notify, enlace al tocar la notificación")
+    parser.add_argument("--learn", nargs="?", const=_LEARN_READ, default=None, metavar="TEXTO", help="Leer las instrucciones aprendidas (sin argumento) o sustituirlas con TEXTO (- para leer de stdin, cadena vacía para borrar) y terminar")
     parser.add_argument("--version", action="version", version=f"ZeroChat {VERSION}")
     return parser
 
@@ -20120,6 +20127,20 @@ def _notify_run_outcome(session: RunSession, code: int, text: str | None) -> Non
         console_error(timestamp_message(f"[notify] No se pudo enviar el aviso ntfy: {exc}"))
 
 
+_LEARN_READ = object()
+
+
+def _has_cli_action_conflicts(args, *, exclude: str) -> bool:
+    checks = (
+        args.prompt is not None, args.conversation is not None, args.run_file is not None,
+        args.profile is not None, args.export is not None, args.keep_server,
+        args.no_browser, args.list_profiles, args.host is not None, args.port is not None,
+        exclude != "notify" and args.notify is not None,
+        exclude != "learn" and args.learn is not None,
+    )
+    return any(checks)
+
+
 def _handle_cli_notify(parser: ZeroChatArgumentParser, args) -> bool:
     """Atiende `zerochat --notify ...`: valida opciones, envía por ntfy y devuelve True si se ejecutó."""
     notify_extras = any(getattr(args, name, None) is not None for name in ("notify_title", "notify_priority", "notify_click"))
@@ -20127,12 +20148,7 @@ def _handle_cli_notify(parser: ZeroChatArgumentParser, args) -> bool:
         if notify_extras:
             parser.error("--notify-title, --notify-priority y --notify-click solo se usan con --notify")
         return False
-    incompatible = (
-        args.prompt is not None or args.conversation is not None or args.run_file is not None
-        or args.profile is not None or args.export is not None or args.keep_server
-        or args.no_browser or args.list_profiles or args.host is not None or args.port is not None
-    )
-    if incompatible:
+    if _has_cli_action_conflicts(args, exclude="notify"):
         parser.error("--notify envía un aviso y termina: no se combina con opciones de servidor ni de ejecución")
     message = sys.stdin.read() if args.notify == "-" else args.notify
     try:
@@ -20141,6 +20157,29 @@ def _handle_cli_notify(parser: ZeroChatArgumentParser, args) -> bool:
         parser.error(str(exc))
     except Exception as exc:
         print(f"Error al enviar la notificación: {exc}", file=sys.stderr)
+        sys.exit(RUN_EXIT_ERROR)
+    return True
+
+
+def _handle_cli_learn(parser: ZeroChatArgumentParser, args) -> bool:
+    """Atiende `zerochat --learn [TEXTO|-]`: lee o sustituye learned-instructions.md y devuelve True si se ejecutó."""
+    if args.learn is None:
+        return False
+    if _has_cli_action_conflicts(args, exclude="learn"):
+        parser.error("--learn consulta o guarda las instrucciones aprendidas y termina: no se combina con opciones de servidor ni de ejecución")
+    try:
+        if args.learn is _LEARN_READ:
+            text = read_instruction_file({"id": "learned"})["text"]
+            if text:
+                sys.stdout.write(text if text.endswith("\n") else text + "\n")
+                sys.stdout.flush()
+            return True
+        text = sys.stdin.read() if args.learn == "-" else args.learn
+        write_learned_instructions(text)
+    except ValueError as exc:
+        parser.error(str(exc))
+    except Exception as exc:
+        print(f"Error al guardar las instrucciones aprendidas: {exc}", file=sys.stderr)
         sys.exit(RUN_EXIT_ERROR)
     return True
 
@@ -20199,7 +20238,7 @@ def main():
         return
     parser = build_parser()
     args = parser.parse_args()
-    if _handle_cli_notify(parser, args):
+    if _handle_cli_notify(parser, args) or _handle_cli_learn(parser, args):
         return
     # Los avisos no persisten entre ejecuciones del servidor.
     reset_notices()

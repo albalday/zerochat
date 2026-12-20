@@ -117,6 +117,7 @@ El backend opera de forma idéntica provenga del paquete PyPI o de la descarga c
 - `zerochat/instructions/read {id}` entrega `{id, name, text, size, sha256, customized}`. `size` y `sha256` corresponden a los bytes UTF-8 del fichero o de su valor inicial si falta. La lectura rechaza los ficheros que superan el límite y conserva los bytes originales para el hash.
 - `zerochat/instructions/write {id, text, expected}` comprueba el SHA-256 esperado y usa `FILE_CONFLICT_CODE` si cambió. Normaliza saltos a LF, valida el tope y sustituye el fichero atómicamente. Guardar vacío borra el fichero. Guardar el texto predeterminado de formato o enviar `{id: "format", reset: true, expected}` recupera el formato de la versión instalada. En el restablecimiento, `expected` es el `formatSha256` de la instantánea mostrada. La respuesta añade `instructions` al resultado de lectura.
 - Las credenciales de runner quedan fuera de los RPC de edición.
+- En línea de órdenes, `zerochat --learn` imprime `learned-instructions.md` (vacío si no existe) y `zerochat --learn TEXTO` (`-` para stdin, `""` para borrar) lo sustituye validando el tope de 4096 caracteres y los permisos `0700`/`0600` (usado por la skill oficial `skills/zerochat/learn/SKILL.md`).
 
 ---
 
