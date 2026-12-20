@@ -439,7 +439,10 @@ class PolicyEvaluationTest(ControllerTestCase):
             self.assertEqual((dec.reason, dec.rule_offer["command"], dec.rule_offer.get("family")),
                              ("command_requires_approval", offer, family), command)
         # Rutas fuera de directoryRules reciben oferta de carpeta concreta (nunca patrón de comando genérico ni `/`)
-        for command in ("git status && cat /etc/passwd", "ls -la /etc/hosts"):
+        outside_dir = self.base_dir / "outside_offer"
+        outside_dir.mkdir(exist_ok=True)
+        outside = zerochat.normalize_directory_path(str(outside_dir.resolve()))
+        for command in (f"git status && cat {outside}/passwd", f"ls -la {outside}/hosts"):
             dec = self.evaluate("run_command", {"command": command})
             self.assertEqual((dec.reason, dec.rule_offer["type"]), ("command_outside_directory_rules", "directory"), command)
         self.assertEqual((self.evaluate("run_command", {"command": "ls /"}).reason,
