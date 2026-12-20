@@ -33,7 +33,7 @@
   const APP_VERSION = (typeof document !== 'undefined' && document.title.match(/v?(\d+\.\d+(?:\.\d+)?)/)?.[1]) || 'dev';
 
   const DEFAULT_THEME = 'dark';
-  const DEFAULT_SYSTEM_DATA_PROMPT = 'Format responses in standard Markdown (headings, lists, tables with headers, and ![caption](url) for images). Do not use raw HTML for formatting. Use plain Unicode symbols (→, ≤, ≥, ≈, ≠, ×, ÷, ±, ²) for math instead of LaTeX ($ or \\commands).';
+  const DEFAULT_FORMAT_PROMPT = 'Format responses in standard Markdown (headings, lists, tables with headers, and ![caption](url) for images). Do not use raw HTML for formatting. Use plain Unicode symbols (→, ≤, ≥, ≈, ≠, ×, ÷, ±, ²) for math instead of LaTeX ($ or \\commands).';
 
   /** Navegadores del usuario que maneja la extensión de Playwright. */
   const USER_BROWSERS = Object.freeze(['chrome', 'msedge', 'chromium']);
@@ -46,11 +46,19 @@
   // Servidor local de este equipo en su puerto por defecto: la conexión salvo que se elija otra.
   const LOCAL_BACKEND_URL = 'http://127.0.0.1:6388';
 
+  const INSTRUCTION_FILE_IDS = Object.freeze(['format', 'global', 'learned']);
+  const MAX_FORMAT_INSTRUCTIONS_CHARS = 8192;
+  const MAX_GLOBAL_INSTRUCTIONS_CHARS = 16384;
+  const MAX_LEARNED_INSTRUCTIONS_CHARS = 4096;
+  const LEARNED_INSTRUCTIONS_HEADER = '*Learned user context:*';
+
   // Sin perfil activo la conexión es Espejo: cada envío responde con la bienvenida y la petición, sin salir a la red.
   const CONFIG_DEFAULTS = Object.freeze({
     activeProfile: null,
     apiUrl: 'mirror://local', apiType: 'mirror', model: 'mirror', modelContextLimit: null, contextWindow: null,
-    systemDataPrompt: DEFAULT_SYSTEM_DATA_PROMPT, temperature: '0.7', reasoningEffort: 'medium',
+    instructions: Object.freeze({ format: DEFAULT_FORMAT_PROMPT, formatCustomized: false, global: '', learned: '' }),
+    isAgentRun: false, agentSystemPrompt: '',
+    temperature: '0.7', reasoningEffort: 'medium',
     modelReasoningConfig: null,
     enabledTools: Object.freeze({ execute_javascript: true, search_web: true, fetch_web_page: true, render_chart: true }),
     enableRawLogs: false, enableContextCache: true,
@@ -153,7 +161,8 @@
     USER_BROWSERS,
     OWN_SYSTEM_ENGINES,
     USER_AGENT_MODES,
-    DEFAULT_SYSTEM_DATA_PROMPT,
+    DEFAULT_FORMAT_PROMPT, INSTRUCTION_FILE_IDS, LEARNED_INSTRUCTIONS_HEADER,
+    MAX_FORMAT_INSTRUCTIONS_CHARS, MAX_GLOBAL_INSTRUCTIONS_CHARS, MAX_LEARNED_INSTRUCTIONS_CHARS,
     CONFIG_DEFAULTS,
     LOCAL_BACKEND_URL,
     WEBLLM_CONTEXT_WINDOW_SIZES: Object.freeze([4096, 8192, 16384, 32768, 65536, 131072]),

@@ -109,7 +109,6 @@ describe('Browser UI - Panel de catálogos de skills', { concurrency: 1 }, () =>
               const next = buildSkillsResponse();
               return {
                 projectEnvironment: {
-                  systemDataPrompt: null,
                   enabledTools: {},
                   mcpServers: [],
                   browserConfig: null,
@@ -230,7 +229,6 @@ describe('Browser UI - Panel de catálogos de skills', { concurrency: 1 }, () =>
         window.__staleSave = new Promise(resolve => { resolveStaleSave = resolve; });
         window.__finishStaleSave = () => resolveStaleSave({
           projectEnvironment: {
-            systemDataPrompt: null,
             enabledTools: {},
             mcpServers: [],
             browserConfig: null,

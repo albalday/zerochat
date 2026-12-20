@@ -163,7 +163,7 @@ STORAGE_MIGRATIONS: list[tuple[int, str, str]] = [
 ]
 # Tope de un secreto guardado (una API key cabe de sobra).
 MAX_SECRET_LENGTH = 4096
-PROJECT_ENVIRONMENT_FIELDS = ("systemDataPrompt", "enabledTools", "mcpServers", "browserConfig", "serverRagBranchIds", "skillCatalogLevels")
+PROJECT_ENVIRONMENT_FIELDS = ("enabledTools", "mcpServers", "browserConfig", "serverRagBranchIds", "skillCatalogLevels")
 PROJECT_ENVIRONMENT_KEYS = frozenset(PROJECT_ENVIRONMENT_FIELDS)
 MAX_PROJECT_PROMPT_LENGTH = 32768
 MAX_PROJECT_MCP_SERVERS = 64
@@ -1313,7 +1313,6 @@ def get_server_id() -> str:
 
 def _empty_project_environment() -> dict:
     return {
-        "systemDataPrompt": None,
         "enabledTools": {},
         "mcpServers": [],
         "browserConfig": dict(BROWSER_CONFIG_DEFAULTS),
@@ -1334,7 +1333,7 @@ def _clean_project_tool_id(raw, label: str) -> str:
 
 
 def validate_project_prompt(prompt) -> str | None:
-    """systemDataPrompt de un proyecto (o de --run-file): texto acotado sin espacios alrededor, o None."""
+    """Manual de --run-file: texto acotado sin espacios alrededor, o None."""
     if prompt is None:
         return None
     if not isinstance(prompt, str):
@@ -1400,7 +1399,6 @@ def _validate_skill_catalog_levels(raw) -> dict[str, str]:
 
 
 _PROJECT_ENV_VALIDATORS = {
-    "systemDataPrompt": validate_project_prompt,
     "enabledTools": _validate_enabled_tools,
     "mcpServers": lambda raw: _validate_project_id_list(raw, "mcpServers", MAX_PROJECT_MCP_SERVERS),
     "browserConfig": validate_browser_config,

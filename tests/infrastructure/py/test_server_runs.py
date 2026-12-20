@@ -570,15 +570,7 @@ class ServerRunsInfrastructureTest(unittest.TestCase):
         self.assertEqual(zerochat._run_target({"conversation_id": "session_agente_1", "profile": "local"})[2], "informes")
         self.assertEqual(zerochat.get_conversation("session_agente_1")["profileId"], "profile:informes")
 
-        # El systemDataPrompt sustituye al guardado en lo que recibe la interfaz, sin escribirlo en SQLite.
         ctx = use_project(self, folder)
-        zerochat.save_project_environment(ctx.key, {"systemDataPrompt": "Prompt del proyecto"})
-        zerochat.RUN_SESSION = zerochat.RunSession("Hola", system_data_prompt="Eres el agente de informes.")
-        initialized, err, _ = zerochat.dispatch_local("initialize", {}, ctx)
-        self.assertIsNone(err)
-        self.assertEqual(initialized["projectEnvironment"]["systemDataPrompt"], "Eres el agente de informes.")
-        self.assertEqual(zerochat.get_project_environment(ctx.key)["systemDataPrompt"], "Prompt del proyecto")
-        zerochat.RUN_SESSION = None
 
         # Ya preparada, --run-file anuncia en stderr, también sin registro, la conversación que sigue: nueva o la indicada.
         zerochat.save_conversation({"id": "session_agente_3", "project": str(ctx.workspace_dir), "agent": "informes.diario"},
@@ -860,7 +852,6 @@ class ServerRunsInfrastructureTest(unittest.TestCase):
         self.addCleanup(shutil.rmtree, ctx.workspace_dir, True)
         (ctx.workspace_dir / "agents").mkdir()
         (ctx.workspace_dir / "agents" / "diario.md").write_text(run_md({"agent": "informes.diario", "prompt": "Haz el informe"}))
-        zerochat.save_project_environment(ctx.key, {"systemDataPrompt": "Prompt"})
         zerochat.save_conversation({"id": "anterior", "title": "anterior", "updatedAt": 1000, "project": ctx.key, "agent": "informes.diario"},
                                    [{"id": "u", "role": "user", "content": "Empieza"}])
         upsert_run({"run_id": "r_ant", "conversation_id": "anterior", "status": "completed", "result_text": "Viejo"})
@@ -915,7 +906,6 @@ class ServerRunsInfrastructureTest(unittest.TestCase):
     def test_el_controlador_detiene_solo_lo_que_lanzo_y_queda_en_error_con_lo_que_avanzo(self):
         ctx = use_project(self, Path(tempfile.mkdtemp()).resolve())
         self.addCleanup(shutil.rmtree, ctx.workspace_dir, True)
-        zerochat.save_project_environment(ctx.key, {"systemDataPrompt": "Prompt"})
         stop = lambda **args: json.loads(zerochat.stop_agent(**args, ctx=ctx))
         worker = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(100)"], start_new_session=os.name != "nt")
         self.addCleanup(worker.wait)
@@ -1142,7 +1132,6 @@ class ServerRunsInfrastructureTest(unittest.TestCase):
     def test_el_servidor_de_la_interfaz_es_un_controlador_sin_pedir_permiso(self):
         ctx = use_project(self, Path(tempfile.mkdtemp()).resolve())
         self.addCleanup(shutil.rmtree, ctx.workspace_dir, True)
-        zerochat.save_project_environment(ctx.key, {"systemDataPrompt": "Prompt"})
         fake_launch = lambda request, cwd: {"run_id": "run_1", "pid": 1}
 
         # Sin ejecución, se publican todas marcadas como del controlador y se ejecutan sin reto: el permiso es «Subagentes».
@@ -1628,16 +1617,9 @@ class ServerRunsInfrastructureTest(unittest.TestCase):
         self.assertEqual(all_entries[0]["text"], "aviso-1")
         self.assertEqual(all_entries[-1]["text"], f"aviso-{zerochat.MAX_SERVER_LOG_ENTRIES}")
 
-    def test_run_project_environment_y_aviso_del_runner(self):
+    def test_aviso_del_runner(self):
         use_data_dir(self)
-        env = {"systemDataPrompt": "Del proyecto", "mcpServers": ["imap", "calendario", "playwright"],
-               "enabledTools": {"run_command": True, "search_web": False}}
-        zerochat.RUN_SESSION = None
-        self.assertIs(zerochat.run_project_environment(env), env, "Fuera de una ejecución, el guardado tal cual")
-        zerochat.RUN_SESSION = zerochat.RunSession("Hola", system_data_prompt="Manual")
-        self.assertEqual(zerochat.run_project_environment(env)["systemDataPrompt"], "Manual")
-        self.assertEqual(env["systemDataPrompt"], "Del proyecto", "No cambia el guardado")
-
+        zerochat.RUN_SESSION = zerochat.RunSession("Hola")
         with mock.patch("sys.stderr", io.StringIO()) as stderr:
             self.assertEqual(zerochat._rpc_progress({"kind": "warning", "text": "aviso de prueba"}, zerochat.RUN_SESSION), ({"ok": True}, None, ""))
         self.assertEqual(zerochat.RUN_SESSION.warnings, ["aviso de prueba"])

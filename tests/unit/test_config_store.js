@@ -29,7 +29,6 @@ test('ChatConfig - arranca sin perfil (conexión Espejo), conserva preferencias 
   assert.equal(initial.activeProfile, null);
   assert.deepEqual(Profiles.list(), []);
   assert.equal(initial.apiType, 'mirror');
-  assert.equal(initial.systemDataPrompt, ChatConfig.DEFAULT_SYSTEM_DATA_PROMPT);
 
   Profiles.save(OFFICE);
   const storedBeforeSession = Storage.loadRuntimeConfigV2();
@@ -55,7 +54,6 @@ test('ChatConfig - arranca sin perfil (conexión Espejo), conserva preferencias 
   assert.equal(config.localRagActive, true);
   assert.deepEqual(config.enabledTools, { search_web: false });
   assert.equal(config.activeProfile.updatedAt, Profiles.get('office').updatedAt);
-  assert.equal(config.systemDataPrompt, ChatConfig.DEFAULT_SYSTEM_DATA_PROMPT);
 });
 
 test('ChatConfig - el límite detectado es volátil y se descarta al activar perfil o cambiar de conexión', () => {
@@ -65,7 +63,6 @@ test('ChatConfig - el límite detectado es volátil y se descarta al activar per
   const savedSlim = Storage.loadRuntimeConfigV2();
   assert.equal(savedSlim.modelContextLimit, undefined);
   assert.equal(savedSlim.model, undefined);
-  assert.equal(savedSlim.systemDataPrompt, undefined);
   assert.equal(savedSlim.localRagActive, undefined);
   assert.equal(savedSlim.enabledTools, undefined);
   assert.deepEqual(Object.keys(savedSlim).sort(), [...ChatConfig.GLOBAL_PREFERENCE_KEYS].sort());
@@ -144,7 +141,6 @@ test('ChatConfig - solo el entorno de general se respalda, normalizado, para usa
   ChatConfig.backupProjectEnvironment('/repo/otro', { mcpServers: ['playwright'] });
   assert.equal(ChatConfig.getGeneralEnvironment(), null, 'Otro proyecto no se respalda: sin servidor no se usa');
   ChatConfig.backupProjectEnvironment('', {
-    systemDataPrompt: '  General prompt  ',
     enabledTools: { search_web: false, bad: 'nope' },
     mcpServers: [' mail ', 'mail', 'brave'],
     browserConfig: ['no es un objeto'],
@@ -152,7 +148,6 @@ test('ChatConfig - solo el entorno de general se respalda, normalizado, para usa
     updatedAt: 100
   });
   assert.deepEqual(ChatConfig.getGeneralEnvironment(), {
-    systemDataPrompt: 'General prompt',
     enabledTools: { search_web: false },
     mcpServers: ['mail', 'brave'],
     browserConfig: null,
@@ -162,19 +157,17 @@ test('ChatConfig - solo el entorno de general se respalda, normalizado, para usa
   });
 });
 
-test('ChatConfig - applyProjectEnvironment aplica valores del proyecto, preserva cadena vacía y restablece proyectos sin guardar', () => {
+test('ChatConfig - applyProjectEnvironment aplica valores del proyecto y restablece proyectos sin guardar', () => {
   ChatConfig.initialize();
   ChatConfig.setLocalRagActive('/repo/alpha', true);
   const appliedA = ChatConfig.applyProjectEnvironment('/repo/alpha', {
     saved: true,
-    systemDataPrompt: '',
     enabledTools: { search_web: false },
     mcpServers: ['mail'],
     browserConfig: { mode: 'own', engine: 'firefox', userBrowser: 'chrome', headless: false, userAgentMode: 'auto', userAgent: '' },
     serverRagBranchIds: ['branch_server'],
     updatedAt: 500
   });
-  assert.equal(appliedA.systemDataPrompt, '');
   assert.deepEqual(appliedA.enabledTools, { search_web: false });
   assert.deepEqual(appliedA.mcpServers, ['mail']);
   assert.equal(appliedA.browserConfig.engine, 'firefox');
@@ -183,7 +176,6 @@ test('ChatConfig - applyProjectEnvironment aplica valores del proyecto, preserva
 
   // Proyecto nuevo sin entorno guardado en SQLite no hereda ajustes del proyecto anterior.
   const appliedB = ChatConfig.applyProjectEnvironment('/repo/beta', { saved: false });
-  assert.equal(appliedB.systemDataPrompt, ChatConfig.DEFAULT_SYSTEM_DATA_PROMPT);
   assert.deepEqual(appliedB.enabledTools, {});
   assert.deepEqual(appliedB.mcpServers, []);
   assert.equal(appliedB.browserConfig, null);
@@ -192,14 +184,12 @@ test('ChatConfig - applyProjectEnvironment aplica valores del proyecto, preserva
 
   // Arranque offline sin servidor: usa general (o defaults) y no hereda lo guardado en runtimeConfigV2 del último proyecto.
   ChatConfig.backupProjectEnvironment('', {
-    systemDataPrompt: 'Solo general',
     enabledTools: { search_web: true },
     mcpServers: ['brave'],
     updatedAt: 900
   });
   ChatConfig.setLocalRagActive('', true);
   const offlineInit = ChatConfig.initialize();
-  assert.equal(offlineInit.systemDataPrompt, 'Solo general');
   assert.deepEqual(offlineInit.mcpServers, ['brave']);
   assert.equal(offlineInit.browserConfig, null);
   assert.equal(offlineInit.localRagActive, true);

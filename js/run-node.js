@@ -458,6 +458,7 @@
       return result?.content || '';
     };
 
+    Config.updateRuntime({ sessionOnly: true });
     const startupConnection = connectBackend();
 
     return RunMode.start(runId, {

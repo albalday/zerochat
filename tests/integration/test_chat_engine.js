@@ -105,7 +105,7 @@ test('ChatEngine - buildEffectiveMessages inyecta fecha estable, RAG, directorio
 
   const history = [{ role: 'user', content: '¿Qué manuales tengo disponibles?' }];
   const appConfig = {
-    systemDataPrompt: '[Format: Always use standard Markdown and plain text.]',
+    instructions: { format: '[Format: Always use standard Markdown and plain text.]' },
     language: 'es',
     localRagActive: true
   };
@@ -472,4 +472,22 @@ test('ChatEngine - switch_model sin activateProfile solo cambia el razonamiento'
   const toolResults = result.chatHistory.filter(message => message.role === 'tool').map(message => JSON.parse(message.content));
   assert.equal(toolResults[0].reasoning, 'xhigh');
   assert.equal(toolResults[1].error, 'Switching the profile is not available here.');
+});
+
+test('ChatEngine - aplica las instrucciones globales conectadas y sin conexión y reserva el manual para agentes', () => {
+  const { DEFAULT_FORMAT_PROMPT, LEARNED_INSTRUCTIONS_HEADER } = require('../../js/defaults.js');
+  const history = [{ role: 'user', content: 'Consulta' }];
+  const system = config => buildMessages(history, config, { enableTools: false })[0].content;
+  assert.ok(system(ChatConfig.initialize()).startsWith(DEFAULT_FORMAT_PROMPT));
+
+  const instructions = {
+    format: 'Formato configurado', formatCustomized: true, global: 'Preferencia general', learned: 'Preferencia aprendida'
+  };
+  const expected = [instructions.format, instructions.global, `${LEARNED_INSTRUCTIONS_HEADER}\n${instructions.learned}`].join('\n\n');
+  assert.ok(system(ChatConfig.applyInstructions(instructions)).startsWith(expected));
+  assert.ok(system(ChatConfig.initialize()).startsWith(expected), 'Al reiniciar sin servidor se usa la última copia');
+
+  const agent = system({ instructions, isAgentRun: true, agentSystemPrompt: 'Manual operativo' });
+  assert.ok(agent.startsWith('Formato configurado\n\nManual operativo'));
+  assert.doesNotMatch(agent, /Preferencia/);
 });

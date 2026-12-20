@@ -343,6 +343,9 @@ class RealNodeRunTest(unittest.TestCase):
         self.assertNotIn("403", tool_messages[-1]["content"])
 
     def test_prompt_y_conversation_aplican_entorno_de_proyecto_guardado(self):
+        for kind, value in (("global", "Preferencia humana"), ("learned", "Memoria humana")):
+            current = zerochat.read_instruction_file({"id": kind})
+            zerochat.write_instruction_file({"id": kind, "text": value, "expected": current["sha256"]})
         skills_dir = zerochat.get_skills_dir()
         for cat, name, desc in (("act", "s-act", "Skill activa"), ("nom", "s-nom", "Skill solo nombre"), ("ocu", "s-ocu", "Skill oculta")):
             d = skills_dir / cat / name
@@ -353,7 +356,6 @@ class RealNodeRunTest(unittest.TestCase):
             proj_path = Path(proj_tmp).resolve()
             proj_dir = str(proj_path)
             zerochat.save_project_environment(zerochat.SecurityContext(proj_path).key, {
-                "systemDataPrompt": "Entorno exclusivo proyecto CLI",
                 "enabledTools": {"search_web": False},
                 "mcpServers": [],
                 "skillCatalogLevels": {"act": "active", "nom": "names", "ocu": "hidden"},
@@ -365,21 +367,26 @@ class RealNodeRunTest(unittest.TestCase):
             self.assertEqual((res.returncode, res.stdout), (0, FakeModel.REPLY + "\n"), res.stderr)
             conv_req = next(req for req in FakeModel.requests if req.get("stream"))
             conv_sys = "\n".join(str(m.get("content") or "") for m in conv_req["messages"] if m.get("role") == "system")
-            self.assertIn("Entorno exclusivo proyecto CLI", conv_sys)
+            self.assertIn(zerochat.DEFAULT_FORMAT_PROMPT, conv_sys)
+            self.assertIn("Preferencia humana", conv_sys)
+            self.assertIn(f"{zerochat.LEARNED_INSTRUCTIONS_HEADER}\nMemoria humana", conv_sys)
             self.assertIn("- s-act: Skill activa", conv_sys)
             self.assertIn("**nom**\n`s-nom`", conv_sys)
             self.assertNotIn("s-ocu", conv_sys)
 
             FakeModel.requests.clear()
             run_file = proj_path / "agente.md"
-            run_file.write_text("---\nagent: demo\n---\n<!-- prompt -->\nhola\n", encoding="utf-8")
+            run_file.write_text("---\nagent: demo\n---\n<!-- system -->\nManual operativo\n<!-- prompt -->\nhola\n", encoding="utf-8")
             rf_res = self.run_zerochat("--run-file", str(run_file), cwd=proj_path)
             self.assertEqual((rf_res.returncode, rf_res.stdout), (0, FakeModel.REPLY + "\n"), rf_res.stderr)
 
         stream_req = next(req for req in FakeModel.requests if req.get("stream"))
         system_text = "\n".join(str(m.get("content") or "") for m in stream_req["messages"] if m.get("role") == "system")
         tool_names = [tool["function"]["name"] for tool in stream_req.get("tools", [])]
-        self.assertIn("Entorno exclusivo proyecto CLI", system_text)
+        self.assertIn(zerochat.DEFAULT_FORMAT_PROMPT, system_text)
+        self.assertIn("Manual operativo", system_text)
+        self.assertNotIn("Preferencia humana", system_text)
+        self.assertNotIn("Memoria humana", system_text)
         self.assertNotIn("search_web", tool_names)
         self.assertIn("- s-act: Skill activa", system_text)
         self.assertIn("**nom**\n`s-nom`", system_text)

@@ -563,7 +563,7 @@ class RunSession(ControllerState):
             if persist_state else None
         )
         self.prompt = prompt
-        # systemDataPrompt de --run-file: sustituye al del proyecto solo en esta ejecución (run_project_environment).
+        # Manual operativo de --run-file para esta ejecución.
         self.system_data_prompt = system_data_prompt
         self.is_agent_run = bool(agent or track_run)
         # agent de --run-file: marca la conversación nueva como de ese agente (run_conversation_meta).
@@ -738,15 +738,6 @@ def set_run_session(session: RunSession | None):
 def current_run_session() -> RunSession | None:
     """Ejecución desatendida de este proceso, o None si atiende a la interfaz."""
     return RUN_SESSION
-
-
-def run_project_environment(env: dict) -> dict:
-    """El entorno del proyecto que recibe la interfaz, sin escribir nada en SQLite: en una ejecución, con su
-    systemDataPrompt propio en lugar del guardado."""
-    session = RUN_SESSION
-    if session is None or session.system_data_prompt is None:
-        return env
-    return {**env, "systemDataPrompt": session.system_data_prompt}
 
 
 def used_profile_id(session: RunSession) -> str | None:

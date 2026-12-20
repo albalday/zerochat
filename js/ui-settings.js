@@ -25,10 +25,11 @@
   const getSidebar = () => resolveDep('ChatUISidebar', './ui-sidebar.js');
   const getUIConnection = () => resolveDep('ChatUIConnection', './ui-connection.js');
   const getUISkills = () => resolveDep('ChatUISkills', './ui-skills.js');
-  const getDefaultInstructions = () => resolveDep('ChatDefaults', './defaults.js').CONFIG_DEFAULTS.systemDataPrompt;
 
   const SECTION_TITLES = { instructions: 'settings_instructions', tools: 'settings_tools', skills: 'settings_skills', connection: 'settings_connection', notifications: 'settings_notifications', mcp: 'settings_mcp', permissions: 'settings_permissions' };
-  const PROJECT_SECTIONS = new Set(['instructions', 'tools', 'skills', 'mcp', 'permissions']);
+  const PROJECT_SECTIONS = new Set(['tools', 'skills', 'mcp', 'permissions']);
+
+  const IMMEDIATE_SECTIONS = new Set(['instructions', 'mcp', 'notifications', 'skills']);
 
   const markActive = (buttons, attribute, value) => buttons.forEach(button => button.classList.toggle('active', button.getAttribute(attribute) === value));
 
@@ -45,6 +46,7 @@
     const target = I18n.setLanguage(lang === 'en' ? 'en' : 'es');
     markActive(elements.langButtons, 'data-lang', target);
     syncProjectScopeLabels(elements);
+    refreshVisibleInstructions(elements);
     if (elements.settingsDialog?.open && elements.settingsDialog?.dataset?.section === 'skills') {
       getUISkills().render(elements.settingsDialog);
     }
@@ -90,8 +92,6 @@
   function gatherSettingsFormConfig(elements, appConfig, connection) {
     return {
       ...connection,
-      // Sin instrucciones escritas rigen las predeterminadas.
-      systemDataPrompt: elements.settingSystemDataPrompt.value.trim() || getDefaultInstructions(),
       enabledTools: {
         ...appConfig.enabledTools,
         ...gatherEnabledToolsFromUI(elements.agentToolsContainer),
@@ -241,6 +241,83 @@
     }
   }
 
+  function refreshVisibleInstructions(elements) {
+    const dialog = elements.settingsDialog;
+    if (!dialog?.open || dialog.dataset.section !== 'instructions') return;
+    const pane = dialog.querySelector('#settings-instructions');
+    const connected = getState().get('mcp').status === 'connected';
+    const { instructions } = getConfig().getActive();
+    const Defaults = resolveDep('ChatDefaults', './defaults.js');
+    const { estimateTextTokens } = resolveDep('ChatContextManager', './context-manager.js');
+    const count = new Intl.NumberFormat(I18n.getLanguage() === 'es' ? 'es-ES' : 'en', { useGrouping: 'always' });
+    pane.querySelector('#instructions-offline-hint').hidden = connected;
+    pane.querySelector('#btn-reset-format-instructions').hidden = !connected || !instructions.formatCustomized;
+    for (const id of Defaults.INSTRUCTION_FILE_IDS) {
+      const card = pane.querySelector(`[data-instruction="${id}"]`);
+      const text = instructions[id];
+      const estimate = t('instructions_estimate', {
+        chars: count.format([...text].length),
+        maxChars: count.format(Defaults[`MAX_${id.toUpperCase()}_INSTRUCTIONS_CHARS`]),
+        tokens: count.format(estimateTextTokens(text))
+      });
+      const status = id === 'format'
+        ? t(instructions.formatCustomized ? 'instructions_customized' : 'instructions_default')
+        : (text ? '' : t('instructions_empty'));
+      card.querySelector('.instruction-status').textContent = [status, estimate].filter(Boolean).join(' · ');
+      card.querySelector('[data-open-instruction]').disabled = !connected;
+    }
+  }
+
+  async function editInstructions(elements, button) {
+    if (getState().get('mcp').status !== 'connected') return;
+    const card = button.closest('[data-instruction]');
+    if (!card) return;
+    const id = card.dataset.instruction;
+    const manager = getMCP().manager;
+    const client = manager.client;
+    const request = async (action, params = {}) => {
+      if (manager.client !== client || getState().get('mcp').status !== 'connected') {
+        throw new Error(t('files_error_unreachable'));
+      }
+      return manager.request(`zerochat/instructions/${action}`, { id, ...params });
+    };
+    const write = async params => {
+      const result = await request('write', params);
+      if (manager.client === client) getConfig().applyInstructions(result.instructions);
+      refreshVisibleInstructions(elements);
+      return result.sha256;
+    };
+    try {
+      if (button.id === 'btn-reset-format-instructions') {
+        button.disabled = true;
+        await write({ reset: true });
+        return;
+      }
+      let expected;
+      await resolveDep('ChatTextView', './text-view.js').openTextInNewTab(async () => {
+        const result = await request('read');
+        expected = result.sha256;
+        return result.text;
+      }, {
+        title: card.querySelector('strong').textContent,
+        loading: t('files_loading'),
+        onSave: async text => {
+          try {
+            expected = await write({ text, expected });
+          } catch (error) {
+            const key = resolveDep('ChatUIProjectPanel', './ui-project-panel.js').filesErrorKey(error);
+            if (key !== 'files_error_conflict') throw error;
+            throw Object.assign(new Error(t(key)), { conflict: true });
+          }
+        }
+      });
+    } catch (error) {
+      await getDialogs().alert(t('settings_save_error', { err: error.message }), { type: 'error' });
+    } finally {
+      if (button.id === 'btn-reset-format-instructions') button.disabled = false;
+    }
+  }
+
   async function refreshNotifySettings(elements) {
     const pane = elements.settingsDialog.querySelector('#settings-notifications');
     if (!pane) return;
@@ -303,7 +380,6 @@
     const targetId = SECTION_TITLES[sectionId] ? sectionId : 'instructions';
     const preservePendingChanges = elements.settingsDialog.open && isSettingsFormDirty(elements);
     if (!preservePendingChanges) {
-      elements.settingSystemDataPrompt.value = appConfig.systemDataPrompt || '';
       applyTheme(elements, appConfig.theme);
       applyLanguage(elements, appConfig.language);
       renderAgentToolsUI(elements.agentToolsContainer, appConfig);
@@ -330,9 +406,10 @@
     getSidebar().setActiveSettingsSection(elements, targetId);
 
     if (!elements.settingsDialog.open) elements.settingsDialog.showModal();
+    if (targetId === 'instructions') refreshVisibleInstructions(elements);
     if (!preservePendingChanges) setSettingsFormDirty(elements, false);
-    // Las acciones de MCP, Skills y Notificaciones se aplican al momento: Guardar solo aparece si hay cambios de otra sección.
-    elements.btnSaveSettings.hidden = (targetId === 'mcp' || targetId === 'notifications' || targetId === 'skills') && !preservePendingChanges;
+    // En secciones de aplicación directa, Guardar solo aparece si hay cambios de otra sección.
+    elements.btnSaveSettings.hidden = IMMEDIATE_SECTIONS.has(targetId) && !preservePendingChanges;
   }
 
   /** Guarda las reglas de directorios; si alguna no es válida muestra el error y devuelve false. */
@@ -389,8 +466,6 @@
     await saveAllowAllFromSettings(elements);
     const savedConfig = getConfig().updateRuntime(gatherSettingsFormConfig(elements, appConfig, connection));
     await getMCP().manager.saveProjectEnvironment({
-      // Las predeterminadas se guardan como null: el proyecto sigue al texto de defaults.js si cambia.
-      systemDataPrompt: savedConfig.systemDataPrompt === getDefaultInstructions() ? null : savedConfig.systemDataPrompt,
       enabledTools: savedConfig.enabledTools,
       mcpServers: savedConfig.mcpServers
     });
@@ -400,7 +475,6 @@
     }
     setSettingsFormDirty(elements, false);
     callbacks.loadCachedModels();
-    callbacks.onConfigSaved(savedConfig);
     callbacks.populateProfileSelector(savedConfig.activeProfile?.id || '');
     await closeSettingsPanelOnly(elements, true);
     return true;
@@ -410,24 +484,20 @@
 
   /**
    * Conecta el diálogo de ajustes.
-   * `callbacks` aporta loadCachedModels, onConfigSaved y populateProfileSelector.
+   * `callbacks` aporta loadCachedModels y populateProfileSelector.
    */
   function mount({ elements, getRuntimeConfig, callbacks }) {
     listeners.dispose();
     const { listen } = listeners;
     const dialog = elements.settingsDialog;
     const markModified = () => setSettingsFormDirty(elements, true);
-    // Los controles de la sección MCP se aplican al momento y no dejan cambios pendientes. Se mira la
+    // Los controles de aplicación directa no dejan cambios pendientes. Se mira la
     // ruta del evento porque aplicar un interruptor vuelve a pintar la lista y retira el control.
     const markFormModified = event => {
-      if (!event.composedPath().some(node => node.id === 'settings-mcp' || node.id === 'settings-notifications' || node.id === 'settings-skills')) markModified();
+      if (!event.composedPath().some(node => node.id?.startsWith('settings-') && IMMEDIATE_SECTIONS.has(node.id.slice(9)))) markModified();
     };
 
     listen(elements.btnCloseSettings, 'click', () => closeSettingsPanelOnly(elements));
-    listen(elements.btnResetSystemDataPrompt, 'click', () => {
-      elements.settingSystemDataPrompt.value = getDefaultInstructions();
-      markModified();
-    });
     listen(elements.mcpDirectoryRules, 'input', () => syncDirectoryRulesResetButton(elements));
     listen(elements.btnResetDirectoryRules, 'click', () => {
       const defaults = getToolSecurity().manager.getDefaultDirectoryRules();
@@ -454,6 +524,10 @@
     });
     listen(elements.btnClearAllData, 'click', () => resetAllData());
     getUISkills().mount(dialog);
+    listen(dialog.querySelector('#settings-instructions'), 'click', event => {
+      const button = event.target.closest('button');
+      if (button) return editInstructions(elements, button);
+    });
     const notifyPane = dialog.querySelector('#settings-notifications');
     if (notifyPane) {
       listen(notifyPane, 'click', async event => {
@@ -550,21 +624,35 @@
 
     <form id="settings-form" class="settings-form-wrapper">
       <div class="modal-body">
-        <!-- Sección: Instrucciones del proyecto -->
+        <!-- Sección: Instrucciones globales -->
         <div id="settings-instructions" class="settings-section-pane active">
-          <div class="form-field">
-            <label for="setting-system-data-prompt">
-              <strong data-i18n="field_system_data_prompt">Instrucciones del sistema</strong>
-              <span class="label-hint" data-i18n="field_system_data_prompt_hint">Se envían al modelo en cada conversación de este proyecto, con cualquier perfil. Si lo dejas vacío, se usan las predeterminadas.</span>
-            </label>
-            <textarea
-              id="setting-system-data-prompt"
-              rows="5"
-              data-i18n-placeholder="field_system_data_prompt_placeholder"
-              placeholder="Vacío: se usan las instrucciones predeterminadas"
-            ></textarea>
-            <div>
-              <button type="button" id="btn-reset-system-data-prompt" class="btn-secondary" data-i18n="btn_reset_system_data_prompt">Restablecer predeterminadas</button>
+          <div class="settings-section-intro">
+            <p data-i18n="instructions_intro">Personaliza las instrucciones globales que ZeroChat envía al modelo.</p>
+            <p id="instructions-offline-hint" class="label-hint" data-i18n="instructions_offline_hint" hidden>Sin conexión se usa la última copia de solo lectura disponible. Conecta el servidor local para editarla.</p>
+          </div>
+          <div class="mcp-status-card settings-collapsible-card" data-instruction="format">
+            <strong>format.md</strong>
+            <p class="label-hint" data-i18n="instructions_format_description">Formato de salida para todos los chats y agentes.</p>
+            <p class="label-hint instruction-status" role="status"></p>
+            <div class="settings-collapsible-actions">
+              <button type="button" class="btn-secondary" data-open-instruction data-i18n="instructions_open" disabled>Abrir</button>
+              <button type="button" class="btn-secondary" id="btn-reset-format-instructions" data-i18n="instructions_reset" hidden>Restablecer</button>
+            </div>
+          </div>
+          <div class="mcp-status-card settings-collapsible-card" data-instruction="global">
+            <strong>global-instructions.md</strong>
+            <p class="label-hint" data-i18n="instructions_global_description">Instrucciones personales para todos tus chats.</p>
+            <p class="label-hint instruction-status" role="status"></p>
+            <div class="settings-collapsible-actions">
+              <button type="button" class="btn-secondary" data-open-instruction data-i18n="instructions_open" disabled>Abrir</button>
+            </div>
+          </div>
+          <div class="mcp-status-card settings-collapsible-card" data-instruction="learned">
+            <strong>learned-instructions.md</strong>
+            <p class="label-hint" data-i18n="instructions_learned_description">Preferencias y hechos duraderos que se aplican en tus chats.</p>
+            <p class="label-hint instruction-status" role="status"></p>
+            <div class="settings-collapsible-actions">
+              <button type="button" class="btn-secondary" data-open-instruction data-i18n="instructions_open" disabled>Abrir</button>
             </div>
           </div>
 
@@ -926,6 +1014,7 @@ zerochat</code></pre>
     applyTheme,
     applyLanguage,
     syncProjectScopeLabels,
+    refreshVisibleInstructions,
     refreshVisibleProjectSecrets,
     refreshVisibleSkills,
     openSettingsSection,

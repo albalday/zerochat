@@ -28,7 +28,7 @@ from mcp.rpc import SERVER_CONTROL_METHODS, dispatch_server_control
 from rag.rpc import dispatch_rag
 from run_mode.acp import AcpError
 from run_mode.acp_run import list_cli_models
-from run_mode.state import current_run_session, dispatch_run, forget_conversations, run_project_environment
+from run_mode.state import current_run_session, dispatch_run, forget_conversations
 from security.context import SecurityContext, normalize_directory_path
 from security.controller import ACCESS_CONTROLLER
 from security.rules import relativize_directory_rule
@@ -101,7 +101,7 @@ def rpc_login(params: dict) -> RpcOutcome:
 
 def _project_environment_payload(ctx: SecurityContext, env: dict | None = None) -> dict:
     """Entorno del proyecto entregado a la interfaz/runner, con el resumen de sus ramas activas del servidor."""
-    base = run_project_environment(get_project_environment(ctx.key) if env is None else env)
+    base = get_project_environment(ctx.key) if env is None else env
     return {**base, "serverRagBranches": active_knowledge_branches(ctx)}
 
 

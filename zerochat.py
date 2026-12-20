@@ -4663,7 +4663,7 @@ STORAGE_MIGRATIONS: list[tuple[int, str, str]] = [
 ]
 # Tope de un secreto guardado (una API key cabe de sobra).
 MAX_SECRET_LENGTH = 4096
-PROJECT_ENVIRONMENT_FIELDS = ("systemDataPrompt", "enabledTools", "mcpServers", "browserConfig", "serverRagBranchIds", "skillCatalogLevels")
+PROJECT_ENVIRONMENT_FIELDS = ("enabledTools", "mcpServers", "browserConfig", "serverRagBranchIds", "skillCatalogLevels")
 PROJECT_ENVIRONMENT_KEYS = frozenset(PROJECT_ENVIRONMENT_FIELDS)
 MAX_PROJECT_PROMPT_LENGTH = 32768
 MAX_PROJECT_MCP_SERVERS = 64
@@ -5813,7 +5813,6 @@ def get_server_id() -> str:
 
 def _empty_project_environment() -> dict:
     return {
-        "systemDataPrompt": None,
         "enabledTools": {},
         "mcpServers": [],
         "browserConfig": dict(BROWSER_CONFIG_DEFAULTS),
@@ -5834,7 +5833,7 @@ def _clean_project_tool_id(raw, label: str) -> str:
 
 
 def validate_project_prompt(prompt) -> str | None:
-    """systemDataPrompt de un proyecto (o de --run-file): texto acotado sin espacios alrededor, o None."""
+    """Manual de --run-file: texto acotado sin espacios alrededor, o None."""
     if prompt is None:
         return None
     if not isinstance(prompt, str):
@@ -5900,7 +5899,6 @@ def _validate_skill_catalog_levels(raw) -> dict[str, str]:
 
 
 _PROJECT_ENV_VALIDATORS = {
-    "systemDataPrompt": validate_project_prompt,
     "enabledTools": _validate_enabled_tools,
     "mcpServers": lambda raw: _validate_project_id_list(raw, "mcpServers", MAX_PROJECT_MCP_SERVERS),
     "browserConfig": validate_browser_config,
@@ -13999,7 +13997,7 @@ class RunSession(ControllerState):
             if persist_state else None
         )
         self.prompt = prompt
-        # systemDataPrompt de --run-file: sustituye al del proyecto solo en esta ejecución (run_project_environment).
+        # Manual operativo de --run-file para esta ejecución.
         self.system_data_prompt = system_data_prompt
         self.is_agent_run = bool(agent or track_run)
         # agent de --run-file: marca la conversación nueva como de ese agente (run_conversation_meta).
@@ -14174,15 +14172,6 @@ def set_run_session(session: RunSession | None):
 def current_run_session() -> RunSession | None:
     """Ejecución desatendida de este proceso, o None si atiende a la interfaz."""
     return RUN_SESSION
-
-
-def run_project_environment(env: dict) -> dict:
-    """El entorno del proyecto que recibe la interfaz, sin escribir nada en SQLite: en una ejecución, con su
-    systemDataPrompt propio en lugar del guardado."""
-    session = RUN_SESSION
-    if session is None or session.system_data_prompt is None:
-        return env
-    return {**env, "systemDataPrompt": session.system_data_prompt}
 
 
 def used_profile_id(session: RunSession) -> str | None:
@@ -18712,7 +18701,7 @@ def rpc_login(params: dict) -> RpcOutcome:
 
 def _project_environment_payload(ctx: SecurityContext, env: dict | None = None) -> dict:
     """Entorno del proyecto entregado a la interfaz/runner, con el resumen de sus ramas activas del servidor."""
-    base = run_project_environment(get_project_environment(ctx.key) if env is None else env)
+    base = get_project_environment(ctx.key) if env is None else env
     return {**base, "serverRagBranches": active_knowledge_branches(ctx)}
 
 

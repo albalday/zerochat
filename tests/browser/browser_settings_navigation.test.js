@@ -33,14 +33,64 @@ describe('Browser UI - Navegación de Configuración Móvil y Sidebar', { concur
       assert.equal(await page.evaluate(() => document.getElementById('notice-dialog').open), false, 'Cerrar no pide confirmación');
 
       await openSettings(page, 'instructions');
-      assert.equal(await page.locator('#btn-save-settings').isVisible(), true);
-      await page.fill('#setting-system-data-prompt', 'Datos propios');
+      assert.equal(await page.locator('#btn-save-settings').isHidden(), true);
+      await openSettings(page, 'permissions');
+      await page.fill('#mcp-directory-rules', 'R:/workspace/**');
       await openSettings(page, 'mcp');
       assert.equal(await page.locator('#btn-save-settings').isVisible(), true, 'Con cambios de otra sección se puede guardar desde MCP');
     });
   });
 
-  test('Browser UI - guardar aplica reglas, política MCP y datos del sistema, y una regla inválida muestra el error', async () => {
+  test('Browser UI - Instrucciones globales abre, guarda y restablece desde el editor', async () => {
+    await withTestApp({ viewport: { width: 1280, height: 800 } }, async page => {
+      page.setDefaultTimeout(5000);
+      await openSettings(page, 'instructions');
+      const pane = page.locator('#settings-instructions');
+      const format = pane.locator('[data-instruction="format"]');
+      const open = format.locator('[data-open-instruction]');
+      const reset = format.locator('#btn-reset-format-instructions');
+      assert.equal(await pane.locator('[data-instruction]').count(), 3);
+      assert.equal(await page.locator('.sidebar-settings-project-group [data-section="instructions"]').count(), 0);
+      assert.equal(await page.locator('#settings-project-badge').isHidden(), true);
+      assert.equal(await pane.locator('#instructions-offline-hint').isVisible(), true);
+      assert.equal(await open.isDisabled(), true);
+
+      await page.evaluate(() => {
+        const defaults = window.ChatDefaults.CONFIG_DEFAULTS.instructions;
+        window.ChatMCP.manager.client = {
+          async request(method, params) {
+            if (method === 'zerochat/instructions/read' && params.id === 'format') {
+              return { text: defaults.format, sha256: 'default' };
+            }
+            if (method === 'zerochat/instructions/write' && params.id === 'format') {
+              if (params.reset) return { sha256: 'default', instructions: defaults };
+              if (params.expected === 'default') {
+                return { sha256: 'custom', instructions: { ...defaults, format: params.text, formatCustomized: true } };
+              }
+            }
+            throw new Error(`Unexpected request: ${method}`);
+          }
+        };
+        window.ChatState.set('mcp', { status: 'connected', serverInfo: { name: 'ZeroChat', cwd: '/workspace' } });
+      });
+      const [editor] = await Promise.all([page.waitForEvent('popup'), open.click()]);
+      await editor.click('#tv-edit');
+      await editor.fill('textarea', 'Mi formato');
+      await editor.click('#tv-save');
+      await editor.waitForFunction(() => document.getElementById('tv-content').textContent === 'Mi formato');
+      await editor.close();
+      assert.equal(await page.evaluate(() => window.ChatStorage.loadInstructions().format), 'Mi formato');
+      assert.match(await format.locator('.instruction-status').textContent(), /Personalizado/);
+      assert.equal(await page.locator('#btn-save-settings').isHidden(), true);
+
+      await reset.click();
+      await reset.waitFor({ state: 'hidden' });
+      assert.match(await format.locator('.instruction-status').textContent(), /Predeterminado/);
+      assert.equal(await page.evaluate(() => window.ChatStorage.loadInstructions().formatCustomized), false);
+    });
+  });
+
+  test('Browser UI - guardar aplica reglas y política MCP, y una regla inválida muestra el error', async () => {
     await withTestApp({ viewport: { width: 1280, height: 800 } }, async page => {
       page.setDefaultTimeout(5000);
       await page.evaluate(() => {
@@ -83,25 +133,13 @@ describe('Browser UI - Navegación de Configuración Móvil y Sidebar', { concur
       assert.equal(await page.locator('#btn-reset-directory-rules').isVisible(), true, 'El botón de restablecer aparece al apartarse de los predeterminados');
       await page.locator('.switch:has(#mcp-allow-all)').click();
       await openSettings(page, 'instructions');
-      await page.fill('#setting-system-data-prompt', 'Datos propios');
       await page.click('#btn-save-settings');
       await page.waitForFunction(() => !document.getElementById('settings-dialog').open);
       assert.deepEqual(await page.evaluate(() => ({
         rules: window.ChatToolSecurity.manager.getDirectoryRules(),
         allowAll: window.ChatToolSecurity.manager.getAllowAll(),
-        dataPrompt: window.ChatConfig.getActive().systemDataPrompt,
         searchWeb: window.ChatConfig.getActive().enabledTools.search_web
-      })), { rules: ['R:/workspace/**', 'W:/tmp'], allowAll: true, dataPrompt: 'Datos propios', searchWeb: false });
-
-      // Vacío rigen las predeterminadas, que el proyecto guarda como null para seguir a defaults.js.
-      await openSettings(page, 'instructions');
-      await page.fill('#setting-system-data-prompt', '');
-      await page.click('#btn-save-settings');
-      await page.waitForFunction(() => !document.getElementById('settings-dialog').open);
-      assert.deepEqual(await page.evaluate(() => ({
-        active: window.ChatConfig.getActive().systemDataPrompt === window.ChatDefaults.CONFIG_DEFAULTS.systemDataPrompt,
-        saved: window.ChatStorage.loadGeneralEnvironment().systemDataPrompt
-      })), { active: true, saved: null });
+      })), { rules: ['R:/workspace/**', 'W:/tmp'], allowAll: true, searchWeb: false });
 
       await openSettings(page, 'permissions');
       assert.equal(await page.locator('#mcp-directory-rules-project').isVisible(), true);
@@ -124,7 +162,7 @@ describe('Browser UI - Navegación de Configuración Móvil y Sidebar', { concur
 
       assert.deepEqual(
         await page.$$eval('.sidebar-settings-project-group .sidebar-settings-item', els => els.map(el => el.dataset.section)),
-        ['instructions', 'tools', 'skills', 'mcp', 'permissions'],
+        ['tools', 'skills', 'mcp', 'permissions'],
         'El bloque de proyecto agrupa exactamente las cinco secciones de proyecto'
       );
 

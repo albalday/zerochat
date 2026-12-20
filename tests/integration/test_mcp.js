@@ -1086,12 +1086,11 @@ test('MCP - setProjectDirectory aplica projectEnvironment guardado y concilia ar
   const savedEnvs = {
     '/proj/a': {
       saved: true,
-      systemDataPrompt: 'Instrucciones proyecto A',
       enabledTools: { search_web: false },
       mcpServers: ['mail', 'playwright'],
       updatedAt: 100
     },
-    '/proj/b': { saved: false, systemDataPrompt: null, enabledTools: {}, mcpServers: [], updatedAt: 0 }
+    '/proj/b': { saved: false, enabledTools: {}, mcpServers: [], updatedAt: 0 }
   };
   const serverStates = { mail: 'stopped', playwright: 'stopped' };
   const listServers = () => [
@@ -1131,14 +1130,12 @@ test('MCP - setProjectDirectory aplica projectEnvironment guardado y concilia ar
   });
 
   await manager.setProjectDirectory('/proj/a');
-  assert.equal(ChatConfig.getActive().systemDataPrompt, 'Instrucciones proyecto A');
   assert.equal(ChatConfig.getActive().enabledTools.search_web, false);
   assert.deepEqual(ChatConfig.getActive().mcpServers, ['mail', 'playwright']);
   assert.deepEqual(envEvents, ['start:mail', 'start:playwright']);
 
   envEvents.length = 0;
   await manager.setProjectDirectory('/proj/b');
-  assert.equal(ChatConfig.getActive().systemDataPrompt, ChatConfig.DEFAULT_SYSTEM_DATA_PROMPT);
   assert.deepEqual(ChatConfig.getActive().mcpServers, []);
   assert.deepEqual(envEvents, ['stop:mail', 'stop:playwright']);
 });

@@ -629,7 +629,6 @@ class StorageEngineTest(unittest.TestCase):
 
         # Parche parcial en proyecto A y en general quedan aislados; otro parche parcial conserva el resto.
         res_a, err, _ = zerochat.dispatch_local("zerochat/project/environment/set", {
-            "systemDataPrompt": "  Usa Python 3.  ",
             "enabledTools": {"search_web": False, "run_command": True},
             "mcpServers": [" mail ", "mail", "brave"],
             "browserConfig": {"mode": "user", "userBrowser": "msedge"},
@@ -637,15 +636,13 @@ class StorageEngineTest(unittest.TestCase):
         self.assertIsNone(err)
         env_a = res_a["projectEnvironment"]
         self.assertTrue(env_a["saved"])
-        self.assertEqual(env_a["systemDataPrompt"], "Usa Python 3.")
         self.assertEqual(env_a["enabledTools"], {"search_web": False, "run_command": True})
         self.assertEqual(env_a["mcpServers"], ["mail", "brave"])
         self.assertEqual(env_a["browserConfig"], {**zerochat.BROWSER_CONFIG_DEFAULTS, "mode": "user", "userBrowser": "msedge"})
 
-        # Actualizar solo browserConfig conserva systemDataPrompt, enabledTools y mcpServers de A.
+        # Actualizar solo browserConfig conserva enabledTools y mcpServers de A.
         updated_a, err, _ = zerochat.dispatch_local("zerochat/project/environment/set", {"browserConfig": {"engine": "firefox"}}, ctx_a)
         self.assertIsNone(err)
-        self.assertEqual(updated_a["projectEnvironment"]["systemDataPrompt"], "Usa Python 3.")
         self.assertEqual(updated_a["projectEnvironment"]["mcpServers"], ["mail", "brave"])
         self.assertEqual(updated_a["projectEnvironment"]["browserConfig"]["engine"], "firefox")
 
@@ -666,12 +663,6 @@ class StorageEngineTest(unittest.TestCase):
         self.assertEqual(switched_a["projectEnvironment"]["mcpServers"], ["mail", "brave"])
 
         # Topes en el borde exacto N / N+1 y rechazo de entradas inválidas.
-        max_prompt = "x" * zerochat.MAX_PROJECT_PROMPT_LENGTH
-        _, err, _ = zerochat.dispatch_local("zerochat/project/environment/set", {"systemDataPrompt": max_prompt}, ctx_b)
-        self.assertIsNone(err)
-        _, err, _ = zerochat.dispatch_local("zerochat/project/environment/set", {"systemDataPrompt": max_prompt + "x"}, ctx_b)
-        self.assertEqual(err["code"], -32602)
-
         max_servers = [f"srv_{i}" for i in range(zerochat.MAX_PROJECT_MCP_SERVERS)]
         _, err, _ = zerochat.dispatch_local("zerochat/project/environment/set", {"mcpServers": max_servers}, ctx_b)
         self.assertIsNone(err)

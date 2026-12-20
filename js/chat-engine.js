@@ -69,11 +69,6 @@
   }
 
 
-  /** Instrucciones del proyecto activo (las predeterminadas si el proyecto no las ha cambiado). */
-  function getConfiguredSystemPrompt(appConfig = {}) {
-    return String(appConfig.systemDataPrompt || '').trim();
-  }
-
   /**
    * Construye el array de mensajes normalizado y enriquecido para la API de inferencia.
    * @param {Array} chatHistory - Historial de mensajes de la conversación.
@@ -180,7 +175,12 @@
     flushEvidence();
 
     // 1. Instrucciones base del sistema (máxima estabilidad de prefijo)
-    const baseSystemPrompt = getConfiguredSystemPrompt(appConfig);
+    const { DEFAULT_FORMAT_PROMPT, LEARNED_INSTRUCTIONS_HEADER } = resolveDep('ChatDefaults', './defaults.js');
+    const formatPrompt = appConfig.instructions?.format || DEFAULT_FORMAT_PROMPT;
+    const learned = appConfig.instructions?.learned;
+    const audienceInstructions = appConfig.isAgentRun === true
+      ? [appConfig.agentSystemPrompt]
+      : [appConfig.instructions?.global, learned && `${LEARNED_INSTRUCTIONS_HEADER}\n${learned}`];
 
     const AgentCore = getAgentCore();
     const activeTools = AgentCore.registry.getActiveTools(appConfig);
@@ -203,7 +203,7 @@
     const ragContext = options.currentRagSystemContext || resolveDep('ChatRagService', './rag-service.js').serverKnowledgeContext(getConfig().normalize(appConfig));
     const dateAnchor = ensureConversationDate(chatHistory);
 
-    const fullSystemPrompt = [baseSystemPrompt, toolsGuide, directoryLine, projectBlock, skillsBlock, ragContext, dateAnchor]
+    const fullSystemPrompt = [formatPrompt, toolsGuide, ...audienceInstructions, directoryLine, projectBlock, skillsBlock, ragContext, dateAnchor]
       .filter(Boolean)
       .join('\n\n');
 
@@ -500,7 +500,6 @@
     getConversationDateAnchor,
     createHistoryCompaction,
     ensureConversationDate,
-    getConfiguredSystemPrompt,
     buildEffectiveMessages,
     executeAgentTurnLoop
   };

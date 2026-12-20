@@ -13,7 +13,6 @@
 
   const WEBLLM_DEFAULT_CONTEXT_WINDOW_SIZE = String(Defaults.WEBLLM_DEFAULT_CONTEXT_WINDOW_SIZE);
   const PROFILE_FIELDS = Profiles.PROFILE_FIELDS;
-  const DEFAULT_SYSTEM_DATA_PROMPT = Defaults.DEFAULT_SYSTEM_DATA_PROMPT;
   const DEFAULTS = Defaults.CONFIG_DEFAULTS;
 
   const { clone, NO_PROJECT_NAME } = Utils;
@@ -66,7 +65,6 @@
       }
     }
     return {
-      systemDataPrompt: typeof source.systemDataPrompt === 'string' ? source.systemDataPrompt.trim() : null,
       enabledTools,
       mcpServers: normalizeUniqueIdList(source.mcpServers),
       browserConfig: normalizeBrowserConfig(source.browserConfig),
@@ -92,7 +90,6 @@
   function projectEnvironmentPatch(source) {
     return source
       ? {
-          systemDataPrompt: source.systemDataPrompt === null ? DEFAULTS.systemDataPrompt : source.systemDataPrompt,
           enabledTools: clone(source.enabledTools),
           mcpServers: clone(source.mcpServers),
           browserConfig: clone(source.browserConfig),
@@ -100,7 +97,6 @@
           skillCatalogLevels: clone(source.skillCatalogLevels)
         }
       : {
-          systemDataPrompt: DEFAULTS.systemDataPrompt,
           enabledTools: {},
           mcpServers: [],
           browserConfig: DEFAULTS.browserConfig,
@@ -133,6 +129,23 @@
     return updateRuntime({ localRagActive: active === true }).localRagActive;
   }
 
+  function normalizeInstructions(value) {
+    const text = id => typeof value?.[id] === 'string' ? value[id].trim() : '';
+    const format = text('format');
+    return {
+      format: format || Defaults.DEFAULT_FORMAT_PROMPT,
+      formatCustomized: Boolean(format) && value.formatCustomized === true,
+      global: text('global'),
+      learned: text('learned')
+    };
+  }
+
+  function applyInstructions(value) {
+    const instructions = normalizeInstructions(value);
+    if (!getActive().sessionOnly) Storage.saveInstructions(instructions);
+    return updateRuntime({ instructions });
+  }
+
   function normalize(config = {}) {
     const next = { ...clone(DEFAULTS), ...clone(config) };
     next.apiUrl = String(next.apiUrl || DEFAULTS.apiUrl).trim() || DEFAULTS.apiUrl;
@@ -142,7 +155,9 @@
     next.modelContextLimit = Number.isFinite(contextLimit) && contextLimit > 0 ? Math.floor(contextLimit) : null;
     const contextWindow = Number(next.contextWindow);
     next.contextWindow = Number.isFinite(contextWindow) && contextWindow > 0 ? Math.floor(contextWindow) : null;
-    next.systemDataPrompt = String(next.systemDataPrompt || '').trim();
+    next.instructions = normalizeInstructions(next.instructions);
+    next.isAgentRun = next.isAgentRun === true;
+    next.agentSystemPrompt = typeof next.agentSystemPrompt === 'string' ? next.agentSystemPrompt.trim() : '';
     next.temperature = String(next.temperature ?? DEFAULTS.temperature);
     next.reasoningEffort = String(next.reasoningEffort || DEFAULTS.reasoningEffort);
     next.theme = next.theme === 'dark' ? 'dark' : 'light';
@@ -230,7 +245,7 @@
       if (globalPrefs.activeProfile?.id) activeProfile = Profiles.get(globalPrefs.activeProfile.id);
     } catch (_) { /* perfiles no disponibles: se arranca sin perfil activo */ }
     const generalPatch = projectEnvironmentPatch(getGeneralEnvironment());
-    const base = { ...DEFAULTS, ...globalPrefs, ...generalPatch, localRagActive: localRagOf(''), modelContextLimit: null };
+    const base = { ...DEFAULTS, ...globalPrefs, ...generalPatch, instructions: Storage.loadInstructions(), localRagActive: localRagOf(''), modelContextLimit: null };
     return commit(activeProfile ? applyProfile(base, activeProfile) : withoutProfile(base));
   }
 
@@ -302,7 +317,7 @@
   }
 
   return {
-    DEFAULT_SYSTEM_DATA_PROMPT, GLOBAL_PREFERENCE_KEYS, normalize,
+    applyInstructions, GLOBAL_PREFERENCE_KEYS, normalize,
     getGeneralEnvironment, backupProjectEnvironment, applyProjectEnvironment, setLocalRagActive,
     initialize, getActive, updateRuntime, activateProfile, deactivateProfile, refreshActiveProfile, subscribe
   };

@@ -32,12 +32,11 @@
   const getSavedSessions = () => getState().get('sessions').list;
 
   function createInitialChatHistory() {
-    const config = getConfig().getActive();
     const Engine = getEngine();
     return [{
       id: 'system_root',
       role: 'system',
-      content: Engine.getConfiguredSystemPrompt(config),
+      content: '',
       contextDateAnchor: Engine.getConversationDateAnchor()
     }];
   }

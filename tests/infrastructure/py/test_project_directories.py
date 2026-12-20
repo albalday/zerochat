@@ -300,7 +300,7 @@ class ProjectDirectoriesTest(unittest.TestCase):
         dest_dir.mkdir()
         dest_ctx = zerochat.SecurityContext(dest_dir)
 
-        zerochat.save_project_environment(orphan_ctx.key, {"enabledTools": {"read_file": False}, "systemDataPrompt": "Manual"})
+        zerochat.save_project_environment(orphan_ctx.key, {"enabledTools": {"read_file": False}})
         # Simula una política heredada en SQLite con ruta absoluta del proyecto anterior
         with zerochat.open_storage() as conn:
             conn.execute(
@@ -355,7 +355,6 @@ class ProjectDirectoriesTest(unittest.TestCase):
         self.assertIsNone(err)
         self.assertEqual(res, {"from": orphan_ctx.key, "to": dest_ctx.key, "relocatedConversationIds": ["conv_reloc"]})
         self.assertFalse(zerochat.get_project_environment(orphan_ctx.key)["saved"])
-        self.assertEqual(zerochat.get_project_environment(dest_ctx.key)["systemDataPrompt"], "Manual")
         _, orphan_pol = zerochat.get_security_policy_data(orphan_ctx.key)
         _, dest_pol = zerochat.get_security_policy_data(dest_ctx.key)
         self.assertIsNone(orphan_pol)

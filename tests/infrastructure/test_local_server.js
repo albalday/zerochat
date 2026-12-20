@@ -222,14 +222,13 @@ describe('Servidor local zerochat.py', () => {
         assert.equal((await rpc('zerochat/heartbeat', {}, { headers: header(dir) })).result.cwd, dir);
       }
       // Elegir carpeta solo la valida para la pestaña y devuelve sus políticas y entorno: sin cabecera sigue el proyecto por defecto
-      const setEnv = await rpc('zerochat/project/environment/set', { systemDataPrompt: 'Regla B', browserConfig: { engine: 'firefox' }, mcpServers: ['mail'] }, { headers: header(projects[1]) });
+      const setEnv = await rpc('zerochat/project/environment/set', { browserConfig: { engine: 'firefox' }, mcpServers: ['mail'] }, { headers: header(projects[1]) });
       assert.equal(setEnv.result.projectEnvironment.browserConfig.engine, 'firefox');
       assert.deepEqual(setEnv.result.projectEnvironment.mcpServers, ['mail']);
       const chosen = await rpc('zerochat/project/set_directory', { path: projects[1] }, { headers: header(projects[0]) });
       assert.equal(chosen.result.cwd, projects[1]);
       assert.equal(chosen.result.policies.directoryRules[0], 'RWX:./**');
       assert.equal(chosen.result.projectEnvironment.browserConfig.engine, 'firefox');
-      assert.equal(chosen.result.projectEnvironment.systemDataPrompt, 'Regla B');
       assert.equal((await rpc('zerochat/heartbeat')).result.cwd, fs.realpathSync(repoRoot));
 
       fs.rmSync(projects[1], { recursive: true });

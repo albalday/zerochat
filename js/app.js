@@ -212,8 +212,6 @@
     settingWebllmContextWindow: 'setting-webllm-context-window',
     settingWebllmPrefillChunk: 'setting-webllm-prefill-chunk',
     settingContextWindow: 'setting-context-window',
-    settingSystemDataPrompt: 'setting-system-data-prompt',
-    btnResetSystemDataPrompt: 'btn-reset-system-data-prompt',
     settingTemperature: 'setting-temperature',
     temperatureVal: 'temperature-val',
     agentToolsContainer: 'agent-tools-container',
@@ -746,12 +744,6 @@
       getRuntimeConfig,
       callbacks: {
         loadCachedModels,
-        onConfigSaved: savedConfig => {
-          const history = getChatHistory();
-          if (history[0]?.role !== 'system') return;
-          history[0].content = Engine.getConfiguredSystemPrompt(savedConfig);
-          State.replaceMessages(history);
-        },
         populateProfileSelector: id => UIProfiles.populateProfileSelector(id)
       }
     });
@@ -890,6 +882,7 @@
       UISettings.syncProjectScopeLabels(elements);
       UISettings.refreshVisibleProjectSecrets(elements);
       UISettings.refreshVisibleSkills(elements);
+      UISettings.refreshVisibleInstructions(elements);
     });
     // Cambios en SQLite fuera de esta pestaña (p. ej. zerochat --prompt u otra pestaña) refrescan el historial.
     State.subscribe(state => state.mcp.conversationsRev, (rev, previousRev) => {

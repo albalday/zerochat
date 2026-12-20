@@ -149,6 +149,7 @@
           projectContext: initResult.projectContext,
           skills: initResult.skills,
           projectEnvironment: initResult.projectEnvironment,
+          instructions: initResult.instructions,
           liveState: initResult.liveState
         };
       }
@@ -287,6 +288,7 @@
         projectContext: result?.projectContext || null,
         skills: result?.skills || null,
         projectEnvironment: result?.projectEnvironment || null,
+        instructions: result?.instructions || null,
         liveState: result?.liveState || null
       };
     }
@@ -752,6 +754,7 @@
           return { success: false, probe };
         }
         this.tabProject = probe.serverInfo?.cwd || '';
+        if (probe.instructions) getConfig().applyInstructions(probe.instructions);
         this.applyProjectSnapshot(probe.serverInfo?.cwd, probe, { applyEnvironment: false });
         State.set('mcp', { status: 'connected', serverInfo: probe.serverInfo, latencyMs: probe.latencyMs, error: null });
         await this.applyLiveState(probe.liveState);
@@ -936,6 +939,7 @@
           return { success: false, available: true, probe, error, tools: [] };
         }
 
+        if (probe.instructions) getConfig().applyInstructions(probe.instructions);
         this.applyProjectSnapshot(probe.serverInfo?.cwd, {
           projectContext: probe.projectContext,
           skills: probe.skills,
@@ -1064,6 +1068,7 @@
           return false;
         }
         this.tabProject = probe.serverInfo?.cwd || '';
+        if (probe.instructions) getConfig().applyInstructions(probe.instructions);
         this.applyProjectSnapshot(probe.serverInfo?.cwd, probe);
         getState().set('mcp', { serverInfo: probe.serverInfo });
         await this.applyLiveState(probe.liveState);

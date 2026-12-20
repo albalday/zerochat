@@ -210,3 +210,18 @@ test('Backend Higiene - ninguna definición de nivel superior de py/ queda sin c
   const output = execFileSync(PYTHON_BIN, ['-c', UNUSED_PY_DEFINITIONS_SCRIPT, ...files], { cwd: ROOT, encoding: 'utf8' });
   assert.deepEqual(JSON.parse(output), [], 'Definiciones sin uso en py/ (o usadas solo por las pruebas)');
 });
+
+test('Backend Higiene - paridad JS-Python de las instrucciones globales', () => {
+  const Defaults = require('../../js/defaults.js');
+  const keys = [
+    'DEFAULT_FORMAT_PROMPT', 'INSTRUCTION_FILE_IDS', 'LEARNED_INSTRUCTIONS_HEADER',
+    'MAX_FORMAT_INSTRUCTIONS_CHARS', 'MAX_GLOBAL_INSTRUCTIONS_CHARS', 'MAX_LEARNED_INSTRUCTIONS_CHARS'
+  ];
+  const code = [
+    'import json, sys',
+    'import zerochat',
+    'print(json.dumps({key: getattr(zerochat, key) for key in sys.argv[1:]}))'
+  ].join('\n');
+  const python = JSON.parse(execFileSync(PYTHON_BIN, ['-c', code, ...keys], { cwd: ROOT, encoding: 'utf8' }));
+  assert.deepEqual(python, Object.fromEntries(keys.map(key => [key, Defaults[key]])));
+});

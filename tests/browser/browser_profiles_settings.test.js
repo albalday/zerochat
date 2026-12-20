@@ -212,15 +212,15 @@ test('Browser UI - menú de perfiles: activar perfil, comprobarlo con el límite
     await openProfileEditor(page, 'profile:remote');
     await closeProfileEditor(page);
     await page.click('#btn-open-settings');
-    await page.locator('#sidebar-settings-nav [data-section="instructions"]').evaluate(item => item.click());
+    await page.locator('#sidebar-settings-nav [data-section="tools"]').evaluate(item => item.click());
     await page.waitForFunction(() => document.getElementById('settings-dialog').open);
-    await page.fill('#setting-system-data-prompt', 'Datos propios');
+    await page.locator('.switch:has([data-tool-id="search_web"])').click();
     await page.click('#btn-save-settings');
     await page.waitForFunction(() => !document.getElementById('settings-dialog').open);
     assert.deepEqual(await page.evaluate(() => {
-      const { activeProfile, apiType, apiUrl, model, systemDataPrompt } = window.ChatConfig.getActive();
-      return { profile: activeProfile.id, apiType, apiUrl, model, systemDataPrompt };
-    }), { profile: 'profile:local', apiType: 'openai', apiUrl: 'http://localhost:1234/v1', model: 'google/gemma-4-26b-a4b-qat', systemDataPrompt: 'Datos propios' });
+      const { activeProfile, apiType, apiUrl, model } = window.ChatConfig.getActive();
+      return { profile: activeProfile.id, apiType, apiUrl, model };
+    }), { profile: 'profile:local', apiType: 'openai', apiUrl: 'http://localhost:1234/v1', model: 'google/gemma-4-26b-a4b-qat' });
   } finally {
     await browser.close();
   }

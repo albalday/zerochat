@@ -189,6 +189,9 @@
   const loadGeneralEnvironment = () => loadStorageObject('general_environment_v1', null);
   const saveGeneralEnvironment = environment => saveStorageObject('general_environment_v1', environment, 'The project environment');
 
+  const loadInstructions = () => loadStorageObject('instructions_v1', null);
+  const saveInstructions = instructions => saveStorageObject('instructions_v1', instructions, 'The global instructions');
+
   // Proyectos con la rama RAG del navegador activa ({ [proyecto]: true }): vive en este navegador y el servidor no la guarda.
   const loadLocalRagSelections = () => loadStorageObject('local_rag_selection_v1', {});
   const saveLocalRagSelections = selections => saveStorageObject('local_rag_selection_v1', selections, 'The local RAG selection');
@@ -1019,6 +1022,8 @@
     saveRuntimeConfigV2,
     loadGeneralEnvironment,
     saveGeneralEnvironment,
+    loadInstructions,
+    saveInstructions,
     loadLocalRagSelections,
     saveLocalRagSelections,
     clearAllStorage,
