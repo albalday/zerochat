@@ -14,7 +14,7 @@
 ## M116 Pequeños ajustes de seguridad
 Goal: revisar y ajustar los permisos por defecto de los proyectos y la oferta de reglas cuando hay varios problemas de autorización.
 Done when: se han resuelto ambas tareas y se han validado los comportamientos acordados.
-- [ ] M116-T1 Revisar los permisos por defecto de un proyecto y decidir entre resetearlos o asumirlos siempre.
+- [x] M116-T1 Revisar los permisos por defecto de un proyecto y decidir entre resetearlos o asumirlos siempre. (2026-12-20)
 - [ ] M116-T2 Revisar la oferta de regla cuando hay varios problemas de autorización y valorar un bucle o un permiso de sesión.
 
 ## M117 Gestión de memoria e instrucciones de sistema generales y por proyecto

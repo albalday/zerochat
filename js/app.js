@@ -208,6 +208,7 @@
     mcpDirectoryRulesProject: 'mcp-directory-rules-project',
     mcpDirectoryRules: 'mcp-directory-rules',
     mcpDirectoryRulesError: 'mcp-directory-rules-error',
+    btnResetDirectoryRules: 'btn-reset-directory-rules',
     settingWebllmContextWindow: 'setting-webllm-context-window',
     settingWebllmPrefillChunk: 'setting-webllm-prefill-chunk',
     settingContextWindow: 'setting-context-window',

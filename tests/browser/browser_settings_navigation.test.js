@@ -57,6 +57,7 @@ describe('Browser UI - Navegación de Configuración Móvil y Sidebar', { concur
               const currentAllowAll = params.allowAll !== undefined ? params.allowAll : window.ChatToolSecurity.manager.getAllowAll();
               return { policies: {
                 directoryRules: currentRules,
+                defaultDirectoryRules: ['RWX:/workspace/**', 'RWX:/tmp/**'],
                 allowAll: currentAllowAll
               }};
             }
@@ -65,7 +66,10 @@ describe('Browser UI - Navegación de Configuración Móvil y Sidebar', { concur
         };
         window.ChatToolSecurity.manager.setMcpClient(client);
         window.ChatState.set('mcp', { status: 'connected', serverInfo: { name: 'ZeroChat', cwd: '/workspace' } });
-        window.ChatToolSecurity.manager.applyPolicies({ directoryRules: ['RWX:/workspace/**'] });
+        window.ChatToolSecurity.manager.applyPolicies({
+          directoryRules: ['RWX:/workspace/**', 'RWX:/tmp/**'],
+          defaultDirectoryRules: ['RWX:/workspace/**', 'RWX:/tmp/**']
+        });
       });
       await openSettings(page, 'tools');
       await page.locator('.switch:has([data-tool-id="search_web"])').click();
@@ -73,8 +77,10 @@ describe('Browser UI - Navegación de Configuración Móvil y Sidebar', { concur
 
       await openSettings(page, 'permissions');
       assert.equal(await page.isChecked('#mcp-allow-all'), false);
-      assert.equal(await page.inputValue('#mcp-directory-rules'), 'RWX:/workspace/**', 'El campo arranca con la regla editable del proyecto');
+      assert.equal(await page.inputValue('#mcp-directory-rules'), 'RWX:/workspace/**\nRWX:/tmp/**', 'El campo arranca con la regla editable del proyecto');
+      assert.equal(await page.locator('#btn-reset-directory-rules').isHidden(), true, 'El botón de restablecer se oculta cuando ya coincide con los predeterminados');
       await page.fill('#mcp-directory-rules', 'R:/workspace/**\nW:/tmp\n\n');
+      assert.equal(await page.locator('#btn-reset-directory-rules').isVisible(), true, 'El botón de restablecer aparece al apartarse de los predeterminados');
       await page.locator('.switch:has(#mcp-allow-all)').click();
       await openSettings(page, 'instructions');
       await page.fill('#setting-system-data-prompt', 'Datos propios');
@@ -104,6 +110,17 @@ describe('Browser UI - Navegación de Configuración Móvil y Sidebar', { concur
       assert.equal(await page.textContent('#settings-project-badge'), 'Proyecto: workspace');
       assert.equal(await page.getAttribute('#mcp-directory-rules-project', 'title'), '/workspace');
       assert.equal(await page.inputValue('#mcp-directory-rules'), 'R:/workspace/**\nW:/tmp', 'El campo muestra las reglas guardadas editables');
+      assert.equal(await page.locator('#btn-reset-directory-rules').isVisible(), true);
+      await page.click('#btn-reset-directory-rules');
+      assert.equal(await page.inputValue('#mcp-directory-rules'), 'RWX:/workspace/**\nRWX:/tmp/**');
+      assert.equal(await page.locator('#btn-reset-directory-rules').isHidden(), true);
+      assert.equal(await page.$eval('#settings-dialog', dialog => dialog.dataset.settingsDirty), 'true');
+      assert.deepEqual(await page.evaluate(() => window.ChatToolSecurity.manager.getDirectoryRules()), ['R:/workspace/**', 'W:/tmp'], 'Restablecer rellena el campo sin guardar hasta pulsar Guardar');
+      await page.click('#btn-save-settings');
+      await page.waitForFunction(() => !document.getElementById('settings-dialog').open);
+      assert.deepEqual(await page.evaluate(() => window.ChatToolSecurity.manager.getDirectoryRules()), ['RWX:/workspace/**', 'RWX:/tmp/**']);
+      await openSettings(page, 'permissions');
+      assert.equal(await page.locator('#btn-reset-directory-rules').isHidden(), true);
 
       assert.deepEqual(
         await page.$$eval('.sidebar-settings-project-group .sidebar-settings-item', els => els.map(el => el.dataset.section)),

@@ -17,11 +17,12 @@
   'use strict';
 
   // Claves del estado exportado por el backend que guarda la caché.
-  const POLICY_KEYS = ['allowAll', 'directoryRules', 'tools', 'servers', 'commandPatterns'];
+  const POLICY_KEYS = ['allowAll', 'directoryRules', 'defaultDirectoryRules', 'tools', 'servers', 'commandPatterns'];
 
   const emptyPolicies = () => ({
     allowAll: false,
     directoryRules: [],
+    defaultDirectoryRules: [],
     tools: {},
     servers: {},
     commandPatterns: { global: [], project: [], session: [] }
@@ -141,6 +142,10 @@
 
     getDirectoryRules() {
       return [...this.policies.directoryRules];
+    }
+
+    getDefaultDirectoryRules() {
+      return [...this.policies.defaultDirectoryRules];
     }
 
     async setDirectoryRules(rules) {

@@ -191,6 +191,7 @@ class AccessController:
             return {
                 "allowAll": session.allow_all if session.allow_all is not None else project_state["allowAll"],
                 "directoryRules": dir_rules,
+                "defaultDirectoryRules": list(default_rules),
                 "tools": {**global_state["tools"], **session.tools},
                 "servers": {**global_state["servers"], **session.servers},
                 "commandPatterns": {

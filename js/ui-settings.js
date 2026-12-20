@@ -150,6 +150,24 @@
     }
   }
 
+  function parseDirectoryRulesInput(value) {
+    return String(value || '').split(/\r?\n/).map(rule => rule.trim()).filter(Boolean);
+  }
+
+  /** Muestra el botón de restablecer solo cuando hay conexión y la lista difiere de la predeterminada. */
+  function syncDirectoryRulesResetButton(elements) {
+    const btn = elements.btnResetDirectoryRules;
+    if (!btn) return;
+    const security = getToolSecurity().manager;
+    const defaults = security.getDefaultDirectoryRules();
+    if (!security.mcpClient || !defaults.length) {
+      btn.hidden = true;
+      return;
+    }
+    const current = parseDirectoryRulesInput(elements.mcpDirectoryRules.value);
+    btn.hidden = current.length === defaults.length && current.every((rule, i) => rule === defaults[i]);
+  }
+
   /** Pinta el interruptor permitir todo del proyecto y las reglas de directorios guardadas en ChatToolSecurity. */
   function loadPermissionControls(elements) {
     const security = getToolSecurity().manager;
@@ -158,6 +176,7 @@
     syncDirectoryRulesProject(elements);
     elements.mcpDirectoryRules.value = security.getDirectoryRules().join('\n');
     elements.mcpDirectoryRulesError.textContent = '';
+    syncDirectoryRulesResetButton(elements);
   }
 
   /** Pinta los nombres de los secretos o, si no se pueden gestionar, el motivo (`unavailable`). */
@@ -321,11 +340,12 @@
     const security = getToolSecurity().manager;
     if (!security.mcpClient) return true;
     const input = elements.mcpDirectoryRules;
-    const rules = input.value.split(/\r?\n/).map(rule => rule.trim()).filter(Boolean);
+    const rules = parseDirectoryRulesInput(input.value);
     try {
       await security.setDirectoryRules(rules);
       input.value = security.getDirectoryRules().join('\n');
       elements.mcpDirectoryRulesError.textContent = '';
+      syncDirectoryRulesResetButton(elements);
       return true;
     } catch (error) {
       elements.mcpDirectoryRulesError.textContent = error?.message || t('mcp_directory_rules_invalid');
@@ -406,6 +426,15 @@
     listen(elements.btnCloseSettings, 'click', () => closeSettingsPanelOnly(elements));
     listen(elements.btnResetSystemDataPrompt, 'click', () => {
       elements.settingSystemDataPrompt.value = getDefaultInstructions();
+      markModified();
+    });
+    listen(elements.mcpDirectoryRules, 'input', () => syncDirectoryRulesResetButton(elements));
+    listen(elements.btnResetDirectoryRules, 'click', () => {
+      const defaults = getToolSecurity().manager.getDefaultDirectoryRules();
+      if (!defaults.length) return;
+      elements.mcpDirectoryRules.value = defaults.join('\n');
+      elements.mcpDirectoryRulesError.textContent = '';
+      syncDirectoryRulesResetButton(elements);
       markModified();
     });
     listen(elements.settingsForm, 'submit', event => {
@@ -799,6 +828,9 @@ zerochat</code></pre>
               <p class="label-hint mcp-section-hint" data-i18n="mcp_directory_rules_hint">Reglas de este proyecto, una por línea: R: para leer, W: para modificar y X: para ejecutar comandos (p. ej. RWX:./**, R:./docs/**; RWX:/** da acceso completo a disco). Se aplican cuando «Permitir todo» está desactivado, salvo en subcomandos autorizados por regla explícita. Usa * para un segmento y ** para subdirectorios.</p>
               <div class="form-field">
                 <textarea id="mcp-directory-rules" rows="4" spellcheck="false" data-i18n-aria-label="mcp_directory_rules_title" aria-label="Directorios permitidos"></textarea>
+                <div>
+                  <button type="button" id="btn-reset-directory-rules" class="btn-secondary" data-i18n="mcp_directory_rules_reset" hidden>Restablecer predeterminados</button>
+                </div>
               </div>
               <p id="mcp-directory-rules-error" class="label-hint" role="status" aria-live="polite"></p>
             </div>
