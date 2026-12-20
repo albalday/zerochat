@@ -562,6 +562,8 @@ class ServerRunsInfrastructureTest(unittest.TestCase):
         zerochat.RUN_SESSION = resumed
         delivered, err, _ = zerochat.dispatch_run("zerochat/run/prompt", {"run_id": resumed.run_id}, zerochat.project_context())
         self.assertEqual((err, delivered["reasoning"]), (None, "high"))
+        self.assertTrue(delivered["is_agent_run"])
+        self.assertEqual(delivered["system_prompt"], "Manual del agente")
         zerochat.RUN_SESSION = None
         self.assertEqual(session_from(["--conversation", "session_agente_1", "--profile", "informes"]).profile, "informes")
         rejects(["--conversation", "session_agente_1", "--profile", "local"])

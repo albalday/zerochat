@@ -84,6 +84,11 @@ def get_skills_dir() -> Path:
     return get_data_dir() / SKILLS_DIR_NAME
 
 
+def get_instructions_dir() -> Path:
+    """Devuelve la carpeta privada de instrucciones sin crearla."""
+    return get_data_dir() / "instructions"
+
+
 def get_locks_dir() -> Path:
     """Devuelve la carpeta global de cerrojos de semáforos de agentes (~/zerochat/locks)."""
     return get_data_dir() / LOCKS_DIR_NAME
@@ -120,7 +125,7 @@ def _write_private_text(target: Path, text: str):
     tmp_file.unlink(missing_ok=True)
     fd = os.open(tmp_file, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     try:
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:
             f.write(text)
         tmp_file.replace(target)
     except BaseException:

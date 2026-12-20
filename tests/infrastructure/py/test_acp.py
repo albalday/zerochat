@@ -405,7 +405,7 @@ class AcpRunTest(unittest.TestCase):
         self.assertEqual((conv["agent"], conv["profileId"]), ("informes.linea", "profile:Agy"))
         self.assertEqual(zerochat.get_conversation_acp("session_acp_1"), {"session": "sess-new", "seen": 2})
         prompts = [item["params"]["prompt"][0]["text"] for item in self.log_items() if item["method"] == "session/prompt"]
-        self.assertEqual(prompts, [f"Manual\n\n---\n\n{zerochat.AGY_ASK_USER_NOTE}\n\n---\n\nHaz ls"])
+        self.assertEqual(prompts, ["\n\n---\n\n".join((zerochat.DEFAULT_FORMAT_PROMPT, "Manual", zerochat.AGY_ASK_USER_NOTE, "Haz ls"))])
         self.assertEqual([item["params"]["modelId"] for item in self.log_items() if item["method"] == "session/set_model"], ["claude-sonnet-5-5-low"])
 
     def log_items(self):
@@ -723,8 +723,12 @@ class AcpRunTest(unittest.TestCase):
         self.assertIn("User: Primera", prompt)
         self.assertTrue(prompt.endswith("Segunda"))
 
-    def test_system_data_prompt_del_proyecto_project_mode_y_cancelled_sin_timeout(self):
-        zerochat.save_project_environment(self.ctx.key, {"systemDataPrompt": "Manual del proyecto"})
+    def test_instrucciones_humanas_project_mode_y_cancelled_sin_timeout(self):
+        for key, value in (("global", "Preferencia global"), ("learned", "Preferencia aprendida")):
+            current = zerochat.read_instruction_file({"id": key})
+            zerochat.write_instruction_file({"id": key, "text": value, "expected": current["sha256"]})
+        human = "\n\n---\n\n".join((zerochat.DEFAULT_FORMAT_PROMPT, "Preferencia global",
+                                   f"{zerochat.LEARNED_INSTRUCTIONS_HEADER}\nPreferencia aprendida"))
         (self.ctx.workspace_dir / ".zerochat").mkdir()
         (self.ctx.workspace_dir / ".zerochat" / "task.py").write_text("# ok\n", encoding="utf-8")
         (self.ctx.workspace_dir / ".zerochat" / "state.md").write_text("# State\n- Next: T1\n", encoding="utf-8")
@@ -733,12 +737,17 @@ class AcpRunTest(unittest.TestCase):
             zerochat.run_acp(self.session(prompt="Con proyecto", new_id="session_pm_on"))
             zerochat.run_acp(self.session(prompt="Sin proyecto", new_id="session_pm_off", project_mode=False))
         prompt_on, prompt_off = self.prompts()
-        self.assertTrue(prompt_on.startswith("Manual del proyecto\n\n---\n\n*Project mode:*"))
+        self.assertTrue(prompt_on.startswith(f"{human}\n\n---\n\n*Project mode:*"))
         block = zerochat.read_project_context(self.ctx)["block"]
         self.assertIn(block, prompt_on)
         self.assertIn("&lt;/project_rules>seguro", block)
         self.assertIn("Pending project records", block)
-        self.assertEqual(prompt_off, f"Manual del proyecto\n\n---\n\n{zerochat.AGY_ASK_USER_NOTE}\n\n---\n\nSin proyecto")
+        self.assertEqual(prompt_off, f"{human}\n\n---\n\n{zerochat.AGY_ASK_USER_NOTE}\n\n---\n\nSin proyecto")
+        agent, _ = zerochat._system_instructions(
+            self.session(prompt="Tarea", track_run=True, system_data_prompt="Manual operativo", project_mode=False),
+            self.ctx, zerochat.CLI_ADAPTERS[zerochat.AGY_CLI_TYPE])
+        self.assertEqual(agent, "\n\n---\n\n".join(
+            (zerochat.DEFAULT_FORMAT_PROMPT, "Manual operativo", zerochat.AGY_ASK_USER_NOTE)))
         with unittest.mock.patch.dict(os.environ, {"FAKE_ACP_MODE": "cancel"}):
             cancelled = self.session(prompt="Cancela", new_id="session_cancel")
             zerochat.run_acp(cancelled)
@@ -1426,7 +1435,7 @@ class CodexAdapterTest(unittest.TestCase):
         self.assertEqual(zerochat.get_conversation_acp("session_codex_1"), {"session": "th-new", "seen": 2})
         started = [i["params"] for i in self.log_items() if i["method"] == "thread/start"][0]
         self.assertEqual((started["approvalPolicy"], started["sandbox"], started["developerInstructions"]),
-                         ("untrusted", "workspace-write", "Manual codex"))
+                         ("untrusted", "workspace-write", f"{zerochat.DEFAULT_FORMAT_PROMPT}\n\n---\n\nManual codex"))
         turn_start = [i["params"] for i in self.log_items() if i["method"] == "turn/start"][0]
         self.assertEqual((turn_start["effort"], turn_start["input"][0]["text"]), ("high", "Haz ls"))
 
@@ -1761,7 +1770,7 @@ class ClaudeAdapterTest(unittest.TestCase):
         option = lambda name: argv[argv.index(name) + 1]
         self.assertEqual((option("--model"), option("--effort"), option("--permission-prompt-tool"), option("--setting-sources")),
                          ("sonnet", "high", "stdio", ""))
-        self.assertEqual(option("--append-system-prompt"), "Manual claude")
+        self.assertEqual(option("--append-system-prompt"), f"{zerochat.DEFAULT_FORMAT_PROMPT}\n\n---\n\nManual claude")
         self.assertIn("--strict-mcp-config", argv)
         self.assertNotIn("--resume", argv)
         self.assertEqual(list(json.loads(option("--mcp-config"))["mcpServers"]), ["zerochat"])

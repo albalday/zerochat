@@ -13,7 +13,8 @@ import shutil
 from pathlib import Path
 
 from security.context import SecurityContext, normalize_directory_path
-from tools.common import _atomic_write_text
+from tools.common import FileConflictError, _atomic_write_text
+from tools.instructions import read_instruction_file, write_instruction_file
 from tools.skills import resolve_skill_file
 
 # Entradas de una carpeta en una respuesta: una carpeta con más (node_modules) avisa de las que faltan.
@@ -29,10 +30,6 @@ MAX_DOWNLOAD_BYTES = 100 * 1024 * 1024
 MAX_FILE_WRITE_BODY_BYTES = 6 * MAX_TEXT_VIEW_BYTES + 64 * 1024
 # El fichero cambió en disco desde que la interfaz lo leyó: se guarda solo si la persona lo recarga.
 FILE_CONFLICT_CODE = -32004
-
-
-class FileConflictError(Exception):
-    pass
 
 
 def _project_root(ctx: SecurityContext) -> Path:
@@ -204,6 +201,8 @@ def dispatch_files(method: str, params: dict, ctx: SecurityContext) -> tuple[dic
     sobre la carpeta del proyecto."""
     params = params if isinstance(params, dict) else {}
     handlers = {
+        "zerochat/instructions/read": lambda p, _c: read_instruction_file(p),
+        "zerochat/instructions/write": lambda p, _c: write_instruction_file(p),
         "zerochat/skills/read": lambda p, c: read_text_file(resolve_skill_file(p, c, write=False), p["path"]),
         "zerochat/skills/write": lambda p, c: write_text_file(resolve_skill_file(p, c, write=True), p["path"], p),
         "zerochat/files/list": list_project_dir,

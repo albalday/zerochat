@@ -548,6 +548,11 @@ def get_skills_dir() -> Path:
     return get_data_dir() / SKILLS_DIR_NAME
 
 
+def get_instructions_dir() -> Path:
+    """Devuelve la carpeta privada de instrucciones sin crearla."""
+    return get_data_dir() / "instructions"
+
+
 def get_locks_dir() -> Path:
     """Devuelve la carpeta global de cerrojos de semáforos de agentes (~/zerochat/locks)."""
     return get_data_dir() / LOCKS_DIR_NAME
@@ -584,7 +589,7 @@ def _write_private_text(target: Path, text: str):
     tmp_file.unlink(missing_ok=True)
     fd = os.open(tmp_file, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     try:
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:
             f.write(text)
         tmp_file.replace(target)
     except BaseException:
@@ -8787,6 +8792,10 @@ def _atomic_write_text(target: Path, text: str):
     finally:
         temp_path.unlink(missing_ok=True)
 
+
+class FileConflictError(Exception):
+    """El fichero cambió desde que se abrió para editar."""
+
 # --- tools.browser_secret ---
 """Herramientas locales complementarias de Playwright MCP: secretos y sesiones nombradas por proyecto."""
 
@@ -9061,6 +9070,102 @@ def _full_file_bytes(git_bin: str, repo_root: Path, target: Path, rel_path: str,
     except OSError:
         pass
     return None
+
+# --- tools.instructions ---
+"""Ficheros privados de instrucciones globales y su instantánea efectiva."""
+
+
+
+
+DEFAULT_FORMAT_PROMPT = (
+    "Format responses in standard Markdown (headings, lists, tables with headers, and ![caption](url) for images). "
+    "Do not use raw HTML for formatting. Use plain Unicode symbols (→, ≤, ≥, ≈, ≠, ×, ÷, ±, ²) for math "
+    "instead of LaTeX ($ or \\commands)."
+)
+MAX_FORMAT_INSTRUCTIONS_CHARS = 8192
+MAX_GLOBAL_INSTRUCTIONS_CHARS = 16384
+MAX_LEARNED_INSTRUCTIONS_CHARS = 4096
+LEARNED_INSTRUCTIONS_HEADER = "*Learned user context:*"
+_INSTRUCTION_FILES = {
+    "format": ("format.md", MAX_FORMAT_INSTRUCTIONS_CHARS, DEFAULT_FORMAT_PROMPT),
+    "global": ("global-instructions.md", MAX_GLOBAL_INSTRUCTIONS_CHARS, ""),
+    "learned": ("learned-instructions.md", MAX_LEARNED_INSTRUCTIONS_CHARS, ""),
+}
+INSTRUCTION_FILE_IDS = tuple(_INSTRUCTION_FILES)
+_INSTRUCTIONS_LOCK = threading.RLock()
+
+
+def _instruction_path(instruction_id: str) -> Path:
+    directory = get_instructions_dir()
+    path = directory / _INSTRUCTION_FILES[instruction_id][0]
+    if directory.is_symlink() or path.is_symlink():
+        raise ValueError("No se admiten enlaces simbólicos en las instrucciones.")
+    if path.exists() and not path.is_file():
+        raise ValueError("La ruta de instrucciones debe ser un fichero.")
+    return path
+
+
+def _instruction_id(params: dict) -> str:
+    instruction_id = params.get("id")
+    if not isinstance(instruction_id, str) or instruction_id not in INSTRUCTION_FILE_IDS:
+        raise ValueError("Identificador de instrucciones no válido.")
+    return instruction_id
+
+
+def _instruction_text(path: Path, instruction_id: str) -> tuple[str, bool]:
+    try:
+        return path.read_bytes().decode("utf-8"), True
+    except FileNotFoundError:
+        return _INSTRUCTION_FILES[instruction_id][2], False
+
+
+def get_effective_instructions(*, is_agent_run: bool = False) -> dict:
+    with _INSTRUCTIONS_LOCK:
+        fmt, exists = _instruction_text(_instruction_path("format"), "format")
+        fmt = fmt.strip()[:MAX_FORMAT_INSTRUCTIONS_CHARS]
+        result = {"format": fmt or DEFAULT_FORMAT_PROMPT, "formatCustomized": exists and bool(fmt),
+                  "global": "", "learned": ""}
+        if not is_agent_run:
+            for instruction_id in ("global", "learned"):
+                value, _ = _instruction_text(_instruction_path(instruction_id), instruction_id)
+                result[instruction_id] = value.strip()[:_INSTRUCTION_FILES[instruction_id][1]]
+        return result
+
+
+def read_instruction_file(params: dict) -> dict:
+    instruction_id = _instruction_id(params)
+    path = _instruction_path(instruction_id)
+    value, exists = _instruction_text(path, instruction_id)
+    raw = value.encode("utf-8")
+    return {"id": instruction_id, "name": path.name, "text": value, "size": len(raw),
+            "sha256": hashlib.sha256(raw).hexdigest(), "customized": exists and bool(value.strip())}
+
+
+def write_instruction_file(params: dict) -> dict:
+    instruction_id = _instruction_id(params)
+    with _INSTRUCTIONS_LOCK:
+        path = _instruction_path(instruction_id)
+        if params.get("reset") is True:
+            if instruction_id != "format":
+                raise ValueError("Solo se pueden restablecer las instrucciones de formato.")
+            path.unlink(missing_ok=True)
+        else:
+            text = params.get("text")
+            expected = params.get("expected")
+            if not isinstance(text, str) or not isinstance(expected, str):
+                raise ValueError("Las instrucciones y su hash esperado deben ser texto.")
+            if expected != read_instruction_file(params)["sha256"]:
+                raise FileConflictError("El fichero ha cambiado en disco desde que se abrió.")
+            text = text.replace("\r\n", "\n").replace("\r", "\n")
+            _, limit, default = _INSTRUCTION_FILES[instruction_id]
+            if len(text) > limit:
+                raise ValueError(f"Las instrucciones admiten hasta {limit} caracteres.")
+            if not text.strip() or text.strip() == default:
+                path.unlink(missing_ok=True)
+            else:
+                path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+                _write_private_text(path, text)
+        return {**read_instruction_file(params), "instructions": get_effective_instructions()}
 
 # --- tools.job_waits ---
 """Esperas de check_command a un comando: vuelven cuando termina, cuando una línea nueva de su salida contiene un
@@ -12443,10 +12548,6 @@ MAX_FILE_WRITE_BODY_BYTES = 6 * MAX_TEXT_VIEW_BYTES + 64 * 1024
 FILE_CONFLICT_CODE = -32004
 
 
-class FileConflictError(Exception):
-    pass
-
-
 def _project_root(ctx: SecurityContext) -> Path:
     return ctx.workspace_dir.resolve()
 
@@ -12616,6 +12717,8 @@ def dispatch_files(method: str, params: dict, ctx: SecurityContext) -> tuple[dic
     sobre la carpeta del proyecto."""
     params = params if isinstance(params, dict) else {}
     handlers = {
+        "zerochat/instructions/read": lambda p, _c: read_instruction_file(p),
+        "zerochat/instructions/write": lambda p, _c: write_instruction_file(p),
         "zerochat/skills/read": lambda p, c: read_text_file(resolve_skill_file(p, c, write=False), p["path"]),
         "zerochat/skills/write": lambda p, c: write_text_file(resolve_skill_file(p, c, write=True), p["path"], p),
         "zerochat/files/list": list_project_dir,
@@ -13898,6 +14001,7 @@ class RunSession(ControllerState):
         self.prompt = prompt
         # systemDataPrompt de --run-file: sustituye al del proyecto solo en esta ejecución (run_project_environment).
         self.system_data_prompt = system_data_prompt
+        self.is_agent_run = bool(agent or track_run)
         # agent de --run-file: marca la conversación nueva como de ese agente (run_conversation_meta).
         self.agent = agent
         # Petición de lanzamiento de un agente (--run-file): finish_run la guarda en su conversación.
@@ -14147,6 +14251,7 @@ def _rpc_prompt(params: dict, session: RunSession) -> RpcOutcome:
                        "profiles": list_general_profiles(),
                        "export": export_format, "max_steps": session.max_steps, "max_tokens": session.max_tokens, "project_mode": session.project_mode,
                        "reasoning": session.reasoning, "subagents": session.controller,
+                       "is_agent_run": session.is_agent_run, "system_prompt": session.system_data_prompt,
                        "describe_images": session.describe_images})
 
 
@@ -18155,16 +18260,22 @@ def _project_context_block(session: RunSession, ctx: SecurityContext) -> str:
 
 
 def _system_instructions(session: RunSession, ctx, adapter: CliAdapter) -> tuple[str, bool]:
-    """(manual del agente, `systemDataPrompt`, más el bloque de modo proyecto si está activo y las skills legibles;
-    si lleva el bloque de modo proyecto)."""
+    """Compone las instrucciones y señala si incluyen el bloque del proyecto."""
     env = get_project_environment(ctx.key)
-    system_prompt = session.system_data_prompt if session.system_data_prompt is not None else env.get("systemDataPrompt")
+    inst = get_effective_instructions(is_agent_run=session.is_agent_run)
+    pieces = [inst["format"]]
+    if session.is_agent_run:
+        pieces.append(session.system_data_prompt)
+    else:
+        pieces.append(inst["global"])
+        if inst["learned"]:
+            pieces.append(f"{LEARNED_INSTRUCTIONS_HEADER}\n{inst['learned']}")
     project_block = _project_context_block(session, ctx)
     enabled = env.get("enabledTools") or {}
     skills_block = "" if enabled.get("read_file") is False else discover_skills(ctx)["block"]
     ask_user_note = adapter.ask_user_note if adapter.ask_user_note and enabled.get(ASK_USER_TOOL) is not False else ""
     return "\n\n---\n\n".join(
-        part for part in (system_prompt, project_block, skills_block, ask_user_note) if part
+        part for part in (*pieces, project_block, skills_block, ask_user_note) if part
     ), bool(project_block)
 
 
@@ -18607,7 +18718,8 @@ def _project_environment_payload(ctx: SecurityContext, env: dict | None = None) 
 
 def _initialize(_params: dict, ctx: SecurityContext) -> RpcOutcome:
     env = _project_environment_payload(ctx)
-    if current_run_session() is not None:
+    session = current_run_session()
+    if session is not None:
         GLOBAL_MCP_MANAGER.enable_lazy_servers(project_mcp_servers(env))
     return rpc_result({
         "protocolVersion": "2024-11-05",
@@ -18625,6 +18737,7 @@ def _initialize(_params: dict, ctx: SecurityContext) -> RpcOutcome:
         "projectContext": read_project_context(ctx),
         "skills": discover_skills(ctx),
         "projectEnvironment": env,
+        "instructions": get_effective_instructions(is_agent_run=bool(session and session.is_agent_run)),
         "liveState": live_state(ctx),
     })
 
@@ -18895,6 +19008,7 @@ def _server_control(method: str, params: dict, ctx: SecurityContext) -> RpcOutco
 LOCAL_METHOD_GROUPS = (
     ("zerochat/jobs/", dispatch_jobs),
     ("zerochat/skills/", dispatch_files),
+    ("zerochat/instructions/", dispatch_files),
     ("zerochat/files/", dispatch_files),
     ("zerochat/run/", dispatch_run),
     ("zerochat/external/servers/", _server_control),

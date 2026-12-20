@@ -53,6 +53,7 @@ from tools.filesystem import (
     resolve_project_directory,
     validate_deletable_project_dir,
 )
+from tools.instructions import get_effective_instructions
 from tools.jobs import JOBS
 from tools.jobs_rpc import dispatch_jobs
 from tools.knowledge import KNOWLEDGE_TOOLS, active_knowledge_branches
@@ -106,7 +107,8 @@ def _project_environment_payload(ctx: SecurityContext, env: dict | None = None) 
 
 def _initialize(_params: dict, ctx: SecurityContext) -> RpcOutcome:
     env = _project_environment_payload(ctx)
-    if current_run_session() is not None:
+    session = current_run_session()
+    if session is not None:
         GLOBAL_MCP_MANAGER.enable_lazy_servers(project_mcp_servers(env))
     return rpc_result({
         "protocolVersion": "2024-11-05",
@@ -124,6 +126,7 @@ def _initialize(_params: dict, ctx: SecurityContext) -> RpcOutcome:
         "projectContext": read_project_context(ctx),
         "skills": discover_skills(ctx),
         "projectEnvironment": env,
+        "instructions": get_effective_instructions(is_agent_run=bool(session and session.is_agent_run)),
         "liveState": live_state(ctx),
     })
 
@@ -394,6 +397,7 @@ def _server_control(method: str, params: dict, ctx: SecurityContext) -> RpcOutco
 LOCAL_METHOD_GROUPS = (
     ("zerochat/jobs/", dispatch_jobs),
     ("zerochat/skills/", dispatch_files),
+    ("zerochat/instructions/", dispatch_files),
     ("zerochat/files/", dispatch_files),
     ("zerochat/run/", dispatch_run),
     ("zerochat/external/servers/", _server_control),

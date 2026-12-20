@@ -565,6 +565,7 @@ class RunSession(ControllerState):
         self.prompt = prompt
         # systemDataPrompt de --run-file: sustituye al del proyecto solo en esta ejecución (run_project_environment).
         self.system_data_prompt = system_data_prompt
+        self.is_agent_run = bool(agent or track_run)
         # agent de --run-file: marca la conversación nueva como de ese agente (run_conversation_meta).
         self.agent = agent
         # Petición de lanzamiento de un agente (--run-file): finish_run la guarda en su conversación.
@@ -814,6 +815,7 @@ def _rpc_prompt(params: dict, session: RunSession) -> RpcOutcome:
                        "profiles": list_general_profiles(),
                        "export": export_format, "max_steps": session.max_steps, "max_tokens": session.max_tokens, "project_mode": session.project_mode,
                        "reasoning": session.reasoning, "subagents": session.controller,
+                       "is_agent_run": session.is_agent_run, "system_prompt": session.system_data_prompt,
                        "describe_images": session.describe_images})
 
 

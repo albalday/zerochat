@@ -42,3 +42,7 @@ def _atomic_write_text(target: Path, text: str):
         temp_path.replace(target)
     finally:
         temp_path.unlink(missing_ok=True)
+
+
+class FileConflictError(Exception):
+    """El fichero cambió desde que se abrió para editar."""

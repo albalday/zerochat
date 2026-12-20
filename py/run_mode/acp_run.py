@@ -57,6 +57,7 @@ from storage.db import (
     set_conversation_acp,
 )
 from tools.filesystem import read_project_context
+from tools.instructions import LEARNED_INSTRUCTIONS_HEADER, get_effective_instructions
 from tools.jobs import COMMAND_DEFAULT_TIMEOUT, JOBS
 from tools.skills import discover_skills
 
@@ -217,16 +218,22 @@ def _project_context_block(session: RunSession, ctx: SecurityContext) -> str:
 
 
 def _system_instructions(session: RunSession, ctx, adapter: CliAdapter) -> tuple[str, bool]:
-    """(manual del agente, `systemDataPrompt`, más el bloque de modo proyecto si está activo y las skills legibles;
-    si lleva el bloque de modo proyecto)."""
+    """Compone las instrucciones y señala si incluyen el bloque del proyecto."""
     env = get_project_environment(ctx.key)
-    system_prompt = session.system_data_prompt if session.system_data_prompt is not None else env.get("systemDataPrompt")
+    inst = get_effective_instructions(is_agent_run=session.is_agent_run)
+    pieces = [inst["format"]]
+    if session.is_agent_run:
+        pieces.append(session.system_data_prompt)
+    else:
+        pieces.append(inst["global"])
+        if inst["learned"]:
+            pieces.append(f"{LEARNED_INSTRUCTIONS_HEADER}\n{inst['learned']}")
     project_block = _project_context_block(session, ctx)
     enabled = env.get("enabledTools") or {}
     skills_block = "" if enabled.get("read_file") is False else discover_skills(ctx)["block"]
     ask_user_note = adapter.ask_user_note if adapter.ask_user_note and enabled.get(ASK_USER_TOOL) is not False else ""
     return "\n\n---\n\n".join(
-        part for part in (system_prompt, project_block, skills_block, ask_user_note) if part
+        part for part in (*pieces, project_block, skills_block, ask_user_note) if part
     ), bool(project_block)
 
 
