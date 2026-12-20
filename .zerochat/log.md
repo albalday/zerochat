@@ -217,3 +217,4 @@
 - 2026-12-18 M111-D16 Cross-project launch_agent and direct zerochat --run-file invocations require R on the destination project and run-file. The agent runs with destination permissions. Pruning still requires RW. (M111-T73)
 - 2026-12-19 M111-D17 Authorization cards render the backend ruleOffer. Only an explicit tool offer from the local or MCP catalog permits grants by name. With no offer, the card allows a single call or denial. ACP descriptions are call data. (M111-T76)
 - 2026-12-19 M111-D19 Supersedes M111-D13 and M111-D18 for catalog metadata and defaults: local catalogs use folder IDs and SKILL.md only, default to active unless overridden per project, and ignore local JSON. The official web index lists skill names only. Installation and updates use the same chat prompt. (M111-T89)
+- 2026-12-20 M117-D1 Supersedes M78-D1: Simplificar memoria ya no pide revisar la memoria propia del agente ni abre un hito recordatorio para otros agentes. (M117-T3)

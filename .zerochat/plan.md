@@ -22,3 +22,4 @@ Goal: definir la gestión de la memoria y de las instrucciones de sistema genera
 Done when: se han definido ambas áreas y acordado sus siguientes pasos.
 - [ ] M117-T1 Definir la gestión de la memoria general y por proyecto.
 - [ ] M117-T2 Definir la gestión de las instrucciones de sistema generales y por proyecto.
+- [x] M117-T3 Quitar de Simplificar memoria la consolidación de memoria propia y el hito recordatorio (2026-12-20)
