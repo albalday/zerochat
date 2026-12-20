@@ -9110,60 +9110,86 @@ def _instruction_id(params: dict) -> str:
     return instruction_id
 
 
-def _instruction_text(path: Path, instruction_id: str) -> tuple[str, bool]:
+def _normalize_instruction_text(text: str, limit: int) -> str:
+    text = text.replace("\r\n", "\n").replace("\r", "\n")
+    if len(text) > limit:
+        raise ValueError(f"Las instrucciones admiten hasta {limit} caracteres.")
+    return text
+
+
+def _instruction_entry(instruction_id: str, raw: bytes, exists: bool) -> dict:
+    name, limit, _ = _INSTRUCTION_FILES[instruction_id]
     try:
-        return path.read_bytes().decode("utf-8"), True
-    except FileNotFoundError:
-        return _INSTRUCTION_FILES[instruction_id][2], False
-
-
-def get_effective_instructions(*, is_agent_run: bool = False) -> dict:
-    with _INSTRUCTIONS_LOCK:
-        fmt, exists = _instruction_text(_instruction_path("format"), "format")
-        fmt = fmt.strip()[:MAX_FORMAT_INSTRUCTIONS_CHARS]
-        result = {"format": fmt or DEFAULT_FORMAT_PROMPT, "formatCustomized": exists and bool(fmt),
-                  "global": "", "learned": ""}
-        if not is_agent_run:
-            for instruction_id in ("global", "learned"):
-                value, _ = _instruction_text(_instruction_path(instruction_id), instruction_id)
-                result[instruction_id] = value.strip()[:_INSTRUCTION_FILES[instruction_id][1]]
-        return result
+        text = raw.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise ValueError("El fichero de instrucciones debe estar codificado en UTF-8.") from exc
+    _normalize_instruction_text(text, limit)
+    return {"id": instruction_id, "name": name, "text": text, "size": len(raw),
+            "sha256": hashlib.sha256(raw).hexdigest(), "customized": exists and bool(text.strip())}
 
 
 def read_instruction_file(params: dict) -> dict:
     instruction_id = _instruction_id(params)
     path = _instruction_path(instruction_id)
-    value, exists = _instruction_text(path, instruction_id)
-    raw = value.encode("utf-8")
-    return {"id": instruction_id, "name": path.name, "text": value, "size": len(raw),
-            "sha256": hashlib.sha256(raw).hexdigest(), "customized": exists and bool(value.strip())}
+    _, limit, default = _INSTRUCTION_FILES[instruction_id]
+    # Hasta cuatro bytes por carácter UTF-8. Un CRLF ocupa dos bytes por salto normalizado.
+    max_bytes = 4 * limit
+    try:
+        with path.open("rb") as stream:
+            raw = stream.read(max_bytes + 1)
+    except FileNotFoundError:
+        return _instruction_entry(instruction_id, default.encode("utf-8"), False)
+    if len(raw) > max_bytes:
+        raise ValueError(f"Las instrucciones admiten hasta {limit} caracteres.")
+    return _instruction_entry(instruction_id, raw, True)
+
+
+def get_effective_instructions(*, is_agent_run: bool = False, saved: dict | None = None) -> dict:
+    result: dict = {"format": DEFAULT_FORMAT_PROMPT, "formatCustomized": False, "formatSha256": None,
+              "global": "", "learned": "", "unavailable": []}
+    with _INSTRUCTIONS_LOCK:
+        for instruction_id in ("format",) if is_agent_run else INSTRUCTION_FILE_IDS:
+            try:
+                entry = saved if saved and saved["id"] == instruction_id else read_instruction_file({"id": instruction_id})
+            except (OSError, ValueError):
+                result["unavailable"].append(instruction_id)
+                log_event(f"[instructions] No se pudo cargar {_INSTRUCTION_FILES[instruction_id][0]}", level="warning")
+                continue
+            text = entry["text"].strip()
+            if instruction_id == "format":
+                result["formatCustomized"] = entry["customized"]
+                result["formatSha256"] = entry["sha256"]
+                text = text or DEFAULT_FORMAT_PROMPT
+            result[instruction_id] = text
+    return result
 
 
 def write_instruction_file(params: dict) -> dict:
     instruction_id = _instruction_id(params)
+    reset = params.get("reset") is True
+    if reset and instruction_id != "format":
+        raise ValueError("Solo se pueden restablecer las instrucciones de formato.")
+    expected = params.get("expected")
+    if not isinstance(expected, str):
+        raise ValueError("El hash esperado debe ser texto.")
+    _, limit, default = _INSTRUCTION_FILES[instruction_id]
+    text = "" if reset else params.get("text")
+    if not isinstance(text, str):
+        raise ValueError("Las instrucciones deben ser texto.")
+    text = _normalize_instruction_text(text, limit)
+    customized = bool(text.strip()) and text.strip() != default
+    entry = _instruction_entry(instruction_id, (text if customized else default).encode("utf-8"), customized)
+
     with _INSTRUCTIONS_LOCK:
         path = _instruction_path(instruction_id)
-        if params.get("reset") is True:
-            if instruction_id != "format":
-                raise ValueError("Solo se pueden restablecer las instrucciones de formato.")
-            path.unlink(missing_ok=True)
+        if expected != read_instruction_file(params)["sha256"]:
+            raise FileConflictError("El fichero ha cambiado en disco desde que se abrió.")
+        if customized:
+            path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+            _write_private_text(path, text)
         else:
-            text = params.get("text")
-            expected = params.get("expected")
-            if not isinstance(text, str) or not isinstance(expected, str):
-                raise ValueError("Las instrucciones y su hash esperado deben ser texto.")
-            if expected != read_instruction_file(params)["sha256"]:
-                raise FileConflictError("El fichero ha cambiado en disco desde que se abrió.")
-            text = text.replace("\r\n", "\n").replace("\r", "\n")
-            _, limit, default = _INSTRUCTION_FILES[instruction_id]
-            if len(text) > limit:
-                raise ValueError(f"Las instrucciones admiten hasta {limit} caracteres.")
-            if not text.strip() or text.strip() == default:
-                path.unlink(missing_ok=True)
-            else:
-                path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-                _write_private_text(path, text)
-        return {**read_instruction_file(params), "instructions": get_effective_instructions()}
+            path.unlink(missing_ok=True)
+        return {**entry, "instructions": get_effective_instructions(saved=entry)}
 
 # --- tools.job_waits ---
 """Esperas de check_command a un comando: vuelven cuando termina, cuando una línea nueva de su salida contiene un
@@ -10554,8 +10580,8 @@ class AccessController:
         if decision == "allow_server_always" and not challenge.get("serverId"):
             return None
         rules = self._validate_directory_rules([directory_rule]) if directory_rule else []
-        if rules and decision == "allow_once":
-            raise ValueError("allow_once no admite una regla de carpeta.")
+        if rules and decision in ("allow_once", "allow_session"):
+            raise ValueError(f"{decision} no admite una regla de carpeta.")
         if rules and command_pattern:
             raise ValueError("Una decisión lleva un patrón de comando o una regla de carpeta, no los dos.")
         pattern = None if rules else self._validate_command_pattern(decision, command_pattern, challenge)
@@ -13784,13 +13810,6 @@ def start_server_run(params: dict) -> dict:
     if project and not Path(project).is_dir():
         raise ValueError(f"La carpeta del proyecto de la conversación ya no existe: {project}")
     run_cwd = Path(project) if project else get_no_project_dir()
-    if isinstance(tool_security, dict):
-        tool_decision = tool_security.get("tool_decision")
-        raw_dec = tool_decision.get("decision") if isinstance(tool_decision, dict) else None
-        dec_type = raw_dec.get("decision") if isinstance(raw_dec, dict) else raw_dec
-        if dec_type == "allow_session":
-            ACCESS_CONTROLLER.apply_tool_decision(tool_decision, SecurityContext(run_cwd))
-
     run_id = secrets.token_urlsafe(24)
     cmd = [sys.executable, str(Path(__file__).resolve()), "--conversation", clean_conv_id, f"--profile={profile_name}"]
     if prompt:
@@ -13833,6 +13852,13 @@ def start_server_run(params: dict) -> dict:
     }
     upsert_run_state(payload)
     watch_run_exit(proc.pid, payload["pid_start"], proc)
+
+    if isinstance(tool_security, dict):
+        tool_decision = tool_security.get("tool_decision")
+        raw_dec = tool_decision.get("decision") if isinstance(tool_decision, dict) else None
+        dec_type = raw_dec.get("decision") if isinstance(raw_dec, dict) else raw_dec
+        if dec_type == "allow_session":
+            ACCESS_CONTROLLER.apply_tool_decision(tool_decision, SecurityContext(run_cwd))
 
     return {"ok": True, "run_id": run_id, "conversation_id": clean_conv_id, "status": "running"}
 
@@ -16247,7 +16273,7 @@ LAUNCH_AGENT_DEFINITION = {
             "prompt": {"type": "string", "maxLength": MAX_LAUNCH_PROMPT_LENGTH, "description": "Task for this run (optional when continuing an existing conversation_id; with run_file, instead of the run-file's task)"},
             "project": {"type": "string", "maxLength": MAX_PATH_LENGTH, "description": "Folder of another project to launch the agent in (default: this project); its directory rules must grant R on the folder and any run_file"},
             "agent": {"type": "string", "maxLength": MAX_AGENT_ID_LENGTH, "description": "Inline: agent id (<name> or <set>.<name>); default: the agent of conversation_id, or sub.<date and time> for a new one"},
-            "system_prompt": {"type": "string", "maxLength": MAX_PROJECT_PROMPT_LENGTH, "description": "Inline: the agent's manual, instead of the project's system data prompt"},
+            "system_prompt": {"type": "string", "maxLength": MAX_PROJECT_PROMPT_LENGTH, "description": "Inline: the agent’s operational manual, used alongside global formatting instructions"},
             "profile": {"type": "string", "maxLength": MAX_PROFILE_NAME_LENGTH, "description": "Inline: server profile name or id (default: local)"},
             "fallback_profile": {"type": "string", "maxLength": MAX_PROFILE_NAME_LENGTH, "description": "Inline: server profile (model or CLI agent) that repeats the turn once if profile could not reach its model"},
             "reasoning": {"type": "string", "enum": list(RUN_REASONING_LEVELS), "description": f"Inline: reasoning level (default {DEFAULT_RUN_REASONING})"},

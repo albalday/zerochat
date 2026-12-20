@@ -350,13 +350,6 @@ def start_server_run(params: dict) -> dict:
     if project and not Path(project).is_dir():
         raise ValueError(f"La carpeta del proyecto de la conversación ya no existe: {project}")
     run_cwd = Path(project) if project else get_no_project_dir()
-    if isinstance(tool_security, dict):
-        tool_decision = tool_security.get("tool_decision")
-        raw_dec = tool_decision.get("decision") if isinstance(tool_decision, dict) else None
-        dec_type = raw_dec.get("decision") if isinstance(raw_dec, dict) else raw_dec
-        if dec_type == "allow_session":
-            ACCESS_CONTROLLER.apply_tool_decision(tool_decision, SecurityContext(run_cwd))
-
     run_id = secrets.token_urlsafe(24)
     cmd = [sys.executable, str(Path(__file__).resolve()), "--conversation", clean_conv_id, f"--profile={profile_name}"]
     if prompt:
@@ -399,6 +392,13 @@ def start_server_run(params: dict) -> dict:
     }
     upsert_run_state(payload)
     watch_run_exit(proc.pid, payload["pid_start"], proc)
+
+    if isinstance(tool_security, dict):
+        tool_decision = tool_security.get("tool_decision")
+        raw_dec = tool_decision.get("decision") if isinstance(tool_decision, dict) else None
+        dec_type = raw_dec.get("decision") if isinstance(raw_dec, dict) else raw_dec
+        if dec_type == "allow_session":
+            ACCESS_CONTROLLER.apply_tool_decision(tool_decision, SecurityContext(run_cwd))
 
     return {"ok": True, "run_id": run_id, "conversation_id": clean_conv_id, "status": "running"}
 

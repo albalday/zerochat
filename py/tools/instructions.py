@@ -7,6 +7,7 @@ import threading
 from pathlib import Path
 
 from core.environment import _write_private_text, get_instructions_dir
+from core.logging import log_event
 from tools.common import FileConflictError
 
 DEFAULT_FORMAT_PROMPT = (
@@ -44,57 +45,83 @@ def _instruction_id(params: dict) -> str:
     return instruction_id
 
 
-def _instruction_text(path: Path, instruction_id: str) -> tuple[str, bool]:
+def _normalize_instruction_text(text: str, limit: int) -> str:
+    text = text.replace("\r\n", "\n").replace("\r", "\n")
+    if len(text) > limit:
+        raise ValueError(f"Las instrucciones admiten hasta {limit} caracteres.")
+    return text
+
+
+def _instruction_entry(instruction_id: str, raw: bytes, exists: bool) -> dict:
+    name, limit, _ = _INSTRUCTION_FILES[instruction_id]
     try:
-        return path.read_bytes().decode("utf-8"), True
-    except FileNotFoundError:
-        return _INSTRUCTION_FILES[instruction_id][2], False
-
-
-def get_effective_instructions(*, is_agent_run: bool = False) -> dict:
-    with _INSTRUCTIONS_LOCK:
-        fmt, exists = _instruction_text(_instruction_path("format"), "format")
-        fmt = fmt.strip()[:MAX_FORMAT_INSTRUCTIONS_CHARS]
-        result = {"format": fmt or DEFAULT_FORMAT_PROMPT, "formatCustomized": exists and bool(fmt),
-                  "global": "", "learned": ""}
-        if not is_agent_run:
-            for instruction_id in ("global", "learned"):
-                value, _ = _instruction_text(_instruction_path(instruction_id), instruction_id)
-                result[instruction_id] = value.strip()[:_INSTRUCTION_FILES[instruction_id][1]]
-        return result
+        text = raw.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise ValueError("El fichero de instrucciones debe estar codificado en UTF-8.") from exc
+    _normalize_instruction_text(text, limit)
+    return {"id": instruction_id, "name": name, "text": text, "size": len(raw),
+            "sha256": hashlib.sha256(raw).hexdigest(), "customized": exists and bool(text.strip())}
 
 
 def read_instruction_file(params: dict) -> dict:
     instruction_id = _instruction_id(params)
     path = _instruction_path(instruction_id)
-    value, exists = _instruction_text(path, instruction_id)
-    raw = value.encode("utf-8")
-    return {"id": instruction_id, "name": path.name, "text": value, "size": len(raw),
-            "sha256": hashlib.sha256(raw).hexdigest(), "customized": exists and bool(value.strip())}
+    _, limit, default = _INSTRUCTION_FILES[instruction_id]
+    # Hasta cuatro bytes por carácter UTF-8. Un CRLF ocupa dos bytes por salto normalizado.
+    max_bytes = 4 * limit
+    try:
+        with path.open("rb") as stream:
+            raw = stream.read(max_bytes + 1)
+    except FileNotFoundError:
+        return _instruction_entry(instruction_id, default.encode("utf-8"), False)
+    if len(raw) > max_bytes:
+        raise ValueError(f"Las instrucciones admiten hasta {limit} caracteres.")
+    return _instruction_entry(instruction_id, raw, True)
+
+
+def get_effective_instructions(*, is_agent_run: bool = False, saved: dict | None = None) -> dict:
+    result: dict = {"format": DEFAULT_FORMAT_PROMPT, "formatCustomized": False, "formatSha256": None,
+              "global": "", "learned": "", "unavailable": []}
+    with _INSTRUCTIONS_LOCK:
+        for instruction_id in ("format",) if is_agent_run else INSTRUCTION_FILE_IDS:
+            try:
+                entry = saved if saved and saved["id"] == instruction_id else read_instruction_file({"id": instruction_id})
+            except (OSError, ValueError):
+                result["unavailable"].append(instruction_id)
+                log_event(f"[instructions] No se pudo cargar {_INSTRUCTION_FILES[instruction_id][0]}", level="warning")
+                continue
+            text = entry["text"].strip()
+            if instruction_id == "format":
+                result["formatCustomized"] = entry["customized"]
+                result["formatSha256"] = entry["sha256"]
+                text = text or DEFAULT_FORMAT_PROMPT
+            result[instruction_id] = text
+    return result
 
 
 def write_instruction_file(params: dict) -> dict:
     instruction_id = _instruction_id(params)
+    reset = params.get("reset") is True
+    if reset and instruction_id != "format":
+        raise ValueError("Solo se pueden restablecer las instrucciones de formato.")
+    expected = params.get("expected")
+    if not isinstance(expected, str):
+        raise ValueError("El hash esperado debe ser texto.")
+    _, limit, default = _INSTRUCTION_FILES[instruction_id]
+    text = "" if reset else params.get("text")
+    if not isinstance(text, str):
+        raise ValueError("Las instrucciones deben ser texto.")
+    text = _normalize_instruction_text(text, limit)
+    customized = bool(text.strip()) and text.strip() != default
+    entry = _instruction_entry(instruction_id, (text if customized else default).encode("utf-8"), customized)
+
     with _INSTRUCTIONS_LOCK:
         path = _instruction_path(instruction_id)
-        if params.get("reset") is True:
-            if instruction_id != "format":
-                raise ValueError("Solo se pueden restablecer las instrucciones de formato.")
-            path.unlink(missing_ok=True)
+        if expected != read_instruction_file(params)["sha256"]:
+            raise FileConflictError("El fichero ha cambiado en disco desde que se abrió.")
+        if customized:
+            path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+            _write_private_text(path, text)
         else:
-            text = params.get("text")
-            expected = params.get("expected")
-            if not isinstance(text, str) or not isinstance(expected, str):
-                raise ValueError("Las instrucciones y su hash esperado deben ser texto.")
-            if expected != read_instruction_file(params)["sha256"]:
-                raise FileConflictError("El fichero ha cambiado en disco desde que se abrió.")
-            text = text.replace("\r\n", "\n").replace("\r", "\n")
-            _, limit, default = _INSTRUCTION_FILES[instruction_id]
-            if len(text) > limit:
-                raise ValueError(f"Las instrucciones admiten hasta {limit} caracteres.")
-            if not text.strip() or text.strip() == default:
-                path.unlink(missing_ok=True)
-            else:
-                path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-                _write_private_text(path, text)
-        return {**read_instruction_file(params), "instructions": get_effective_instructions()}
+            path.unlink(missing_ok=True)
+        return {**entry, "instructions": get_effective_instructions(saved=entry)}

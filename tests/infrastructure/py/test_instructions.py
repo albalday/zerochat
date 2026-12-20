@@ -21,6 +21,7 @@ class InstructionsTest(unittest.TestCase):
         self.assertIsNone(error)
         self.assertEqual(initialized["instructions"], {
             "format": zerochat.DEFAULT_FORMAT_PROMPT, "formatCustomized": False, "global": "", "learned": "",
+            "formatSha256": self.call("read", id="format")[0]["sha256"], "unavailable": [],
         })
         self.assertFalse(self.directory.exists())
         for key, (_, limit, default) in zerochat._INSTRUCTION_FILES.items():
@@ -57,12 +58,53 @@ class InstructionsTest(unittest.TestCase):
         reverted, error = self.call("write", id="format", text=entry["text"], expected=saved["sha256"])
         self.assertIsNone(error)
         self.assertEqual(reverted["sha256"], entry["sha256"])
-        self.call("write", id="format", text="Nuevo", expected=entry["sha256"])
-        reset, error = self.call("write", id="format", reset=True)
+        newer, _ = self.call("write", id="format", text="  Nuevo  ", expected=entry["sha256"])
+        self.assertEqual(newer["instructions"]["formatSha256"], newer["sha256"])
+        _, error = self.call("write", id="format", reset=True, expected=saved["sha256"])
+        self.assertEqual(error["code"], zerochat.FILE_CONFLICT_CODE)
+        self.assertEqual(self.call("read", id="format")[0]["text"], "  Nuevo  ")
+        reset, error = self.call("write", id="format", reset=True, expected=newer["instructions"]["formatSha256"])
         self.assertIsNone(error)
         self.assertEqual(reset["instructions"]["format"], entry["text"])
         self.assertFalse((self.directory / entry["name"]).exists())
         self.assertEqual(self.call("write", id="global", reset=True)[1]["code"], -32602)
+
+    def test_corrupted_file_does_not_break_initialization_or_sibling_write(self):
+        self.directory.mkdir()
+        (self.directory / "learned-instructions.md").write_bytes(b"\xff")
+        initialized, error, _ = zerochat.dispatch_local("initialize", {}, self.ctx)
+        self.assertIsNone(error)
+        self.assertEqual(initialized["instructions"]["unavailable"], ["learned"])
+        self.assertEqual(initialized["instructions"]["learned"], "")
+        self.assertEqual(self.call("read", id="learned")[1]["code"], -32602)
+        entry, _ = self.call("read", id="global")
+        saved, error = self.call("write", id="global", text="Preferencias", expected=entry["sha256"])
+        self.assertIsNone(error)
+        self.assertEqual(saved, {**self.call("read", id="global")[0], "instructions": {
+            **initialized["instructions"], "global": "Preferencias",
+        }})
+
+    def test_disk_read_limits_with_multibyte_and_crlf(self):
+        self.directory.mkdir()
+        for key, (name, limit, default) in zerochat._INSTRUCTION_FILES.items():
+            path = self.directory / name
+            for body in ("😀" * limit, "😀" * (limit - 2) + "\r\nx"):
+                with self.subTest(key=key, crlf="\r" in body):
+                    raw = body.encode()
+                    path.write_bytes(raw)
+                    entry, error = self.call("read", id=key)
+                    self.assertIsNone(error)
+                    self.assertEqual(entry["text"], body)
+                    self.assertEqual(entry["sha256"], hashlib.sha256(raw).hexdigest())
+                    path.write_bytes(raw + b"x")
+                    entry, error = self.call("read", id=key)
+                    self.assertIsNone(entry)
+                    self.assertEqual(error["code"], -32602)
+                    self.assertIn(str(limit), error["message"])
+                    snapshot = zerochat.get_effective_instructions()
+                    self.assertEqual(snapshot[key], default)
+                    self.assertEqual(snapshot["unavailable"], [key])
+            path.unlink()
 
     def test_symlinks_and_runner_grant(self):
         grant = zerochat.TokenGrant("token", "runner", "", 0)
@@ -77,4 +119,4 @@ class InstructionsTest(unittest.TestCase):
         self.directory.mkdir()
         (self.directory / "format.md").symlink_to(target / "format.md")
         self.assertEqual(self.call("read", id="format")[1]["code"], -32602)
-        self.assertEqual(self.call("write", id="format", reset=True)[1]["code"], -32602)
+        self.assertEqual(self.call("write", id="format", reset=True, expected="stale")[1]["code"], -32602)

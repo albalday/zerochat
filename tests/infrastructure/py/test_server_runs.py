@@ -446,6 +446,12 @@ class ServerRunsInfrastructureTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 zerochat.format_run_request(unsafe)
 
+        manual_limit = zerochat.MAX_PROJECT_PROMPT_LENGTH
+        manual = "a" * manual_limit
+        self.assertEqual(parse({"prompt": "Hola", "systemDataPrompt": manual})["systemDataPrompt"], manual)
+        with self.assertRaisesRegex(ValueError, str(manual_limit)):
+            parse({"prompt": "Hola", "systemDataPrompt": manual + "a"})
+
         # Tope del fichero en el borde exacto: N bytes se aceptan y N+1 no.
         body = run_md({"prompt": "Hola"})
         at_limit = (body + " " * (zerochat.RUN_FILE_MAX_BYTES - len(body))).encode()
@@ -1680,13 +1686,19 @@ class ServerRunsInfrastructureTest(unittest.TestCase):
              mock.patch.object(zerochat, "_process_start_token", return_value=start_token), \
              mock.patch("subprocess.Popen", return_value=mock_proc) as mock_popen, \
              mock.patch.object(zerochat, "watch_run_exit") as watch_exit:
-            zerochat.start_server_run({
+            params = {
                 "conversation_id": "conv_proj",
                 "profile": "valid-profile",
                 "tool_security": {"tool_decision": {"toolName": "run_command", "args": {"command": "ls /"}, "decision": "allow_session"}},
-            })
-            self.assertEqual(mock_popen.call_args.kwargs["cwd"], project)
+            }
             proj_ctx = zerochat.SecurityContext(Path(project))
+            mock_popen.side_effect = OSError("launch failed")
+            with self.assertRaisesRegex(OSError, "launch failed"):
+                zerochat.start_server_run(params)
+            self.assertNotIn("run_command", zerochat.ACCESS_CONTROLLER.export_state(proj_ctx)["tools"])
+            mock_popen.side_effect = None
+            zerochat.start_server_run(params)
+            self.assertEqual(mock_popen.call_args.kwargs["cwd"], project)
             self.assertEqual(zerochat.ACCESS_CONTROLLER.export_state(proj_ctx)["tools"]["run_command"]["scope"], "session")
             zerochat.ACCESS_CONTROLLER.clear_session()
             # Espera su final con el Popen que lanzó, que así recoge (prueba de abajo).

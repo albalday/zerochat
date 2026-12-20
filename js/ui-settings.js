@@ -251,7 +251,7 @@
     const { estimateTextTokens } = resolveDep('ChatContextManager', './context-manager.js');
     const count = new Intl.NumberFormat(I18n.getLanguage() === 'es' ? 'es-ES' : 'en', { useGrouping: 'always' });
     pane.querySelector('#instructions-offline-hint').hidden = connected;
-    pane.querySelector('#btn-reset-format-instructions').hidden = !connected || !instructions.formatCustomized;
+    pane.querySelector('#btn-reset-format-instructions').hidden = !connected || !instructions.formatCustomized || !instructions.formatSha256;
     for (const id of Defaults.INSTRUCTION_FILE_IDS) {
       const card = pane.querySelector(`[data-instruction="${id}"]`);
       const text = instructions[id];
@@ -263,7 +263,8 @@
       const status = id === 'format'
         ? t(instructions.formatCustomized ? 'instructions_customized' : 'instructions_default')
         : (text ? '' : t('instructions_empty'));
-      card.querySelector('.instruction-status').textContent = [status, estimate].filter(Boolean).join(' · ');
+      card.querySelector('.instruction-status').textContent = instructions.unavailable.includes(id)
+        ? t('instructions_unavailable') : [status, estimate].filter(Boolean).join(' · ');
       card.querySelector('[data-open-instruction]').disabled = !connected;
     }
   }
@@ -290,7 +291,7 @@
     try {
       if (button.id === 'btn-reset-format-instructions') {
         button.disabled = true;
-        await write({ reset: true });
+        await write({ reset: true, expected: getConfig().getActive().instructions.formatSha256 });
         return;
       }
       let expected;
@@ -312,7 +313,9 @@
         }
       });
     } catch (error) {
-      await getDialogs().alert(t('settings_save_error', { err: error.message }), { type: 'error' });
+      const key = resolveDep('ChatUIProjectPanel', './ui-project-panel.js').filesErrorKey(error);
+      const message = key === 'files_error_conflict' ? t('instructions_reset_conflict') : t('settings_save_error', { err: error.message });
+      await getDialogs().alert(message, { type: 'error' });
     } finally {
       if (button.id === 'btn-reset-format-instructions') button.disabled = false;
     }

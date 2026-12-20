@@ -135,6 +135,8 @@
     return {
       format: format || Defaults.DEFAULT_FORMAT_PROMPT,
       formatCustomized: Boolean(format) && value.formatCustomized === true,
+      formatSha256: typeof value?.formatSha256 === 'string' ? value.formatSha256 : null,
+      unavailable: Array.isArray(value?.unavailable) ? Defaults.INSTRUCTION_FILE_IDS.filter(id => value.unavailable.includes(id)) : [],
       global: text('global'),
       learned: text('learned')
     };

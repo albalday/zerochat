@@ -584,8 +584,8 @@ class AccessController:
         if decision == "allow_server_always" and not challenge.get("serverId"):
             return None
         rules = self._validate_directory_rules([directory_rule]) if directory_rule else []
-        if rules and decision == "allow_once":
-            raise ValueError("allow_once no admite una regla de carpeta.")
+        if rules and decision in ("allow_once", "allow_session"):
+            raise ValueError(f"{decision} no admite una regla de carpeta.")
         if rules and command_pattern:
             raise ValueError("Una decisión lleva un patrón de comando o una regla de carpeta, no los dos.")
         pattern = None if rules else self._validate_command_pattern(decision, command_pattern, challenge)

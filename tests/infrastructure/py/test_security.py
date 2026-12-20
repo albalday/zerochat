@@ -986,9 +986,17 @@ class ChallengeTest(HandlerTestCase):
         self.assertIn(ch["id"], challenges(self.controller))
         self.assertIsNone(tool_entry(self.controller, "browser_session"))
 
-        res, err = self.authorize(ch["id"], "allow_once", directoryRule=f"R:{self.norm_ws}/**")
-        self.assertEqual((res, err["code"]), (None, -32602))
-        self.assertIn(ch["id"], challenges(self.controller))
+        rules = self.controller.export_state(self.ctx)["directoryRules"]
+        folder_rule = f"R:{self.norm_ws}/**"
+        for decision in ("allow_once", "allow_session"):
+            res, err = self.authorize(ch["id"], decision, directoryRule=folder_rule)
+            self.assertEqual((res, err["code"]), (None, -32602))
+            self.assertIn(ch["id"], challenges(self.controller))
+        self.controller.apply_tool_decision({
+            "toolName": "browser_session", "decision": {"decision": "allow_session", "directoryRule": folder_rule},
+        }, self.ctx)
+        self.assertIsNone(tool_entry(self.controller, "browser_session"))
+        self.assertEqual(self.controller.export_state(self.ctx)["directoryRules"], rules)
 
         with unittest.mock.patch("zerochat.update_security_policy_data", side_effect=sqlite3.OperationalError("database is locked")), \
                 unittest.mock.patch.object(zerochat, "execute_tool") as execute:

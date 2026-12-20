@@ -63,9 +63,9 @@ describe('Browser UI - Navegación de Configuración Móvil y Sidebar', { concur
               return { text: defaults.format, sha256: 'default' };
             }
             if (method === 'zerochat/instructions/write' && params.id === 'format') {
-              if (params.reset) return { sha256: 'default', instructions: defaults };
+              if (params.reset && params.expected === 'custom') return { sha256: 'default', instructions: defaults };
               if (params.expected === 'default') {
-                return { sha256: 'custom', instructions: { ...defaults, format: params.text, formatCustomized: true } };
+                return { sha256: 'custom', instructions: { ...defaults, format: params.text, formatCustomized: true, formatSha256: 'custom' } };
               }
             }
             throw new Error(`Unexpected request: ${method}`);
