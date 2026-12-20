@@ -60,10 +60,19 @@
 
     <div class="card">
       <h2>2. Gestión de perfiles</h2>
-      <p>Un perfil reúne únicamente la conexión al modelo: proveedor, URL, clave API, modelo y ajustes de generación (temperatura y razonamiento). Las instrucciones del sistema, las herramientas activas, los servicios MCP y el navegador pertenecen al <strong>entorno del proyecto</strong> (en Ajustes), no al perfil. Las instrucciones se editan en Ajustes › Instrucciones; si se dejan vacías, se usan las predeterminadas. Pulsa el nombre del perfil en la cabecera para seleccionarlo, crearlo, editarlo o borrarlo; puedes cambiar de perfil entre mensajes y el historial pasa al nuevo proveedor.</p>
+      <p>Un perfil reúne la conexión al modelo, con proveedor, URL, clave API, modelo y ajustes de generación (temperatura y razonamiento). Las herramientas activas, los servicios MCP y el navegador se configuran en el entorno del proyecto. Pulsa el nombre del perfil en la cabecera para seleccionarlo, crearlo, editarlo o borrarlo. Puedes cambiar de perfil entre mensajes y el historial pasa al nuevo proveedor.</p>
       <p>El editor se organiza en secciones plegables (Conexión y, solo con WebLLM, Parámetros de ejecución WebGPU) que resumen su contenido cuando están cerradas. Con Google Gemini no se muestra la temperatura porque Google retira los parámetros de muestreo personalizados. El límite de contexto no se guarda en el perfil: ZeroChat lo consulta automáticamente al servidor al seleccionar o editar el perfil.</p>
       <p><strong>Guardar</strong> aplica los cambios en este navegador y en el servidor local conectado. Al conectar se sincronizan perfiles conservando el más reciente; si cambias a otro servidor que ya tiene perfiles, ZeroChat ofrece fusionar ambos conjuntos o cancelar sin borrar tus perfiles locales (los borrados hechos sin conexión no se recuerdan). <strong>Bloquear cambios</strong> evita ediciones accidentales, pero no es un control de acceso al equipo.</p>
       <p>Las API keys se guardan ofuscadas tanto en el navegador como en el servidor local: no quedan en claro, pero la protección real viene de los permisos de tu usuario del sistema sobre la carpeta del navegador y sobre <code>~/zerochat/</code>. Para usar tus perfiles en otro navegador o dispositivo, conéctalo al mismo servidor local y se sincronizarán con sus claves. Si una clave local resulta ilegible, al sincronizar se descarta y se recupera la del servidor (o queda vacía para que la escribas de nuevo).</p>
+      <h3 id="instrucciones">Instrucciones globales</h3>
+      <p>Con el servidor local conectado, abre <strong>Ajustes › Global › Instrucciones</strong>. Pulsa <strong>Abrir</strong> para ver y editar cada fichero de <code>~/zerochat/instructions/</code>.</p>
+      <ul>
+        <li><code>format.md</code> (8192 caracteres) define el formato de respuesta para chats y agentes. <strong>Restablecer</strong> recupera el formato predeterminado de ZeroChat.</li>
+        <li><code>global-instructions.md</code> (16384 caracteres) aplica tus instrucciones personales en todos tus chats.</li>
+        <li><code>learned-instructions.md</code> (4096 caracteres) guarda preferencias y hechos duraderos para tus chats. Se edita manualmente.</li>
+      </ul>
+      <p>Sin conexión se usa la última copia recibida o el formato predeterminado si aún no hay copia. ZeroChat toma las reglas de cada repositorio del <strong>Modo proyecto</strong>. Los agentes de <code>--run-file</code> reciben el formato y su manual operativo.</p>
+      <p>Al reanudar una sesión de Agy, Codex o Copilot, el CLI conserva el contexto de la sesión. Abre un chat nuevo para que estos perfiles reciban los últimos cambios en las instrucciones.</p>
     </div>
 
     <div class="card">

@@ -60,10 +60,19 @@
 
     <div class="card">
       <h2>2. Managing profiles</h2>
-      <p>A profile holds only the model connection: provider, URL, API key, model and generation settings (temperature and reasoning). System instructions, enabled tools, MCP services and browser settings belong to the <strong>project environment</strong> (in Settings), not the profile. Instructions are edited in Settings › Instructions; if left empty, the defaults are used. Click the profile name in the header to select, create, edit or delete one; you can switch profiles between messages and the history carries over to the new provider.</p>
+      <p>A profile holds the model connection, including the provider, URL, API key, model and generation settings (temperature and reasoning). Configure active tools, MCP services and the browser in the project environment. Click the profile name in the header to select, create, edit or delete a profile. You can switch profiles between messages and the history carries over to the new provider.</p>
       <p>The editor is organised into collapsible sections (Connection and, for WebLLM only, WebGPU execution parameters) that summarise their contents when collapsed. With Google Gemini, temperature is not shown because Google is retiring custom sampling parameters. The context limit is never stored in the profile: ZeroChat queries it automatically from the server whenever a profile is selected or edited.</p>
       <p><strong>Save</strong> applies changes in both this browser and the connected local server. On connect, profiles sync keeping the most recent version; if you switch to another server that already has profiles, ZeroChat offers to merge both sets or cancel without deleting your local profiles (offline deletions are not remembered). <strong>Lock changes</strong> prevents accidental edits but is not computer access control.</p>
       <p>API keys are stored obfuscated in both the browser and the local server: they are not kept in plain text, and real protection comes from your OS user permissions over the browser profile folder and <code>~/zerochat/</code>. To use your profiles in another browser or device, connect it to the same local server and they sync with their keys. If a local key becomes unreadable, syncing drops it and restores the server's copy (or leaves it blank so you can re-enter it).</p>
+      <h3 id="instructions">Global instructions</h3>
+      <p>With the local server connected, go to <strong>Settings › Global › Instructions</strong>. Click <strong>Open</strong> to view and edit each file in <code>~/zerochat/instructions/</code>.</p>
+      <ul>
+        <li><code>format.md</code> (8192 characters) defines the response format for chats and agents. <strong>Restore default</strong> restores ZeroChat’s default format.</li>
+        <li><code>global-instructions.md</code> (16384 characters) applies your personal instructions across your chats.</li>
+        <li><code>learned-instructions.md</code> (4096 characters) holds lasting preferences and facts for your chats. Edit it manually.</li>
+      </ul>
+      <p>While offline, ZeroChat uses the last copy it received, or its default format if there is no copy yet. ZeroChat gets repository rules from <strong>Project mode</strong>. Agents started with <code>--run-file</code> receive the format and their operational manual.</p>
+      <p>When you resume an Agy, Codex or Copilot session, the CLI retains its session context. Start a new chat for those profiles to receive the latest instruction changes.</p>
     </div>
 
     <div class="card">
