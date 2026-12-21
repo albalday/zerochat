@@ -210,6 +210,7 @@ def dispatch_run(method: str, params: dict, ctx: SecurityContext) -> RpcOutcome:
     if session is None:
         return rpc_error(METHOD_NOT_FOUND, "El servidor no está en modo ejecución.")
     run_id = params.get("run_id")
-    if not isinstance(run_id, str) or not hmac.compare_digest(run_id, session.run_id):
+    if (not isinstance(run_id, str) or not run_id.isascii() or not session.run_id.isascii()
+            or not hmac.compare_digest(run_id, session.run_id)):
         return rpc_error(INVALID_PARAMS, "run_id no válido.")
     return dispatch_table(RUN_SESSION_METHODS, method, params, session)

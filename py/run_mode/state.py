@@ -19,7 +19,6 @@ from storage.db import (
     get_conversation,
     get_general_profile_by_name,
     get_general_profile_with_key,
-    get_run_state,
     upsert_run_state,
 )
 
@@ -90,20 +89,13 @@ def discard_unstarted_run(session: RunSession | None) -> None:
     fila en runs: borra la suya (la de su run_id; la de otra ejecución de la conversación no se toca)."""
     if session is None or session.runner_started or not session.state_conversation_id:
         return
-    try:
-        row = get_run_state(session.state_conversation_id)
-    except (ValueError, sqlite3.Error, OSError):
-        return
-    if row and row.get("run_id") == session.run_id:
-        remove_run_state(session.state_conversation_id)
+    remove_run_state(session.state_conversation_id, session.run_id)
 
 
-def remove_run_state(conversation_id: str | None) -> None:
-    """Elimina de SQLite el estado de la ejecución de la conversación al cancelarla."""
-    if not conversation_id:
-        return
+def remove_run_state(conversation_id: str, run_id: str) -> None:
+    """Borra solo la ejecución descartada o cancelada, aunque ya haya empezado otra."""
     try:
-        delete_run_state(conversation_id)
+        delete_run_state(conversation_id, run_id)
     except ValueError:
         pass  # Un identificador no válido nunca tuvo estado guardado.
     except (sqlite3.Error, OSError) as err:
@@ -315,15 +307,7 @@ class RunSession(ControllerState):
 
     def reach_limit(self, message: str) -> bool:
         """Termina la ejecución en un límite, si no tenía ya resultado; despierta a quien la espera."""
-        with self.lock:
-            if self.result is not None:
-                return False
-            self.result = {"limit": message}
-            self.status = "limit"
-            self.error = message
-            write_run_state(self)
-        self.signal_finished()
-        return True
+        return self._finish({"limit": message}, "limit", error=message)
 
     def _finish(self, result: dict, status: str, **fields) -> bool:
         """Fija el resultado de la ejecución, si no tenía ya uno, y despierta a quien la espera."""
@@ -334,7 +318,10 @@ class RunSession(ControllerState):
             self.status = status
             for name, value in fields.items():
                 setattr(self, name, value)
-            write_run_state(self)
+            try:
+                write_run_state(self)
+            except (sqlite3.Error, OSError) as err:
+                log_event(f"[run] No se pudo guardar el resultado de '{self.state_conversation_id}': {err}", level="error")
         self.signal_finished()
         return True
 

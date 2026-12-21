@@ -32,6 +32,7 @@ from storage.db import (
     get_run_state,
     list_run_states,
     mark_conversation_server_run,
+    mark_run_interrupted,
     upsert_run_state,
 )
 from run_mode.state import (
@@ -124,21 +125,23 @@ def list_server_runs(focus_conversation_id: str | None = None) -> tuple[list[dic
         if not conv_id or not isinstance(conv_id, str):
             continue
 
-        status = data.get("status")
-        if status == "running" and run_process_alive(data):
-            watch_run_exit(data["pid"], data.get("pid_start"))
-        elif status == "running":
+        if data["status"] == "running" and not run_process_alive(data):
             now = int(time.time() * 1000)
-            status = "error"
-            data["status"] = "error"
-            data["error"] = "El proceso de ejecución terminó inesperadamente."
-            data["updated_at"] = now
-            data["finished_at"] = now
-            # Aunque no se pueda guardar, el latido ya la entrega en error.
+            error = "El proceso de ejecución terminó inesperadamente."
             try:
-                upsert_run_state(data)
+                mark_run_interrupted(conv_id, data["run_id"], error, now)
+                # Entre la lectura y la salida del proceso pudo terminar, desaparecer o arrancar otra.
+                current = get_run_state(conv_id)
+                if current is None:
+                    continue
+                data = current
             except (sqlite3.Error, OSError) as err:
-                log_event(f"[zerochat] No se pudo marcar en error la ejecución de '{conv_id}': {err}", level="warning")
+                log_event(f"[zerochat] No se pudo reconciliar la ejecución de '{conv_id}': {err}", level="warning")
+                data.update(status="error", error=error, updated_at=now, finished_at=now)
+
+        status = data["status"]
+        if status == "running":
+            watch_run_exit(data["pid"], data.get("pid_start"))
 
         light = {
             "conversation_id": conv_id,
@@ -365,5 +368,5 @@ def cancel_server_run(conversation_id: str) -> dict:
     if data:
         if data.get("status") == "running" and run_process_alive(data):
             _kill_process_tree(data.get("pid"), grace_seconds=0.05)
-        remove_run_state(clean_conv_id)
+        remove_run_state(clean_conv_id, data["run_id"])
     return {"cancelled": True}

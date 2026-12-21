@@ -5857,6 +5857,18 @@ def upsert_run_state(payload: dict) -> None:
     notify_live_change()
 
 
+def mark_run_interrupted(conversation_id: str, run_id: str, error: str, now: int) -> None:
+    """Solo interrumpe la ejecución observada si sigue en marcha. Conserva su último progreso."""
+    with open_storage() as conn:
+        cursor = conn.execute(
+            "UPDATE runs SET status = 'error', error = ?, updated_at = ?, finished_at = ? "
+            "WHERE conversation_id = ? AND run_id = ? AND status = 'running';",
+            (error, now, now, conversation_id, run_id))
+        conn.commit()
+    if cursor.rowcount:
+        notify_live_change()
+
+
 def delete_orphan_run_states() -> list[str]:
     """Borra las filas de runs que ya no están en marcha y cuya conversación no existe (una ejecución que falló antes
     de guardarla); devuelve sus conversation_id. Las que siguen en marcha se conservan: su agente aún no la ha guardado."""
@@ -5887,11 +5899,13 @@ def list_run_states() -> list[dict]:
         return [_row_to_run_state(row) for row in rows]
 
 
-def delete_run_state(conversation_id: str) -> bool:
-    """Elimina de SQLite el estado de la ejecución de una conversación."""
+def delete_run_state(conversation_id: str, run_id: str | None = None) -> bool:
+    """Al descartar o cancelar, borra solo la ejecución indicada. Al borrar la conversación se omite run_id."""
     clean_id = _validate_conversation_id(conversation_id)
     with open_storage() as conn:
-        cursor = conn.execute("DELETE FROM runs WHERE conversation_id = ?;", (clean_id,))
+        cursor = conn.execute(
+            "DELETE FROM runs WHERE conversation_id = ? AND (? IS NULL OR run_id = ?);",
+            (clean_id, run_id, run_id))
         conn.commit()
         deleted = cursor.rowcount > 0
     if deleted:
@@ -8953,20 +8967,13 @@ def discard_unstarted_run(session: RunSession | None) -> None:
     fila en runs: borra la suya (la de su run_id; la de otra ejecución de la conversación no se toca)."""
     if session is None or session.runner_started or not session.state_conversation_id:
         return
-    try:
-        row = get_run_state(session.state_conversation_id)
-    except (ValueError, sqlite3.Error, OSError):
-        return
-    if row and row.get("run_id") == session.run_id:
-        remove_run_state(session.state_conversation_id)
+    remove_run_state(session.state_conversation_id, session.run_id)
 
 
-def remove_run_state(conversation_id: str | None) -> None:
-    """Elimina de SQLite el estado de la ejecución de la conversación al cancelarla."""
-    if not conversation_id:
-        return
+def remove_run_state(conversation_id: str, run_id: str) -> None:
+    """Borra solo la ejecución descartada o cancelada, aunque ya haya empezado otra."""
     try:
-        delete_run_state(conversation_id)
+        delete_run_state(conversation_id, run_id)
     except ValueError:
         pass  # Un identificador no válido nunca tuvo estado guardado.
     except (sqlite3.Error, OSError) as err:
@@ -9178,15 +9185,7 @@ class RunSession(ControllerState):
 
     def reach_limit(self, message: str) -> bool:
         """Termina la ejecución en un límite, si no tenía ya resultado; despierta a quien la espera."""
-        with self.lock:
-            if self.result is not None:
-                return False
-            self.result = {"limit": message}
-            self.status = "limit"
-            self.error = message
-            write_run_state(self)
-        self.signal_finished()
-        return True
+        return self._finish({"limit": message}, "limit", error=message)
 
     def _finish(self, result: dict, status: str, **fields) -> bool:
         """Fija el resultado de la ejecución, si no tenía ya uno, y despierta a quien la espera."""
@@ -9197,7 +9196,10 @@ class RunSession(ControllerState):
             self.status = status
             for name, value in fields.items():
                 setattr(self, name, value)
-            write_run_state(self)
+            try:
+                write_run_state(self)
+            except (sqlite3.Error, OSError) as err:
+                log_event(f"[run] No se pudo guardar el resultado de '{self.state_conversation_id}': {err}", level="error")
         self.signal_finished()
         return True
 
@@ -14244,21 +14246,23 @@ def list_server_runs(focus_conversation_id: str | None = None) -> tuple[list[dic
         if not conv_id or not isinstance(conv_id, str):
             continue
 
-        status = data.get("status")
-        if status == "running" and run_process_alive(data):
-            watch_run_exit(data["pid"], data.get("pid_start"))
-        elif status == "running":
+        if data["status"] == "running" and not run_process_alive(data):
             now = int(time.time() * 1000)
-            status = "error"
-            data["status"] = "error"
-            data["error"] = "El proceso de ejecución terminó inesperadamente."
-            data["updated_at"] = now
-            data["finished_at"] = now
-            # Aunque no se pueda guardar, el latido ya la entrega en error.
+            error = "El proceso de ejecución terminó inesperadamente."
             try:
-                upsert_run_state(data)
+                mark_run_interrupted(conv_id, data["run_id"], error, now)
+                # Entre la lectura y la salida del proceso pudo terminar, desaparecer o arrancar otra.
+                current = get_run_state(conv_id)
+                if current is None:
+                    continue
+                data = current
             except (sqlite3.Error, OSError) as err:
-                log_event(f"[zerochat] No se pudo marcar en error la ejecución de '{conv_id}': {err}", level="warning")
+                log_event(f"[zerochat] No se pudo reconciliar la ejecución de '{conv_id}': {err}", level="warning")
+                data.update(status="error", error=error, updated_at=now, finished_at=now)
+
+        status = data["status"]
+        if status == "running":
+            watch_run_exit(data["pid"], data.get("pid_start"))
 
         light = {
             "conversation_id": conv_id,
@@ -14485,7 +14489,7 @@ def cancel_server_run(conversation_id: str) -> dict:
     if data:
         if data.get("status") == "running" and run_process_alive(data):
             _kill_process_tree(data.get("pid"), grace_seconds=0.05)
-        remove_run_state(clean_conv_id)
+        remove_run_state(clean_conv_id, data["run_id"])
     return {"cancelled": True}
 
 # --- rag.rpc ---
@@ -14751,7 +14755,8 @@ def dispatch_run(method: str, params: dict, ctx: SecurityContext) -> RpcOutcome:
     if session is None:
         return rpc_error(METHOD_NOT_FOUND, "El servidor no está en modo ejecución.")
     run_id = params.get("run_id")
-    if not isinstance(run_id, str) or not hmac.compare_digest(run_id, session.run_id):
+    if (not isinstance(run_id, str) or not run_id.isascii() or not session.run_id.isascii()
+            or not hmac.compare_digest(run_id, session.run_id)):
         return rpc_error(INVALID_PARAMS, "run_id no válido.")
     return dispatch_table(RUN_SESSION_METHODS, method, params, session)
 

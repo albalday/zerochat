@@ -3,6 +3,7 @@ import json
 import os
 import re
 import shutil
+import sqlite3
 import stat
 import subprocess
 import sys
@@ -122,6 +123,8 @@ class ServerRunsInfrastructureTest(unittest.TestCase):
 
         # zerochat/run/prompt entrega conversation_id y nada de tool_security, que aplica este servidor.
         zerochat.RUN_SESSION = session
+        _, err, _ = dispatch_run("zerochat/run/prompt", {"run_id": "inválido"})
+        self.assertEqual(err["code"], zerochat.INVALID_PARAMS)
         prompt_res, err, _ = dispatch_run("zerochat/run/prompt", {"run_id": session.run_id})
         self.assertIsNone(err)
         self.assertEqual(prompt_res["conversation_id"], conv_id)
@@ -524,7 +527,7 @@ class ServerRunsInfrastructureTest(unittest.TestCase):
         ephemeral = session_from(["--run-file", write_request({"prompt": "Efímera", "agent": "informes.efimero"})])
         self.assertEqual(ephemeral.state_conversation_id, ephemeral.new_conversation_id)
         self.assertIsNotNone(zerochat.get_run_state(ephemeral.new_conversation_id))
-        zerochat.remove_run_state(ephemeral.new_conversation_id)
+        zerochat.delete_run_state(ephemeral.new_conversation_id)
 
         # El lanzamiento de un agente se guarda en su conversación desde el primer guardado y la interfaz, al guardarla, no lo toca ni pisa profileId.
         zerochat.save_general_profile({"name": "informes", "settings": {}})
@@ -550,7 +553,7 @@ class ServerRunsInfrastructureTest(unittest.TestCase):
         _, err, _ = zerochat.dispatch_conversations("zerochat/conversations/save", ui_params)
         self.assertEqual(err["code"], zerochat.INVALID_PARAMS)
         self.assertEqual(len(zerochat.get_conversation("session_agente_1")["history"]), 1)
-        zerochat.remove_run_state("session_agente_1")
+        zerochat.delete_run_state("session_agente_1")
         ui_saved, err, _ = zerochat.dispatch_conversations("zerochat/conversations/save", {
             "conversation": {"id": "session_agente_1", "profileId": "local", "launch": {"profile": "local"}},
             "messages": [{"id": "u1", "role": "user", "content": "Hola"}],
@@ -1238,6 +1241,69 @@ class ServerRunsInfrastructureTest(unittest.TestCase):
         self.assertEqual(zerochat.get_run_state("session_lanzada")["run_id"], started.run_id)
         zerochat.discard_unstarted_run(None)
 
+    def test_el_latido_respeta_los_cambios_entre_la_lectura_y_la_salida_del_proceso(self):
+        conv_id = "conv_latido"
+        save_conv(conv_id)
+        for change in ("completed", "running", "deleted"):
+            with self.subTest(change=change):
+                session = zerochat.RunSession(conversation_id=conv_id, run_id="anterior")
+
+                def exit_after_read(_data):
+                    if change == "completed":
+                        session.complete("respuesta")
+                    elif change == "running":
+                        zerochat.RunSession(conversation_id=conv_id, run_id="nueva")
+                    else:
+                        zerochat.delete_run_state(conv_id)
+                    return False
+
+                with mock.patch.object(zerochat, "run_process_alive", side_effect=exit_after_read):
+                    runs, focus = zerochat.list_server_runs(conv_id)
+                stored = zerochat.get_run_state(conv_id)
+                if change == "deleted":
+                    self.assertIsNone(stored)
+                    self.assertIsNone(focus)
+                elif change == "completed":
+                    self.assertEqual((stored["status"], focus["result_text"]), ("completed", "respuesta"))
+                else:
+                    self.assertEqual((stored["run_id"], focus["status"]), ("nueva", "running"))
+                    self.assertEqual(runs, [{"conversation_id": conv_id, "run_id": "nueva", "status": "running"}])
+                if change != "running":
+                    self.assertEqual(runs, [])
+
+    def test_el_borrado_no_alcanza_a_una_ejecucion_que_sustituye_a_la_observada(self):
+        conv_id = "conv_sustituida"
+        delete = zerochat.delete_run_state
+
+        def replace_before_delete(*args, **kwargs):
+            zerochat.RunSession(conversation_id=conv_id, run_id="nueva")
+            return delete(*args, **kwargs)
+
+        for action in ("cancel", "discard"):
+            with self.subTest(action=action):
+                session = zerochat.RunSession(conversation_id=conv_id, run_id="anterior")
+                with mock.patch.object(zerochat, "delete_run_state", side_effect=replace_before_delete), \
+                        mock.patch.object(zerochat, "run_process_alive", return_value=False):
+                    if action == "cancel":
+                        zerochat.cancel_server_run(conv_id)
+                    else:
+                        zerochat.discard_unstarted_run(session)
+                self.assertEqual(zerochat.get_run_state(conv_id)["run_id"], "nueva")
+
+    def test_el_final_despierta_al_supervisor_aunque_falle_sqlite(self):
+        for status in ("completed", "limit"):
+            with self.subTest(status=status):
+                session = zerochat.RunSession(conversation_id="conv_final")
+                wake = threading.Event()
+                session.set_wake_event(wake)
+                with mock.patch.object(zerochat, "upsert_run_state", side_effect=sqlite3.OperationalError("busy")):
+                    accepted = session.complete("fin") if status == "completed" else session.reach_limit("tope")
+                self.assertTrue(accepted)
+                self.assertTrue(session.finished.is_set())
+                self.assertTrue(wake.is_set())
+                self.assertFalse(session.fail("tarde"))
+                self.assertEqual(session.status, status)
+
     def test_list_server_runs_limpia_las_filas_terminadas_sin_conversacion_y_conserva_las_en_marcha(self):
         zerochat.save_conversation({"id": "con_conv", "title": "c", "updatedAt": 1}, [{"id": "u", "role": "user", "content": "Hola"}])
         alive = {"pid": os.getpid(), "pid_start": zerochat._process_start_token(os.getpid())}
@@ -1707,7 +1773,7 @@ class ServerRunsInfrastructureTest(unittest.TestCase):
             zerochat.ACCESS_CONTROLLER.clear_session()
             # Espera su final con el Popen que lanzó, que así recoge (prueba de abajo).
             watch_exit.assert_called_once_with(mock_proc.pid, start_token, mock_proc)
-            zerochat.remove_run_state("conv_proj")
+            zerochat.delete_run_state("conv_proj")
             mock_popen.reset_mock()
 
             res, err, _ = dispatch_run("zerochat/run/start", {
@@ -1743,7 +1809,7 @@ class ServerRunsInfrastructureTest(unittest.TestCase):
             _, err_ag, _ = dispatch_run("zerochat/run/start", {"conversation_id": "conv_agente_srv", "profile": "valid-profile", "subagents": True})
             self.assertIsNone(err_ag)
             self.assertNotIn(zerochat.ZEROCHAT_RUN_SUBAGENTS_ENV, mock_popen.call_args.kwargs["env"])
-            zerochat.remove_run_state("conv_agente_srv")
+            zerochat.delete_run_state("conv_agente_srv")
             # Con «Subagentes», solo una ejecución interactiva (sin agent ni --run-file) es controladora y entrega subagents=True.
             interactive = zerochat.RunSession(conversation_id="conv_val", subagents=True)
             self.assertEqual((interactive.controller, zerochat._rpc_prompt({}, interactive)[0]["subagents"]), (True, True))
@@ -2068,12 +2134,12 @@ class FinishRunOutputTest(unittest.TestCase):
         session.fail("fetch failed", zerochat.RUN_ERROR_MODEL_UNAVAILABLE)
         self.assertFalse(zerochat.take_fallback(session), "Solo una vez")
         zerochat.RUN_SESSION = None
-        zerochat.remove_run_state("session_respaldo")
+        zerochat.delete_run_state("session_respaldo")
 
         # Continuarla (la interfaz o --conversation) vuelve a probar primero el principal con el mismo respaldo.
         resumed = zerochat.run_session_from_args(parser, parser.parse_args(["--conversation", "session_respaldo"]))
         self.assertEqual((resumed.profile, resumed.fallback_profile, resumed.used_profile), ("local", "respaldo", "local"))
-        zerochat.remove_run_state("session_respaldo")
+        zerochat.delete_run_state("session_respaldo")
         # Sin perfil de respaldo no se repite; si el intento no guardó la conversación, el respaldo lleva el prompt.
         alone = zerochat.RunSession("Hola", "local")
         alone.fail("fetch failed", zerochat.RUN_ERROR_MODEL_UNAVAILABLE)

@@ -892,7 +892,7 @@ class AcpLaunchTest(unittest.TestCase):
                 unittest.mock.patch("subprocess.Popen", return_value=self.proc) as popen, \
                 unittest.mock.patch.object(zerochat, "watch_run_exit"):
             result = zerochat.start_server_run({"conversation_id": "session_l1", "profile": profile})
-            zerochat.remove_run_state("session_l1")
+            zerochat.delete_run_state("session_l1")
             return result, popen
 
     def test_start_server_run_con_agy_cli_no_pide_node_y_si_agy(self):
@@ -913,7 +913,7 @@ class AcpLaunchTest(unittest.TestCase):
                 unittest.mock.patch.object(zerochat, "watch_run_exit"):
             launched = zerochat.launch_run_file(request, Path(tempfile.gettempdir()))
         self.assertIn("run_id", launched)
-        zerochat.remove_run_state("session_l2")
+        zerochat.delete_run_state("session_l2")
         with unittest.mock.patch.object(zerochat, "find_node_executable", return_value=None), \
                 unittest.mock.patch("shutil.which", return_value=None):
             with self.assertRaisesRegex(ValueError, "agy is not installed"):

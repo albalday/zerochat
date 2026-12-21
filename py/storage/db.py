@@ -1231,6 +1231,18 @@ def upsert_run_state(payload: dict) -> None:
     notify_live_change()
 
 
+def mark_run_interrupted(conversation_id: str, run_id: str, error: str, now: int) -> None:
+    """Solo interrumpe la ejecución observada si sigue en marcha. Conserva su último progreso."""
+    with open_storage() as conn:
+        cursor = conn.execute(
+            "UPDATE runs SET status = 'error', error = ?, updated_at = ?, finished_at = ? "
+            "WHERE conversation_id = ? AND run_id = ? AND status = 'running';",
+            (error, now, now, conversation_id, run_id))
+        conn.commit()
+    if cursor.rowcount:
+        notify_live_change()
+
+
 def delete_orphan_run_states() -> list[str]:
     """Borra las filas de runs que ya no están en marcha y cuya conversación no existe (una ejecución que falló antes
     de guardarla); devuelve sus conversation_id. Las que siguen en marcha se conservan: su agente aún no la ha guardado."""
@@ -1261,11 +1273,13 @@ def list_run_states() -> list[dict]:
         return [_row_to_run_state(row) for row in rows]
 
 
-def delete_run_state(conversation_id: str) -> bool:
-    """Elimina de SQLite el estado de la ejecución de una conversación."""
+def delete_run_state(conversation_id: str, run_id: str | None = None) -> bool:
+    """Al descartar o cancelar, borra solo la ejecución indicada. Al borrar la conversación se omite run_id."""
     clean_id = _validate_conversation_id(conversation_id)
     with open_storage() as conn:
-        cursor = conn.execute("DELETE FROM runs WHERE conversation_id = ?;", (clean_id,))
+        cursor = conn.execute(
+            "DELETE FROM runs WHERE conversation_id = ? AND (? IS NULL OR run_id = ?);",
+            (clean_id, run_id, run_id))
         conn.commit()
         deleted = cursor.rowcount > 0
     if deleted:
