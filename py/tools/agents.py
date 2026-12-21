@@ -38,16 +38,12 @@ from run_mode.run_profiles import (
     resolve_run_profiles,
     strip_implicit_cli_reasoning,
 )
+from run_mode.launcher import check_no_active_run, launch_run_file, run_process_alive, running_run_count, watch_run_exit
 from run_mode.state import (
     RUN_INTERRUPTED_ERROR,
     INTERFACE_CONTROLLER,
     ControllerState,
-    check_no_active_run,
     current_run_session,
-    launch_run_file,
-    run_process_alive,
-    running_run_count,
-    watch_run_exit,
 )
 from security.context import SecurityContext, conversation_project
 from security.controller import ACCESS_CONTROLLER

@@ -41,3 +41,11 @@ Done when: los siete hallazgos de la auditoría estén corregidos, los textos ES
 - [x] M118-T10 Validar con skills-manager la instalación selectiva, actualización y desinstalación en un entorno temporal de github.com/trailofbits/skills, subcatálogo plugins/static-analysis. Comprobar recursos, dependencias y agentes específicos de otras plataformas. Si resulta incompatible, identificar otro ejemplo abierto de análisis de seguridad local. Avisar si se requieren cambios de código antes de acometerlos. (2026-12-21)
 - [x] M118-T11 Simplificar help/skills.html y su versión inglesa en cuatro apartados sobre qué son las skills, uso, mantenimiento y creación. Sustituir Hermes por el ejemplo validado con solo dos peticiones breves para instalar o actualizar y desinstalar, sin enlaces ni instrucciones técnicas en los prompts. Mantener la explicación del catálogo automático, visibilidad, permisos y alcance compartido. Verificar enlaces y paridad ES/EN. (2026-12-21)
 - [x] M118-T12 Actualizar los informes de auditoría, inventario y comparativa de Infraestructura en español e inglés. (2026-12-21)
+
+## M119 Refactorización de py/run_mode/state.py en tres módulos
+Goal: separar las responsabilidades mezcladas en py/run_mode/state.py en tres módulos cohesivos (state.py, launcher.py y rpc.py) reduciendo el acoplamiento y las dependencias sin añadir capas ni cambiar contratos externos.
+Done when: state.py mantiene solo el modelo de sesión, estado y transiciones; launcher.py gestiona procesos, capacidad, arranque y cancelación; rpc.py expone zerochat/run/*; zerochat.py está recompilado, py/README.md actualizado y pasan lint y las pruebas aplicables de AGENTS.md §4.
+- [x] M119-T1 Extraer py/run_mode/launcher.py desde py/run_mode/state.py (seguimiento de procesos, reconciliación, capacidad, arranque y cancelación de subprocesos) actualizando imports en py/ y pruebas. (2026-12-21)
+- [ ] M119-T2 Extraer py/run_mode/rpc.py desde py/run_mode/state.py (dispatch_run y manejadores zerochat/run/*, incluidos zerochat/run/rag/*) quitando las dependencias de rag.store y core.rpc de state.py y actualizando imports y pruebas.
+- [ ] M119-T3 Revisar acoplamiento restante y cobertura de pruebas (arquitectura, integración y recuperación ante interrupciones), recompilar zerochat.py, actualizar py/README.md y validar lint y los niveles aplicables de AGENTS.md §4.
+

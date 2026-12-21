@@ -1,6 +1,6 @@
 """Métodos JSON-RPC del servidor local: una tabla por método exacto y otra por grupo (prefijo).
 
-Cada método vive junto a su dominio (storage/rpc.py, tools/jobs_rpc.py, run_mode/state.py…); aquí solo se
+Cada método vive junto a su dominio (storage/rpc.py, tools/jobs_rpc.py, run_mode/rpc.py…); aquí solo se
 decide quién atiende cada uno.
 """
 
@@ -28,7 +28,8 @@ from mcp.rpc import SERVER_CONTROL_METHODS, dispatch_server_control
 from rag.rpc import dispatch_rag
 from run_mode.acp import AcpError
 from run_mode.acp_run import list_cli_models
-from run_mode.state import current_run_session, dispatch_run, forget_conversations
+from run_mode.rpc import dispatch_run
+from run_mode.state import current_run_session, forget_conversations
 from security.context import SecurityContext, normalize_directory_path
 from security.controller import ACCESS_CONTROLLER
 from security.rules import relativize_directory_rule

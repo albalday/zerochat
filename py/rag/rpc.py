@@ -27,7 +27,7 @@ from rag.store import (
 )
 from run_mode.run_file import RUN_FILE_IMAGE_LIMIT_KEYS, format_run_request, parse_run_request
 from run_mode.run_profiles import profile_uses_cli, resolve_general_profile
-from run_mode.state import launch_run_file
+from run_mode.launcher import launch_run_file
 from security.context import SecurityContext
 from storage.db import remove_project_rag_branch
 from tools.knowledge import KNOWLEDGE_DEFAULT_RESULTS, knowledge_document_items, knowledge_search_hits

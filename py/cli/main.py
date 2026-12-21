@@ -46,6 +46,7 @@ from run_mode.run_profiles import (
     strip_implicit_cli_reasoning,
 )
 from run_mode.semaphore import acquire_run_semaphore
+from run_mode.launcher import check_no_active_run
 from run_mode.state import (
     RUN_EXIT_ARGS,
     RUN_EXIT_BUSY,
@@ -62,7 +63,6 @@ from run_mode.state import (
     ZEROCHAT_RUN_SUBAGENTS_ENV,
     RunSession,
     announce_run_conversation,
-    check_no_active_run,
     current_run_session,
     discard_unstarted_run,
     run_error,

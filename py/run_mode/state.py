@@ -1,46 +1,30 @@
-"""Estado de la ejecución desatendida: la sesión de --prompt o --conversation, su persistencia en SQLite, el arranque en segundo plano, sus códigos de salida y sus métodos zerochat/run/*."""
+"""Sesión de ejecución desatendida, transiciones, persistencia en SQLite y códigos de salida."""
 
 from __future__ import annotations
 
-import hmac
 import json
 import os
 import re
 import secrets
 import sqlite3
-import subprocess
-import sys
 import threading
 import time
 import uuid
 from pathlib import Path
 
-from core.environment import DETECTED_OS, get_no_project_dir
-from core.limits import MAX_CONCURRENT_RUNS, RUN_REASONING_LEVELS, RUN_USAGE_MAX
+from core.limits import RUN_USAGE_MAX
 from core.logging import console_error, log_event, timestamp_message
-from core.live_events import notify_live_change
-from core.process import _kill_process_tree, _pid_alive, _process_start_token, wait_pid_exit
-from core.rpc import INTERNAL_ERROR, INVALID_PARAMS, METHOD_NOT_FOUND, RpcOutcome, dispatch_table, rpc_error, rpc_result
+from core.process import _process_start_token
+from core.rpc import INTERNAL_ERROR, INVALID_PARAMS, RpcOutcome, rpc_error, rpc_result
 from rag.store import rag_describe_image, rag_image_for_description, rag_image_stats, rag_pending_images
-from run_mode.run_file import run_request_bytes
-from run_mode.run_profiles import require_run_executable, resolve_run_profiles
 from security.rules import AUTHORIZE_DECISIONS
-from security.context import SecurityContext
-from security.controller import ACCESS_CONTROLLER
 from storage.db import (
-    _validate_conversation_id,
-    get_conversation_launch,
-    delete_orphan_run_states,
     delete_run_state,
     get_conversation,
-    get_conversation_updated_at,
-    get_general_profile,
     get_general_profile_by_name,
     get_general_profile_with_key,
     get_run_state,
     list_general_profiles,
-    list_run_states,
-    mark_conversation_server_run,
     upsert_run_state,
 )
 
@@ -80,67 +64,6 @@ ZEROCHAT_RUN_CHAT_ENV = "ZEROCHAT_RUN_CHAT"
 ZEROCHAT_RUN_PROJECT_WRITE_ENV = "ZEROCHAT_RUN_PROJECT_WRITE"
 # Error que escribe el runner al interrumpirse sin resultado (p. ej. SIGTERM); stop_agent lo reconoce para marcar parada.
 RUN_INTERRUPTED_ERROR = "El runner se cerró o la ejecución se interrumpió sin resultado."
-
-
-# Procesos de ejecución (PID y huella de arranque) cuyo final espera un hilo, y los que ya terminaron: uno que lanzó
-# otra instancia puede seguir figurando como vivo (zombi) hasta que lo recoge quien lo lanzó.
-_EXIT_WATCHED: set[tuple[int, str | None]] = set()
-# Por orden de final y con tope: uno de hace más de MAX_EXITED_RUNS finales ya lo recogió quien lo lanzó, y un PID
-# reutilizado no engaña a run_process_alive porque lleva otra huella de arranque.
-_EXITED: dict[tuple[int, str | None], None] = {}
-MAX_EXITED_RUNS = 1024
-_EXIT_LOCK = threading.Lock()
-
-
-def _remember_exit(key: tuple[int, str | None]) -> None:
-    """Anota el final de un proceso de ejecución, olvidando el más antiguo por encima de MAX_EXITED_RUNS (con _EXIT_LOCK)."""
-    _EXITED[key] = None
-    while len(_EXITED) > MAX_EXITED_RUNS:
-        del _EXITED[next(iter(_EXITED))]
-
-
-def run_process_alive(data: dict) -> bool:
-    """Comprueba si el proceso de una ejecución sigue activo y corresponde al arranque original."""
-    pid = data.get("pid")
-    saved_start = data.get("pid_start")
-    with _EXIT_LOCK:
-        if (pid, saved_start) in _EXITED:
-            return False
-    if not _pid_alive(pid):
-        return False
-    if saved_start:
-        current_start = _process_start_token(pid)
-        if current_start is not None and current_start != saved_start:
-            return False
-    return True
-
-
-def watch_run_exit(pid: int, pid_start: str | None, proc: subprocess.Popen | None = None) -> None:
-    """
-    Espera en un hilo, sin sondeo, a que termine el proceso de una ejecución y avisa del cambio del estado vivo: su
-    final (completada, a la espera del usuario o con error) ya está en SQLite cuando termina. Con proc, el que lanzó
-    este servidor (start_server_run), lo espera con Popen.wait y así lo recoge; si no, por su PID.
-    """
-    key = (pid, pid_start)
-    with _EXIT_LOCK:
-        if key in _EXIT_WATCHED or key in _EXITED:
-            return
-        _EXIT_WATCHED.add(key)
-
-    def wait():
-        if proc is not None:
-            proc.wait()
-            exited = True
-        else:
-            exited = wait_pid_exit(pid, None)
-        if exited is None:
-            return  # No se puede esperar: se queda en _EXIT_WATCHED para no reintentarlo.
-        with _EXIT_LOCK:
-            _EXIT_WATCHED.discard(key)
-            _remember_exit(key)
-        notify_live_change()
-
-    threading.Thread(target=wait, name=f"run-exit-{pid}", daemon=True).start()
 
 
 def write_run_state(session: RunSession) -> None:
@@ -194,270 +117,6 @@ def remove_run_state(conversation_id: str | None) -> None:
         pass  # Un identificador no válido nunca tuvo estado guardado.
     except (sqlite3.Error, OSError) as err:
         log_event(f"[zerochat] No se pudo borrar el estado de la ejecución de '{conversation_id}': {err}", level="warning")
-
-
-def list_server_runs(focus_conversation_id: str | None = None) -> tuple[list[dict], dict | None]:
-    """
-    Lee las ejecuciones en la tabla `runs` de SQLite. Si un proceso 'running' ya murió,
-    lo marca como 'error'. Devuelve (runs, focus_run), donde runs es una lista ligera de las que no han
-    terminado bien, ordenada por started_at, y focus_run es el detalle completo (también de una 'completed',
-    con su respuesta y sus avisos) si coincide con focus_conversation_id.
-    En un servidor de ejecución (--prompt o --conversation) devuelve ([], None) para que el propio
-    worker no se bloquee ni omita el guardado de su conversación.
-    """
-    if RUN_SESSION is not None:
-        return [], None
-    entries = []
-    clean_focus_id = focus_conversation_id.strip() if (isinstance(focus_conversation_id, str) and focus_conversation_id.strip()) else None
-
-    for data in list_run_states():
-        conv_id = data.get("conversation_id")
-        if not conv_id or not isinstance(conv_id, str):
-            continue
-
-        status = data.get("status")
-        if status == "running" and run_process_alive(data):
-            watch_run_exit(data["pid"], data.get("pid_start"))
-        elif status == "running":
-            now = int(time.time() * 1000)
-            status = "error"
-            data["status"] = "error"
-            data["error"] = "El proceso de ejecución terminó inesperadamente."
-            data["updated_at"] = now
-            data["finished_at"] = now
-            # Aunque no se pueda guardar, el latido ya la entrega en error.
-            try:
-                upsert_run_state(data)
-            except (sqlite3.Error, OSError) as err:
-                log_event(f"[zerochat] No se pudo marcar en error la ejecución de '{conv_id}': {err}", level="warning")
-
-        light = {
-            "conversation_id": conv_id,
-            "run_id": data.get("run_id"),
-            "status": status
-        }
-        started_at = data.get("started_at", 0)
-        entries.append((started_at, light, data))
-
-    # Filas sin conversación de ejecuciones que ya no siguen (fallaron antes de guardarla): no son de nadie.
-    try:
-        orphans = set(delete_orphan_run_states())
-    except (sqlite3.Error, OSError) as err:
-        log_event(f"[zerochat] No se pudieron limpiar las ejecuciones sin conversación: {err}", level="warning")
-        orphans = set()
-    entries = [entry for entry in entries if entry[1]["conversation_id"] not in orphans]
-    entries.sort(key=lambda item: item[0])
-    # Las completadas solo interesan a quien sigue su conversación: el latido no las arrastra todas.
-    runs = [item[1] for item in entries if item[1]["status"] != "completed"]
-
-    focus_run = None
-    if clean_focus_id:
-        for _, _, full_data in entries:
-            if full_data.get("conversation_id") == clean_focus_id:
-                # La interfaz recarga la conversación grabada cuando cambia esta fecha (el runner graba cada paso).
-                focus_run = {**full_data, "conversation_updated_at": _conversation_updated_at(clean_focus_id)}
-                break
-
-    return runs, focus_run
-
-
-def _conversation_updated_at(conversation_id: str) -> int | None:
-    try:
-        return get_conversation_updated_at(conversation_id)
-    except ValueError:
-        return None
-
-
-def _run_target(params: dict) -> tuple[str, dict, str, str]:
-    """La conversación de la ejecución y el nombre de su perfil: el pedido o, si no, el de la conversación."""
-    conv_id = params.get("conversation_id")
-    if not isinstance(conv_id, str) or not conv_id.strip():
-        raise ValueError("conversation_id requerido.")
-    clean_conv_id = _validate_conversation_id(conv_id)
-    conv = get_conversation(clean_conv_id)
-    if conv is None:
-        raise ValueError(f"Conversación '{clean_conv_id}' no encontrada.")
-    # Una conversación de agente se reanuda con el perfil de su lanzamiento, no con el que pida la interfaz.
-    launch = get_conversation_launch(clean_conv_id) if conv.get("agent") else None
-    profile = (launch or {}).get("profile") or params.get("profile")
-    if not isinstance(profile, str) or not profile.strip():
-        conv_profile = conv.get("profileId")
-        if not isinstance(conv_profile, str) or not conv_profile.strip():
-            raise ValueError("profile requerido.")
-        profile = conv_profile.strip()
-    profile_entry = get_general_profile(profile) or get_general_profile_by_name(profile)
-    if not profile_entry:
-        raise ValueError(f"Perfil del servidor '{profile}' no encontrado.")
-    return clean_conv_id, conv, profile_entry.get("name", profile.strip()), profile_entry.get("id", profile.strip())
-
-
-def check_no_active_run(conv_id: str, own_run_id: str | None = None):
-    """Una conversación solo tiene una ejecución en marcha. `own_run_id` es la del proceso que pregunta: el hijo que
-    lanza zerochat/run/start ya está anotado con su run_id antes de arrancar y no se cuenta como otra."""
-    existing = get_run_state(conv_id)
-    if existing and existing.get("status") == "running" and existing.get("run_id") != own_run_id and run_process_alive(existing):
-        raise ValueError(f"Ya hay una ejecución en marcha para la conversación '{conv_id}'.")
-
-
-def running_run_count() -> int:
-    """Ejecuciones en marcha con su proceso vivo en toda la máquina: las que cuenta MAX_CONCURRENT_RUNS."""
-    return sum(1 for data in list_run_states() if data.get("status") == "running" and run_process_alive(data))
-
-
-def check_run_capacity():
-    """ValueError si ya hay MAX_CONCURRENT_RUNS ejecuciones vivas. Dos lanzamientos en el mismo instante pueden pasar
-    uno de más, y una ejecución arrancada a mano (zerochat --prompt) no se frena, aunque cuenta."""
-    if running_run_count() >= MAX_CONCURRENT_RUNS:
-        raise ValueError(f"Too many runs in progress ({MAX_CONCURRENT_RUNS} at a time on this machine): "
-                         "wait for one to finish before starting another.")
-
-
-def _set_run_flag(env: dict[str, str], name: str, value: str | None) -> None:
-    if value:
-        env[name] = value
-    else:
-        env.pop(name, None)
-
-
-def start_server_run(params: dict) -> dict:
-    """Inicia una ejecución en segundo plano para una conversación, en su proyecto o, si no tiene, en la carpeta general."""
-    if not isinstance(params, dict):
-        raise ValueError("Parámetros no válidos.")
-    clean_conv_id, conv, profile_name, profile_id = _run_target(params)
-    check_no_active_run(clean_conv_id)
-    check_run_capacity()
-
-    prompt = params.get("prompt")
-    if prompt is not None and not isinstance(prompt, str):
-        raise ValueError("prompt debe ser una cadena o null.")
-
-    tool_security = params.get("tool_security")
-    if tool_security is not None and not isinstance(tool_security, dict):
-        raise ValueError("tool_security debe ser un objeto o null.")
-    subagents = params.get("subagents", False)
-    if not isinstance(subagents, bool):
-        raise ValueError("subagents debe ser true o false.")
-    reasoning = params.get("reasoning")
-    if reasoning is not None and (not isinstance(reasoning, str) or reasoning not in RUN_REASONING_LEVELS):
-        raise ValueError(f"reasoning debe ser uno de: {', '.join(RUN_REASONING_LEVELS)}")
-    allow_project_write = params.get("allow_project_write", False)
-    if not isinstance(allow_project_write, bool):
-        raise ValueError("allow_project_write debe ser true o false.")
-
-    require_run_executable(profile_name, for_model=False)
-
-    project = conv.get("project")
-    if project and not Path(project).is_dir():
-        raise ValueError(f"La carpeta del proyecto de la conversación ya no existe: {project}")
-    run_cwd = Path(project) if project else get_no_project_dir()
-    run_id = secrets.token_urlsafe(24)
-    cmd = [sys.executable, str(Path(__file__).resolve()), "--conversation", clean_conv_id, f"--profile={profile_name}"]
-    if prompt:
-        cmd.append(f"--prompt={prompt}")
-
-    env = dict(os.environ)
-    env["ZEROCHAT_RUN_ID"] = run_id
-    if tool_security:
-        env["ZEROCHAT_RUN_SECURITY"] = json.dumps(tool_security, ensure_ascii=False)
-    is_chat = not conv.get("agent")
-    env[ZEROCHAT_RUN_CHAT_ENV] = "1"
-    _set_run_flag(env, ZEROCHAT_RUN_SUBAGENTS_ENV, "1" if subagents and is_chat else None)
-    _set_run_flag(env, ZEROCHAT_RUN_REASONING_ENV, reasoning if reasoning and is_chat else None)
-    _set_run_flag(env, ZEROCHAT_RUN_PROJECT_WRITE_ENV, "1" if allow_project_write else None)
-
-    now = int(time.time() * 1000)
-    mark_conversation_server_run(clean_conv_id, profile_id, reasoning if reasoning and is_chat else None)
-
-    proc = subprocess.Popen(
-        cmd,
-        stdin=subprocess.DEVNULL,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-        start_new_session=DETECTED_OS != "windows" and hasattr(os, "setsid"),
-        env=env,
-        cwd=str(run_cwd)
-    )
-
-    payload = {
-        "run_id": run_id,
-        "conversation_id": clean_conv_id,
-        "pid": proc.pid,
-        "pid_start": _process_start_token(proc.pid),
-        "started_at": now,
-        "updated_at": now,
-        "status": "running",
-        "step_text": "",
-        "pending": None,
-        "error": None
-    }
-    upsert_run_state(payload)
-    watch_run_exit(proc.pid, payload["pid_start"], proc)
-
-    if isinstance(tool_security, dict):
-        tool_decision = tool_security.get("tool_decision")
-        raw_dec = tool_decision.get("decision") if isinstance(tool_decision, dict) else None
-        dec_type = raw_dec.get("decision") if isinstance(raw_dec, dict) else raw_dec
-        if dec_type == "allow_session":
-            ACCESS_CONTROLLER.apply_tool_decision(tool_decision, SecurityContext(run_cwd))
-
-    return {"ok": True, "run_id": run_id, "conversation_id": clean_conv_id, "status": "running"}
-
-
-def launch_run_file(request: dict, cwd: Path) -> dict:
-    """
-    Lanza `zerochat --run-file -` con la petición ya validada (con su conversation_id) en la carpeta cwd, separado de
-    este proceso: no es un comando de run_command, así que sigue aunque esta ejecución termine. Su fila de runs queda
-    en marcha con el run_id que recibe en ZEROCHAT_RUN_ID antes de que arranque. ValueError si no se puede lanzar.
-    """
-    conv_id = request["conversation_id"]
-    # Antes de lanzar nada: una petición que no se puede escribir no deja un proceso esperando ni una fila en marcha.
-    data = run_request_bytes(request)
-    check_no_active_run(conv_id)
-    check_run_capacity()
-    effective_profile, _, _, _ = resolve_run_profiles(request.get("profile"), request.get("fallbackProfile"), for_model=True)
-    require_run_executable(effective_profile, for_model=True)
-    run_id = secrets.token_urlsafe(24)
-    env = {key: value for key, value in os.environ.items() if key != "ZEROCHAT_ACP_TOOLS" and not key.startswith("ZEROCHAT_RUN_")}
-    env["ZEROCHAT_RUN_ID"] = run_id
-    proc = subprocess.Popen(
-        [sys.executable, str(Path(__file__).resolve()), "--run-file", "-"],
-        stdin=subprocess.PIPE,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-        start_new_session=DETECTED_OS != "windows" and hasattr(os, "setsid"),
-        env=env,
-        cwd=str(cwd),
-    )
-    now = int(time.time() * 1000)
-    payload = {"run_id": run_id, "conversation_id": conv_id, "pid": proc.pid, "pid_start": _process_start_token(proc.pid),
-               "started_at": now, "updated_at": now, "status": "running", "step_text": "", "pending": None, "error": None}
-    upsert_run_state(payload)
-    watch_run_exit(proc.pid, payload["pid_start"], proc)
-
-    def write_request():
-        # Hasta RUN_FILE_MAX_BYTES no caben en la tubería: la escritura espera a que el hijo lea, fuera de este hilo.
-        try:
-            if proc.stdin is not None:
-                proc.stdin.write(data)
-                proc.stdin.close()
-        except OSError:
-            pass  # Si el proceso ya terminó, su final queda en su fila (watch_run_exit) como el de cualquier ejecución.
-
-    threading.Thread(target=write_request, name=f"run-file-stdin-{proc.pid}", daemon=True).start()
-    return {"run_id": run_id, "pid": proc.pid}
-
-
-def cancel_server_run(conversation_id: str) -> dict:
-    """Cancela una ejecución en segundo plano: termina el proceso si sigue en marcha y elimina su estado."""
-    if not isinstance(conversation_id, str) or not conversation_id.strip():
-        raise ValueError("conversation_id requerido.")
-    clean_conv_id = _validate_conversation_id(conversation_id)
-    data = get_run_state(clean_conv_id)
-    if data:
-        if data.get("status") == "running" and run_process_alive(data):
-            _kill_process_tree(data.get("pid"), grace_seconds=0.05)
-        remove_run_state(clean_conv_id)
-    return {"cancelled": True}
 
 
 def _approved_call(tool_security) -> tuple[str, dict] | None:
@@ -768,48 +427,6 @@ def run_conversation_meta(session_meta, session: RunSession | None = None):
     return patched
 
 
-def _rpc_start(params: dict, _ctx: SecurityContext, session: RunSession | None) -> RpcOutcome:
-    if session is not None:
-        return rpc_error(METHOD_NOT_FOUND, "No disponible dentro de un proceso de ejecución.")
-    try:
-        return rpc_result(start_server_run(params))
-    except ValueError as exc:
-        return rpc_error(INVALID_PARAMS, str(exc))
-    except OSError as exc:
-        return rpc_error(INTERNAL_ERROR, f"Error al iniciar ejecución en servidor: {exc}", str(exc))
-
-
-def _rpc_cancel(params: dict, ctx: SecurityContext, session: RunSession | None) -> RpcOutcome:
-    if session is not None:
-        return rpc_error(METHOD_NOT_FOUND, "No disponible dentro de un proceso de ejecución.")
-    try:
-        return rpc_result(cancel_server_run(params.get("conversation_id")))
-    except ValueError as exc:
-        return rpc_error(INVALID_PARAMS, str(exc))
-    except OSError as exc:
-        return rpc_error(INTERNAL_ERROR, f"Error al cancelar ejecución en servidor: {exc}", str(exc))
-
-
-def _rpc_prompt(params: dict, session: RunSession) -> RpcOutcome:
-    with session.lock:
-        if session.prompt_delivered:
-            return rpc_error(INVALID_PARAMS, "El prompt ya se entregó.")
-        session.prompt_delivered = True
-    export_format = RUN_EXPORT_FORMATS[session.export_path.suffix.lower()] if session.export_path else None
-    # tool_security lo aplica este servidor: las políticas (reset_session_authorizations) y la llamada aprobada en la
-    # tarjeta pausada (take_approved_call), así que el runner no recibe nada de él.
-    return rpc_result({"prompt": session.prompt, "conversation_id": session.conversation_id,
-                       "new_conversation_id": session.new_conversation_id, "profile": session.profile,
-                       "profile_data": session.profile_data,
-                       # Para switch_model, que busca por nombre: el runner no puede listar los perfiles con su credencial.
-                       # El listado no lleva API keys; la del que active la pide con zerochat/run/profile.
-                       "profiles": list_general_profiles(),
-                       "export": export_format, "max_steps": session.max_steps, "max_tokens": session.max_tokens, "project_mode": session.project_mode,
-                       "reasoning": session.reasoning, "subagents": session.controller,
-                       "is_agent_run": session.is_agent_run, "system_prompt": session.system_data_prompt,
-                       "describe_images": session.describe_images})
-
-
 def take_fallback(session: RunSession) -> bool:
     """Si el turno no llegó al modelo (RUN_ERROR_MODEL_UNAVAILABLE) y la ejecución tiene perfil de respaldo sin usar,
     prepara la sesión para repetirlo con él, una sola vez, por su motor (runner de Node o agente CLI): el perfil pasa a
@@ -845,6 +462,30 @@ def take_fallback(session: RunSession) -> bool:
     return True
 
 
+def _capped(text: str, limit: int) -> str:
+    return text[:limit] + ("…" if len(text) > limit else "")
+
+
+def _rpc_prompt(params: dict, session: RunSession) -> RpcOutcome:
+    with session.lock:
+        if session.prompt_delivered:
+            return rpc_error(INVALID_PARAMS, "El prompt ya se entregó.")
+        session.prompt_delivered = True
+    export_format = RUN_EXPORT_FORMATS[session.export_path.suffix.lower()] if session.export_path else None
+    # tool_security lo aplica este servidor: las políticas (reset_session_authorizations) y la llamada aprobada en la
+    # tarjeta pausada (take_approved_call), así que el runner no recibe nada de él.
+    return rpc_result({"prompt": session.prompt, "conversation_id": session.conversation_id,
+                       "new_conversation_id": session.new_conversation_id, "profile": session.profile,
+                       "profile_data": session.profile_data,
+                       # Para switch_model, que busca por nombre: el runner no puede listar los perfiles con su credencial.
+                       # El listado no lleva API keys; la del que active la pide con zerochat/run/profile.
+                       "profiles": list_general_profiles(),
+                       "export": export_format, "max_steps": session.max_steps, "max_tokens": session.max_tokens, "project_mode": session.project_mode,
+                       "reasoning": session.reasoning, "subagents": session.controller,
+                       "is_agent_run": session.is_agent_run, "system_prompt": session.system_data_prompt,
+                       "describe_images": session.describe_images})
+
+
 def _rpc_profile(params: dict, session: RunSession) -> RpcOutcome:
     """Un perfil del servidor con su API key, para el runner que lo activa con switch_model; queda en el registro."""
     profile_id = params.get("id")
@@ -853,10 +494,6 @@ def _rpc_profile(params: dict, session: RunSession) -> RpcOutcome:
         return rpc_error(INVALID_PARAMS, "Perfil del servidor no encontrado.")
     log_event(f"[run] Se entrega al runner el perfil {profile['name']} con su clave")
     return rpc_result({"profile": profile})
-
-
-def _capped(text: str, limit: int) -> str:
-    return text[:limit] + ("…" if len(text) > limit else "")
 
 
 def _rpc_progress(params: dict, session: RunSession) -> RpcOutcome:
@@ -965,7 +602,6 @@ def _rag_pending(branch_id: str, params: dict) -> dict:
 
 # La interfaz del servidor principal lanza y detiene ejecuciones; la de una ejecución (con su run_id) le
 # pide el prompt e informa del progreso, la exportación y el resultado.
-RUN_CONTROL_METHODS = {"zerochat/run/start": _rpc_start, "zerochat/run/cancel": _rpc_cancel}
 RUN_SESSION_METHODS = {
     "zerochat/run/prompt": _rpc_prompt,
     "zerochat/run/profile": _rpc_profile,
@@ -980,20 +616,6 @@ RUN_SESSION_METHODS = {
     "zerochat/run/rag/describe": _rpc_rag(lambda branch_id, p: rag_describe_image(
         branch_id, p.get("documentId"), p.get("imageId"), p.get("text"), p.get("model"))),
 }
-
-
-def dispatch_run(method: str, params: dict, ctx: SecurityContext) -> RpcOutcome:
-    """Métodos zerochat/run/*: el control de ejecuciones y los de la interfaz abierta por el modo ejecución."""
-    params = params if isinstance(params, dict) else {}
-    session = RUN_SESSION
-    if method in RUN_CONTROL_METHODS:
-        return RUN_CONTROL_METHODS[method](params, ctx, session)
-    if session is None:
-        return rpc_error(METHOD_NOT_FOUND, "El servidor no está en modo ejecución.")
-    run_id = params.get("run_id")
-    if not isinstance(run_id, str) or not hmac.compare_digest(run_id, session.run_id):
-        return rpc_error(INVALID_PARAMS, "run_id no válido.")
-    return dispatch_table(RUN_SESSION_METHODS, method, params, session)
 
 
 def run_error(message: str):
