@@ -5,6 +5,8 @@ description: Saves, updates, or removes durable user preferences and facts from 
 
 # learn
 
+ZeroChat installs and updates this official skill automatically through its interactive server. Unattended runs use the local copy already installed by that server.
+
 Use this skill only when the user explicitly asks to remember, update, or forget something from the current conversation for future chats.
 
 ## What to keep

@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Skills and catalogs · ZeroChat Help · 11.x</title>
-  <meta name="description" content="Ask the model to install or update your skills in chat.">
+  <meta name="description" content="ZeroChat syncs its official skills automatically. Manage other catalogs in chat.">
   <link rel="stylesheet" href="../help.css">
 </head>
 <body>
@@ -21,13 +21,14 @@
         </div>
       </div>
       <h1>Skills and catalogs</h1>
-      <p class="subtitle">Ask the model to install or update your skills in chat.</p>
+      <p class="subtitle">ZeroChat syncs its official skills automatically. You can manage other catalogs in chat.</p>
     </header>
 
     <div class="card" id="skills">
       <h2 id="catalogo-zerochat">Official ZeroChat catalog</h2>
       <p>A skill gives the model instructions for a task. For example, <strong>ntfy</strong> lets it send notifications to your phone. A catalog groups skills together.</p>
-      <p>ZeroChat installs and updates this catalog automatically when the server starts with the interface and once per hour. Unattended runs use the local copy. To customize an official skill, copy it to another catalog. Synchronization replaces local changes in the official catalog.</p>
+      <p>The ZeroChat interactive server installs and updates the official catalog in <code>~/zerochat/skills/zerochat/</code>. It checks for changes at startup and once per hour while running. Synchronization replaces local changes in the official catalog. To customize an official skill, copy it to another catalog.</p>
+      <p>Unattended runs use the latest copy installed on that machine. If you haven't installed the catalog yet, start the interactive server and wait for it to appear in <strong>Settings › Skills</strong> before launching the run.</p>
       <p>If you already set up notifications, try asking <em>“Send me a test notification with ntfy.”</em></p>
     </div>
 
@@ -52,7 +53,7 @@ https://albalday.github.io/zerochat/help/en/skills.html#install</code></pre></di
     </div>
 
     <details class="card">
-      <summary><strong>Skill layout and installation instructions</strong></summary>
+      <summary><strong>Skill layout and installation of other catalogs</strong></summary>
       <div id="install">
         <p>Save each skill in <code>~/zerochat/skills/<wbr>&lt;catalog&gt;/&lt;name&gt;/<wbr>SKILL.md</code>. For example, <strong>ntfy</strong> lives at <code>~/zerochat/skills/<wbr>zerochat/ntfy/<wbr>SKILL.md</code>. Standalone skills at <code>~/zerochat/skills/<wbr>&lt;name&gt;/<wbr>SKILL.md</code> belong to the <code>general</code> catalog.</p>
         <p><strong>SKILL.md format</strong>. Start with a YAML header between two lines containing <code>---</code>, followed by the instructions. This minimal example shows how to create your own skill.</p>

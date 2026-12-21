@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Skills y catálogos · Ayuda de ZeroChat · 11.x</title>
-  <meta name="description" content="Pide al modelo que instale o actualice tus skills desde el chat.">
+  <meta name="description" content="ZeroChat sincroniza sus skills oficiales automáticamente. Gestiona los demás catálogos desde el chat.">
   <link rel="stylesheet" href="help.css">
 </head>
 <body>
@@ -21,13 +21,14 @@
         </div>
       </div>
       <h1>Skills y catálogos</h1>
-      <p class="subtitle">Pide al modelo que instale o actualice tus skills desde el chat.</p>
+      <p class="subtitle">ZeroChat sincroniza sus skills oficiales automáticamente. Puedes gestionar los demás catálogos desde el chat.</p>
     </header>
 
     <div class="card" id="skills">
       <h2 id="catalogo-zerochat">Catálogo oficial de ZeroChat</h2>
       <p>Una skill reúne instrucciones para una tarea. Por ejemplo, <strong>ntfy</strong> permite al modelo enviarte avisos al móvil. Un catálogo agrupa varias skills.</p>
-      <p>ZeroChat instala y actualiza este catálogo automáticamente al arrancar el servidor con interfaz y cada hora. Las ejecuciones desatendidas usan la copia local. Si quieres personalizar una skill oficial, cópiala a otro catálogo. Los cambios locales en el catálogo oficial se sustituyen al sincronizar.</p>
+      <p>El servidor interactivo de ZeroChat instala y actualiza el catálogo oficial en <code>~/zerochat/skills/zerochat/</code>. Comprueba si hay cambios al arrancar y cada hora mientras está en marcha. Los cambios locales en el catálogo oficial se sustituyen al sincronizar. Si quieres personalizar una skill oficial, cópiala a otro catálogo.</p>
+      <p>Las ejecuciones desatendidas usan la última copia instalada en ese equipo. Si aún no tienes el catálogo, arranca el servidor interactivo y espera a que aparezca en <strong>Ajustes › Skills</strong> antes de lanzar la ejecución.</p>
       <p>Si ya tienes las notificaciones configuradas, prueba a pedirle <em>«Envíame un aviso de prueba con ntfy»</em>.</p>
     </div>
 
@@ -52,7 +53,7 @@ https://albalday.github.io/zerochat/help/skills.html#install</code></pre></div>
     </div>
 
     <details class="card">
-      <summary><strong>Estructura de las skills e instrucciones de instalación</strong></summary>
+      <summary><strong>Estructura de las skills e instalación de otros catálogos</strong></summary>
       <div id="install">
         <p>Guarda cada skill en <code>~/zerochat/skills/<wbr>&lt;catálogo&gt;/&lt;nombre&gt;/<wbr>SKILL.md</code>. Por ejemplo, la ruta de <strong>ntfy</strong> es <code>~/zerochat/skills/<wbr>zerochat/ntfy/<wbr>SKILL.md</code>. Las skills sueltas en <code>~/zerochat/skills/<wbr>&lt;nombre&gt;/<wbr>SKILL.md</code> pertenecen al catálogo <code>general</code>.</p>
         <p><strong>Formato de SKILL.md</strong>. Empieza con una cabecera YAML entre dos líneas con <code>---</code>. Después escribe las instrucciones. Este ejemplo mínimo muestra cómo crear una skill propia.</p>

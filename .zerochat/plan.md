@@ -34,5 +34,5 @@ Done when: los siete hallazgos de la auditoría estén corregidos, los textos ES
 - [x] M118-T3 Sincronización de conversaciones: impedir que una lista remota antigua purgue un chat recién sincronizado y verificar que se siguen propagando los borrados remotos reales. Cubrir F-04. (2026-12-21)
 - [x] M118-T4 Correo MCP: informar del rechazo parcial de destinatarios y conservar los adjuntos para que se pueda reintentar el envío solo a quienes no lo recibieron. Cubrir F-03 con SMTP simulado. (2026-12-21)
 - [x] M118-T5 Prueba de navegación en Ficheros: sustituir la pausa fija por una espera a que se procese la respuesta tardía. Cubrir F-07. (2026-12-21)
-- [ ] M118-T6 Corregir los textos de las skills oficiales de ZeroChat y su ayuda ES/EN para reflejar la instalación y actualización automáticas y el uso de la copia local en ejecuciones desatendidas.
+- [x] M118-T6 Corregir los textos de las skills oficiales de ZeroChat y su ayuda ES/EN para reflejar la instalación y actualización automáticas y el uso de la copia local en ejecuciones desatendidas. (2026-12-21)
 - [ ] M118-T7 Incorporar compatibilidad hacia atrás: comparar con la última versión publicada, identificar los formatos y ajustes que han cambiado y resolver los casos en que actualizar perdería datos o dejaría de respetar la configuración existente. Verificarlo con datos representativos de esa versión.

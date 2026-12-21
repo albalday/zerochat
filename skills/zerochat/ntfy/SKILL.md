@@ -5,6 +5,8 @@ description: Sends push notifications to the user through ZeroChat's configured 
 
 # ntfy
 
+ZeroChat installs and updates this official skill automatically through its interactive server. Unattended runs use the local copy already installed by that server.
+
 Send a notification with `run_command`:
 
 ```sh
