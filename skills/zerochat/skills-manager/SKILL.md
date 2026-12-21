@@ -35,3 +35,12 @@ Compare three versions of each managed file: the recorded upstream digest, the c
 Resolve the exact skill or catalog and show the paths to be removed. Confirm shared deletion with the user unless they already confirmed that exact scope. Remove only those paths. If the user only wants to hide a catalog from one project, use Settings › Skills to change its visibility.
 
 When removing a skill from a recorded catalog, remove its managed paths from the source record and narrow the selection so a later update does not reinstall it. Removing a whole catalog also removes its source record.
+
+## Trail of Bits example
+
+For requests to install the Trail of Bits SARIF skill, use
+`https://github.com/trailofbits/skills`, select `sarif-parsing` under
+`plugins/static-analysis/skills` and use the catalog ID `trail-of-bits`.
+The skill reads existing SARIF reports and includes local reference material.
+Its example commands may require jq or Python packages. The surrounding
+plugin's workflows and agents are outside this selection.
