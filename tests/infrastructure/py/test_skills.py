@@ -1,11 +1,117 @@
+import hashlib
+import json
 import os
 import shutil
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 from unittest import mock
 
 from backend import use_data_dir, zerochat
+
+
+class OfficialSkillsMirrorTest(unittest.TestCase):
+    def setUp(self):
+        self.root = use_data_dir(self) / zerochat.SKILLS_DIR_NAME
+        self.mirror = self.root / "zerochat"
+        self.base = "https://example.test/interface/"
+        self.remote = {}
+        patch = mock.patch.object(zerochat, "download", side_effect=self.fetch)
+        self.download = patch.start()
+        self.addCleanup(patch.stop)
+
+    def fetch(self, url):
+        if url not in self.remote:
+            raise OSError("Recurso no disponible")
+        return self.remote[url]
+
+    def publish(self, files):
+        self.remote = {
+            f"{self.base}{zerochat.OFFICIAL_SKILLS_PATH}/{path}": contents
+            for path, contents in files.items()
+        }
+        self.remote[self.base + zerochat.OFFICIAL_SKILLS_MANIFEST] = json.dumps({
+            path: hashlib.sha256(contents).hexdigest() for path, contents in files.items()
+        }).encode()
+
+    def test_descarga_solo_cambios_y_borra_solo_del_espejo(self):
+        personal = _write_skill(self.root, "personal/example", "personal")
+        files = {"learn/SKILL.md": b"learn", "learn/scripts/task.py": b"old", "ntfy/SKILL.md": b"ntfy"}
+        self.publish(files)
+        zerochat.refresh_official_skills(self.base)
+        self.assertEqual((self.mirror / "learn/scripts/task.py").read_bytes(), b"old")
+        del files["ntfy/SKILL.md"]
+        files["learn/scripts/task.py"] = b"new"
+        self.publish(files)
+        self.download.reset_mock()
+        zerochat.refresh_official_skills(self.base)
+        self.assertEqual(self.download.call_args_list, [
+            mock.call(self.base + zerochat.OFFICIAL_SKILLS_MANIFEST),
+            mock.call(f"{self.base}{zerochat.OFFICIAL_SKILLS_PATH}/learn/scripts/task.py"),
+        ])
+        self.assertEqual((self.mirror / "learn/scripts/task.py").read_bytes(), b"new")
+        self.assertFalse((self.mirror / "ntfy").exists())
+        self.assertEqual(personal.read_text(encoding="utf-8"), "personal")
+
+    def test_arranque_interactivo_sincroniza_el_espejo_junto_a_mcp(self):
+        manager = zerochat.McpServiceManager(self.root.parent / "services")
+        self.addCleanup(manager.close)
+        finished = threading.Event()
+        self.publish({"learn/SKILL.md": b"learn"})
+        with mock.patch.object(manager, "refresh_catalog", side_effect=lambda _base: finished.set()) as mcp_refresh:
+            manager.start_catalog_refresh(self.base + "zerochat.html#token=ignored")
+            self.assertTrue(finished.wait(3))
+            mcp_refresh.assert_called_once_with(self.base)
+            manager.close()
+        self.assertEqual((self.mirror / "learn/SKILL.md").read_bytes(), b"learn")
+
+    def test_fallo_de_descarga_o_huella_conserva_el_espejo(self):
+        installed = _write_skill(self.root, "zerochat/learn", "anterior")
+        files = {"learn/SKILL.md": b"new", "learn/scripts/task.py": b"expected"}
+        url = f"{self.base}{zerochat.OFFICIAL_SKILLS_PATH}/learn/scripts/task.py"
+        for error, contents in ((OSError, None), (ValueError, b"wrong")):
+            with self.subTest(error=error):
+                self.publish(files)
+                if contents is None:
+                    del self.remote[url]
+                else:
+                    self.remote[url] = contents
+                with self.assertRaises(error):
+                    zerochat.refresh_official_skills(self.base)
+                self.assertEqual(installed.read_text(encoding="utf-8"), "anterior")
+                self.assertEqual(list(self.root.iterdir()), [self.mirror])
+
+    def test_manifiesto_rechaza_rutas_no_portables_o_fuera_del_espejo(self):
+        for path in ("../outside", "skill/../outside", "/absolute/skill", "skill\\outside",
+                     "skill/NUL.py", "skill/alias./data", "skill/file:stream"):
+            with self.subTest(path=path):
+                self.publish({path: b"content"})
+                with self.assertRaises(ValueError):
+                    zerochat.refresh_official_skills(self.base)
+                self.assertFalse(self.mirror.exists())
+
+    def test_recupera_el_espejo_tras_interrumpir_el_renombrado_aunque_no_haya_red(self):
+        installed = _write_skill(self.root, "zerochat/learn", "anterior")
+        previous = self.root / ".zerochat-previous"
+        self.mirror.replace(previous)
+        with self.assertRaises(OSError):
+            zerochat.refresh_official_skills(self.base)
+        self.assertEqual(installed.read_text(encoding="utf-8"), "anterior")
+        self.assertFalse(previous.exists())
+
+    def test_no_reutiliza_enlaces_a_ficheros_ajenos(self):
+        original = _write_skill(self.root, "personal/learn", "learn")
+        self.mirror.mkdir()
+        try:
+            (self.mirror / "learn").symlink_to(original.parent, target_is_directory=True)
+        except OSError as exc:
+            self.skipTest(f"No se pueden crear enlaces: {exc}")
+        self.publish({"learn/SKILL.md": b"learn"})
+        zerochat.refresh_official_skills(self.base)
+        self.download.assert_called_with(f"{self.base}{zerochat.OFFICIAL_SKILLS_PATH}/learn/SKILL.md")
+        self.assertFalse((self.mirror / "learn").is_symlink())
+        self.assertEqual(original.read_text(encoding="utf-8"), "learn")
 
 
 def _write_skill(skills_root: Path, folder: str, content: str) -> Path:

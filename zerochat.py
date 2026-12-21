@@ -1008,6 +1008,57 @@ def login(params: dict) -> dict:
         LOGIN_FAILURES = 0
     return {"token": issue_login_token()}
 
+# --- core.file_lock ---
+"""Cerrojos exclusivos de fichero en Windows y POSIX."""
+
+
+
+
+if os.name == "nt":
+    import msvcrt
+else:
+    import fcntl
+
+
+def _ensure_locks_dir() -> Path:
+    root = get_locks_dir()
+    root.mkdir(mode=0o700, parents=True, exist_ok=True)
+    if os.name != "nt":
+        root.chmod(0o700)
+    return root
+
+
+def _try_lock_file(lock_path: Path) -> int | None:
+    """Intenta adquirir sin bloqueo el cerrojo exclusivo del SO sobre `lock_path`; devuelve el fd o None."""
+    fd = os.open(lock_path, os.O_CREAT | os.O_RDWR, 0o600)
+    try:
+        if os.name == "nt":
+            if os.fstat(fd).st_size == 0:
+                os.write(fd, b"\0")
+            os.lseek(fd, 0, os.SEEK_SET)
+            msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)  # pyright: ignore[reportAttributeAccessIssue] - solo Windows
+        else:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)  # pyright: ignore[reportPossiblyUnboundVariable]
+        return fd
+    except OSError:
+        os.close(fd)
+        return None
+
+
+def _unlock_file(fd: int) -> None:
+    """Libera el cerrojo del SO y cierra el descriptor."""
+    try:
+        if os.name == "nt":
+            with contextlib.suppress(OSError):
+                os.lseek(fd, 0, os.SEEK_SET)
+                msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)  # pyright: ignore[reportAttributeAccessIssue] - solo Windows
+        else:
+            with contextlib.suppress(OSError):
+                fcntl.flock(fd, fcntl.LOCK_UN)  # pyright: ignore[reportPossiblyUnboundVariable]
+    finally:
+        with contextlib.suppress(OSError):
+            os.close(fd)
+
 # --- core.process ---
 """Procesos del sistema: si siguen vivos, su huella de arranque y la terminación de su árbol."""
 
@@ -1495,7 +1546,7 @@ CATALOG_MAX_BYTES = 1024 * 1024
 CATALOG_TIMEOUT_SECONDS = 10
 SERVICE_ID_PATTERN = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}")
 # Rutas relativas sin segmentos ocultos ni '..': un segmento no empieza por punto.
-SERVICE_FILE_PATTERN = re.compile(r"[A-Za-z0-9_-][A-Za-z0-9_.-]*(?:/[A-Za-z0-9_-][A-Za-z0-9_.-]*)*")
+CATALOG_FILE_PATTERN = re.compile(r"[A-Za-z0-9_-][A-Za-z0-9_.-]*(?:/[A-Za-z0-9_-][A-Za-z0-9_.-]*)*")
 SHA256_PATTERN = re.compile(r"[0-9a-f]{64}")
 SERVICE_DEFINITION = "service.json"
 
@@ -1537,7 +1588,7 @@ def parse_catalog(raw: bytes) -> dict[str, dict]:
         if not isinstance(files, dict) or SERVICE_DEFINITION not in files:
             raise ValueError(f"El servicio {server_id} del catálogo no incluye {SERVICE_DEFINITION}")
         for path, digest in files.items():
-            if not isinstance(path, str) or not SERVICE_FILE_PATTERN.fullmatch(path) or not isinstance(digest, str) or not SHA256_PATTERN.fullmatch(digest):
+            if not isinstance(path, str) or not CATALOG_FILE_PATTERN.fullmatch(path) or not isinstance(digest, str) or not SHA256_PATTERN.fullmatch(digest):
                 raise ValueError(f"Fichero no válido en el servicio {server_id} del catálogo: {path!r}")
     return services
 
@@ -1588,6 +1639,126 @@ def install_service(services_root: Path, server_id: str, files: dict[str, bytes]
             tmp.replace(destination)
         finally:
             tmp.unlink(missing_ok=True)
+
+# --- mcp.bundled_skills ---
+"""Réplica local del catálogo de skills distribuido junto a la interfaz."""
+
+
+
+
+OFFICIAL_SKILLS_PATH = "skills/zerochat"
+OFFICIAL_SKILLS_MANIFEST = f"{OFFICIAL_SKILLS_PATH}/manifest.json"
+WINDOWS_DEVICE_NAMES = {"CON", "PRN", "AUX", "NUL"} | {
+    f"{device}{digit}" for device in ("COM", "LPT") for digit in range(10)
+}
+
+
+def parse_official_skills_manifest(raw: bytes) -> dict[str, str]:
+    files = json.loads(raw.decode("utf-8"))
+    if not isinstance(files, dict):
+        raise ValueError("El manifiesto de skills debe asociar rutas a huellas SHA-256")
+    for path, digest in files.items():
+        parts = path.split("/")
+        if (
+            len(parts) < 2
+            or not CATALOG_FILE_PATTERN.fullmatch(path)
+            or any(part.endswith(".") or part.split(".")[0].upper() in WINDOWS_DEVICE_NAMES for part in parts)
+            or not isinstance(digest, str)
+            or not SHA256_PATTERN.fullmatch(digest)
+        ):
+            raise ValueError(f"Entrada no válida en el manifiesto de skills: {path!r}")
+    return files
+
+
+def _mirror_path_status(path: Path) -> int:
+    """Tipo de entrada sin seguir enlaces ni puntos de reanálisis de Windows."""
+    try:
+        info = path.lstat()
+    except FileNotFoundError:
+        return 0
+    if stat.S_ISLNK(info.st_mode) or getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT:
+        return stat.S_IFLNK
+    return stat.S_IFMT(info.st_mode)
+
+
+def _cached_official_skill(root: Path, relative: str, digest: str) -> bytes | None:
+    parts = relative.split("/")
+    source = root
+    for part in parts[:-1]:
+        source /= part
+        if _mirror_path_status(source) != stat.S_IFDIR:
+            return None
+    source /= parts[-1]
+    if _mirror_path_status(source) != stat.S_IFREG:
+        return None
+    with source.open("rb") as stream:
+        data = stream.read(CATALOG_MAX_BYTES + 1)
+    if len(data) <= CATALOG_MAX_BYTES and hashlib.sha256(data).hexdigest() == digest:
+        return data
+    return None
+
+
+def _replace_official_skills(staged: Path, mirror: Path, previous: Path) -> None:
+    if mirror.exists():
+        mirror.replace(previous)
+    try:
+        staged.replace(mirror)
+    except OSError:
+        if previous.exists():
+            previous.replace(mirror)
+        raise
+    if previous.exists():
+        shutil.rmtree(previous)
+
+
+def _install_official_skills(base: str, root: Path) -> None:
+    root.mkdir(mode=0o700, parents=True, exist_ok=True)
+    mirror = root / "zerochat"
+    previous = root / ".zerochat-previous"
+    for path in (root, mirror, previous):
+        if _mirror_path_status(path) not in (0, stat.S_IFDIR):
+            raise ValueError(f"La ruta del catálogo oficial debe ser un directorio real: {path}")
+
+    # Recupera el espejo si el proceso se interrumpió entre los dos renombrados.
+    if previous.exists():
+        if mirror.exists():
+            shutil.rmtree(previous)
+        else:
+            previous.replace(mirror)
+
+    files = parse_official_skills_manifest(download(urllib.parse.urljoin(base, OFFICIAL_SKILLS_MANIFEST)))
+    with tempfile.TemporaryDirectory(prefix=".zerochat-", dir=root) as temporary:
+        staged = Path(temporary)
+        changed = not mirror.exists()
+        for relative, digest in files.items():
+            data = _cached_official_skill(mirror, relative, digest)
+            if data is None:
+                changed = True
+                data = download(urllib.parse.urljoin(base, f"{OFFICIAL_SKILLS_PATH}/{relative}"))
+                if hashlib.sha256(data).hexdigest() != digest:
+                    raise ValueError(f"{relative} no coincide con la huella del manifiesto")
+            destination = staged / relative
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            with destination.open("xb") as stream:
+                stream.write(data)
+
+        if not changed and all(
+            {entry.name for entry in (mirror / Path(directory).relative_to(staged)).iterdir()} == set(dirs + names)
+            for directory, dirs, names in os.walk(staged)
+        ):
+            return
+
+        _replace_official_skills(staged, mirror, previous)
+
+
+def refresh_official_skills(base: str) -> None:
+    fd = _try_lock_file(_ensure_locks_dir() / "official-skills.lock")
+    if fd is None:
+        return
+    try:
+        _install_official_skills(base, get_skills_dir())
+    finally:
+        _unlock_file(fd)
 
 # --- mcp.stdio_client ---
 """Cliente MCP por stdio: arranque del proceso, mensajes JSON-RPC acotados, plazos y cierre con sus descendientes."""
@@ -2666,11 +2837,6 @@ async function loadFiles(version) {
 
 
 
-if os.name == "nt":
-    import msvcrt
-else:
-    import fcntl
-
 MAX_SEMAPHORE_NAME_LENGTH = 64
 MAX_SEMAPHORE_SPEC_LENGTH = MAX_SEMAPHORE_NAME_LENGTH + 1 + len(str(MAX_CONCURRENT_RUNS))
 SEMAPHORE_NAME_RE = re.compile(rf"^[a-z0-9][a-z0-9_-]{{0,{MAX_SEMAPHORE_NAME_LENGTH - 1}}}$")
@@ -2701,46 +2867,6 @@ def validate_semaphore_spec(raw: object) -> str:
     """Normaliza una especificación de semáforo válida (`<nombre>` si es 1, `<nombre>:<N>` si > 1)."""
     name, slots = parse_semaphore_spec(raw)
     return name if slots == 1 else f"{name}:{slots}"
-
-
-def _ensure_locks_dir() -> Path:
-    root = get_locks_dir()
-    root.mkdir(mode=0o700, parents=True, exist_ok=True)
-    if os.name != "nt":
-        root.chmod(0o700)
-    return root
-
-
-def _try_lock_file(lock_path: Path) -> int | None:
-    """Intenta adquirir sin bloqueo el cerrojo exclusivo del SO sobre `lock_path`; devuelve el fd o None."""
-    fd = os.open(lock_path, os.O_CREAT | os.O_RDWR, 0o600)
-    try:
-        if os.name == "nt":
-            if os.fstat(fd).st_size == 0:
-                os.write(fd, b"\0")
-            os.lseek(fd, 0, os.SEEK_SET)
-            msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)  # pyright: ignore[reportAttributeAccessIssue] - solo Windows
-        else:
-            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)  # pyright: ignore[reportPossiblyUnboundVariable]
-        return fd
-    except OSError:
-        os.close(fd)
-        return None
-
-
-def _unlock_file(fd: int) -> None:
-    """Libera el cerrojo del SO y cierra el descriptor."""
-    try:
-        if os.name == "nt":
-            with contextlib.suppress(OSError):
-                os.lseek(fd, 0, os.SEEK_SET)
-                msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)  # pyright: ignore[reportAttributeAccessIssue] - solo Windows
-        else:
-            with contextlib.suppress(OSError):
-                fcntl.flock(fd, fcntl.LOCK_UN)  # pyright: ignore[reportPossiblyUnboundVariable]
-    finally:
-        with contextlib.suppress(OSError):
-            os.close(fd)
 
 
 def _try_acquire_slot(locks_dir: Path, name: str, slots: int) -> int | None:
@@ -7525,17 +7651,21 @@ class McpServiceManager:
             return request()
 
     def start_catalog_refresh(self, ui_url: str):
-        """Mantiene al día los servicios incluidos con el catálogo de la carpeta de la interfaz: lo mira ahora y
+        """Mantiene al día los catálogos oficiales de la interfaz: los consulta ahora y
         después cada CATALOG_REFRESH_SECONDS, en un hilo propio para no retrasar el arranque ni las peticiones."""
         base = catalog_base(ui_url)
 
         def loop():
             while True:
+                try:
+                    refresh_official_skills(base)
+                except (OSError, ValueError) as exc:
+                    log_event(f"[Skills catalog] No se pudo sincronizar el catálogo oficial: {exc}", level="warning")
                 self.refresh_catalog(base)
                 if self._catalog_stop.wait(CATALOG_REFRESH_SECONDS):
                     return
 
-        threading.Thread(target=loop, name="mcp-catalog", daemon=True).start()
+        threading.Thread(target=loop, name="catalog-refresh", daemon=True).start()
 
     def refresh_catalog(self, base: str) -> list[str]:
         """Actualiza los servicios cuya versión difiere de la del catálogo y reinicia los que estaban en marcha.
@@ -20329,8 +20459,8 @@ def _start(parser: ZeroChatArgumentParser, args, session: RunSession | None):
     exit_on_close = not args.keep_server
     set_exit_on_close(exit_on_close)
     print_header(dev_root, ui_url, exposure_warning, exit_on_close)
-    # Los servicios MCP incluidos se actualizan desde el catálogo publicado junto a la interfaz. Una ejecución
-    # desatendida usa los instalados: si funcionan no necesita otros, y reiniciarlos a mitad del run lo rompería.
+    # La sincronización de skills y MCP oficiales se reserva al servidor interactivo.
+    # Las ejecuciones desatendidas usan las copias instaladas.
     if session is None:
         GLOBAL_MCP_MANAGER.start_catalog_refresh(ui_url)
 

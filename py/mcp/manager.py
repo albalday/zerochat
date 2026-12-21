@@ -23,6 +23,7 @@ from core.live_events import notify_live_change
 from core.logging import log_event
 from core.process import _kill_process_tree
 from core.rate_limit import RATE_LIMITER, parse_rate_policy
+from mcp.bundled_skills import refresh_official_skills
 from mcp.catalog import (
     CATALOG_PATH,
     catalog_base,
@@ -807,17 +808,21 @@ class McpServiceManager:
             return request()
 
     def start_catalog_refresh(self, ui_url: str):
-        """Mantiene al día los servicios incluidos con el catálogo de la carpeta de la interfaz: lo mira ahora y
+        """Mantiene al día los catálogos oficiales de la interfaz: los consulta ahora y
         después cada CATALOG_REFRESH_SECONDS, en un hilo propio para no retrasar el arranque ni las peticiones."""
         base = catalog_base(ui_url)
 
         def loop():
             while True:
+                try:
+                    refresh_official_skills(base)
+                except (OSError, ValueError) as exc:
+                    log_event(f"[Skills catalog] No se pudo sincronizar el catálogo oficial: {exc}", level="warning")
                 self.refresh_catalog(base)
                 if self._catalog_stop.wait(CATALOG_REFRESH_SECONDS):
                     return
 
-        threading.Thread(target=loop, name="mcp-catalog", daemon=True).start()
+        threading.Thread(target=loop, name="catalog-refresh", daemon=True).start()
 
     def refresh_catalog(self, base: str) -> list[str]:
         """Actualiza los servicios cuya versión difiere de la del catálogo y reinicia los que estaban en marcha.

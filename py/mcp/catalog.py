@@ -27,7 +27,7 @@ CATALOG_MAX_BYTES = 1024 * 1024
 CATALOG_TIMEOUT_SECONDS = 10
 SERVICE_ID_PATTERN = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}")
 # Rutas relativas sin segmentos ocultos ni '..': un segmento no empieza por punto.
-SERVICE_FILE_PATTERN = re.compile(r"[A-Za-z0-9_-][A-Za-z0-9_.-]*(?:/[A-Za-z0-9_-][A-Za-z0-9_.-]*)*")
+CATALOG_FILE_PATTERN = re.compile(r"[A-Za-z0-9_-][A-Za-z0-9_.-]*(?:/[A-Za-z0-9_-][A-Za-z0-9_.-]*)*")
 SHA256_PATTERN = re.compile(r"[0-9a-f]{64}")
 SERVICE_DEFINITION = "service.json"
 
@@ -69,7 +69,7 @@ def parse_catalog(raw: bytes) -> dict[str, dict]:
         if not isinstance(files, dict) or SERVICE_DEFINITION not in files:
             raise ValueError(f"El servicio {server_id} del catálogo no incluye {SERVICE_DEFINITION}")
         for path, digest in files.items():
-            if not isinstance(path, str) or not SERVICE_FILE_PATTERN.fullmatch(path) or not isinstance(digest, str) or not SHA256_PATTERN.fullmatch(digest):
+            if not isinstance(path, str) or not CATALOG_FILE_PATTERN.fullmatch(path) or not isinstance(digest, str) or not SHA256_PATTERN.fullmatch(digest):
                 raise ValueError(f"Fichero no válido en el servicio {server_id} del catálogo: {path!r}")
     return services
 
