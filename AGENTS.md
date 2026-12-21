@@ -64,7 +64,8 @@ El código nuevo debe:
 - respetar los patrones del módulo y mantener las interfaces públicas;
 - separar lógica de dominio, persistencia, adaptadores y presentación;
 - gestionar errores de forma explícita y validar entradas externas y de configuración;
-- no añadir código especulativo (ramas, opciones, parámetros o dependencias sin consumidor en la tarea actual) ni de compatibilidad hacia atrás (alias, migraciones, formatos antiguos) salvo petición expresa;
+- no añadir código especulativo (ramas, opciones, parámetros o dependencias sin consumidor en la tarea actual);
+- evaluar la compatibilidad hacia atrás al diseñar cambios futuros. Si un cambio afecta a datos, configuración o interfaces ya publicados, proponer opciones para conservarlos y explicar su impacto antes de implementar. La solución se decide en cada cambio;
 - eliminar todo lo que quede huérfano tras una retirada (funciones, estilos CSS, claves i18n, pruebas);
 - mejorar en silencio los flujos que hoy funcionan: sin avisos ni errores nuevos para el usuario; solo se rechaza o se marca como fallido cuando no queda nada aprovechable (un documento sin nada indexable no se indexa), reutilizando el error que ya exista;
 - no añadir a producción código que solo usan las pruebas (parámetros, inyecciones, guardas para objetos falsos o para Node en código de navegador); cómo se prueba sin él, en [`tests/README.md`](./tests/README.md#qué-merece-una-prueba).
@@ -108,7 +109,8 @@ Antes de considerar terminado un cambio:
 ## 6. Finalización
 
 Antes de cerrar una tarea (`task.py done`), revisar el `git diff` frente a esta lista:
-- sin ramas muertas, opciones especulativas, código de compatibilidad previa ni código que solo usan las pruebas;
+- sin ramas muertas, opciones especulativas ni código que solo usan las pruebas;
+- si el cambio afecta a datos, configuración o interfaces ya publicados, las opciones de compatibilidad hacia atrás se han planteado y el resultado respeta la decisión adoptada;
 - ninguna decisión, lista de formatos o convención duplicada en 2 o más sitios;
 - comprobaciones y límites simétricos entre variantes hermanas de un mismo módulo;
 - topes cubiertos en el borde exacto; sin pruebas triviales, duplicadas, cosméticas o de ausencia de algo retirado;
