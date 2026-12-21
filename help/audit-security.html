@@ -3,8 +3,8 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Auditoría del nivel actual de seguridad · Ayuda de ZeroChat · 11.x</title>
-  <meta name="description" content="Resumen práctico del nivel de seguridad actual de ZeroChat 11.x como herramienta personal y de automatización periódica.">
+  <title>Seguridad para uso personal · Ayuda de ZeroChat · 11.x</title>
+  <meta name="description" content="Cómo controla ZeroChat 11.60.1 el acceso a proyectos, credenciales y herramientas, y qué permisos conviene revisar antes de automatizar una tarea.">
   <link rel="stylesheet" href="help.css">
 </head>
 <body>
@@ -20,62 +20,64 @@
           <a href="architecture.html" class="top-nav-link">← Infraestructura y datos</a>
         </div>
       </div>
-      <h1>Nivel actual de seguridad (uso personal)</h1>
-      <p class="subtitle">Qué protege hoy ZeroChat 11.0, qué riesgos asume conscientemente y cómo usarlo con criterio en tareas desatendidas.</p>
+      <h1>Seguridad para uso personal</h1>
+      <p class="subtitle">Cómo controla ZeroChat 11.60.1 el acceso a proyectos, credenciales y herramientas, y qué permisos conviene revisar antes de automatizar una tarea.</p>
     </header>
 
     <div class="card">
-      <h2>1. Modelo de amenaza realista</h2>
-      <p>ZeroChat no es un servicio multiusuario en la nube: es un servidor personal que corre bajo tu propia cuenta del sistema. Evaluarlo con rigor significa centrarse en los riesgos reales de ese uso —<strong>errores del modelo, inyección de prompts desde páginas o correos, peticiones cruzadas desde otras webs del navegador y fugas accidentales de credenciales</strong>— y no en escenarios irreales como aislar malware que ya tiene control de tu usuario.</p>
-      <p>En ese marco, la postura de seguridad de ZeroChat 11.0 es <strong>sólida, transparente y bien calibrada</strong>: los controles críticos viven en el servidor Python, están cubiertos por pruebas en los bordes y las fronteras que el sistema no cubre se documentan con honestidad.</p>
+      <h2>Quién puede acceder a tus datos</h2>
+      <p>Cada instancia está pensada para una persona. Los dispositivos conectados al mismo servidor comparten datos y permisos. El servidor escucha por defecto en <code>127.0.0.1</code>, valida el origen de la interfaz y exige una credencial de sesión. Para conectarte desde otro equipo, consulta la <a href="remote-proxy.html">guía de acceso remoto</a>.</p>
+      <p>El historial puede estar guardado en tu equipo y aun así salir información de él. Si eliges una API remota, el proveedor recibe el contexto enviado al modelo, incluidos los fragmentos de documentos y resultados de herramientas que se incorporen al turno.</p>
     </div>
 
     <div class="card">
-      <h2>2. Controles de seguridad activos</h2>
+      <h2>Qué controla el servidor</h2>
       <div class="table-responsive"><table>
-        <thead><tr><th>Área</th><th>Protección verificada en ZeroChat 11.0</th></tr></thead>
+        <thead><tr><th>Área</th><th>Control</th><th>Qué debes tener en cuenta</th></tr></thead>
         <tbody>
-          <tr><td><strong>Acceso y red local</strong></td><td>Escucha solo en <code>127.0.0.1</code> por defecto. Exige token diario en cada petición; en acceso remoto (túnel o proxy) autentica contra PAM / <code>LogonUserW</code> con bloqueo de 15 minutos tras 5 fallos. Rechaza orígenes ajenos, <code>Origin: null</code> y otras aplicaciones locales de distinto puerto.</td></tr>
-          <tr><td><strong>Aislamiento de ejecuciones</strong></td><td>Cada ejecución CLI o en segundo plano escucha en un puerto efímero local y usa una credencial <code>runner</code> acotada a su proyecto y conversación; no puede leer secretos, explorar el disco fuera de su alcance ni aprobar retos propios.</td></tr>
-          <tr><td><strong>Autorización única en backend</strong></td><td><code>AccessController</code> decide cada herramienta desde SQLite: reglas de directorio <code>RWX</code> por proyecto evaluadas sobre rutas reales con enlaces resueltos; expresiones de comandos y herramientas con comodín <code>*</code> y efecto permitir, <code>ask:</code> o <code>deny:</code> adaptadas a <code>sh</code>/PowerShell (las reglas del usuario prevalecen sobre los frenos base <code>sudo</code>, <code>systemctl</code>… y un permitir específico cubre las rutas de su subcomando), interruptor por proyecto <strong>Permitir todo</strong> que sigue respetando <code>ask</code> y <code>deny</code> explícitos; y retos de un solo uso (caducan a los 10 min). En ejecuciones desatendidas nada se autoautoriza: cualquier llamada sin permiso pausa limpiamente en <code>needs_input</code>.</td></tr>
-          <tr><td><strong>Contención de agentes</strong></td><td>Un <code>--run-file</code> nunca puede modificar herramientas, permisos ni servicios MCP (salen siempre del entorno de su proyecto). Un controlador no puede anidar otros controladores, nunca ve chats humanos y existe un tope global de 8 ejecuciones activas. Los agentes CLI usados como perfil (Claude Code, Codex, Copilot, <code>agy</code>) reciben una configuración que pide permiso por cada comando y escritura fuera del proyecto, y ZeroChat decide cada petición con las mismas reglas del proyecto.</td></tr>
-          <tr><td><strong>Secretos y correo</strong></td><td>Las claves MCP, el token de Playwright y los secretos de proyecto (hasta 50) son de solo escritura y jamás entran al contexto del modelo. <code>browser_fill_secret</code> rellena formularios en el backend filtrando errores; el servicio <code>mail</code> adjunta solo desde su carpeta <code>outbox</code> endurecida (sin enlaces simbólicos y con borrado tras enviar).</td></tr>
-          <tr><td><strong>Web, sandbox e interfaz</strong></td><td><code>web/fetch</code> bloquea loopback, redes privadas y metadatos cloud (revalidando redirecciones). <code>execute_javascript</code> corre aislado en iframe+Worker o proceso Node con <code>--permission</code> y sin <code>eval</code>. La web aplica CSP estricta, lista cerrada de <code>innerHTML</code> y verificación SHA-384 de WebLLM.</td></tr>
+          <tr>
+            <td>Ficheros</td>
+            <td>Las reglas de lectura, escritura y ejecución se evalúan sobre rutas reales. El explorador de la interfaz se limita a la carpeta del proyecto.</td>
+            <td>El explorador y las herramientas del modelo tienen permisos distintos. Abrir un fichero en la interfaz no autoriza al agente a leerlo.</td>
+          </tr>
+          <tr>
+            <td>Comandos</td>
+            <td>Las reglas del proyecto permiten, deniegan o piden confirmación. El analizador puede admitir sintaxis que no reconoce.</td>
+            <td>Un intérprete autorizado puede ejecutar código con los permisos de tu cuenta del sistema. Para repositorios de terceros, consulta la <a href="mcp.html#aislar-ejecucion">guía de aislamiento</a>.</td>
+          </tr>
+          <tr>
+            <td>Ejecuciones</td>
+            <td>La credencial de cada ejecución queda limitada a su proyecto, conversación y tarea. El agente no puede aprobar sus propias solicitudes.</td>
+            <td>Al activar Subagentes autorizas directamente las herramientas de control. Cada agente lanzado sigue los permisos de su proyecto.</td>
+          </tr>
+          <tr>
+            <td>Credenciales</td>
+            <td>El servidor puede rellenar formularios con <code>browser_fill_secret</code> sin incluir el valor en el mensaje al modelo.</td>
+            <td>Comprueba el destino. Una pestaña compartida puede dar acceso a sesiones abiertas. Las claves guardadas en SQLite están ofuscadas y dependen de la protección de tu cuenta local.</td>
+          </tr>
+          <tr>
+            <td>Skills</td>
+            <td>La sincronización oficial comprueba las rutas y las huellas SHA-256 de los ficheros del catálogo. La visibilidad se configura por proyecto.</td>
+            <td>Los catálogos se comparten entre proyectos. Revisa las instrucciones y los scripts de terceros antes de usarlos.</td>
+          </tr>
         </tbody>
       </table></div>
     </div>
 
     <div class="card">
-      <h2>3. Límites claros y riesgos asumidos</h2>
-      <p>Igual de importante que saber qué protege el sistema es saber <strong>qué no pretende resolver</strong>:</p>
-      <ul>
-        <li><strong><code>run_command</code> con permiso <code>X</code> no es un sandbox del SO:</strong> el analizador de comandos y las reglas <code>RWX</code> actúan como un filtro eficaz contra despistes del modelo, no como una cárcel del kernel. Desde 11.28 el analizador es deliberadamente tolerante (<em>fail-open</em>) ante sintaxis dudosa, salvo que detecte una ruta explícita fuera de las carpetas autorizadas o coincida una regla <code>ask:</code>/<code>deny:</code>. Si un agente puede ejecutar <code>python3</code>, <code>node</code> o un script que él mismo escribe, corre con los permisos de tu usuario del sistema.</li>
-        <li><strong>Inyección de prompts en agentes desatendidos:</strong> un agente periódico que lee correo electrónico, páginas web o sesiones de navegador está expuesto a texto controlado por terceros. Si ese mismo agente mantiene <code>run_command</code> o <code>send_email</code> activos, una instrucción maliciosa incrustada podría intentar abusar de ellos.</li>
-        <li><strong>Ofuscación de secretos frente a bóveda:</strong> las API keys y secretos se guardan ofuscados en SQLite (<code>zc1:</code>) y en el navegador (AES-GCM con clave integrada) para evitar lecturas casuales, pero no usan el llavero del sistema ni una contraseña maestra. Su protección real son los permisos de tu cuenta del SO sobre <code>~/zerochat/</code> (<code>0700</code>/<code>0600</code>) y sobre el perfil del navegador.</li>
-        <li><strong>Confianza en el origen web y modelo monousuario:</strong> usar la interfaz en GitHub Pages implica confiar en el repositorio publicado (como alternativa siempre existe el servidor local de desarrollo). Además, todos los clientes que se identifican contra una instancia comparten conversaciones y permisos.</li>
-      </ul>
-    </div>
-
-    <div class="card">
-      <h2>4. Recomendaciones prácticas para uso personal y tareas periódicas</h2>
-      <ol>
-        <li><strong>Separa lectura externa de ejecución de consola:</strong> pon los agentes de <code>cron</code> que leen correo, web o navegador en un proyecto propio sin <code>run_command</code> (y mantén <code>send_email</code> apagado salvo en un proyecto o agente específico que solo redacte resúmenes revisados).</li>
-        <li><strong>Aplica mínimo privilegio en credenciales:</strong> usa claves API con tope de gasto mensual y contraseñas de aplicación dedicadas para IMAP/SMTP en lugar de credenciales maestras.</li>
-        <li><strong>Aprovecha la separación por proyectos (<code>project</code>):</strong> separa el proyecto que guarda secretos o sesiones persistentes de navegador (<code>browserSession</code>) del resto, y expón solo los agentes reutilizables necesarios.</li>
-        <li><strong>Aísla cuando no te fíes del modelo o de los datos:</strong> si vas a trabajar con un repositorio no fiable o modelos pequeños con <code>run_command</code>, ejecuta <code>zerochat</code> en otro usuario del sistema, contenedor acotado o máquina virtual (<a href="mcp.html#aislar-ejecucion">guía de aislamiento</a>).</li>
-      </ol>
+      <h2>Antes de programar una tarea</h2>
+      <p>Si un agente resume correos, dale acceso de lectura en un proyecto propio y desactiva el envío y la ejecución de comandos. Un mensaje puede contener instrucciones dirigidas al modelo. Revisa el resumen antes de enviarlo y comprueba qué ocurre si la tarea pide intervención (<code>needs_input</code>).</p>
     </div>
 
     <div class="card" id="firma">
-      <h2>5. Metodología y firma</h2>
-      <p>Este resumen recoge la postura real de seguridad tras revisar <code>py/security/</code>, <code>py/auth/</code>, <code>py/server/</code>, <code>py/tools/</code>, <code>js/sandbox.js</code>, <code>js/profile-secrets.js</code>, las decisiones vigentes de <code>.zerochat/log.md</code> y las pruebas de seguridad, arquitectura e infraestructura ejecutadas sobre <code>zerochat@11.0.0</code> el <strong>29 de noviembre de 2026</strong>, con los controles revisados de nuevo el <strong>7 de diciembre de 2026</strong> contra <code>zerochat@11.29.0</code> (permisos por expresiones, agentes CLI como perfiles y edición de ficheros desde la pestaña Archivos, limitada a la carpeta del proyecto). Para el detalle de metodología, entorno y condiciones, consulta la <a href="audit-maturity.html#firma">sección de firma de la auditoría de madurez</a>.</p>
-      <p><em>Firmado: Auditoría técnica de harness e IA elaborada con Antigravity (Gemini 4 Neon) sobre el repositorio local de ZeroChat 11.0.0.</em></p>
+      <h2>Alcance de la revisión</h2>
+      <p>La <a href="audit-maturity.html#firma">auditoría de código de 11.59.0</a> combinó pruebas automáticas y revisión selectiva de permisos, sesiones, comandos, red y servicios MCP. Los controles descritos aquí se aplican al uso personal. La resistencia frente a ataques complejos quedó fuera del alcance.</p>
     </div>
 
     <nav class="page-navigation" aria-label="Navegación de ayuda">
       <a href="audit-maturity.html" class="nav-button prev">
         <span class="nav-direction">← Anterior</span>
-        <span class="nav-title">Madurez funcional y de código</span>
+        <span class="nav-title">Madurez e inventario de funciones</span>
       </a>
       <a href="architecture.html" class="nav-button index">
         <span class="nav-direction">Volver</span>
@@ -83,7 +85,7 @@
       </a>
       <a href="audit-comparison.html" class="nav-button next">
         <span class="nav-direction">Siguiente →</span>
-        <span class="nav-title">Comparativa con Claude y ChatGPT</span>
+        <span class="nav-title">ZeroChat, Claude, ChatGPT y Open WebUI</span>
       </a>
     </nav>
 
