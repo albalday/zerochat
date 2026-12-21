@@ -25,51 +25,42 @@
     </header>
 
     <div class="card" id="skills">
-      <h2 id="catalogo-zerochat">Official ZeroChat catalog</h2>
-      <p>A skill gives the model instructions for a task. For example, <strong>ntfy</strong> lets it send notifications to your phone. A catalog groups skills together.</p>
-      <p>The ZeroChat interactive server installs and updates the official catalog in <code>~/zerochat/skills/zerochat/</code>. It checks for changes at startup and once per hour while running. Synchronization replaces local changes in the official catalog. To customize an official skill, copy it to another catalog.</p>
-      <p>Unattended runs use the latest copy installed on that machine. If you haven't installed the catalog yet, start the interactive server and wait for it to appear in <strong>Settings › Skills</strong> before launching the run.</p>
-      <p>If you already set up notifications, try asking <em>“Send me a test notification with ntfy.”</em></p>
-    </div>
-
-    <div class="card" id="skills-catalogos">
-      <h2>Other catalogs</h2>
-      <p id="prompt-importar-skills">Give the catalog name and publisher, or paste a link to a trusted source.</p>
-      <div class="code-wrapper"><pre><code>Install or update the official Hermes Agent skills by Nous Research using this guide
-https://albalday.github.io/zerochat/help/en/skills.html#install</code></pre></div>
-      <p id="prompt-borrar-skills">Projects share catalogs. To remove one from all projects, you can also ask in chat.</p>
-      <div class="code-wrapper"><pre><code>Show me what’s in the hermes catalog and delete it only after I confirm.</code></pre></div>
+      <h2>What skills are</h2>
+      <p>A skill gives the model instructions for a task. A catalog groups related skills. For example, <strong>ntfy</strong> belongs to the official ZeroChat catalog and can send notifications to your phone.</p>
     </div>
 
     <div class="card">
-      <h2>Choose what the model sees</h2>
-      <p>In <strong>Settings › Skills</strong>, you can see installed skills and choose a level for each catalog in the current project.</p>
+      <h2>Using skills</h2>
+      <p>Ask for the task in chat. In <strong>Settings › Skills</strong>, you can see which skills are installed and choose what each catalog shows in this project.</p>
       <ul>
-        <li><strong>Names and descriptions</strong> is the default. It helps the model decide when to use each skill.</li>
+        <li><strong>Names and descriptions</strong> is the default and helps the model decide which skill to use.</li>
         <li><strong>Names only</strong> saves space in the chat.</li>
         <li><strong>Hidden</strong> leaves the catalog out of this project without deleting it.</li>
       </ul>
-      <p>The model reads the full instructions when needed. This requires the <code>read_file</code> tool and read access.</p>
+      <p>The model uses <code>read_file</code> and read access to load the full instructions when needed.</p>
     </div>
 
-    <details class="card">
-      <summary><strong>Skill layout and installation of other catalogs</strong></summary>
-      <div id="install">
-        <p>Save each skill in <code>~/zerochat/skills/<wbr>&lt;catalog&gt;/&lt;name&gt;/<wbr>SKILL.md</code>. For example, <strong>ntfy</strong> lives at <code>~/zerochat/skills/<wbr>zerochat/ntfy/<wbr>SKILL.md</code>. Standalone skills at <code>~/zerochat/skills/<wbr>&lt;name&gt;/<wbr>SKILL.md</code> belong to the <code>general</code> catalog.</p>
-        <p><strong>SKILL.md format</strong>. Start with a YAML header between two lines containing <code>---</code>, followed by the instructions. This minimal example shows how to create your own skill.</p>
-        <pre><code>---
+    <div class="card" id="skills-catalogos">
+      <h2 id="install">Installing, updating and removing skills</h2>
+      <p id="catalogo-zerochat">The interactive server installs and updates the official catalog in <code>~/zerochat/skills/zerochat/</code> at startup and once per hour while running. Unattended runs use the latest installed copy. To customize an official skill, copy it to another catalog.</p>
+      <p id="prompt-importar-skills">To manage third-party catalogs, keep the official catalog visible and ask in chat. <strong>skills-manager</strong> uses the project's permissions and can record the source for future updates. Give the name and publisher or share a trusted link.</p>
+      <div class="code-wrapper"><pre><code>Install or update the Trail of Bits skill for analyzing SARIF reports.</code></pre></div>
+      <p id="prompt-borrar-skills">Projects share catalogs. Removing a catalog removes it from every project.</p>
+      <div class="code-wrapper"><pre><code>Remove the Trail of Bits catalog.</code></pre></div>
+    </div>
+
+    <div class="card">
+      <h2>Creating your own skills</h2>
+      <p>Save each skill in <code>~/zerochat/skills/<wbr>&lt;catalog&gt;/&lt;name&gt;/<wbr>SKILL.md</code>. Standalone skills at <code>~/zerochat/skills/<wbr>&lt;name&gt;/<wbr>SKILL.md</code> appear in <strong>General</strong>.</p>
+      <p>Start with a YAML header between two lines containing <code>---</code> and write the instructions below it.</p>
+      <pre><code>---
 name: summary
 description: Summarize notes.
 ---
 List decisions.
 Include outstanding tasks.</code></pre>
-        <p>Use the same name for the folder and <code>name</code>. Use 1 to 64 characters with lowercase letters a to z, digits and single hyphens between words. A description is required.</p>
-        <ul>
-          <li><strong>Other catalogs.</strong> Find the <code>SKILL.md</code> files in the requested source. Place each skill folder directly under the catalog, including its supporting files. For example, map <code>programming/python/<wbr>SKILL.md</code> to <code>hermes/python/<wbr>SKILL.md</code>. ZeroChat only looks at that depth.</li>
-        </ul>
-        <p><strong>When installing or updating</strong>, prepare the skills in a temporary folder without running downloaded code or following symbolic links. Check the headers and respect the limits of 50 catalogs and 200 skills per catalog. Ask before overwriting duplicate names or losing local changes. Keep other skills intact.</p>
-      </div>
-    </details>
+      <p>Use the same name for the folder and <code>name</code>. Use 1 to 64 characters with lowercase letters a to z, digits and single hyphens between words. A description is required.</p>
+    </div>
 
     <footer>
       <p>ZeroChat 11.x · Personal user guide</p>

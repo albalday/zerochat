@@ -25,51 +25,42 @@
     </header>
 
     <div class="card" id="skills">
-      <h2 id="catalogo-zerochat">Catálogo oficial de ZeroChat</h2>
-      <p>Una skill reúne instrucciones para una tarea. Por ejemplo, <strong>ntfy</strong> permite al modelo enviarte avisos al móvil. Un catálogo agrupa varias skills.</p>
-      <p>El servidor interactivo de ZeroChat instala y actualiza el catálogo oficial en <code>~/zerochat/skills/zerochat/</code>. Comprueba si hay cambios al arrancar y cada hora mientras está en marcha. Los cambios locales en el catálogo oficial se sustituyen al sincronizar. Si quieres personalizar una skill oficial, cópiala a otro catálogo.</p>
-      <p>Las ejecuciones desatendidas usan la última copia instalada en ese equipo. Si aún no tienes el catálogo, arranca el servidor interactivo y espera a que aparezca en <strong>Ajustes › Skills</strong> antes de lanzar la ejecución.</p>
-      <p>Si ya tienes las notificaciones configuradas, prueba a pedirle <em>«Envíame un aviso de prueba con ntfy»</em>.</p>
-    </div>
-
-    <div class="card" id="skills-catalogos">
-      <h2>Otros catálogos</h2>
-      <p id="prompt-importar-skills">Indica el nombre del catálogo y quién lo publica, o pega el enlace a una fuente de confianza.</p>
-      <div class="code-wrapper"><pre><code>Instala o actualiza las skills oficiales de Hermes Agent de Nous Research siguiendo esta guía
-https://albalday.github.io/zerochat/help/skills.html#install</code></pre></div>
-      <p id="prompt-borrar-skills">Los catálogos se comparten entre proyectos. Para eliminar uno de todos ellos, también puedes pedirlo en el chat.</p>
-      <div class="code-wrapper"><pre><code>Muéstrame qué contiene el catálogo hermes y bórralo solo cuando te lo confirme.</code></pre></div>
+      <h2>Qué son las skills</h2>
+      <p>Una skill le da al modelo instrucciones para una tarea. Un catálogo agrupa varias skills. Por ejemplo, <strong>ntfy</strong> pertenece al catálogo oficial de ZeroChat y permite enviar avisos al móvil.</p>
     </div>
 
     <div class="card">
-      <h2>Elegir qué ve el modelo</h2>
-      <p>En <strong>Ajustes › Skills</strong> puedes ver las skills instaladas y elegir un nivel por catálogo para el proyecto actual.</p>
+      <h2>Cómo usar las skills</h2>
+      <p>Pide la tarea en el chat. En <strong>Ajustes › Skills</strong> puedes ver qué skills están instaladas y elegir qué muestra cada catálogo en este proyecto.</p>
       <ul>
-        <li><strong>Nombres y descripciones</strong> es la opción inicial. Ayuda al modelo a decidir cuándo usar cada skill.</li>
+        <li><strong>Nombres y descripciones</strong> es la opción inicial y ayuda al modelo a decidir qué skill usar.</li>
         <li><strong>Solo nombres</strong> ahorra espacio en el chat.</li>
         <li><strong>Oculto</strong> deja el catálogo fuera de este proyecto sin borrarlo.</li>
       </ul>
-      <p>El modelo lee las instrucciones completas cuando las necesita. Para ello debe tener activa la herramienta <code>read_file</code> y permiso de lectura.</p>
+      <p>El modelo usa <code>read_file</code> y el permiso de lectura para cargar las instrucciones completas cuando las necesita.</p>
     </div>
 
-    <details class="card">
-      <summary><strong>Estructura de las skills e instalación de otros catálogos</strong></summary>
-      <div id="install">
-        <p>Guarda cada skill en <code>~/zerochat/skills/<wbr>&lt;catálogo&gt;/&lt;nombre&gt;/<wbr>SKILL.md</code>. Por ejemplo, la ruta de <strong>ntfy</strong> es <code>~/zerochat/skills/<wbr>zerochat/ntfy/<wbr>SKILL.md</code>. Las skills sueltas en <code>~/zerochat/skills/<wbr>&lt;nombre&gt;/<wbr>SKILL.md</code> pertenecen al catálogo <code>general</code>.</p>
-        <p><strong>Formato de SKILL.md</strong>. Empieza con una cabecera YAML entre dos líneas con <code>---</code>. Después escribe las instrucciones. Este ejemplo mínimo muestra cómo crear una skill propia.</p>
-        <pre><code>---
+    <div class="card" id="skills-catalogos">
+      <h2 id="install">Instalar, actualizar y desinstalar</h2>
+      <p id="catalogo-zerochat">El servidor interactivo instala y actualiza el catálogo oficial en <code>~/zerochat/skills/zerochat/</code> al arrancar y cada hora mientras está en marcha. Las ejecuciones desatendidas usan la última copia instalada. Para personalizar una skill oficial, cópiala a otro catálogo.</p>
+      <p id="prompt-importar-skills">Para gestionar catálogos de terceros, mantén visible el catálogo oficial y pide la operación en el chat. <strong>skills-manager</strong> usa los permisos del proyecto y puede guardar la procedencia para futuras actualizaciones. Indica el nombre y el editor o comparte un enlace de confianza.</p>
+      <div class="code-wrapper"><pre><code>Instala o actualiza la skill de Trail of Bits para analizar informes SARIF.</code></pre></div>
+      <p id="prompt-borrar-skills">Los catálogos se comparten entre proyectos. Si desinstalas uno, desaparece de todos ellos.</p>
+      <div class="code-wrapper"><pre><code>Desinstala el catálogo de Trail of Bits.</code></pre></div>
+    </div>
+
+    <div class="card">
+      <h2>Crear tus propias skills</h2>
+      <p>Guarda cada skill en <code>~/zerochat/skills/<wbr>&lt;catálogo&gt;/&lt;nombre&gt;/<wbr>SKILL.md</code>. Las skills sueltas en <code>~/zerochat/skills/<wbr>&lt;nombre&gt;/<wbr>SKILL.md</code> aparecen en <strong>General</strong>.</p>
+      <p>Empieza con una cabecera YAML entre dos líneas con <code>---</code> y escribe las instrucciones debajo.</p>
+      <pre><code>---
 name: resumen
 description: Resume notas.
 ---
 Enumera los acuerdos.
 Indica las tareas pendientes.</code></pre>
-        <p>Usa el mismo nombre para la carpeta y <code>name</code>. Admite de 1 a 64 caracteres con letras de la a a la z en minúscula, dígitos y guiones simples entre palabras. La descripción es obligatoria.</p>
-        <ul>
-          <li><strong>Otros catálogos.</strong> Busca los archivos <code>SKILL.md</code> en la fuente indicada. Coloca cada carpeta de skill directamente bajo el catálogo, con sus archivos auxiliares. Por ejemplo, adapta <code>programming/python/<wbr>SKILL.md</code> a <code>hermes/python/<wbr>SKILL.md</code>. ZeroChat solo busca a ese nivel.</li>
-        </ul>
-        <p><strong>Al instalar o actualizar</strong>, prepara las skills en una carpeta temporal sin ejecutar código descargado ni seguir enlaces simbólicos. Comprueba las cabeceras y respeta los límites de 50 catálogos y 200 skills por catálogo. Si hay nombres duplicados o cambios locales que se perderían, consulta antes de sobrescribir. Conserva las demás skills.</p>
-      </div>
-    </details>
+      <p>Usa el mismo nombre para la carpeta y <code>name</code>. Admite de 1 a 64 caracteres con letras de la a a la z en minúscula, dígitos y guiones simples entre palabras. La descripción es obligatoria.</p>
+    </div>
 
     <footer>
       <p>ZeroChat 11.x · Ayuda de uso personal</p>
