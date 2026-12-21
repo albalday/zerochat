@@ -1,5 +1,5 @@
 # Current state
-- Milestone: M119 Refactorización de py/run_mode/state.py en tres módulos
+- Milestone: none active
 - Next task: none pending
-- Last closed: M115 (2026-12-20), M116 (2026-12-20)
+- Last closed: M116 (2026-12-20), M119 (2026-12-21)
 - Last updated: 2026-12-21
