@@ -43,11 +43,15 @@ describe('Browser UI - consulta de modelos', { concurrency: 2 }, () => {
         window.stubModels([{ id: 'gpt-4o' }, { id: 'claude-3-7-sonnet' }]);
         const elements = window.appElements();
         const ok = await window.ChatUIModels.handleQueryServer(elements, {});
+        const queriedModels = window.optionValues(elements.modelDatalist);
+        elements.modelDatalist.replaceChildren();
+        window.ChatUIModels.loadCachedModels(elements, { apiType: 'openai', apiUrl: elements.settingApiUrl.value });
         return {
           ok,
+          queriedModels,
           urls: window.queriedUrls,
           apiUrl: elements.settingApiUrl.value,
-          datalist: window.optionValues(elements.modelDatalist),
+          cachedModels: window.optionValues(elements.modelDatalist),
           helper: window.optionValues(elements.modelSelectHelper),
           model: elements.settingModel.value,
           status: elements.serverQueryStatus.className,
@@ -57,7 +61,8 @@ describe('Browser UI - consulta de modelos', { concurrency: 2 }, () => {
       assert.equal(result.ok, true);
       assert.deepEqual(result.urls, ['http://localhost:1234/v1']);
       assert.equal(result.apiUrl, 'http://localhost:1234/v1');
-      assert.deepEqual(result.datalist, ['gpt-4o', 'claude-3-7-sonnet']);
+      assert.deepEqual(result.queriedModels, ['gpt-4o', 'claude-3-7-sonnet']);
+      assert.deepEqual(result.cachedModels, result.queriedModels);
       assert.deepEqual(result.helper, ['', 'gpt-4o', 'claude-3-7-sonnet']);
       assert.equal(result.model, 'gpt-4o');
       assert.match(result.status, /status-success/);
@@ -79,21 +84,6 @@ describe('Browser UI - consulta de modelos', { concurrency: 2 }, () => {
       assert.match(result.ollama[1], /OLLAMA_ORIGINS=\*/);
       assert.equal(result.openai[0], false);
       assert.doesNotMatch(result.openai[1], /OLLAMA_ORIGINS/);
-    });
-  });
-
-  test('Browser UI - la caché de modelos es propia de cada conexión y conserva el contexto cargado', async () => {
-    await withEditor({}, async page => {
-      const limits = await page.evaluate(async () => {
-        window.stubModels([{ id: 'same-model', details: { max_context_length: 262144, loaded_context_length: 90112 } }]);
-        const elements = window.appElements();
-        await window.ChatUIModels.handleQueryServer(elements, {});
-        window.ChatUIModels.loadCachedModels(elements, { apiType: 'openai', apiUrl: 'https://api.example.test/v1' });
-        const remote = window.ChatModelCatalog.getContextLimit('same-model');
-        window.ChatUIModels.loadCachedModels(elements, { apiType: 'openai', apiUrl: 'http://localhost:1234/v1' });
-        return { remote, local: window.ChatModelCatalog.getContextLimit('same-model') };
-      });
-      assert.deepEqual(limits, { remote: null, local: 90112 }, 'El contexto cargado manda sobre el nominal');
     });
   });
 

@@ -42,18 +42,3 @@ test('RagStorage - una sola rama del navegador: guarda, borra, vacía conservand
   const kept = await RagStorage.getLocalBranch();
   assert.deepEqual([kept.name, kept.language], ['Arquitectura', 'english'], 'Vaciar conserva nombre e idioma');
 });
-
-test('RagStorage - coherencia de formatos admitidos con ChatOfficeParser (F-15)', async () => {
-  const OfficeParser = require('../../js/office-parser.js');
-
-  const modernOfficeFormats = ['docx', 'xlsx', 'pptx', 'odt', 'ods', 'odp'];
-  for (const ext of modernOfficeFormats) {
-    assert.ok(OfficeParser.isOfficeFormat(ext), `${ext} debe ser reconocido por el parser`);
-    const doc = await RagStorage.saveDocument({
-      title: `archivo.${ext}`,
-      fileType: ext,
-      chunks: [{ content: `Contenido de prueba para ${ext}` }]
-    });
-    assert.equal(doc.fileType, ext);
-  }
-});

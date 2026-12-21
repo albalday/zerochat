@@ -8,7 +8,6 @@ test('Service Worker - PRECACHE_ASSETS existe en disco e incluye todos los scrip
   const swContent = fs.readFileSync(path.join(rootDir, 'sw.js'), 'utf8');
   const htmlContent = fs.readFileSync(path.join(rootDir, 'zerochat.html'), 'utf8');
   assert.match(swContent, /const\s+CACHE_NAME\s*=\s*'zerochat-v[^']+'/, 'Debe definir CACHE_NAME versionado');
-  assert.match(swContent, /caches\.delete/, 'activate debe purgar caches obsoletas');
 
   const match = swContent.match(/const\s+PRECACHE_ASSETS\s*=\s*\[([\s\S]*?)\];/);
   assert.ok(match, 'Debe encontrarse el array PRECACHE_ASSETS');

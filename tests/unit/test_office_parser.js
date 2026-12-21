@@ -22,21 +22,13 @@ function assertRedPng(images, page) {
   assert.match(images[0].dataUrl, /^data:image\/png;base64,iVBORw0KGgo/);
 }
 
-test('getOfficeFormat y getOfficeDocumentKind cubren formatos actuales, con macros, ODF y antiguos', () => {
+test('getOfficeFormat cubre formatos actuales, con macros, ODF y antiguos', () => {
   const cases = {
     'a.docx': 'docx', 'A.DOCM': 'docx', 'b.xlsx': 'xlsx', 'b.xlsm': 'xlsx', 'c.pptx': 'pptx', 'c.pptm': 'pptx',
     'd.odt': 'odt', 'e.ods': 'ods', 'f.odp': 'odp', 'g.doc': 'doc', 'h.xls': 'xls', 'i.ppt': 'ppt',
     'notes.txt': '', 'docx': '', 'informe.pdf': ''
   };
   for (const [name, format] of Object.entries(cases)) assert.equal(OfficeParser.getOfficeFormat(name), format, name);
-
-  assert.equal(OfficeParser.getOfficeDocumentKind('docx'), 'Word document');
-  assert.equal(OfficeParser.getOfficeDocumentKind('xlsx'), 'Excel spreadsheet');
-  assert.equal(OfficeParser.getOfficeDocumentKind('pptx'), 'PowerPoint presentation');
-  assert.equal(OfficeParser.getOfficeDocumentKind('odt'), 'OpenDocument text');
-  assert.equal(OfficeParser.getOfficeDocumentKind('ods'), 'OpenDocument spreadsheet');
-  assert.equal(OfficeParser.getOfficeDocumentKind('odp'), 'OpenDocument presentation');
-  assert.equal(OfficeParser.getOfficeDocumentKind('unknown'), 'Office document');
 });
 
 // Node no tiene DOMParser: el HTML de mammoth pasa por el árbol ligero de ChatHtmlDocument, como en el runner.

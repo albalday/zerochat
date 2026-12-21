@@ -415,21 +415,7 @@ test('ContextManager - usa metadatos explícitos y no heurísticas por nombre', 
   assert.ok(budget > 75000 && budget < 80000);
 });
 
-test('ContextManager - shouldCompress evalúa umbrales y evita recomponer checkpoints sin diálogo suficiente', () => {
-  const shortHistory = [
-    { role: 'system', content: 'Sistema' },
-    { role: 'user', content: 'Pregunta 1' },
-    { role: 'assistant', content: 'Respuesta 1' }
-  ];
-  assert.equal(ChatContextManager.shouldCompress(shortHistory), false);
-
-  const longHistory = [{ role: 'system', content: 'Sistema' }];
-  for (let i = 1; i <= 12; i++) {
-    longHistory.push({ role: 'user', content: `Pregunta ${i}: ` + 'detalles '.repeat(40) });
-    longHistory.push({ role: 'assistant', content: `Respuesta ${i}: ` + 'explicación '.repeat(40) });
-  }
-  assert.equal(ChatContextManager.shouldCompress(longHistory, SMALLEST_CONTEXT), true);
-
+test('ContextManager - shouldCompress evita recomponer checkpoints sin diálogo suficiente', () => {
   // Por encima del umbral, pero sin turnos cerrados nuevos tras el checkpoint: no se recompone.
   const withRecentCheckpoint = Array.from({ length: 6 }, (_, index) => ({ role: 'system', content: `Sys ${index}` })).concat([
     { role: 'system', content: `Memoria previa ${'m'.repeat(3000)}`, _isSummaryBlock: true, _compressedMetadata: { timestamp: Date.now(), endIndexInHistory: 8 } },

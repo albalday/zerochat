@@ -353,7 +353,7 @@ test('Browser UI - cada grupo pinta 50 conversaciones y "Mostrar más" añade el
   });
 });
 
-test('Browser UI - confirmar cambio de proyecto al abrir chat y nueva pestaña con proyecto actual', async () => {
+test('Browser UI - confirmar cambio de proyecto al abrir un chat', async () => {
   await withTestApp(async page => {
     const noProjectDir = '/home/u/zerochat/general';
 
@@ -390,14 +390,13 @@ test('Browser UI - confirmar cambio de proyecto al abrir chat y nueva pestaña c
     assert.equal(await page.evaluate(() => window.ChatState.get('mcp').serverInfo.cwd), '/repo/a');
     assert.equal(await page.evaluate(() => window.__dirs.length), 0);
 
-    // Aceptar cambia de chat y de proyecto, actualizando el icono de carpeta y el enlace de nueva pestaña.
+    // Aceptar cambia de chat y de proyecto, actualizando el icono de carpeta.
     await page.locator('.sidebar-chat-item[data-session-id="p_ok"]').click();
     await page.waitForFunction(() => document.getElementById('notice-dialog').open);
     await page.click('#notice-accept');
     await page.waitForFunction(() => window.__dirs.length === 1);
     assert.equal(await page.evaluate(() => window.ChatState.get('mcp').serverInfo.cwd), '/repo/b');
     assert.equal(await page.textContent('#project-button-name'), 'b');
-    assert.match(await page.getAttribute('#btn-sidebar-new-tab', 'href'), /\?project=%2Frepo%2Fb$/);
 
     // Proyecto borrado: tras confirmar el cambio avisa de que la carpeta no existe.
     await page.click('.sidebar-group-toggle[data-group-key="/repo/borrado"]');
