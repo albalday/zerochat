@@ -348,9 +348,17 @@ class RunSession(ControllerState):
         """Termina la ejecución a la espera de la persona (ask_user o tool_approval)."""
         return self._finish({"needs_input": needs_input}, "needs_input", pending=needs_input)
 
-    def set_step(self, text: str) -> None:
+    def set_step(self, text: str, *, kind: str | None = None) -> None:
+        step = _capped(text, RUN_PROGRESS_TEXT_MAX)
+        if kind:
+            log_event(f"[run] {kind}{': ' + step if step else ''}")
         with self.lock:
-            self.step_text = _capped(text, RUN_PROGRESS_TEXT_MAX)
+            self.step_text = step
+            write_run_state(self)
+
+    def set_usage(self, usage: dict) -> None:
+        with self.lock:
+            self.usage = usage
             write_run_state(self)
 
     def signal_finished(self) -> None:

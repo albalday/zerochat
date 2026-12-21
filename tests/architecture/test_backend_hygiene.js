@@ -225,3 +225,20 @@ test('Backend Higiene - paridad JS-Python de las instrucciones globales', () => 
   const python = JSON.parse(execFileSync(PYTHON_BIN, ['-c', code, ...keys], { cwd: ROOT, encoding: 'utf8' }));
   assert.deepEqual(python, Object.fromEntries(keys.map(key => [key, Defaults[key]])));
 });
+
+test('Run Mode - el estado es independiente del lanzamiento y ambos del despacho RPC', () => {
+  const code = `
+import ast
+from pathlib import Path
+
+for name, forbidden in {
+    "state": {"run_mode.launcher", "run_mode.rpc", "subprocess", "security.controller", "core.rpc", "rag.store"},
+    "launcher": {"run_mode.rpc", "core.rpc", "rag.store"},
+}.items():
+    tree = ast.parse(Path("run_mode", name + ".py").read_text(encoding="utf-8"))
+    imports = {node.module for node in ast.walk(tree) if isinstance(node, ast.ImportFrom)}
+    imports.update(alias.name for node in ast.walk(tree) if isinstance(node, ast.Import) for alias in node.names)
+    assert not imports & forbidden, (name, imports & forbidden)
+`;
+  execFileSync(PYTHON_BIN, ['-c', code], { cwd: PY_DIR });
+});

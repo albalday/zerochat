@@ -9211,9 +9211,17 @@ class RunSession(ControllerState):
         """Termina la ejecución a la espera de la persona (ask_user o tool_approval)."""
         return self._finish({"needs_input": needs_input}, "needs_input", pending=needs_input)
 
-    def set_step(self, text: str) -> None:
+    def set_step(self, text: str, *, kind: str | None = None) -> None:
+        step = _capped(text, RUN_PROGRESS_TEXT_MAX)
+        if kind:
+            log_event(f"[run] {kind}{': ' + step if step else ''}")
         with self.lock:
-            self.step_text = _capped(text, RUN_PROGRESS_TEXT_MAX)
+            self.step_text = step
+            write_run_state(self)
+
+    def set_usage(self, usage: dict) -> None:
+        with self.lock:
+            self.usage = usage
             write_run_state(self)
 
     def signal_finished(self) -> None:
@@ -14624,11 +14632,7 @@ def _rpc_progress(params: dict, session: RunSession) -> RpcOutcome:
     if kind == "warning":
         session.add_warning(text, label="Aviso")
         return rpc_result({"ok": True})
-    truncated_step = _capped(text, RUN_PROGRESS_TEXT_MAX)
-    log_event(f"[run] {kind}{': ' + truncated_step if truncated_step else ''}")
-    with session.lock:
-        session.step_text = truncated_step
-        write_run_state(session)
+    session.set_step(text, kind=kind)
     return rpc_result({"ok": True})
 
 
@@ -14640,9 +14644,7 @@ def _rpc_usage(params: dict, session: RunSession) -> RpcOutcome:
     if any(isinstance(value, bool) or not isinstance(value, int) or not 0 <= value <= RUN_USAGE_MAX
            for value in usage.values()) or not isinstance(estimated, bool):
         return rpc_error(INVALID_PARAMS, "Consumo no válido.")
-    with session.lock:
-        session.usage = {**usage, "estimated": estimated}
-        write_run_state(session)
+    session.set_usage({**usage, "estimated": estimated})
     return rpc_result({"ok": True})
 
 

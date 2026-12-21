@@ -1536,6 +1536,8 @@ class ServerRunsInfrastructureTest(unittest.TestCase):
             "updated_at": now + 200,
             "status": "running",
             "step_text": "in progress",
+            "warnings": ["Acceso denegado"],
+            "usage": {"model_calls": 2, "prompt_tokens": 123},
             "pending": None,
             "error": None
         }
@@ -1571,6 +1573,8 @@ class ServerRunsInfrastructureTest(unittest.TestCase):
         self.assertEqual(disk_dead["status"], "error")
         self.assertIsNotNone(disk_dead["finished_at"])
         self.assertIn("inesperadamente", disk_dead["error"])
+        for field in ("step_text", "warnings", "usage"):
+            self.assertEqual(disk_dead[field], state_dead[field])
 
         # En un servidor worker (RUN_SESSION activo), list_server_runs devuelve ([], None)
         zerochat.RUN_SESSION = zerochat.RunSession(prompt="worker")

@@ -47,5 +47,5 @@ Goal: separar las responsabilidades mezcladas en py/run_mode/state.py en tres m�
 Done when: state.py mantiene solo el modelo de sesión, estado y transiciones; launcher.py gestiona procesos, capacidad, arranque y cancelación; rpc.py expone zerochat/run/*; zerochat.py está recompilado, py/README.md actualizado y pasan lint y las pruebas aplicables de AGENTS.md §4.
 - [x] M119-T1 Extraer py/run_mode/launcher.py desde py/run_mode/state.py (seguimiento de procesos, reconciliación, capacidad, arranque y cancelación de subprocesos) actualizando imports en py/ y pruebas. (2026-12-21)
 - [x] M119-T2 Extraer py/run_mode/rpc.py desde py/run_mode/state.py (dispatch_run y manejadores zerochat/run/*, incluidos zerochat/run/rag/*) quitando las dependencias de rag.store y core.rpc de state.py y actualizando imports y pruebas. (2026-12-21)
-- [ ] M119-T3 Revisar acoplamiento restante y cobertura de pruebas (arquitectura, integración y recuperación ante interrupciones), recompilar zerochat.py, actualizar py/README.md y validar lint y los niveles aplicables de AGENTS.md §4.
+- [x] M119-T3 Revisar acoplamiento restante y cobertura de pruebas (arquitectura, integración y recuperación ante interrupciones), recompilar zerochat.py, actualizar py/README.md y validar lint y los niveles aplicables de AGENTS.md §4. (2026-12-21)
 
