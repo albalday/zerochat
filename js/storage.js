@@ -587,6 +587,8 @@
   async function getConversationsList() {
     if (!isBackendConnected()) return (await readLocalConversationRecords()).map(toConversationHeader);
 
+    // Solo se puede inferir un borrado remoto de las copias sincronizadas antes de pedir la lista.
+    const before = await readLocalConversationRecords();
     // La copia local se lee tras la respuesta del servidor: una edición hecha mientras llegaba no se pisa.
     const { conversations: remoteList = [] } = await requestBackend('zerochat/conversations/list');
     const localRecords = await readLocalConversationRecords();
@@ -596,18 +598,18 @@
       const local = localMap.get(remote.id);
       return !local || (local.updatedAt !== remote.updatedAt && !localWins(local, remote));
     });
-    const deletedLocally = localRecords.filter(local => !remoteMap.has(local.id) && (local.synced || local.messagesPending));
+    const missing = before.filter(local => !remoteMap.has(local.id) && (local.synced || local.messagesPending));
     const unsynced = localRecords.filter(local => {
       const remote = remoteMap.get(local.id);
       return remote ? localWins(local, remote) : !local.synced && !local.messagesPending;
     });
     if (stale.length > 0) await writePendingHeaders(stale);
-    if (deletedLocally.length > 0) {
-      for (const item of deletedLocally) syncedPrefixByConv.delete(item.id);
-      await deleteLocalConversations('prune deleted conversations', deletedLocally.map(item => item.id));
+    if (missing.length > 0) {
+      const expected = new Map(missing.map(item => [item.id, item]));
+      await deleteLocalConversations('prune deleted conversations', expected.keys(), expected);
     }
     await uploadUnsynced(unsynced);
-    return stale.length > 0 || deletedLocally.length > 0 ? readLocalConversationsList() : localRecords.map(toConversationHeader);
+    return stale.length > 0 || missing.length > 0 ? readLocalConversationsList() : localRecords.map(toConversationHeader);
   }
 
   /**
@@ -822,19 +824,28 @@
   /**
    * Borra las conversaciones `ids` de IndexedDB con sus mensajes y los blobs que solo ellas usaban.
    */
-  function deleteLocalConversations(action, ids) {
+  function deleteLocalConversations(action, ids, expected = null) {
     return attempt(action, async db => {
       const tx = db.transaction([STORES.conversations, STORES.messages, STORES.blobs], 'readwrite');
       const conversations = tx.objectStore(STORES.conversations);
       const messages = tx.objectStore(STORES.messages);
       const candidates = new Set();
+      const deleted = [];
       for (const id of ids) {
+        if (expected) {
+          const previous = expected.get(id);
+          const current = await requestResult(conversations.get(id));
+          if (!current || current.updatedAt !== previous.updatedAt || current.synced !== previous.synced
+              || current.messagesPending !== previous.messagesPending) continue;
+        }
+        deleted.push(id);
         blobIdsOf(await getAllByIndex(messages, 'by_conversation', conversationRange(id))).forEach(blobId => candidates.add(blobId));
         conversations.delete(id);
         await deleteByIndex(messages, 'by_conversation', conversationRange(id));
       }
       await deleteOrphanBlobs(tx, candidates);
       await transactionDone(tx);
+      for (const id of deleted) syncedPrefixByConv.delete(id);
     });
   }
 
@@ -849,7 +860,6 @@
       // El servidor borra los blobs que solo usaban estas conversaciones: hay que volver a comprobarlos.
       syncedBlobIds.clear();
     }
-    for (const id of ids) syncedPrefixByConv.delete(id);
     await deleteLocalConversations(action, ids);
   }
 

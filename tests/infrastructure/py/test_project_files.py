@@ -1,6 +1,8 @@
 import base64
 import os
 import unittest
+from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier
 from unittest.mock import patch
 
 from backend import use_data_dir, zerochat
@@ -63,6 +65,23 @@ class ProjectFilesTest(unittest.TestCase):
         self.assertIsNone(error)
         self.assertEqual(inner["text"], "# Hola\n")
 
+    @unittest.skipIf(os.name == "nt", "Nombres literales de POSIX")
+    def test_el_explorador_conserva_los_nombres_literales(self):
+        for name, neighbour in ((" nota", "nota"), ("nota ", "nota"), ("a\\b", "b")):
+            with self.subTest(name=name):
+                (self.root / name).write_text("original", encoding="utf-8")
+                other = self.root / neighbour
+                other.write_text("vecino", encoding="utf-8")
+                listing, _ = self.call("zerochat/files/list")
+                self.assertIn(name, [entry["name"] for entry in listing["entries"]])
+                opened, _ = self.call("zerochat/files/read", path=name)
+                self.assertEqual(opened["text"], "original")
+                _, error = self.call("zerochat/files/write", path=name, text="editado", expected=opened["sha256"])
+                self.assertIsNone(error)
+                self.assertEqual((self.root / name).read_text(encoding="utf-8"), "editado")
+                self.assertEqual(self.call("zerochat/files/delete", path=name)[0], {"deleted": name})
+                self.assertEqual(other.read_text(encoding="utf-8"), "vecino")
+
     def test_un_fichero_es_texto_salvo_binario_o_mayor_que_el_tope_de_la_vista(self):
         (self.root / "dato.bin").write_bytes(b"PNG\0\x01\x02")
         (self.root / "latin1.txt").write_bytes("canción".encode("latin-1"))
@@ -87,12 +106,12 @@ class ProjectFilesTest(unittest.TestCase):
         content = bytes(range(256)) * 5
         (self.root / "dato.bin").write_bytes(content)
         with patch.object(zerochat, "DOWNLOAD_PAGE_BYTES", 300):
-            pieces, offset, done = [], 0, False
+            pieces, offset, done, version = [], 0, False, None
             while not done:
-                page, error = self.call("zerochat/files/download", path="dato.bin", offset=offset)
+                page, error = self.call("zerochat/files/download", path="dato.bin", offset=offset, version=version)
                 self.assertIsNone(error)
                 pieces.append(base64.b64decode(page["data"]))
-                offset, done = page["next"], page["done"]
+                offset, done, version = page["next"], page["done"], page["version"]
             self.assertEqual((b"".join(pieces), page["name"], page["size"]), (content, "dato.bin", len(content)))
         for offset in (-1, len(content) + 1, True, "0"):
             with self.subTest(offset=offset):
@@ -101,6 +120,35 @@ class ProjectFilesTest(unittest.TestCase):
             with self.subTest(limit=limit), patch.object(zerochat, "MAX_DOWNLOAD_BYTES", limit):
                 result, error = self.call("zerochat/files/download", path="dato.bin")
                 self.assertEqual(error is None, allowed)
+
+    def test_descargar_rechaza_un_fichero_reemplazado_del_mismo_tamano(self):
+        target = self.root / "dato.bin"
+        target.write_bytes(b"ABCD")
+        with patch.object(zerochat, "DOWNLOAD_PAGE_BYTES", 2):
+            first, _ = self.call("zerochat/files/download", path=target.name)
+            other = self.root / "nuevo.bin"
+            other.write_bytes(b"EFGH")
+            other.replace(target)
+            result, error = self.call("zerochat/files/download", path=target.name, offset=first["next"],
+                                      version=first["version"])
+            self.assertIsNone(result)
+            self.assertEqual(error["code"], zerochat.FILE_CONFLICT_CODE)
+
+    def test_dos_guardados_desde_la_misma_version_no_se_pisan(self):
+        name = "README.md"
+        opened, _ = self.call("zerochat/files/read", path=name)
+        start = Barrier(2, timeout=5)
+
+        def save(text):
+            start.wait()
+            return self.call("zerochat/files/write", path=name, text=text, expected=opened["sha256"])
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            outcomes = list(pool.map(save, ["primero", "segundo"]))
+        self.assertEqual([error["code"] for _, error in outcomes if error], [zerochat.FILE_CONFLICT_CODE])
+        winner = next(result for result, error in outcomes if error is None)
+        current, _ = self.call("zerochat/files/read", path=name)
+        self.assertEqual(winner["sha256"], current["sha256"])
 
     def test_guardar_exige_el_hash_leido_conserva_crlf_y_permisos_y_respeta_su_tope(self):
         script = self.root / "run.sh"

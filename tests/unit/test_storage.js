@@ -527,6 +527,42 @@ test('Storage.saveConversation marca synced incluso si el backend responde antes
   await clearConversations(Storage);
 });
 
+test('Storage - una lista antigua solo purga las copias sincronizadas que no han cambiado', async t => {
+  const { manager } = require('../../js/mcp.js');
+  await clearConversations(Storage);
+  let connected = true;
+  t.mock.method(manager, 'isConnected', () => connected);
+  let listRequested;
+  const requested = new Promise(resolve => { listRequested = resolve; });
+  let releaseList;
+  const response = new Promise(resolve => { releaseList = resolve; });
+  t.mock.method(manager, 'request', async (method, params) => {
+    if (method === 'zerochat/conversations/save') return { conversation: params.conversation };
+    if (method === 'zerochat/conversations/list') {
+      listRequested();
+      return response;
+    }
+    throw new Error(`Unexpected RPC ${method}`);
+  });
+  const save = (id, updatedAt) => Storage.saveConversation(
+    { id, title: id, createdAt: 100, updatedAt },
+    [{ id: 'm1', role: 'user', content: String(updatedAt) }]
+  );
+  await save('deleted', 100);
+  await save('edited', 100);
+  const listing = Storage.getConversationsList();
+  await requested;
+  await save('edited', 200);
+  await save('new', 300);
+  releaseList({ conversations: [] });
+
+  assert.deepEqual((await listing).map(item => item.id), ['new', 'edited']);
+  connected = false;
+  assert.equal((await Storage.getConversation('new')).history[0].content, '300');
+  assert.equal((await Storage.getConversation('edited')).history[0].content, '200');
+  assert.equal(await Storage.getConversation('deleted'), null);
+});
+
 test('Storage.searchConversations busca en servidor sin descargar pendientes y combina locales sin sincronizar', async t => {
   const MCP = require('../../js/mcp.js');
   await clearConversations(Storage);

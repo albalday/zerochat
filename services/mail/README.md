@@ -18,7 +18,7 @@ Configura los dos campos de texto del servicio (se guardan en las preferencias d
 - `search_messages` (`mail_search_messages`): busca mensajes sin marcarlos como leídos (devuelve UID y cabeceras).
 - `read_message` (`mail_read_message`): lee un mensaje por UID (cuerpo en texto acotado a 16.000 caracteres y metadatos de adjuntos).
 - `create_draft` (`mail_create_draft`): guarda un borrador en la carpeta de borradores sin enviarlo.
-- `send_email` (`mail_send_email`): envía un correo por SMTP (**desactivada por defecto**; actívala en Ajustes › MCP solo cuando quieras permitir envíos).
+- `send_email` (`mail_send_email`): envía un correo por SMTP (**desactivada por defecto**; actívala en Ajustes › MCP solo cuando quieras permitir envíos). Si el servidor SMTP solo acepta algunos destinatarios, devuelve `partial: true` y `rejected_recipients` con los códigos SMTP. Conserva los adjuntos para que puedas reintentar solo las direcciones rechazadas.
 
 ## Adjuntos
 
@@ -26,4 +26,4 @@ Configura los dos campos de texto del servicio (se guardan en las preferencias d
 
 - Se rechazan nombres con separadores (`/`, `\`, `:`), `.` y `..`, enlaces simbólicos, carpetas y nombres repetidos.
 - Como máximo 10 adjuntos y 18 MB en total sin codificar (en base64 quedan por debajo de los 25 MB de Gmail); pasarse es un error, no se descarta ningún adjunto.
-- Tras enviar el correo o guardar el borrador se borran de la carpeta; si la operación falla se conservan para reintentar. Los que no se puedan borrar se indican en `attachments_not_removed`.
+- Los adjuntos se borran cuando SMTP acepta a todos los destinatarios o se guarda el borrador. Si la operación falla, se conservan para reintentar. Los que no se puedan borrar se indican en `attachments_not_removed`.

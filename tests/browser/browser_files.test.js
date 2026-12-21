@@ -136,11 +136,25 @@ describe('Browser UI - pestaña Ficheros del panel de proyecto', { concurrency: 
     const { page } = files;
     try {
       await page.waitForFunction(() => document.querySelectorAll('#project-files-list .project-files-entry').length === 2);
+      await page.evaluate(() => {
+        const { manager } = ChatMCP;
+        const request = manager.request;
+        let processed;
+        window.slowFilesProcessed = new Promise(resolve => { processed = resolve; });
+        manager.request = async (method, params) => {
+          const result = await request(method, params);
+          if (method === 'zerochat/files/list' && params.path === 'lenta') {
+            // Entrega primero la promesa a loadFiles y señala después que ya pudo procesarla.
+            queueMicrotask(() => queueMicrotask(() => processed(true)));
+          }
+          return result;
+        };
+      });
       await page.click('[data-files-dir="lenta"]');
       await page.click('[data-files-dir="rapida"]');
       await page.waitForFunction(() => document.querySelector('#project-files-list .project-files-name')?.textContent === 'de-rapida.txt');
       releaseSlow();
-      await page.evaluate(() => new Promise(resolve => setTimeout(resolve, 50)));
+      await page.evaluate(() => window.slowFilesProcessed);
       assert.equal(await page.locator('#project-files-list .project-files-name').first().textContent(), 'de-rapida.txt');
       assert.deepEqual(files.errors, []);
     } finally {
@@ -149,6 +163,7 @@ describe('Browser UI - pestaña Ficheros del panel de proyecto', { concurrency: 
   });
 
   test('Browser UI - un fichero de texto se abre con tamaño ajustable y descarga, y cualquier fichero se descarga desde la lista', async () => {
+    let stall = false;
     const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0, 1, 2, 3, 250, 251]);
     const readme = Buffer.from('# Hola\n', 'utf-8');
     const files = await openFilesTab((method, params) => {
@@ -169,11 +184,14 @@ describe('Browser UI - pestaña Ficheros del panel de proyecto', { concurrency: 
           : { path: params.path, size: png.length, binary: true };
       }
       if (params.path === 'README.md') {
-        return { path: 'README.md', name: 'README.md', size: readme.length, data: readme.toString('base64'), next: readme.length, done: true };
+        return { path: 'README.md', name: 'README.md', size: readme.length, version: 'text-v1', data: readme.toString('base64'), next: readme.length, done: true };
+      }
+      if (stall && params.offset > 0) {
+        return { version: 'png-v1', size: png.length, data: '', next: params.offset, done: false };
       }
       // Dos páginas: el cliente las une en orden.
       const half = params.offset === 0 ? png.subarray(0, 6) : png.subarray(6);
-      return { path: params.path, name: 'logo.png', size: png.length, data: half.toString('base64'), next: params.offset + half.length, done: params.offset > 0 };
+      return { path: params.path, name: 'logo.png', size: png.length, version: 'png-v1', data: half.toString('base64'), next: params.offset + half.length, done: params.offset > 0 };
     });
     const { page } = files;
     try {
@@ -212,6 +230,13 @@ describe('Browser UI - pestaña Ficheros del panel de proyecto', { concurrency: 
         files.calls.filter(call => call.method === 'zerochat/files/download' && call.params.path === 'logo.png').map(call => call.params.offset),
         [0, 6]
       );
+      stall = true;
+      const downloads = [];
+      page.on('download', item => downloads.push(item));
+      await page.click('[data-files-download="logo.png"]');
+      await page.waitForFunction(() => /descarga está incompleta/.test(document.querySelector('#project-files-status').textContent));
+      assert.equal(files.calls.at(-1).params.version, 'png-v1');
+      assert.deepEqual(downloads, []);
       assert.deepEqual(files.errors, []);
     } finally {
       await files.close();
@@ -245,6 +270,22 @@ describe('Browser UI - pestaña Ficheros del panel de proyecto', { concurrency: 
       }
       assert.deepEqual(files.calls.filter(call => call.method === 'zerochat/files/write').map(call => call.params.expected), ['h1', 'h1+']);
 
+      await page.evaluate(() => {
+        const { serverInfo } = ChatState.get('mcp');
+        ChatState.set('mcp', { serverInfo: { ...serverInfo, cwd: '/otro-proyecto' } });
+      });
+      await popup.click('#tv-edit');
+      await popup.fill('textarea', 'borrador');
+      await popup.click('#tv-save');
+      await popup.waitForFunction(() => /servidor y proyecto originales/.test(document.querySelector('.text-view-status').textContent));
+      assert.equal(await popup.locator('textarea').inputValue(), 'borrador');
+      assert.equal(files.calls.filter(call => call.method === 'zerochat/files/write').length, 2);
+      await page.evaluate(cwd => {
+        const { serverInfo } = ChatState.get('mcp');
+        ChatState.set('mcp', { serverInfo: { ...serverInfo, cwd } });
+      }, PROJECT);
+      await popup.click('#tv-cancel');
+
       // Otro cambia el fichero: el guardado no pisa, avisa y recargar trae lo del disco.
       disk = { text: 'de otro\n', sha256: 'h9' };
       await popup.click('#tv-edit');
@@ -264,7 +305,7 @@ describe('Browser UI - pestaña Ficheros del panel de proyecto', { concurrency: 
   test('Browser UI - borrar un fichero pide confirmación y una carpeta exige teclear su ruta', async () => {
     const entries = [
       { name: 'src', type: 'dir', size: null, modified: 0 },
-      { name: 'a.txt', type: 'file', size: 1, modified: 0 }
+      { name: 'a\rb.txt', type: 'file', size: 1, modified: 0 }
     ];
     const files = await openFilesTab((method, params) => {
       if (method === 'zerochat/files/delete') {
@@ -285,7 +326,7 @@ describe('Browser UI - pestaña Ficheros del panel de proyecto', { concurrency: 
       await page.waitForFunction(() => document.querySelectorAll('#project-files-list [data-files-delete]').length === 2);
 
       // Cancelar o teclear otra ruta no borra nada.
-      await page.click('[data-files-delete="a.txt"]');
+      await page.click('[data-files-delete-dir="false"]');
       await answer('#notice-cancel');
       await page.click('[data-files-delete="src"]');
       await answer('#notice-accept', 'sr');
@@ -295,10 +336,10 @@ describe('Browser UI - pestaña Ficheros del panel de proyecto', { concurrency: 
       await page.click('[data-files-delete="src"]');
       await answer('#notice-accept', ' src ');
       await page.waitForFunction(() => !document.querySelector('[data-files-delete="src"]'));
-      await page.click('[data-files-delete="a.txt"]');
+      await page.click('[data-files-delete-dir="false"]');
       await answer('#notice-accept');
-      await page.waitForFunction(() => !document.querySelector('[data-files-delete="a.txt"]'));
-      assert.deepEqual(deletes(), [{ path: 'src', confirmPath: 'src' }, { path: 'a.txt', confirmPath: '' }]);
+      await page.waitForFunction(() => !document.querySelector('[data-files-delete-dir="false"]'));
+      assert.deepEqual(deletes(), [{ path: 'src', confirmPath: 'src' }, { path: 'a\rb.txt', confirmPath: '' }]);
       assert.deepEqual(files.errors, []);
     } finally {
       await files.close();

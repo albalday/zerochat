@@ -1100,7 +1100,7 @@
         return await client.request(method, params, options);
       } catch (error) {
         // El servidor rechaza la petición antes de atenderla: tras volver al proyecto por defecto se repite.
-        if (error?.rpcError?.code !== PROJECT_GONE_CODE || !await this.recoverLostProject()) throw error;
+        if (options.recoverProject === false || error?.rpcError?.code !== PROJECT_GONE_CODE || !await this.recoverLostProject()) throw error;
         return client.request(method, params, options);
       }
     }

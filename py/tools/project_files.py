@@ -10,9 +10,10 @@ import codecs
 import hashlib
 import os
 import shutil
+import threading
 from pathlib import Path
 
-from security.context import SecurityContext, normalize_directory_path
+from security.context import SecurityContext
 from tools.common import FileConflictError, _atomic_write_text
 from tools.instructions import read_instruction_file, write_instruction_file
 from tools.skills import resolve_skill_file
@@ -31,20 +32,33 @@ MAX_FILE_WRITE_BODY_BYTES = 6 * MAX_TEXT_VIEW_BYTES + 64 * 1024
 # El fichero cambió en disco desde que la interfaz lo leyó: se guarda solo si la persona lo recarga.
 FILE_CONFLICT_CODE = -32004
 
+_FILE_WRITE_LOCK = threading.Lock()
+
 
 def _project_root(ctx: SecurityContext) -> Path:
     return ctx.workspace_dir.resolve()
 
 
-def _inside(ctx: SecurityContext, path) -> tuple[Path, Path]:
-    """La ruta pedida, resuelta con sus enlaces simbólicos, y la raíz; ValueError si sale de la carpeta del proyecto."""
+def _project_path(path: object) -> Path:
+    """Rutas relativas tal como las entrega el listado, con / como separador."""
+    if not isinstance(path, str) or "\0" in path:
+        raise ValueError("path debe ser una ruta dentro del proyecto.")
+    parts = path.split("/")
+    if any(part in ("", ".", "..") for part in parts) or (
+        os.name == "nt" and any("\\" in part or ":" in part or part.endswith((" ", ".")) for part in parts)
+    ):
+        raise ValueError("path debe ser una ruta dentro del proyecto.")
+    return Path(*parts)
+
+
+def _inside(ctx: SecurityContext, relative: Path) -> tuple[Path, Path]:
+    """Resuelve los enlaces antes de comprobar que el destino sigue dentro del proyecto."""
     root = _project_root(ctx)
-    if path in (None, ""):
-        return root, root
-    if not isinstance(path, str):
-        raise ValueError("path debe ser una cadena.")
-    target = ctx.absolute(path)
-    if target != root and root not in target.parents:
+    try:
+        target = (root / relative).resolve()
+    except RuntimeError as exc:
+        raise ValueError("No se pudo resolver la ruta.") from exc
+    if not target.is_relative_to(root):
         raise ValueError("La ruta queda fuera de la carpeta del proyecto.")
     return target, root
 
@@ -55,7 +69,8 @@ def _relative(target: Path, root: Path) -> str:
 
 def list_project_dir(params: dict, ctx: SecurityContext) -> dict:
     """Carpetas primero y después ficheros, por nombre, con su tamaño y fecha; como mucho MAX_LIST_ENTRIES."""
-    target, root = _inside(ctx, params.get("path"))
+    path = params.get("path")
+    target, root = _inside(ctx, Path() if path in (None, "") else _project_path(path))
     if not target.is_dir():
         raise ValueError("La carpeta no existe.")
     entries = []
@@ -82,7 +97,7 @@ def list_project_dir(params: dict, ctx: SecurityContext) -> dict:
 
 
 def _regular_file(params: dict, ctx: SecurityContext) -> tuple[Path, Path]:
-    target, root = _inside(ctx, params.get("path"))
+    target, root = _inside(ctx, _project_path(params.get("path")))
     if not target.is_file():
         raise ValueError("El fichero no existe.")
     return target, root
@@ -131,64 +146,78 @@ def write_text_file(target: Path, label: str, params: dict) -> dict:
         raise ValueError("text debe ser una cadena.")
     if not isinstance(expected, str) or not expected:
         raise ValueError("expected debe ser el sha256 devuelto por zerochat/files/read.")
-    # Solo se edita lo que read entrega como texto: un fichero mayor no se lee entero para compararlo.
-    if target.stat().st_size > MAX_TEXT_VIEW_BYTES:
-        raise FileConflictError("El fichero ha cambiado en disco desde que se abrió.")
-    current = target.read_bytes()
-    if hashlib.sha256(current).hexdigest() != expected:
-        raise FileConflictError("El fichero ha cambiado en disco desde que se abrió.")
-    text = text.replace("\r\n", "\n")
-    if b"\r\n" in current:
-        text = text.replace("\n", "\r\n")
-    data = text.encode("utf-8")
-    if len(data) > MAX_TEXT_VIEW_BYTES:
-        raise ValueError(f"El texto ocupa más de {MAX_TEXT_VIEW_BYTES // (1024 * 1024)} MB y no se guarda desde aquí.")
-    _atomic_write_text(target, text)
-    return {"path": label, "size": len(data), "sha256": hashlib.sha256(data).hexdigest()}
+    with _FILE_WRITE_LOCK:
+        # Solo se edita lo que read entrega como texto: un fichero mayor no se lee entero para compararlo.
+        with target.open("rb") as stream:
+            current = stream.read(MAX_TEXT_VIEW_BYTES + 1)
+        if len(current) > MAX_TEXT_VIEW_BYTES:
+            raise FileConflictError("El fichero ha cambiado en disco desde que se abrió.")
+        if hashlib.sha256(current).hexdigest() != expected:
+            raise FileConflictError("El fichero ha cambiado en disco desde que se abrió.")
+        text = text.replace("\r\n", "\n")
+        if b"\r\n" in current:
+            text = text.replace("\n", "\r\n")
+        data = text.encode("utf-8")
+        if len(data) > MAX_TEXT_VIEW_BYTES:
+            raise ValueError(f"El texto ocupa más de {MAX_TEXT_VIEW_BYTES // (1024 * 1024)} MB y no se guarda desde aquí.")
+        _atomic_write_text(target, text)
+        return {"path": label, "size": len(data), "sha256": hashlib.sha256(data).hexdigest()}
+
+
+def _download_version(info: os.stat_result) -> str:
+    return f"{info.st_dev}:{info.st_ino}:{info.st_size}:{info.st_mtime_ns}:{info.st_ctime_ns}"
 
 
 def download_project_file(params: dict, ctx: SecurityContext) -> dict:
-    """Una página del fichero en base64 desde offset; la interfaz las pide hasta done."""
+    """Una página en base64. Las páginas siguientes deben pertenecer a la misma versión."""
     target, root = _regular_file(params, ctx)
-    size = target.stat().st_size
-    if size > MAX_DOWNLOAD_BYTES:
-        raise ValueError(f"El fichero ocupa más de {MAX_DOWNLOAD_BYTES // (1024 * 1024)} MB y no se descarga desde aquí.")
     offset = params.get("offset", 0)
-    if isinstance(offset, bool) or not isinstance(offset, int) or offset < 0 or offset > size:
+    if isinstance(offset, bool) or not isinstance(offset, int) or offset < 0:
         raise ValueError("offset debe ser un entero entre 0 y el tamaño del fichero.")
-    with open(target, "rb") as handle:
+    with target.open("rb") as handle:
+        info = os.fstat(handle.fileno())
+        version = _download_version(info)
+        size = info.st_size
+        expected = params.get("version")
+        if offset and expected is not None and expected != version:
+            raise FileConflictError("El fichero ha cambiado durante la descarga.")
+        if offset > size:
+            raise ValueError("offset debe ser un entero entre 0 y el tamaño del fichero.")
+        if offset and expected is None:
+            raise ValueError("Falta la versión de la primera página de la descarga.")
+        if size > MAX_DOWNLOAD_BYTES:
+            raise ValueError(f"El fichero ocupa más de {MAX_DOWNLOAD_BYTES // (1024 * 1024)} MB y no se descarga desde aquí.")
         handle.seek(offset)
-        chunk = handle.read(DOWNLOAD_PAGE_BYTES)
+        page_size = min(DOWNLOAD_PAGE_BYTES, size - offset)
+        chunk = handle.read(page_size)
+        if len(chunk) != page_size or _download_version(os.fstat(handle.fileno())) != version:
+            raise FileConflictError("El fichero ha cambiado durante la descarga.")
     following = offset + len(chunk)
     return {
         "path": _relative(target, root),
         "name": target.name,
         "size": size,
+        "version": version,
         "data": base64.b64encode(chunk).decode("ascii"),
         "next": following,
-        "done": following >= size,
+        "done": following == size,
     }
 
 
 def delete_project_entry(params: dict, ctx: SecurityContext) -> dict:
     """Borra un fichero, un enlace simbólico (no su destino) o una carpeta vacía; una carpeta con contenido solo si
     confirmPath repite su ruta relativa (la interfaz la hace teclear, como al borrar un proyecto)."""
-    path = params.get("path")
-    if not isinstance(path, str) or not path.strip():
-        raise ValueError("path debe ser una ruta dentro del proyecto.")
+    path = _project_path(params.get("path"))
     # Se resuelve la carpeta que lo contiene, no la entrada: un enlace se borra a sí mismo y no lo que apunta.
-    name = Path(normalize_directory_path(path)).name
-    if name in ("", ".", ".."):
-        raise ValueError("No se puede borrar la carpeta del proyecto.")
-    parent, root = _inside(ctx, f"{path}/..")
-    entry = parent / name
+    parent, root = _inside(ctx, path.parent)
+    entry = parent / path.name
     if not os.path.lexists(entry):
         raise ValueError("El fichero no existe.")
     relative = _relative(entry, root)
     if entry.is_symlink() or not entry.is_dir():
         entry.unlink()
     elif any(entry.iterdir()):
-        if str(params.get("confirmPath") or "").strip() != relative:
+        if params.get("confirmPath") != relative:
             raise ValueError("La ruta de confirmación no coincide con la carpeta.")
         shutil.rmtree(entry)
     else:

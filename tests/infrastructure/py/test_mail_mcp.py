@@ -145,6 +145,7 @@ class MailMcpOperationsTest(unittest.TestCase):
     def test_send_email_usa_ssl_y_starttls_segun_puerto(self):
         smtp_ssl = MagicMock()
         smtp_ssl.__enter__.return_value = smtp_ssl
+        smtp_ssl.send_message.return_value = {}
         with patch.object(mail_mcp.smtplib, "SMTP_SSL", return_value=smtp_ssl) as mock_ssl:
             res = mail_mcp.tool_send_email(self.CFG, {"to": "dest@example.com", "subject": "Hola", "body": "Cuerpo"})
             self.assertTrue(res["sent"])
@@ -155,6 +156,7 @@ class MailMcpOperationsTest(unittest.TestCase):
         cfg_587 = {**self.CFG, "smtp_port": 587}
         smtp_tls = MagicMock()
         smtp_tls.__enter__.return_value = smtp_tls
+        smtp_tls.send_message.return_value = {}
         with patch.object(mail_mcp.smtplib, "SMTP", return_value=smtp_tls):
             mail_mcp.tool_send_email(cfg_587, {"to": "dest@example.com", "subject": "Hola", "body": "Cuerpo"})
             smtp_tls.starttls.assert_called_once()
@@ -195,6 +197,7 @@ class MailMcpOutboxAttachmentsTest(unittest.TestCase):
     def _smtp(self):
         smtp = MagicMock()
         smtp.__enter__.return_value = smtp
+        smtp.send_message.return_value = {}
         return smtp
 
     def test_send_email_adjunta_por_nombre_y_borra_tras_enviar(self):
@@ -212,6 +215,25 @@ class MailMcpOutboxAttachmentsTest(unittest.TestCase):
         self.assertEqual(parts["notas.txt"].get_content_type(), "text/plain")
         self.assertEqual(list(self.outbox.iterdir()), [])
 
+    def test_send_email_informa_del_rechazo_parcial_y_conserva_los_adjuntos(self):
+        attachment = self.outbox / "a.bin"
+        attachment.write_bytes(b"x")
+        refused = {"rechazado@example.com": (550, b"Unavailable")}
+        for port, transport in ((465, "SMTP_SSL"), (587, "SMTP")):
+            with self.subTest(port=port):
+                smtp = self._smtp()
+                smtp.send_message.return_value = refused
+                with patch.object(mail_mcp.smtplib, transport, return_value=smtp):
+                    result = mail_mcp.tool_send_email(
+                        {**self.CFG, "smtp_port": port},
+                        {**self.COMPOSE, "cc": "rechazado@example.com", "attachments": [attachment.name]},
+                    )
+                self.assertTrue(result["sent"])
+                self.assertTrue(result["partial"])
+                self.assertEqual(result["rejected_recipients"], {"rechazado@example.com": 550})
+                self.assertEqual(attachment.read_bytes(), b"x")
+                smtp.send_message.assert_called_once()
+
     def test_create_draft_borra_tras_guardar_y_un_fallo_conserva_los_adjuntos(self):
         (self.outbox / "a.bin").write_bytes(b"x")
         conn = MagicMock()
@@ -228,8 +250,8 @@ class MailMcpOutboxAttachmentsTest(unittest.TestCase):
 
         (self.outbox / "b.bin").write_bytes(b"y")
         smtp = self._smtp()
-        smtp.send_message.side_effect = OSError("smtp caído")
-        with patch.object(mail_mcp.smtplib, "SMTP_SSL", return_value=smtp), self.assertRaises(OSError):
+        smtp.send_message.side_effect = mail_mcp.smtplib.SMTPRecipientsRefused({"dest@example.com": (550, b"Unavailable")})
+        with patch.object(mail_mcp.smtplib, "SMTP_SSL", return_value=smtp), self.assertRaises(mail_mcp.smtplib.SMTPRecipientsRefused):
             mail_mcp.tool_send_email(self.CFG, {**self.COMPOSE, "attachments": ["b.bin"]})
         self.assertTrue((self.outbox / "b.bin").exists())
 

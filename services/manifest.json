@@ -25,11 +25,11 @@
       }
     },
     "mail": {
-      "version": "1.1.1",
+      "version": "1.1.2",
       "files": {
-        "mail_mcp_server.py": "104874f10436b3059f182b557ba4fa59a29225f0c38ce36a6d08caa43666a30b",
-        "README.md": "0b0962d3c6ba7667a573495b112f25390fea833f498ea889c744dde90142435c",
-        "service.json": "e1db8f9fb1a14b8800335dcea4854e3fe60e128908f279c5a7b080f4ed7b47f7"
+        "mail_mcp_server.py": "6343196f5980d2f5e9f291aad699cdca1c5c1700d8afb6fa3a17a2ecc8249b6f",
+        "README.md": "08f4803e0dd492e654ef34d0b2e72c46e7408d0238c693b94f1ff5b9dd377152",
+        "service.json": "e2888d33b3f6ba03997e6a2ded8541f59f30aed693c552b005233b6bff420883"
       }
     },
     "playwright": {

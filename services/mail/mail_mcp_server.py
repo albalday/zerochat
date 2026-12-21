@@ -557,19 +557,26 @@ def tool_send_email(cfg: dict, args: dict) -> dict:
             smtp.starttls(context=ctx)
             smtp.ehlo()
             smtp.login(cfg["user"], cfg["password"])
-            smtp.send_message(msg)
+            rejected = smtp.send_message(msg)
     else:
         with smtplib.SMTP_SSL(cfg["smtp_host"], port, timeout=NETWORK_TIMEOUT_SECONDS, context=ctx) as smtp:
             smtp.login(cfg["user"], cfg["password"])
-            smtp.send_message(msg)
-    return {
+            rejected = smtp.send_message(msg)
+    result = {
         "sent": True,
         "to": msg["To"],
         "cc": msg.get("Cc", ""),
         "subject": msg["Subject"],
         "message_id": msg["Message-ID"],
-        **_attachment_result(attachment_paths),
     }
+    if rejected:
+        return {
+            **result,
+            "partial": True,
+            "rejected_recipients": {address: code for address, (code, _) in rejected.items()},
+            "attachments": [path.name for path in attachment_paths],
+        }
+    return {**result, **_attachment_result(attachment_paths)}
 
 
 _COMPOSE_SCHEMA = {
@@ -640,7 +647,8 @@ TOOLS_DEFINITIONS = [
         "name": "send_email",
         "description": ("Send an email immediately via SMTP. "
                         f"To attach files, first copy them into {OUTBOX_DIR} (for example with run_command) and pass "
-                        "their file names in 'attachments'; they are deleted from that folder once the email is sent."),
+                        "their file names in 'attachments'. Attachments are deleted after all recipients are accepted. "
+                        "A partial send lists rejected_recipients and keeps attachments. Retry only rejected addresses."),
         "inputSchema": _COMPOSE_SCHEMA,
     },
 ]

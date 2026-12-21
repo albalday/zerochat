@@ -108,6 +108,8 @@
 
   /** Clave i18n para errores conocidos de zerochat/files/*; null si el error RPC ya trae mensaje útil. */
   function filesErrorKey(error) {
+    if (error?.code === 'FILE_DOWNLOAD_CHANGED') return 'files_error_download_changed';
+    if (error?.code === 'FILE_PROJECT_CHANGED') return 'files_error_project_changed';
     if (error?.status === 401) return 'files_error_login';
     if (error?.rpcError?.code === getMCP().PROJECT_GONE_CODE) return 'files_error_project_gone';
     if (error?.rpcError?.code === FILE_CONFLICT_CODE) return 'files_error_conflict';
@@ -182,6 +184,8 @@
   function resetPanelState() {
     panelState.view = 'overview';
     panelState.browse = { path: '', dirs: [], total: 0, truncated: false, error: '', editPath: false, newFolder: false, relocateFrom: '', seq: panelState.browse.seq + 1 };
+    panelState.files.listing = null;
+    panelState.files.seq++;
     panelState.files.statusText = '';
     panelState.files.statusError = false;
   }
@@ -348,6 +352,9 @@
     </div>`;
   }
 
+  // El parser HTML convierte los retornos de carro literales en saltos de línea.
+  const escapeFilePath = path => escapeHtml(path).replaceAll('\r', '&#13;');
+
   function buildFilesHtml(props) {
     const cwd = String(props?.project?.cwd || '');
     const files = panelState.files;
@@ -357,7 +364,7 @@
       const sep = index ? '<span class="project-crumb-sep" aria-hidden="true">/</span>' : '';
       const node = isLast
         ? `<span class="project-crumb project-crumb-current">${escapeHtml(crumb.label)}</span>`
-        : `<button type="button" class="project-crumb" data-files-crumb="${escapeHtml(crumb.path)}">${escapeHtml(crumb.label)}</button>`;
+        : `<button type="button" class="project-crumb" data-files-crumb="${escapeFilePath(crumb.path)}">${escapeHtml(crumb.label)}</button>`;
       return sep + node;
     }).join('');
 
@@ -370,7 +377,7 @@
       const isDir = entry.type === 'dir';
       const entryPath = childPath(files.listing.path, entry.name);
       const safeName = escapeHtml(entry.name);
-      const safePath = escapeHtml(entryPath);
+      const safePath = escapeFilePath(entryPath);
       const iconHtml = `<span class="project-files-icon">${Icons.get(isDir ? 'folder' : 'file-text', { size: 15 })}</span>`;
       const nameHtml = isDir
         ? `<button type="button" class="project-files-name project-files-dir" data-files-dir="${safePath}" title="${safeName}">${safeName}</button>`
@@ -473,20 +480,40 @@
     }
   }
 
+  function projectFileRequest() {
+    const { manager } = getMCP();
+    const serverUrl = manager.client?.url;
+    const cwd = panelState.props?.project?.cwd;
+    return (method, params) => {
+      const { status, serverInfo } = resolveDep('ChatState', './state.js').get('mcp');
+      if (status !== 'connected' || serverInfo?.cwd !== cwd || manager.client?.url !== serverUrl) {
+        throw Object.assign(new Error(t('files_error_project_changed')), { code: 'FILE_PROJECT_CHANGED' });
+      }
+      return manager.request(method, params, { recoverProject: false });
+    };
+  }
+
   /** Bytes de un fichero, pedidos por páginas en base64 hasta que el servidor dice que ha terminado. */
-  async function fetchFileBytes(path) {
+  async function fetchFileBytes(path, requestFile) {
     const pieces = [];
     let offset = 0;
+    let version;
     let name = path.split('/').pop();
     for (;;) {
-      const page = await request('zerochat/files/download', { path, offset });
+      const page = await requestFile('zerochat/files/download', { path, offset, ...(offset ? { version } : {}) });
       name = page.name || name;
       const binary = atob(page.data || '');
+      const next = offset + binary.length;
+      version ??= page.version;
+      if (!version || page.version !== version || next !== page.next || next > page.size
+          || page.done !== (next === page.size) || (!page.done && next === offset)) {
+        throw Object.assign(new Error(), { code: 'FILE_DOWNLOAD_CHANGED' });
+      }
       const bytes = new Uint8Array(binary.length);
       for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
       pieces.push(bytes);
-      if (page.done || page.next <= offset) break;
-      offset = page.next;
+      if (page.done) break;
+      offset = next;
     }
     return { name, blob: new Blob(pieces, { type: 'application/octet-stream' }) };
   }
@@ -505,6 +532,7 @@
     const cwd = panelState.props?.project?.cwd || '';
     if (!cwd) return null;
     const seq = ++panelState.files.seq;
+    if (panelState.files.project !== cwd) panelState.files.listing = null;
     panelState.files.project = cwd;
     panelState.files.path = relPath;
     panelState.files.statusText = t('files_loading');
@@ -537,15 +565,15 @@
     }
   }
 
-  async function downloadFileEntry(elements, relPath) {
+  async function downloadFileEntry(elements, relPath, requestFile = projectFileRequest()) {
     const name = relPath.split('/').pop();
     try {
       setFilesStatus(elements, t('files_downloading', { name }));
-      const file = await fetchFileBytes(relPath);
+      const file = await fetchFileBytes(relPath, requestFile);
       downloadFile(file.blob, file.name);
       setFilesStatus(elements, '');
     } catch (error) {
-      const key = filesErrorKey(error);
+      const key = error?.rpcError?.code === FILE_CONFLICT_CODE ? 'files_error_download_changed' : filesErrorKey(error);
       setFilesStatus(elements, key ? t(key) : errorReason(error), true);
     }
   }
@@ -555,12 +583,13 @@
    * y la borra con todo su contenido), como al borrar un proyecto. Después recarga la carpeta actual.
    */
   async function deleteFileEntry(elements, relPath, isDir) {
+    const requestFile = projectFileRequest();
     const Dialogs = getDialogs();
     let confirmPath = '';
     if (isDir) {
       const typed = await Dialogs.prompt(t('files_delete_dir_prompt', { path: relPath }), '', { type: 'warning' });
       if (typed === null) return;
-      confirmPath = typed.trim();
+      confirmPath = typed === relPath ? typed : typed.trim();
       if (confirmPath !== relPath) {
         setFilesStatus(elements, t('files_delete_dir_mismatch'), true);
         return;
@@ -569,7 +598,7 @@
       return;
     }
     try {
-      await request('zerochat/files/delete', { path: relPath, confirmPath });
+      await requestFile('zerochat/files/delete', { path: relPath, confirmPath });
       await loadFiles(elements, panelState.files.path);
     } catch (error) {
       const key = filesErrorKey(error);
@@ -578,9 +607,9 @@
   }
 
   /** Guarda el texto editado si el fichero sigue como se leyó (expected); el error lleva el mensaje para la pestaña. */
-  async function saveFileEntry(relPath, text, expected) {
+  async function saveFileEntry(relPath, text, expected, requestFile) {
     try {
-      return await request('zerochat/files/write', { path: relPath, text, expected });
+      return await requestFile('zerochat/files/write', { path: relPath, text, expected });
     } catch (error) {
       const key = filesErrorKey(error);
       const failure = new Error(key ? t(key) : errorReason(error));
@@ -590,12 +619,13 @@
   }
 
   async function openFileEntry(elements, relPath) {
+    const requestFile = projectFileRequest();
     const name = relPath.split('/').pop();
     try {
       let download = false;
       let expected = '';
       await resolveDep('ChatTextView', './text-view.js').openTextInNewTab(async () => {
-        const result = await request('zerochat/files/read', { path: relPath });
+        const result = await requestFile('zerochat/files/read', { path: relPath });
         if (result.binary || result.too_large) {
           download = true;
           return null;
@@ -605,12 +635,12 @@
       }, {
         title: name,
         loading: t('files_loading'),
-        onDownload: () => downloadFileEntry(elements, relPath),
+        onDownload: () => downloadFileEntry(elements, relPath, requestFile),
         onSave: async text => {
-          expected = (await saveFileEntry(relPath, text, expected)).sha256;
+          expected = (await saveFileEntry(relPath, text, expected, requestFile)).sha256;
         }
       });
-      if (download) await downloadFileEntry(elements, relPath);
+      if (download) await downloadFileEntry(elements, relPath, requestFile);
     } catch (error) {
       const key = filesErrorKey(error);
       setFilesStatus(elements, key ? t(key) : errorReason(error), true);
