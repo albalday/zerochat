@@ -50,4 +50,5 @@ Done when: los siete hallazgos de la auditoría estén corregidos, los textos ES
 Goal: reunir y aplicar mejoras para ZeroChat 12.0.
 Done when: se hayan completado las tareas acordadas y las validaciones aplicables.
 - [ ] M120-T1 Parametrizar el límite global de ejecuciones simultáneas de agentes, conservando 8 como valor predeterminado.
+- [ ] M120-T2 Crear una skill de sincronización con un mecanismo implementado mediante script, utilizable desde run_command y con espera del comando.
 
