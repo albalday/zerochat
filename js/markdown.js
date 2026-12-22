@@ -1,7 +1,7 @@
 /**
  * Módulo de parseo y renderizado de Markdown (ChatMarkdown) con soporte i18n.
  * Parser directo por bloques (Block Tokenizer).
- * - Soporta bloques de código con cabecera, botón de copia y botón de ejecución JS local.
+ * - Soporta bloques de código con cabecera, copia y vista previa para HTML y SVG.
  * - Soporta bloques de razonamiento <think>...</think> (DeepSeek-R1, QwQ, Ollama).
  * - Soporta listas, código inline, negrita, cursiva, encabezados, citas y enlaces.
  */
@@ -18,7 +18,7 @@
   const MAX_RESOLVED_RAG_IMAGES_CACHE = 100;
   const resolvedRagImagesCache = new Map();
   const inFlightRagReads = new Set();
-  const RAG_IMG_PLACEHOLDER = 'data:image/svg+xml,%3Csvg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1 1"%3E%3C/svg%3E';
+  const RAG_IMG_PLACEHOLDER = 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1 1"></svg>');
 
   const { escapeHtml, sanitizeUrl, validateLinkUrl, sanitizeImageUrl, resolveDep } = Utils;
   // Las URL de enlaces e imágenes se validan sobre texto ya escapado (parseTextMarkdown), así que
@@ -39,7 +39,6 @@
     return codes.length ? html.replace(CODE_PLACEHOLDER, (match, index) => codes[Number(index)] || '') : html;
   }
 
-  // Celdas de tabla: su código en línea ya lo apartó parseTextMarkdown.
   /**
    * Imagen Markdown: en línea (celdas de tabla) o como figura con su pie. Las rag-image:// se
    * muestran con un marcador hasta que attachContentListeners las carga. altText llega ya escapado
@@ -128,7 +127,6 @@
     const trimmed = rowStr.trim();
     if (!trimmed.includes('-')) return false;
     const cells = splitTableRow(trimmed);
-    if (cells.length === 0) return false;
     return cells.every(c => /^:?-+:?$/.test(c.trim()));
   }
 
@@ -514,30 +512,23 @@
       return keepBlock(`<blockquote>${parseInlineMarkdown(quoteLines.join('\n')).replace(/\n/g, '<br>')}</blockquote>`);
     });
 
-    // 7. Listas no ordenadas (- item o * item)
-    p = p.replace(/(?:^[ \t]*[*-][ \t]+.+(?:\n|$))+/gm, match => {
-      const listItems = match.trim().split('\n').map(line => {
-        const itemContent = line.replace(/^[ \t]*[*-][ \t]+/, '');
-        return `<li>${parseInlineMarkdown(itemContent)}</li>`;
+    // 7. Listas ordenadas y no ordenadas
+    function renderList(match, tag) {
+      const items = match.trim().split('\n').map(line => {
+        const content = line.replace(/^[ \t]*(?:[*-]|\d+\.)[ \t]+/, '');
+        return `<li>${parseInlineMarkdown(content)}</li>`;
       }).join('');
-      return keepBlock(`<ul>${listItems}</ul>`);
-    });
+      return keepBlock(`<${tag}>${items}</${tag}>`);
+    }
+    p = p.replace(/(?:^[ \t]*[*-][ \t]+.+(?:\n|$))+/gm, match => renderList(match, 'ul'));
+    p = p.replace(/(?:^[ \t]*\d+\.[ \t]+.+(?:\n|$))+/gm, match => renderList(match, 'ol'));
 
-    // 8. Listas ordenadas (1. item)
-    p = p.replace(/(?:^[ \t]*\d+\.[ \t]+.+(?:\n|$))+/gm, match => {
-      const listItems = match.trim().split('\n').map(line => {
-        const itemContent = line.replace(/^[ \t]*\d+\.[ \t]+/, '');
-        return `<li>${parseInlineMarkdown(itemContent)}</li>`;
-      }).join('');
-      return keepBlock(`<ol>${listItems}</ol>`);
-    });
-
-    // 9. Imágenes dedicadas en su propia línea (<figure>)
+    // 8. Imágenes dedicadas en su propia línea (<figure>)
     p = p.replace(STANDALONE_IMAGE_RE, (match, altText, url) => (
       sanitizeImageUrl(url) ? keepBlock(renderImage(altText, url, false)) : altText
     ));
 
-    // 10. Párrafos y restauración de bloques y código en línea
+    // 9. Párrafos y restauración de bloques y código en línea
     const chunks = p.split(/\n{2,}/);
     return restoreInlineCode(chunks.map(chunk => {
       const trimmed = chunk.trim();
@@ -793,7 +784,7 @@
 
   /**
    * Activa el contenido generado por parseMarkdown y las tarjetas de herramientas: copiar y
-   * ejecutar código, plegar tarjetas y cargar las imágenes de la base de conocimiento. Es seguro
+   * previsualizar código, plegar tarjetas y cargar las imágenes de la base de conocimiento. Es seguro
    * llamarla varias veces sobre el mismo contenedor.
    */
   function attachContentListeners(container) {
