@@ -17,6 +17,7 @@
 
   const MAX_RESOLVED_RAG_IMAGES_CACHE = 100;
   const resolvedRagImagesCache = new Map();
+  const inFlightRagReads = new Set();
   const RAG_IMG_PLACEHOLDER = 'data:image/svg+xml,%3Csvg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1 1"%3E%3C/svg%3E';
 
   const { escapeHtml, sanitizeUrl, validateLinkUrl, sanitizeImageUrl, resolveDep } = Utils;
@@ -57,14 +58,18 @@
     const img = `<img class="${classes}" ${source} alt="${alt}" title="${title}" loading="lazy" />`;
     if (inline) return img;
     const caption = altText && !altText.trim().startsWith('#img') ? `<figcaption class="chat-image-caption">${altText.trim()}</figcaption>` : '';
-    return `\n<figure class="chat-image-figure">${img}${caption}</figure>\n`;
+    return `<figure class="chat-image-figure">${img}${caption}</figure>`;
   }
 
-  // Las imágenes y la etiqueta de apertura de los enlaces se apartan mientras se aplican
-  // negrita y cursiva, para que *, _ o __ de una URL no inserten etiquetas en sus atributos.
+  // Las imágenes y la etiqueta de apertura de los enlaces se apartan antes de normalizar
+  // matemáticas y aplicar negrita/cursiva, para no alterar sus URL ni sus atributos.
   const MARKUP_PLACEHOLDER = /\u0001(\d+)\u0001/g;
+  const BALANCED_URL_SOURCE = '[^()\\s]*(?:\\([^()\\s]*\\)[^()\\s]*)*';
+  const INLINE_IMAGE_RE = new RegExp(`!\\[([^\\]]*)\\]\\((?!\\))(${BALANCED_URL_SOURCE})\\)`, 'gi');
+  const INLINE_LINK_RE = new RegExp(`\\[([^\\]]+)\\]\\((?!\\))(${BALANCED_URL_SOURCE})\\)`, 'g');
+  const STANDALONE_IMAGE_RE = new RegExp(`^[ \\t]*!\\[([^\\]]*)\\]\\((?!\\))(${BALANCED_URL_SOURCE})\\)[ \\t]*$`, 'gim');
 
-  function parseInlineMarkdown(text, { inlineImages = true } = {}) {
+  function parseInlineMarkdown(text) {
     if (!text) return '';
     const markup = [];
     const keep = html => {
@@ -72,14 +77,16 @@
       return `\u0001${markup.length - 1}\u0001`;
     };
     let p = text;
-    // Imágenes: ![alt](url)
-    p = p.replace(/!\[([^\]]*)\]\(([^)]+)\)/gi, (match, altText, url) => keep(renderImage(altText, url, inlineImages)));
-    // Enlaces: [texto](url); el texto del enlace sí recibe negrita y cursiva.
-    p = p.replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, (match, linkText, url) => {
+    // Imágenes en línea: ![alt](url)
+    p = p.replace(INLINE_IMAGE_RE, (match, altText, url) => keep(renderImage(altText, url, true)));
+    // Enlaces: [texto](url); el texto del enlace sí recibe matemáticas, negrita y cursiva.
+    p = p.replace(INLINE_LINK_RE, (match, linkText, url) => {
       const safeHref = validateLinkUrl(url);
       if (!safeHref) return linkText;
       return `${keep(`<a href="${safeHref}" target="_blank" rel="noopener noreferrer">`)}${linkText}</a>`;
     });
+    // Notación matemática y LaTeX a Unicode (con las URL de imágenes y enlaces ya apartadas)
+    p = normalizeMathNotation(p);
     // Negrita y cursiva
     p = p.replace(/\*\*\*(.*?)\*\*\*/g, '<strong><em>$1</em></strong>');
     p = p.replace(/\*\*(.*?)\*\*/g, '<strong>$1</strong>');
@@ -198,11 +205,11 @@
     return html;
   }
 
-  // Las tablas ya llevan su formato inline; se apartan hasta los párrafos para que las reglas
-  // del bloque no vuelvan a aplicarse sobre su HTML.
-  const TABLE_PLACEHOLDER = /\u0002(\d+)\u0002/g;
+  // Los elementos de bloque renderizados se apartan rodeados de salto doble para que ni las reglas
+  // posteriores vuelvan a procesar su HTML ni queden pegados dentro de un <p> sin línea en blanco.
+  const BLOCK_ONLY_PLACEHOLDER = /^\u0002(\d+)\u0002$/;
 
-  function parseMarkdownTables(text, tables) {
+  function parseMarkdownTables(text, keepBlock) {
     const lines = text.split('\n');
     const result = [];
     let i = 0;
@@ -222,8 +229,7 @@
           i++;
         }
 
-        tables.push(renderTableHtml(headerRow, delimiterRow, bodyRows));
-        result.push(`\n\u0002${tables.length - 1}\u0002\n`);
+        result.push(keepBlock(renderTableHtml(headerRow, delimiterRow, bodyRows)));
         continue;
       }
 
@@ -465,102 +471,80 @@
   function parseTextMarkdown(text) {
     if (!text) return '';
 
-    // \u0000-\u0002 marcan los fragmentos apartados (código, marcado en línea, tablas): el texto no los trae.
+    // \u0000-\u0002 marcan los fragmentos apartados (código, marcado en línea, bloques): el texto no los trae.
     let p = escapeHtml(text).replace(/[\u0000-\u0002]/g, '');
     const codes = [];
+    const blocks = [];
+    const keepBlock = html => {
+      blocks.push(html);
+      return `\n\n\u0002${blocks.length - 1}\u0002\n\n`;
+    };
 
-    // Reglas horizontales (---, ***, ___)
-    p = p.replace(/^[ \t]*(?:---|\*\*\*|___)[ \t]*$/gm, '<hr>');
-
-  const thoughtTitle = I18n.t('md_thought_title');
-  const thoughtReasoning = I18n.t('md_thought_reasoning');
-
-    // 1. Bloques de pensamiento <think>...</think>, <thought>...</thought>, <reasoning>...</reasoning>
-    p = p.replace(/&lt;(think|thought|reasoning)&gt;([\s\S]*?)&lt;\/\1&gt;/gi, function (match, tag, thought) {
-      return `
-        <details class="thought-block" open>
-          <summary class="thought-summary">
-            <span>${thoughtTitle}</span>
-          </summary>
-          <div class="thought-content">${thought.trim().replace(/\n/g, '<br>')}</div>
-        </details>
-      `;
-    });
-
-    p = p.replace(/&lt;(think|thought|reasoning)&gt;([\s\S]*)$/gi, function (match, tag, thought) {
-      return `
-        <details class="thought-block" open>
-          <summary class="thought-summary">
-            <span>${thoughtReasoning}</span>
-          </summary>
-          <div class="thought-content">${thought.trim().replace(/\n/g, '<br>')}</div>
-        </details>
-      `;
-    });
-
-    // 2. Código inline `código`
+    // 1. Código inline `código` (antes de cualquier otra regla para que <think>, --- o # sean literales)
     p = protectInlineCode(p, codes);
 
-    // 2b. Normalización de notación matemática y LaTeX a Unicode fuera de código inline
-    p = normalizeMathNotation(p);
+    // 2. Bloques de pensamiento <think>...</think>, <thought>...</thought>, <reasoning>...</reasoning>
+    const thoughtTitle = I18n.t('md_thought_title');
+    const thoughtReasoning = I18n.t('md_thought_reasoning');
+    const renderThought = (title, thought) => keepBlock(
+      `<details class="thought-block" open><summary class="thought-summary"><span>${title}</span></summary><div class="thought-content">${thought.trim().replace(/\n/g, '<br>')}</div></details>`
+    );
+    p = p.replace(/&lt;(think|thought|reasoning)&gt;([\s\S]*?)&lt;\/\1&gt;/gi, (match, tag, thought) =>
+      renderThought(thoughtTitle, thought)
+    );
+    p = p.replace(/(?:^|\n)[ \t]*&lt;(think|thought|reasoning)&gt;([\s\S]*)$/i, (match, tag, thought) =>
+      renderThought(thoughtReasoning, thought)
+    );
 
-    // 3. Tablas Markdown (GFM Tables)
-    const tables = [];
-    p = parseMarkdownTables(p, tables);
+    // 3. Reglas horizontales (---, ***, ___)
+    p = p.replace(/^[ \t]*(?:---|\*\*\*|___)[ \t]*$/gm, () => keepBlock('<hr>'));
 
-    // 4. Encabezados (# Titulo)
-    p = p.replace(/^### (.*$)/gm, '<h3>$1</h3>');
-    p = p.replace(/^## (.*$)/gm, '<h2>$1</h2>');
-    p = p.replace(/^# (.*$)/gm, '<h1>$1</h1>');
+    // 4. Tablas Markdown (GFM Tables)
+    p = parseMarkdownTables(p, keepBlock);
 
-    // 5. Citas / Blockquotes (> texto)
-    // El texto ya está escapado (parseTextMarkdown): el > de la cita llega como &gt;.
-    p = p.replace(/^&gt; (.*$)/gm, '<blockquote>$1</blockquote>');
+    // 5. Encabezados (# Titulo)
+    p = p.replace(/^(#{1,3}) (.*)$/gm, (match, hashes, title) => {
+      const tag = `h${hashes.length}`;
+      return keepBlock(`<${tag}>${parseInlineMarkdown(title)}</${tag}>`);
+    });
 
-    // 6. Listas no ordenadas (- item o * item)
-    p = p.replace(/(?:^[ \t]*[*-][ \t]+.+(?:\n|$))+/gm, function (match) {
-      const lines = match.trim().split('\n');
-      const listItems = lines.map(line => {
+    // 6. Citas / Blockquotes (> texto); el > ya llega escapado como &gt;.
+    p = p.replace(/(?:^&gt;(?: .*)?(?:\n|$))+/gm, match => {
+      const quoteLines = match.replace(/\n$/, '').split('\n').map(line => line.replace(/^&gt; ?/, ''));
+      return keepBlock(`<blockquote>${parseInlineMarkdown(quoteLines.join('\n')).replace(/\n/g, '<br>')}</blockquote>`);
+    });
+
+    // 7. Listas no ordenadas (- item o * item)
+    p = p.replace(/(?:^[ \t]*[*-][ \t]+.+(?:\n|$))+/gm, match => {
+      const listItems = match.trim().split('\n').map(line => {
         const itemContent = line.replace(/^[ \t]*[*-][ \t]+/, '');
-        return `<li>${itemContent}</li>`;
+        return `<li>${parseInlineMarkdown(itemContent)}</li>`;
       }).join('');
-      return `<ul>${listItems}</ul>\n`;
+      return keepBlock(`<ul>${listItems}</ul>`);
     });
 
-    // 7. Listas ordenadas (1. item)
-    p = p.replace(/(?:^[ \t]*\d+\.[ \t]+.+(?:\n|$))+/gm, function (match) {
-      const lines = match.trim().split('\n');
-      const listItems = lines.map(line => {
+    // 8. Listas ordenadas (1. item)
+    p = p.replace(/(?:^[ \t]*\d+\.[ \t]+.+(?:\n|$))+/gm, match => {
+      const listItems = match.trim().split('\n').map(line => {
         const itemContent = line.replace(/^[ \t]*\d+\.[ \t]+/, '');
-        return `<li>${itemContent}</li>`;
+        return `<li>${parseInlineMarkdown(itemContent)}</li>`;
       }).join('');
-      return `<ol>${listItems}</ol>\n`;
+      return keepBlock(`<ol>${listItems}</ol>`);
     });
 
-    // 8. Imágenes Markdown, enlaces, negrita y cursiva
-    p = parseInlineMarkdown(p, { inlineImages: false });
-    if (tables.length) p = p.replace(TABLE_PLACEHOLDER, (match, index) => tables[Number(index)] || '');
+    // 9. Imágenes dedicadas en su propia línea (<figure>)
+    p = p.replace(STANDALONE_IMAGE_RE, (match, altText, url) => (
+      sanitizeImageUrl(url) ? keepBlock(renderImage(altText, url, false)) : altText
+    ));
 
-    // 12. Párrafos y saltos de línea
+    // 10. Párrafos y restauración de bloques y código en línea
     const chunks = p.split(/\n{2,}/);
     return restoreInlineCode(chunks.map(chunk => {
       const trimmed = chunk.trim();
       if (!trimmed) return '';
-      if (
-        trimmed.startsWith('<h1') ||
-        trimmed.startsWith('<h2') ||
-        trimmed.startsWith('<h3') ||
-        trimmed.startsWith('<ul') ||
-        trimmed.startsWith('<ol') ||
-        trimmed.startsWith('<blockquote') ||
-        trimmed.startsWith('<details') ||
-        trimmed.startsWith('<figure') ||
-        trimmed.startsWith('<hr') ||
-        trimmed.startsWith('<div class="table-container"')
-      ) {
-        return trimmed;
-      }
-      return `<p>${trimmed.replace(/\n/g, '<br>')}</p>`;
+      const blockMatch = trimmed.match(BLOCK_ONLY_PLACEHOLDER);
+      if (blockMatch) return blocks[Number(blockMatch[1])] || '';
+      return `<p>${parseInlineMarkdown(trimmed).replace(/\n/g, '<br>')}</p>`;
     }).filter(Boolean).join(''), codes);
   }
 
@@ -727,17 +711,26 @@
     }
     const reference = Utils.parseRagImageRef(ref);
     if (!reference) return null;
-    const imageRecord = await findRagImage(reference);
-    if (!imageRecord?.dataUrl) return null;
-    resolvedRagImagesCache.set(ref, imageRecord.dataUrl);
-    while (resolvedRagImagesCache.size > MAX_RESOLVED_RAG_IMAGES_CACHE) {
-      resolvedRagImagesCache.delete(resolvedRagImagesCache.keys().next().value);
+    const readToken = { documentId: reference.documentId, invalidated: false };
+    inFlightRagReads.add(readToken);
+    try {
+      const imageRecord = await findRagImage(reference);
+      if (!imageRecord?.dataUrl || readToken.invalidated) return null;
+      resolvedRagImagesCache.set(ref, imageRecord.dataUrl);
+      while (resolvedRagImagesCache.size > MAX_RESOLVED_RAG_IMAGES_CACHE) {
+        resolvedRagImagesCache.delete(resolvedRagImagesCache.keys().next().value);
+      }
+      return imageRecord.dataUrl;
+    } finally {
+      inFlightRagReads.delete(readToken);
     }
-    return imageRecord.dataUrl;
   }
 
   /** Vacía la caché de imágenes RAG resueltas (todas, o solo las de un documento borrado). */
   function clearRagImagesCache(documentId = null) {
+    for (const token of inFlightRagReads) {
+      if (!documentId || token.documentId === documentId) token.invalidated = true;
+    }
     if (!documentId) {
       resolvedRagImagesCache.clear();
       return;
