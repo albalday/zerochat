@@ -174,7 +174,10 @@
     const serverRunStart = Boolean(overrides.serverRun);
     State.saveSessionMetadata(session);
     try {
-      await Storage.saveConversation(session, history, { deferLocal: serverRunStart });
+      const saved = await Storage.saveConversation(session, history, { deferLocal: serverRunStart });
+      if (Number.isFinite(saved?.updatedAt) && saved.updatedAt !== session.updatedAt) {
+        State.saveSessionMetadata({ ...session, updatedAt: saved.updatedAt });
+      }
       cleanSession = { id: sessionId, signature };
     } catch (error) {
       console.warn('[ConversationService] Could not save conversation:', error);
@@ -251,7 +254,7 @@
    * no un cambio: solo se sustituyen los mensajes y la cabecera, y siguen abiertos los diálogos, paneles y
    * adjuntos (al vaciar los avisos se cerraba, p. ej., la petición de un secreto a medio escribir).
    */
-  async function reloadActiveSession(options) {
+  async function reloadActiveSession(options, { force = false } = {}) {
     const sessionId = getActiveSessionId();
     const seq = ++reloadSessionSeq;
     const loaded = await readConversation(sessionId);
@@ -259,7 +262,7 @@
     // Mientras se leía pudo cambiarse de conversación, empezar una inferencia o llegar una recarga más reciente.
     if (seq !== reloadSessionSeq || getActiveSessionId() !== sessionId || getState().isConversationBusy()) return false;
     const current = getSavedSessions().find(session => session.id === sessionId);
-    if (current?.updatedAt && loaded.conversation.updatedAt && loaded.conversation.updatedAt < current.updatedAt) return false;
+    if (!force && current?.updatedAt && loaded.conversation.updatedAt && loaded.conversation.updatedAt < current.updatedAt) return false;
     getState().replaceMessages(loaded.history);
     recordLoadedConversation(loaded.conversation, loaded.history);
     options.renderSessionMessages(getHistory());

@@ -432,13 +432,13 @@
    */
   const localWins = (local, remote) => !local.synced && !local.messagesPending && (local.updatedAt || 0) >= (remote.updatedAt || 0);
 
-  /** Marca como sincronizada la copia local si sigue siendo la que se subió (`updatedAt`). */
-  function markSynced(sessionId, updatedAt) {
+  /** Marca como sincronizada la copia local si sigue siendo la que se subió (`expectedUpdatedAt`) y adopta la fecha del servidor. */
+  function markSynced(sessionId, expectedUpdatedAt, syncedUpdatedAt = expectedUpdatedAt) {
     return attempt('save the conversation', async db => {
       const tx = db.transaction(STORES.conversations, 'readwrite');
       const store = tx.objectStore(STORES.conversations);
       const record = await requestResult(store.get(sessionId));
-      if (record && record.updatedAt === updatedAt) store.put({ ...record, synced: true });
+      if (record && record.updatedAt === expectedUpdatedAt) store.put({ ...record, updatedAt: syncedUpdatedAt, synced: true });
       await transactionDone(tx);
     });
   }
@@ -558,6 +558,7 @@
     const nextPrefix = buildSyncedPrefix(preparedMessages);
     if (nextPrefix) syncedPrefixByConv.set(sessionMeta.id, nextPrefix);
     else syncedPrefixByConv.delete(sessionMeta.id);
+    return saved?.conversation || null;
   }
 
   /**
@@ -568,8 +569,9 @@
     for (const record of records) {
       try {
         const { history, ...header } = await readLocalConversation(record.id);
-        await uploadConversation(header, history);
-        await markSynced(header.id, header.updatedAt);
+        const serverSaved = await uploadConversation(header, history);
+        const syncedAt = Number.isFinite(serverSaved?.updatedAt) ? serverSaved.updatedAt : header.updatedAt;
+        await markSynced(header.id, header.updatedAt, syncedAt);
       } catch (error) {
         console.warn(`[ChatStorage] Could not upload conversation ${record.id}:`, error);
       }
@@ -800,25 +802,28 @@
     const meta = { ...sessionMeta, updatedAt: sessionMeta.updatedAt || Date.now() };
     const preparedMessages = await prepareMessagesForStorage(messages);
     const localWrite = writeLocalConversation(meta, preparedMessages);
+    let syncedAt = meta.updatedAt;
     if (isBackendConnected()) {
       if (deferLocal) {
         const backgroundWrite = localWrite.then(
           () => true,
           error => { console.warn('[ChatStorage] Background local save failed:', error); return false; }
         );
-        await uploadConversation(meta, preparedMessages);
+        const serverSaved = await uploadConversation(meta, preparedMessages);
+        if (Number.isFinite(serverSaved?.updatedAt)) syncedAt = serverSaved.updatedAt;
         // markSynced espera a que localWrite escriba meta.updatedAt en IndexedDB para evitar la carrera.
         backgroundWrite
-          .then(ok => (ok ? markSynced(meta.id, meta.updatedAt) : null))
+          .then(ok => (ok ? markSynced(meta.id, meta.updatedAt, syncedAt) : null))
           .catch(error => console.warn('[ChatStorage] Background markSynced failed:', error));
       } else {
-        await Promise.all([localWrite, uploadConversation(meta, preparedMessages)]);
-        await markSynced(meta.id, meta.updatedAt);
+        const [, serverSaved] = await Promise.all([localWrite, uploadConversation(meta, preparedMessages)]);
+        if (Number.isFinite(serverSaved?.updatedAt)) syncedAt = serverSaved.updatedAt;
+        await markSynced(meta.id, meta.updatedAt, syncedAt);
       }
     } else {
       await localWrite;
     }
-    return true;
+    return { saved: true, updatedAt: syncedAt };
   }
 
   /**

@@ -207,6 +207,18 @@ test('ConversationService - reloadActiveSession descarta lecturas atrasadas fuer
   assert.equal(State.get('messages')[1].content, 'paso 2');
 });
 
+test('ConversationService - reloadActiveSession con force: true recarga aunque el reloj cliente dejara updatedAt mayor', async t => {
+  await setupBranch(t);
+  State.saveSessionMetadata({ id: 'parent_sess_1', title: 'Nueva', createdAt: 1, updatedAt: 99999 });
+  t.mock.method(Storage, 'getConversation', async () => ({
+    id: 'parent_sess_1', title: 'Servidor', createdAt: 1, updatedAt: 500,
+    history: [{ id: 's', role: 'system', content: 'sys' }, { id: 'u', role: 'user', content: '/usage' }, { id: 'a', role: 'assistant', content: 'ok' }]
+  }));
+  assert.equal(await ConversationService.reloadActiveSession(appOptions()), false);
+  assert.equal(await ConversationService.reloadActiveSession(appOptions(), { force: true }), true);
+  assert.equal(State.get('messages').at(-1).content, 'ok');
+});
+
 test('ConversationService - createConversationBranch respeta estado ocupado, parada manual y ofrece historial completo si falla el resumen', async t => {
   t.mock.method(console, 'warn', () => {});
   {

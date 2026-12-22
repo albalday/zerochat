@@ -813,3 +813,30 @@ test('Storage - clearAllStorage tolera Service Worker no disponible e informa er
     else delete global.navigator;
   }
 });
+
+test('Storage.saveConversation adopta en local el updatedAt devuelto por el servidor aunque el reloj cliente vaya adelantado', async t => {
+  const MCP = require('../../js/mcp.js');
+  await clearConversations(Storage);
+  let connected = true;
+  t.mock.method(MCP.manager, 'isConnected', () => connected);
+  t.mock.method(MCP.manager, 'request', async (method, params) => {
+    if (method === 'zerochat/conversations/save') {
+      return { conversation: { ...params.conversation, updatedAt: 5000 } };
+    }
+    throw new Error(`Unexpected RPC ${method}`);
+  });
+
+  try {
+    const res = await Storage.saveConversation(
+      { id: 'clock_skew_conv', title: 'Clock', createdAt: 1000, updatedAt: 99999 },
+      [{ id: 'm1', role: 'user', content: '/usage' }]
+    );
+    assert.deepEqual(res, { saved: true, updatedAt: 5000 });
+    connected = false;
+    const list = await Storage.getConversationsList();
+    assert.equal(list.find(c => c.id === 'clock_skew_conv')?.updatedAt, 5000);
+  } finally {
+    connected = false;
+    await clearConversations(Storage);
+  }
+});

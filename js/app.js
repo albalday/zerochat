@@ -866,7 +866,7 @@
           // Esperar al usuario o fallar ya lo avisa el recuento de atención.
           const finishedRun = serverRuns.find(run => run.conversationId === activeId);
           if (!ServerRun.needsAttention(finishedRun?.status)) TabAlert.notifyDone();
-          ConversationService.reloadActiveSession(getConversationServiceOptions())
+          ConversationService.reloadActiveSession(getConversationServiceOptions(), { force: true })
             .catch(error => console.warn('[App] Could not reload completed server conversation:', error));
         }
         if (finishedIds.length === 1 && finishedIds[0] === activeId) return;

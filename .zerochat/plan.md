@@ -51,4 +51,5 @@ Goal: reunir y aplicar mejoras para ZeroChat 12.0.
 Done when: se hayan completado las tareas acordadas y las validaciones aplicables.
 - [ ] M120-T1 Parametrizar el límite global de ejecuciones simultáneas de agentes, conservando 8 como valor predeterminado.
 - [ ] M120-T2 Crear una skill de sincronización con un mecanismo implementado mediante script, utilizable desde run_command y con espera del comando.
+- [x] M120-T3 Corregir el refresco en vivo del chat tras finalizar una ejecución rápida en servidor (como comandos / de CLI) cuando el reloj del cliente va adelantado respecto al del servidor: buildSessionMetadata usa Date.now() del navegador mientras el backend guarda updated_at con la hora del servidor, por lo que reloadActiveSession y hasNewerSavedSteps descartan la recarga si el desfase supera la duración del turno. Posible solución: actualizar updatedAt en el estado local con el updated_at devuelto por el servidor al guardar (zerochat/conversations/save) o forzar la recarga en reloadActiveSession cuando finaliza un serverRun sin bloquearla por comparación de relojes. (2026-12-22)
 
