@@ -3,8 +3,8 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Proyecto y aprendizaje · ZeroChat 11.x Docs</title>
-  <meta name="description" content="Proyecto personal de aprendizaje, lecciones de desarrollo y evolución hasta ZeroChat 11.x como harness agéntico completo.">
+  <title>Proyecto y aprendizaje · ZeroChat 12.x Docs</title>
+  <meta name="description" content="Proyecto personal de aprendizaje, lecciones de desarrollo y paso a producción en ZeroChat 12.x como harness agéntico y frontend de desarrollo con IA.">
   <link rel="stylesheet" href="help.css">
 </head>
 <body>
@@ -13,7 +13,7 @@
       <div class="header-top">
         <a href="index.html" class="logo-badge">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 17l6-6-6-6M12 19h8"/></svg>
-          ZeroChat 11.x Docs
+          ZeroChat 12.x Docs
         </a>
         <div class="header-actions">
           <a href="en/learning.html" class="top-nav-link" lang="en">English</a>
@@ -21,7 +21,7 @@
         </div>
       </div>
       <h1>Proyecto y aprendizaje</h1>
-      <p class="subtitle">Proyecto personal de aprendizaje, lecciones de desarrollo y salto a ZeroChat 11.x.</p>
+      <p class="subtitle">Proyecto personal de aprendizaje, lecciones de desarrollo y paso a producción en ZeroChat 12.x.</p>
     </header>
 
     <main>
@@ -86,11 +86,13 @@
 
     <section class="card">
       <h2>5. Orientación actual, estado y uso</h2>
-      <p>El salto a la versión <strong>11.0</strong> marca el punto en que ZeroChat deja de ser solo un cliente de chat para convertirse en un <strong>harness agéntico completo</strong> que ya se utiliza en la práctica para <strong>automatizar tareas periódicas</strong>, eligiendo el modelo adecuado en cada caso (local —OpenAI-compatible u Ollama— o remoto):</p>
+      <p>El salto a la versión <strong>12.0</strong> marca el paso a <strong>versión de producción</strong>: ZeroChat ya se utiliza a diario tanto para varios <strong>agentes diarios automatizados</strong> como <strong>frontend de desarrollo con IA</strong>, gestionando desde una sola interfaz los agentes externos (<strong>Claude Code, Codex, agy y Copilot</strong>) en lugar de trabajar directamente con sus interfaces CLI, de modo que el desarrollo y el mantenimiento pueden hacerse también desde el móvil.</p>
+      <p>El mismo entorno cubre cuatro usos habituales, eligiendo el modelo o agente CLI adecuado en cada caso (local —OpenAI-compatible u Ollama—, remoto o CLI):</p>
       <ul>
         <li><strong>Chat ligero en el navegador</strong> sin instalación ni acceso al disco, con RAG local y WebLLM;</li>
         <li><strong>Entorno de trabajo con servidor local</strong>: proyectos con ficheros, comandos, servicios MCP (correo IMAP/SMTP, búsqueda Brave, navegador Playwright con sesiones persistentes, secretos por proyecto) y gestión por hitos;</li>
-        <li><strong>Automatización periódica y orquestación de agentes</strong>: tareas programadas con <code>cron</code> y <code>--run-file</code>, perfil de respaldo automático (<code>fallbackProfile</code>), agentes controladores que coordinan workers, ejecuciones en segundo plano y una bandeja de supervisión humana (HITL) accesible desde el escritorio o el móvil.</li>
+        <li><strong>Frontend unificado de desarrollo con IA</strong>: gestión de perfiles CLI (<code>claude-cli</code>, <code>codex-cli</code>, <code>agy-cli</code> y <code>copilot-cli</code>) con reglas de permisos del proyecto, historial centralizado y acceso desde escritorio o móvil;</li>
+        <li><strong>Automatización diaria y orquestación de agentes</strong>: tareas programadas con <code>cron</code> y <code>--run-file</code>, perfil de respaldo automático (<code>fallbackProfile</code>), agentes controladores que coordinan workers, ejecuciones en segundo plano y una bandeja de supervisión humana (HITL) accesible desde el escritorio o el móvil.</li>
       </ul>
       <p>Sigue siendo un proyecto personal publicado con licencia MIT: cualquiera puede usarlo, modificarlo o reutilizar sus partes si le sirven, sin soporte ni garantía. Esta ayuda describe lo implementado y no anuncia una hoja de ruta.</p>
     </section>
@@ -106,7 +108,7 @@
     </nav>
 
     <footer>
-      <p>ZeroChat 11.x · Proyecto y aprendizaje</p>
+      <p>ZeroChat 12.x · Proyecto y aprendizaje</p>
     </footer>
   </div>
 </body>
