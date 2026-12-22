@@ -45,3 +45,9 @@ Done when: los siete hallazgos de la auditoría estén corregidos, los textos ES
 
 ## M119 Refactorización de py/run_mode/state.py en tres módulos: closed 2026-12-21
 
+
+## M120 Mejoras 12.0
+Goal: reunir y aplicar mejoras para ZeroChat 12.0.
+Done when: se hayan completado las tareas acordadas y las validaciones aplicables.
+- [ ] M120-T1 Parametrizar el límite global de ejecuciones simultáneas de agentes, conservando 8 como valor predeterminado.
+
