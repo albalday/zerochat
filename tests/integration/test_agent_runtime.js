@@ -19,18 +19,24 @@ test('AgentRuntime - cancelar mientras se autoriza no guarda un permiso permanen
   const security = require('../../js/tool-security.js');
   const registry = new ToolRegistry();
   const controller = new AbortController();
-  registry.registerTool(makeTool({ name: 'mcp_test_cancelled', category: 'mcp', execute: async () => assert.fail('Cancelled tool executed') }));
-  const previous = security.manager.setToolPolicy;
-  let saved = false;
-  security.manager.setToolPolicy = () => { saved = true; };
+  const challenge = { requiresAuthorization: true, challengeId: 'test-challenge' };
+  registry.registerTool(makeTool({ name: 'mcp_test_cancelled', category: 'mcp', execute: async () => challenge }));
+  const previousClient = security.manager.mcpClient;
+  security.manager.mcpClient = {};
+  const authorize = t.mock.method(security.manager, 'authorizeChallenge', async () => ({ authorized: true }));
+  const request = t.mock.fn(async () => { controller.abort(); return 'allow_always'; });
   try {
     const result = await new ToolExecutor(registry).executeToolCall({ function: { name: 'mcp_test_cancelled', arguments: '{}' } }, {
       signal: controller.signal,
-      requestToolAuthorization: async () => { controller.abort(); return 'allow_always'; }
+      requestToolAuthorization: request
     });
     assert.equal(result.success, false);
-    assert.equal(saved, false);
-  } finally { security.manager.setToolPolicy = previous; }
+    assert.equal(result.error, 'Tool execution cancelled.');
+    assert.equal(request.mock.callCount(), 1);
+    assert.equal(request.mock.calls[0].arguments[1].challengeId, challenge.challengeId);
+    assert.equal(controller.signal.aborted, true);
+    assert.equal(authorize.mock.callCount(), 0);
+  } finally { security.manager.mcpClient = previousClient; }
 });
 
 test('AgentRuntime - formatToolCallResult tolera elementos no objeto, adjunta la primera imagen válida y respeta MIME y tope N/N+1', () => {
@@ -402,7 +408,8 @@ test('AgentRuntime - suma el consumo de todas las llamadas al modelo del turno y
 test('AgentRuntime - reenvía el razonamiento de cada paso dentro del turno, no lo guarda y si se rechaza deja de enviarlo', async t => {
   const ChatEngine = require('../../js/chat-engine.js');
   const registry = new ToolRegistry();
-  registry.registerTool(makeTool({ name: 'lookup', execute: async () => ({ ok: true }) }));
+  const toolOutput = 'Resultado '.repeat(450);
+  registry.registerTool(makeTool({ name: 'lookup', execute: async () => toolOutput }));
 
   const sent = [];
   let step = 0;
@@ -414,18 +421,22 @@ test('AgentRuntime - reenvía el razonamiento de cada paso dentro del turno, no 
         if (step < 3) {
           return {
             accumulatedText: '',
-            reasoningReplay: { field: 'reasoning_content', text: `plan ${step}` },
+            reasoningReplay: { field: 'reasoning_content', text: `plan ${step}`, signature: `firma ${step}` },
             toolCalls: [{ id: `call_${step}`, type: 'function', function: { name: 'lookup', arguments: JSON.stringify({ step }) } }]
           };
         }
         return { accumulatedText: 'Hecho.', toolCalls: [] };
       }
     },
-    prepareMessages: messages => ChatEngine.buildEffectiveMessages(messages, require('../../js/config-store.js').normalize({})),
+    prepareMessages: (messages, options) => ChatEngine.buildEffectiveMessages(messages, TOOL_CONFIG, options),
+    consumeTurnNotices: () => sent.length === 1 ? ['Se ha quitado un paso del plan.'] : [],
     messages: [{ role: 'user', content: 'Busca.' }]
   });
 
   assert.equal(result.status, 'completed');
+  assert.deepEqual(sent[1].slice(-2).map(m => m.content), [toolOutput, 'Se ha quitado un paso del plan.']);
+  assert.equal(sent[1].find(m => m.role === 'assistant').reasoning_signature, 'firma 1');
+  assert.equal(result.history.some(m => m.content === 'Se ha quitado un paso del plan.'), false);
   assert.deepEqual(sent[2].filter(m => m.role === 'assistant').map(m => m.reasoning_content), ['plan 1', 'plan 2']);
   assert.equal(result.history.some(m => 'reasoningReplay' in m), false);
 
@@ -935,7 +946,12 @@ test('AgentRuntime - vacía el texto que repite la llamada a herramienta y conse
     { tool: 'ping', args: { i: 3 }, text: 'call: ping({})' },
     { tool: 'ping', args: { i: 4 }, text: '{"name":"ping","arguments":{}}' },
     { tool: 'ping', args: { i: 5 }, text: '```json\n{"name":"ping"}\n```' },
-    { tool: 'ping', args: { i: 6 }, text: 'Consulto el estado antes de responder.' }
+    { tool: 'ping', args: { i: 6 }, text: 'Consulto el estado antes de responder.' },
+    { tool: 'ping', args: { i: 7 }, text: '<tool_call>{"name":"ping"}</tool_call>\nSigo con la consulta.' },
+    { tool: 'ping', args: { i: 8 }, text: 'call: antes compruebo los pasos pendientes.' },
+    { tool: 'ping', args: { i: 9 }, text: 'ping({"outer":{"inner":"} )"}})\nConservo esta explicación.' },
+    { tool: 'ping', args: { i: 10 }, text: 'call: {"name":"ping","arguments":{}}\nContinúo.' },
+    { tool: 'ping', args: { i: 11 }, text: '{"name":"Ana","age":42}' }
   ];
   const result = await runAgent(t, registry, {
     api: scriptedApi(steps, 'Hecho.'),
@@ -945,6 +961,8 @@ test('AgentRuntime - vacía el texto que repite la llamada a herramienta y conse
   assert.equal(result.status, 'completed');
   const toolAssistants = result.history.filter(m => m.role === 'assistant' && m.tool_calls);
   assert.deepEqual(toolAssistants.map(m => m.content), [
-    null, null, null, null, null, 'Consulto el estado antes de responder.'
+    null, null, null, null, null, 'Consulto el estado antes de responder.',
+    'Sigo con la consulta.', 'call: antes compruebo los pasos pendientes.', 'Conservo esta explicación.', 'Continúo.',
+    '{"name":"Ana","age":42}'
   ]);
 });

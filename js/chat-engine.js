@@ -80,8 +80,8 @@
     const rawMessages = (chatHistory || []).filter(m => m && m.role);
     const messages = [];
     // El razonamiento solo se reenvía en el turno en curso, desde el último mensaje del usuario.
-    const currentTurnStart = rawMessages.map(m => m.role).lastIndexOf('user');
-    const { TOOL_EVIDENCE_FLAG } = getContextManager();
+    const { TOOL_EVIDENCE_FLAG, TURN_CONTINUATION_FLAG, findActiveTurnStartIndex } = getContextManager();
+    const currentTurnStart = findActiveTurnStartIndex(rawMessages);
     // La imagen que acompaña al resultado de una herramienta (RAG, descarga o captura del navegador)
     // se entrega como evidencia visual, sin convertirla en un mensaje visible ni en base64 dentro del
     // resultado. Se reúne la de toda la racha de resultados y va en un único mensaje user tras ella:
@@ -115,7 +115,11 @@
           });
           messages.push({ role: 'user', content: contentParts });
         } else {
-          messages.push({ role: 'user', content: userText || '' });
+          messages.push({
+            role: 'user',
+            content: userText || '',
+            ...(m[TURN_CONTINUATION_FLAG] ? { [TURN_CONTINUATION_FLAG]: true } : {})
+          });
         }
       } else if (m.role === 'assistant') {
         const item = { role: 'assistant', content: m.content !== undefined ? m.content : '' };

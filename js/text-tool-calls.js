@@ -131,6 +131,54 @@
     return calls;
   }
 
+  /** Longitud del objeto JSON inicial, contando llaves fuera de las cadenas. */
+  function jsonObjectLength(text) {
+    if (!text.startsWith('{')) return 0;
+    let depth = 0;
+    for (const token of text.matchAll(/"(?:\\.|[^"\\])*"|[{}]/g)) {
+      if (token[0] === '{') depth++;
+      if (token[0] === '}' && --depth === 0) {
+        const end = token.index + 1;
+        try { JSON.parse(text.slice(0, end)); } catch (_) { return 0; }
+        return end;
+      }
+    }
+    return 0;
+  }
+
+  /** Retira solo representaciones completas de llamadas al inicio de un paso con tool_calls. */
+  function stripLeadingToolCallEchoes(text, isKnownTool) {
+    const isToolEcho = body => {
+      const calls = parseBlock(body);
+      return calls?.length && calls.every(call => isKnownTool(call.name));
+    };
+    let rest = text.trimStart();
+    while (rest) {
+      const wrapped = rest.match(/^(?:<(tool_call|function_call)>([\s\S]*?)<\/\1>|```json[ \t]*\r?\n([\s\S]*?)```)/i);
+      if (wrapped && isToolEcho(wrapped[2] ?? wrapped[3])) {
+        rest = rest.slice(wrapped[0].length).trimStart();
+        continue;
+      }
+
+      const call = rest.match(/^(?:call:\s*)?([a-z_]\w*)\(\s*/i);
+      if (call && isKnownTool(call[1])) {
+        const args = rest.slice(call[0].length);
+        const length = jsonObjectLength(args);
+        const close = args.slice(length).match(/^\s*\)/);
+        if (close) {
+          rest = args.slice(length + close[0].length).trimStart();
+          continue;
+        }
+      }
+
+      const json = rest.replace(/^call:\s*/, '');
+      const length = jsonObjectLength(json);
+      if (!length || !isToolEcho(json.slice(0, length))) break;
+      rest = json.slice(length).trimStart();
+    }
+    return rest === text.trimStart() ? text : rest;
+  }
+
   /**
    * Extrae las llamadas `<tool_call>` de una respuesta completa.
    * Devuelve el texto sin los bloques y las llamadas en formato OpenAI, o
@@ -171,5 +219,5 @@
     return visible;
   }
 
-  return { toTextMessages, prepareMessages, extractToolCalls, visibleText };
+  return { toTextMessages, prepareMessages, extractToolCalls, visibleText, stripLeadingToolCallEchoes };
 });

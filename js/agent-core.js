@@ -20,6 +20,7 @@
   const getMessageTurns = () => resolveDep('ChatMessageTurns', './message-turns.js');
   const getToolSecurity = () => resolveDep('ChatToolSecurity', './tool-security.js');
   const getMCP = () => resolveDep('ChatMCP', './mcp.js');
+  const getTextToolCalls = () => resolveDep('ChatTextToolCalls', './text-tool-calls.js');
   const getMcpResults = () => resolveDep('ChatMcpResults', './mcp-results.js');
   const getUpdatePlanMeta = () => resolveDep('ChatBuiltinUpdatePlanTool', './tools/builtin/update-plan.tool.js').metadata;
 
@@ -56,9 +57,6 @@
   }
 
   const TOOL_WORKFLOW_INSTRUCTION = 'After using tools, answer directly and concisely using findings as evidence (cite sources briefly or with inline links), without dumping raw tool output.';
-
-  // Texto que acompaña a una llamada emitida como texto: no es respuesta para el usuario.
-  const TOOL_CALL_TEXT = /^(?:<\||<tool_call|<function_call|call:|\{"name"|```json\n\{"name")/;
 
   // Mensaje de usuario que solo ve el proveedor tras un cambio de modelo con switch_model.
   const MODEL_SWITCH_NOTE = '[The user\'s instruction switched the model at this point. Continue the task where it left off.]';
@@ -601,12 +599,6 @@
       return { results, toolMessages };
     }
 
-    /** Texto de un paso con herramientas que solo repite la llamada emitida como texto. */
-    isToolCallText(text) {
-      const trimmed = text.trim();
-      return TOOL_CALL_TEXT.test(trimmed) || Boolean(this.registry.getTool(trimmed.match(/^([a-z_]+)\(/)?.[1]));
-    }
-
     /**
      * Pide un paso al modelo y devuelve su texto, sus llamadas a herramientas y sus métricas. Lanza
      * el error del proveedor; al cancelar devuelve lo recibido hasta entonces.
@@ -699,23 +691,18 @@
 
       // Avisos efímeros de mitad de turno anclados tras un mensaje (cambio de modelo con switch_model,
       // ítems quitados del plan por el usuario o plan de update_plan sin actualizar): no se persisten ni
-      // tocan el system prompt; llevan TURN_CONTINUATION_FLAG para que ContextManager mantenga abierto el
-      // mismo turno.
+      // tocan el system prompt. Los avisos del plan mantienen abierto el turno y el cambio de modelo lo corta.
       const boundaryNotices = new Map();
-      const addBoundaryNotice = (message, text) => {
-        if (!message || !text) return;
+      const addBoundaryNotice = (message, notice) => {
         const list = boundaryNotices.get(message) || [];
-        list.push(text);
+        list.push(notice);
         boundaryNotices.set(message, list);
       };
-      const withBoundaryNotices = (msgs, withFlag) => (boundaryNotices.size === 0
+      const withBoundaryNotices = msgs => (boundaryNotices.size === 0
         ? msgs
         : msgs.flatMap(message => {
           const notices = boundaryNotices.get(message);
-          if (!notices) return [message];
-          return [message, ...notices.map(content => (
-            withFlag ? { role: 'user', content, [ContextManager.TURN_CONTINUATION_FLAG]: true } : { role: 'user', content }
-          ))];
+          return notices ? [message, ...notices] : [message];
         }));
 
       // Reloj del plan vigente de update_plan en esta ejecución: arranca al ver cada actualización (y al
@@ -753,7 +740,9 @@
           // Para el modelo nuevo, lo anterior es un turno cerrado (como al cambiar en el selector): un
           // proveedor que valida las llamadas del turno en curso (las firmas de Gemini 3) no recibe como
           // suyas las del otro modelo.
-          if (workingMessages.length > 0) addBoundaryNotice(workingMessages.at(-1), MODEL_SWITCH_NOTE);
+          if (workingMessages.length > 0) {
+            addBoundaryNotice(workingMessages.at(-1), { role: 'user', content: MODEL_SWITCH_NOTE });
+          }
         }
         if (!sameModel || next.reasoningEffort !== connection.reasoningEffort) stepReasoningEffort = next.reasoningEffort;
         connection = next;
@@ -787,16 +776,22 @@
             const queued = typeof consumeTurnNotices === 'function' ? consumeTurnNotices() : null;
             const pendingNotices = Array.isArray(queued) ? [...queued] : [];
             if (staleNotice) pendingNotices.push(staleNotice);
-            if (pendingNotices.length > 0) addBoundaryNotice(workingMessages.at(-1), pendingNotices.join('\n'));
+            if (pendingNotices.length > 0) {
+              addBoundaryNotice(workingMessages.at(-1), {
+                role: 'user',
+                content: pendingNotices.join('\n'),
+                ...(prepareMessages ? { [ContextManager.TURN_CONTINUATION_FLAG]: true } : {})
+              });
+            }
           }
           callbacks.onStepStart?.(stepIndex);
 
           const stepToolDefinitions = resolveToolDefinitions ? await resolveToolDefinitions() : [];
           const prepareStepMessages = msgs => (prepareMessages
             ? prepareMessages(
-              withBoundaryNotices(msgs, true),
+              withBoundaryNotices(msgs),
               { toolDefinitions: stepToolDefinitions, extraInputTokens: calibratedInputOffset, activeTurnCut })
-            : withBoundaryNotices(msgs, false));
+            : withBoundaryNotices(msgs));
 
           // Evaluar shouldCompress sobre workingMessages (sin evidencia visual desmarcada) sumando el coste real
           // del prompt de sistema efectivo, las definiciones de herramientas y la calibración con promptTokens.
@@ -883,7 +878,7 @@
             const tool = this.registry.getTool(call.function?.name);
             if (tool) call.function.name = tool.name;
           }
-          if (this.isToolCallText(text)) text = '';
+          text = getTextToolCalls().stripLeadingToolCallEchoes(text, name => this.registry.getTool(name));
 
           if (trackToolBatch(toolCalls) > 0) {
             status = 'loop_detected';
