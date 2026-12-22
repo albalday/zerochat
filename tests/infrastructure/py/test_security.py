@@ -405,10 +405,13 @@ class PolicyEvaluationTest(ControllerTestCase):
             # Rutas de sh fuera de las reglas tras env -C/--chdir, cd -P/--, sh -c y argumentos posicionales de bash -c;
             # un script o patrón que empieza por / sin carpeta de primer nivel existente no es una ruta
             set_rules(self.controller, [f"RWX:{self.norm_ws}/**"], self.ctx)
-            for blocked in ("env -C /etc cat passwd", "env --chdir=/etc ls", "sh -e -c 'cat /etc/passwd'", "cd -P /etc && cat passwd",
-                            "cd -- /etc && cat passwd", "bash -c 'cat \"$1\"' _ /etc/passwd"):
+            for blocked in ("env -C /etc cat passwd", "env -C/ ls", "env --chdir=/etc ls", "sh -e -c 'cat /etc/passwd'", "cd -P /etc && cat passwd",
+                            "cd -- /etc && cat passwd", "bash -c 'cat \"$1\"' _ /etc/passwd", "bash -c 'ls \"$1\"' _ /",
+                            "ls /", "git -C/etc status", "tar --directory=/etc -cf a.tar .", "DIR=/etc ls", "for x in /; do echo \"$x\"; done"):
                 self.assertEqual(self.evaluate("run_command", {"command": blocked}).status, "ask", blocked)
-            for command in ("sed -n '/## 8\\. Uso/,/^## 9/p' a.md | head -40", "awk '/^ERROR/' app.log", "grep -n '/api/v1' a.js"):
+            for command in ("sed -n '/## 8\\. Uso/,/^## 9/p' a.md | head -40", "awk '/^ERROR/' app.log", "grep -n '/api/v1' a.js",
+                            "awk -F/ '{print $2}' a.txt", "cut -d/ -f2 a.txt", "paste --delimiter=/ a.txt",
+                            "awk -v FS=/ '{print $2}' a.txt", "IFS=/ read -r a b", "env IFS=/ read -r a b"):
                 self.assertTrue(self.evaluate("run_command", {"command": command}).allowed, command)
             # Sustituciones $(...) se extraen y validan; variables dinámicas ($PAT) se permiten en modo fail-open
             set_rules(self.controller, [f"RWX:{self.norm_ws}/**", f"RW:{norm_rw}/**"], self.ctx)
@@ -1340,6 +1343,12 @@ class PowerShellCommandTest(ControllerTestCase):
         pc2 = zerochat.parse_shell_commands("C:\\Tools\\tool.exe ..\\otro\\a.txt")[0]
         self.assertEqual(zerochat.extract_command_paths(pc2, str(self.workspace)),
                          [("C:\\Tools\\tool.exe", "X"), ("..\\otro\\a.txt", "R")])
+        # Un separador pelado (/ o \) pegado a un flag o asignación se ignora; suelto o con unidad/subruta sigue exigiéndose
+        pc_sep = zerochat.parse_shell_commands("tool -F/ -d\\ --sep=/ --sep2=\\ FS=/ FS2=\\ a.txt")[0]
+        self.assertEqual(zerochat.extract_command_paths(pc_sep, str(self.workspace)), [])
+        pc_root = zerochat.parse_shell_commands("tool / \\ --dir=C:\\ -C\\Windows")[0]
+        self.assertEqual(zerochat.extract_command_paths(pc_root, str(self.workspace)),
+                         [("/", "R"), ("\\", "R"), ("C:\\", "R"), ("\\Windows", "R")])
         for command in ("cat ..\\otro\\a.txt", "C:\\Windows\\System32\\sudo.exe ls", "runas /user:admin cmd",
                         "Start-Process pwsh -Verb RunAs", "Format-Volume -DriveLetter D", "Stop-Service wuauserv",
                         "npm test; Restart-Computer", 'Write-Output "$(Stop-Service wuauserv)"', "s`u`d`o ls"):

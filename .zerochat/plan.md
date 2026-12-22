@@ -41,6 +41,7 @@ Done when: los siete hallazgos de la auditoría estén corregidos, los textos ES
 - [x] M118-T10 Validar con skills-manager la instalación selectiva, actualización y desinstalación en un entorno temporal de github.com/trailofbits/skills, subcatálogo plugins/static-analysis. Comprobar recursos, dependencias y agentes específicos de otras plataformas. Si resulta incompatible, identificar otro ejemplo abierto de análisis de seguridad local. Avisar si se requieren cambios de código antes de acometerlos. (2026-12-21)
 - [x] M118-T11 Simplificar help/skills.html y su versión inglesa en cuatro apartados sobre qué son las skills, uso, mantenimiento y creación. Sustituir Hermes por el ejemplo validado con solo dos peticiones breves para instalar o actualizar y desinstalar, sin enlaces ni instrucciones técnicas en los prompts. Mantener la explicación del catálogo automático, visibilidad, permisos y alcance compartido. Verificar enlaces y paridad ES/EN. (2026-12-21)
 - [x] M118-T12 Actualizar los informes de auditoría, inventario y comparativa de Infraestructura en español e inglés. (2026-12-21)
+- [x] M118-T13 Ignorar separador de ruta pelado (/ o \) extraído de flags o asignaciones en run_command (2026-12-22)
 
 ## M119 Refactorización de py/run_mode/state.py en tres módulos: closed 2026-12-21
 

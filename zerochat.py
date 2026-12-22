@@ -3644,7 +3644,7 @@ def _strip_leading_env_and_wrappers(words: list[ShellWord]) -> tuple[list[ShellW
         changed = False
         while cur and _ENV_ASSIGNMENT.fullmatch(cur[0].text):
             val_text = cur[0].text.split("=", 1)[1]
-            if val_text:
+            if val_text and not _is_bare_root_separator(val_text):
                 eq_idx = cur[0].text.index("=") + 1
                 env_vals.append(ShellWord(val_text, cur[0].quoting[eq_idx:]))
             cur = cur[1:]
@@ -3686,8 +3686,9 @@ def _unwrap_env_prefix(rest: list[ShellWord], env_vals: list[ShellWord], chdirs:
             idx += 1
         elif _ENV_ASSIGNMENT.fullmatch(tok):
             eq_idx = tok.index("=") + 1
-            if tok[eq_idx:]:
-                env_vals.append(ShellWord(tok[eq_idx:], rest[idx].quoting[eq_idx:]))
+            val_text = tok[eq_idx:]
+            if val_text and not _is_bare_root_separator(val_text):
+                env_vals.append(ShellWord(val_text, rest[idx].quoting[eq_idx:]))
             idx += 1
         else:
             break
@@ -4115,6 +4116,10 @@ def is_system_executable(path: str) -> bool:
     return path.startswith(_SYSTEM_EXEC_PREFIXES_POSIX)
 
 
+def _is_bare_root_separator(text: str) -> bool:
+    return text in ("/", "\\") if COMMAND_SHELL == "powershell" else text == "/"
+
+
 def _extract_path_candidate(raw: str) -> str:
     """Extrae una ruta real de un argumento de shell; ignora URLs, código inline y flags de texto (fail-open)."""
     if not raw or "\n" in raw or "\r" in raw:
@@ -4134,6 +4139,8 @@ def _extract_path_candidate(raw: str) -> str:
         rhs = raw.split("=", 1)[1]
         if _looks_like_path(rhs):
             candidate = rhs
+    if candidate != raw and _is_bare_root_separator(candidate):
+        return ""
     return candidate if _looks_like_path(candidate) else ""
 
 
