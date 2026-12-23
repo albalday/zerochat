@@ -29,4 +29,5 @@ Done when: se hayan completado las tareas acordadas y las validaciones aplicable
 - [x] M120-T4 Corregir interferencias entre reglas en js/markdown.js (código en línea antes de bloques de pensamiento, URLs con paréntesis equilibrados protegidas frente a LaTeX y separación de bloques sin línea en blanco) y carrera de invalidación en resolvedRagImagesCache. (2026-12-22)
 - [x] M120-T5 Corregir el SVG provisional RAG, unificar listas y limpiar comentarios y redundancias en markdown.js. (2026-12-22)
 - [x] M120-T6 Corregir los hallazgos de la auditoría de agent-core.js sobre avisos del plan, narración y prueba de autorización (2026-12-22)
+- [x] M120-T7 Respetar el límite de caracteres al truncar resultados de herramientas y transcripciones (2026-12-23)
 

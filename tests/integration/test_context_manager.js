@@ -269,6 +269,23 @@ test('ContextManager - ventana deslizante contigua sin huecos y tope agregado po
   const unevenTools = uneven.filter(m => m.role === 'tool');
   assert.equal(unevenTools[0].content.length, 1000);
   assert.equal(unevenTools[1].content.length, 64000);
+
+  // Con muchas respuestas, una cuota mínima de 200 por herramienta rebasa el tope de 4000 del lote.
+  const lengths = [...Array(21).fill(181), 200];
+  const calls = lengths.map((_, i) => ({ id: `small-${i}`, function: { name: 'read_file', arguments: '{}' } }));
+  const manyTools = lastLength => ChatContextManager.buildOptimizedContext([
+    { role: 'user', content: 'Lee los archivos' },
+    { role: 'assistant', tool_calls: calls },
+    ...calls.map(({ id }, i) => ({
+      role: 'tool', tool_call_id: id, name: 'read_file',
+      content: 'A'.repeat(i === lengths.length - 1 ? lastLength : lengths[i])
+    }))
+  ], SMALLEST_CONTEXT).filter(m => m.role === 'tool').map(m => m.content);
+  assert.deepEqual(manyTools(199), [...lengths.slice(0, -1), 199].map(length => 'A'.repeat(length)));
+  const cappedTools = manyTools(200);
+  assert.equal(cappedTools.length, calls.length);
+  assert.ok(cappedTools.reduce((sum, content) => sum + content.length, 0) <= 4000);
+  assert.match(cappedTools.at(-1), /Truncated by ChatContextManager/);
 });
 
 test('ContextManager - poda intra-turno con histéresis, presupuesto de pasos recientes y nota sintética en borde exacto N/N+1', () => {
@@ -540,7 +557,14 @@ test('ContextManager - compressHistory rechaza summarizeFn nulo, vacíos o llama
   assert.equal(activeTools[1].content, 'D'.repeat(6000));
 });
 
-test('ContextManager - truncateToolContent preserva todos los fragmentos en salidas multisección de RAG', () => {
+test('ContextManager - truncateToolContent incluye el aviso en el tope y conserva los fragmentos de RAG', () => {
+  const exactShort = 'A'.repeat(100);
+  assert.equal(ChatContextManager.truncateToolContent(exactShort, 100), exactShort);
+  const overShort = ChatContextManager.truncateToolContent(exactShort + 'A', 100);
+  assert.ok(overShort.length <= 100);
+  const kept = overShort.split('A').length - 1;
+  assert.match(overShort, new RegExp(`Truncated by ChatContextManager: ${101 - kept} characters omitted`));
+
   const chunk1 = '### WALMART_2020_10K.pdf · TOC (chunkId: doc_1:chunk:36)\n\nTabla de contenidos financiera y notas generales: ' + 'A'.repeat(3000);
   const chunk2 = '### WALMART_2020_10K.pdf · Income Statement (chunkId: doc_1:chunk:37)\n\nConsolidated Statements of Income Revenues Net Sales Operating Income: ' + 'B'.repeat(8000);
   const chunk3 = '### WALMART_2020_10K.pdf · Cash Flows (chunkId: doc_1:chunk:38)\n\nConsolidated Statements of Cash Flows Depreciation and Amortization: ' + 'C'.repeat(8000);
@@ -627,6 +651,7 @@ test('ContextManager - formatHistoryTranscript genera una transcripción neutral
   const exactEdge = ChatContextManager.formatHistoryTranscript([{ role: 'user', content: 'A'.repeat(2042) }], SMALLEST_CONTEXT);
   assert.equal(exactEdge, `User: ${'A'.repeat(2042)}`);
   const overEdge = ChatContextManager.formatHistoryTranscript([{ role: 'user', content: 'A'.repeat(2043) }], SMALLEST_CONTEXT);
+  assert.ok(overEdge.length <= 2048);
   // De 2049 se conservan floor(2048 * 0.7) + floor(2048 * 0.2) = 1433 + 409: faltan 207.
   assert.match(overEdge, /Transcript truncated: 207 characters omitted to fit the summarizer budget/);
 

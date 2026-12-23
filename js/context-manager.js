@@ -263,7 +263,7 @@
     // Si el lote completo cabe en maxBatchChars (o solo hay una herramienta), basta el techo individual.
     let limits = null;
     if (toolEntries.length > 1 && maxBatchChars && totalAfterIndividual > maxBatchChars) {
-      ({ limits } = allocateProportionalLimits(cappedLengths, maxBatchChars, { minShare: 200, maxPerItem: maxPerToolChars }));
+      ({ limits } = allocateProportionalLimits(cappedLengths, maxBatchChars, { minShare: 0, maxPerItem: maxPerToolChars }));
     }
 
     const byIdx = new Map(toolEntries.map((entry, pos) => [entry.idx, { text: entry.text, limit: limits ? limits[pos] : maxPerToolChars }]));
@@ -296,15 +296,30 @@
   }
 
   /**
-   * Recorta un texto a `maxChars` conservando el 70 % inicial y el 20 % final, con el aviso que devuelve
-   * `notice(caracteresOmitidos)` en medio.
+   * Conserva hasta el 70 % inicial y el 20 % final del tope, dejando espacio para el aviso de truncado.
    */
   function truncateMiddle(str, maxChars, notice) {
-    const headLen = Math.max(0, Math.floor(maxChars * 0.7));
-    const tailLen = Math.max(0, Math.floor(maxChars * 0.2));
+    const separator = '\n\n';
+    const maxHead = Math.max(0, Math.floor(maxChars * 0.7));
+    const maxTail = Math.max(0, Math.floor(maxChars * 0.2));
+    let kept = maxHead + maxTail;
+    let marker = notice(str.length - kept);
+    // Al recortar más contenido puede crecer el número de dígitos del aviso.
+    while (kept + marker.length + 2 * separator.length > maxChars) {
+      kept = maxChars - marker.length - 2 * separator.length;
+      if (kept <= 0) {
+        marker = notice(str.length);
+        if (marker.length <= maxChars) return marker;
+        const shortMarker = '[... Truncated ...]';
+        return shortMarker.length <= maxChars ? shortMarker : '…'.slice(0, maxChars);
+      }
+      marker = notice(str.length - kept);
+    }
+    const headLen = Math.ceil(kept * maxHead / (maxHead + maxTail));
+    const tailLen = kept - headLen;
     const head = str.slice(0, headLen);
     const tail = tailLen > 0 ? str.slice(-tailLen) : '';
-    return `${head}\n\n${notice(str.length - head.length - tail.length)}\n\n${tail}`;
+    return [head, marker, tail].join(separator);
   }
 
   /**
