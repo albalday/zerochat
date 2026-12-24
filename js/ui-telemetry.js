@@ -78,7 +78,7 @@
           completionTokens: rawSessionUsage.completionTokens,
           reasoningTokens: rawSessionUsage.reasoningTokens,
           reasoningEstimated: rawSessionUsage.reasoningEstimated === true && rawSessionUsage.reasoningTokens > 0,
-          totalSec: rawSessionUsage.totalSec || null
+          totalSec: rawSessionUsage.turnSec || rawSessionUsage.totalSec || null
         }
       : null;
 

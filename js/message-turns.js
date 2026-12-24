@@ -146,9 +146,11 @@
     const ttftSec = positiveFixed(stats.ttftSec, 2);
     const tokensPerSec = positiveFixed(stats.tokensPerSec, 1);
     const totalSec = positiveFixed(stats.totalSec, 2);
+    const turnSec = positiveFixed(stats.turnSec, 2);
     if (ttftSec) out.ttftSec = ttftSec;
     if (tokensPerSec) out.tokensPerSec = tokensPerSec;
     if (totalSec) out.totalSec = totalSec;
+    if (turnSec) out.turnSec = turnSec;
     if (stats.estimated === true || stats.isEstimated === true) out.estimated = true;
     return Object.keys(out).length > 0 ? out : null;
   }
@@ -202,25 +204,56 @@
     if (!Array.isArray(messages) || messages.length === 0) return null;
     const summary = { ...createUsageAccumulator(), tokens: 0, reasoningEstimated: false };
     let totalSecSum = 0;
+    let turnSecSum = 0;
+    let hasTurnSec = false;
+    let blockModelSec = 0;
+    let blockTurnSec = 0;
+    let blockHasTurnSec = false;
     let lastTtftSec = '';
     let lastTokensPerSec = '';
 
+    const flushBlock = () => {
+      if (blockHasTurnSec) {
+        turnSecSum += blockTurnSec;
+        hasTurnSec = true;
+      } else if (blockModelSec > 0) {
+        turnSecSum += blockModelSec;
+      }
+      blockModelSec = 0;
+      blockTurnSec = 0;
+      blockHasTurnSec = false;
+    };
+
     for (const message of messages) {
+      if (message?.role === 'user') {
+        flushBlock();
+        continue;
+      }
       if (message?.role !== 'assistant' || !message.stats || typeof message.stats !== 'object') continue;
       const st = message.stats;
       addStepUsage(summary, st);
       // Un turno entero de un agente externo: sus llamadas al modelo no se conocen, así que el total tampoco.
       if (st.agentTurn === true) summary.modelCallsUnknown = true;
       const sec = Number(st.totalSec);
-      if (Number.isFinite(sec) && sec > 0) totalSecSum += sec;
+      if (Number.isFinite(sec) && sec > 0) {
+        totalSecSum += sec;
+        blockModelSec += sec;
+      }
+      const wall = Number(st.turnSec);
+      if (Number.isFinite(wall) && wall > 0) {
+        blockTurnSec += wall;
+        blockHasTurnSec = true;
+      }
       if (st.ttftSec && Number(st.ttftSec) > 0) lastTtftSec = String(st.ttftSec);
       if (st.tokensPerSec && Number(st.tokensPerSec) > 0) lastTokensPerSec = String(st.tokensPerSec);
     }
+    flushBlock();
 
     if (summary.modelCalls === 0) return null;
     if (lastTtftSec) summary.ttftSec = lastTtftSec;
     if (lastTokensPerSec) summary.tokensPerSec = lastTokensPerSec;
     if (totalSecSum > 0) summary.totalSec = totalSecSum.toFixed(2);
+    if (hasTurnSec && turnSecSum > 0) summary.turnSec = turnSecSum.toFixed(2);
     return summary;
   }
 

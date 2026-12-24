@@ -578,8 +578,16 @@
         parts.push(`<span class="stat-item stat-item-speed" title="${escapeHtml(t('stat_speed_title'))}">${Icons.get('zap', { size: 11 })} <span>${escapeHtml(t('stat_speed', { speed: stats.tokensPerSec }))}</span></span>`);
       }
     }
-    if (stats.totalSec && Number(stats.totalSec) > 0) {
-      parts.push(`<span class="stat-item stat-item-total" title="${escapeHtml(t('stat_total_time_title'))}">${clockSvg} <span>${escapeHtml(t('stat_total_time', { sec: stats.totalSec }))}</span></span>`);
+    const wallSec = Number(stats.turnSec) || 0;
+    const modelSec = Number(stats.totalSec) || 0;
+    const displaySec = wallSec > 0 ? wallSec : modelSec;
+    if (displaySec > 0) {
+      const formattedTotal = Utils.formatDuration(displaySec);
+      const hasBreakdown = wallSec > 0 && modelSec > 0 && Math.abs(wallSec - modelSec) >= 0.5;
+      const totalTitle = hasBreakdown
+        ? t('stat_total_time_breakdown_title', { total: formattedTotal, model: Utils.formatDuration(modelSec) })
+        : t('stat_total_time_title');
+      parts.push(`<span class="stat-item stat-item-total" title="${escapeHtml(totalTitle)}">${clockSvg} <span>${escapeHtml(formattedTotal)}</span></span>`);
     }
     const tokenCount = Number(stats.tokens) || Number(stats.completionTokens) || 0;
     if (tokenCount > 0) {

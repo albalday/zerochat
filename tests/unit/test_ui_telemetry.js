@@ -50,6 +50,18 @@ describe('ChatUITelemetry - computeTelemetryViewModel', () => {
     assert.equal(vm.sessionUsage.modelCalls, 2);
     assert.equal(vm.sessionUsage.cachePercent, 80);
     assert.equal(vm.sessionUsage.reasoningEstimated, true);
+    assert.equal(vm.sessionUsage.totalSec, '6.00');
+
+    // Si el turno guardó tiempo real de pared (turnSec), el tiempo de sesión lo prioriza sobre el de modelo.
+    const withWall = UITelemetry.computeTelemetryViewModel({
+      stats: null,
+      config: baseConfig,
+      chatHistory: [
+        ...chatHistory.slice(0, -1),
+        { ...chatHistory.at(-1), stats: { ...chatHistory.at(-1).stats, turnSec: '95.40' } }
+      ]
+    });
+    assert.equal(withWall.sessionUsage.totalSec, '95.40');
   });
 
   test('con stats en vivo refleja la caché en la píldora y prioriza el detalle del paso vivo', () => {

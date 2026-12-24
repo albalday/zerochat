@@ -31,5 +31,5 @@ Done when: se hayan completado las tareas acordadas y las validaciones aplicable
 - [x] M120-T6 Corregir los hallazgos de la auditoría de agent-core.js sobre avisos del plan, narración y prueba de autorización (2026-12-22)
 - [x] M120-T7 Respetar el límite de caracteres al truncar resultados de herramientas y transcripciones (2026-12-23)
 - [x] M120-T8 Revisar el tiempo de espera máximo de check_agents y de la espera de run_command. (2026-12-24)
-- [ ] M120-T9 Evaluar cómo mostrar el tiempo total del agente en el resumen.
+- [x] M120-T9 Evaluar cómo mostrar el tiempo total del agente en el resumen. (2026-12-24)
 

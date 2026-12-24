@@ -755,12 +755,14 @@
         connection = next;
       };
 
+      let lastAssistantMsg = null;
       /** Cierra el turno con el último mensaje del asistente. */
       const finish = (type, text, stepStats = null) => {
         finalText = text;
         const finalMsg = { id: createMessageId('final', { stepIndex }), role: 'assistant', content: text };
         const compact = getMessageTurns().compactStepStats(stepStats);
         if (compact) finalMsg.stats = compact;
+        lastAssistantMsg = finalMsg;
         workingMessages.push(finalMsg);
         callbacks.onStepDone?.(stepIndex, { type, text });
       };
@@ -910,6 +912,7 @@
           };
           const stepStats = getMessageTurns().compactStepStats(step.stats);
           if (stepStats) assistantMsg.stats = stepStats;
+          lastAssistantMsg = assistantMsg;
           // Solo vive durante el turno: buildEffectiveMessages lo reenvía y el historial devuelto lo omite.
           if (step.reasoningReplay) assistantMsg.reasoningReplay = step.reasoningReplay;
           workingMessages.push(assistantMsg, ...batch.toolMessages);
@@ -925,6 +928,11 @@
       } catch (err) {
         status = abortSignal.aborted ? 'cancelled' : 'error';
         executionError = abortSignal.aborted ? createCancelledError() : err;
+      }
+
+      const wallSec = Math.max(0, (performance.now() - startTime) / 1000).toFixed(2);
+      if (lastAssistantMsg && Number(wallSec) > 0) {
+        lastAssistantMsg.stats = { ...(lastAssistantMsg.stats || {}), turnSec: wallSec };
       }
 
       // `status`: completed, loop_detected, step_limit, token_limit, cancelled o error (con `error`).
@@ -947,7 +955,8 @@
           reasoningTokens: lastStats?.reasoningTokens || 0,
           reasoningEstimated: lastStats?.reasoningEstimated === true,
           ttftSec: lastStats?.ttftSec || 0,
-          totalSec: lastStats?.totalSec || ((performance.now() - startTime) / 1000).toFixed(2),
+          totalSec: lastStats?.totalSec || wallSec,
+          turnSec: wallSec,
           isEstimated: lastStats?.isEstimated ?? true
         },
         error: executionError

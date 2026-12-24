@@ -120,6 +120,7 @@ test('Turns.compactStepStats, addStepUsage, summarizeHistoryUsage y normalizeUsa
     ttftSec: 0.456,
     tokensPerSec: 32.54,
     totalSec: 1.2,
+    turnSec: 45.678,
     isEstimated: true,
     reasoningText: 'no debe guardarse'
   }), {
@@ -132,6 +133,7 @@ test('Turns.compactStepStats, addStepUsage, summarizeHistoryUsage y normalizeUsa
     ttftSec: '0.46',
     tokensPerSec: '32.5',
     totalSec: '1.20',
+    turnSec: '45.68',
     estimated: true
   });
 
@@ -162,6 +164,17 @@ test('Turns.compactStepStats, addStepUsage, summarizeHistoryUsage y normalizeUsa
     tokensPerSec: '40.0',
     totalSec: '3.50'
   });
+
+  // Con turnSec (tiempo real de pared del turno), se suma por turno y los turnos antiguos sin él aportan su totalSec.
+  const mixed = Turns.summarizeHistoryUsage([
+    { role: 'user', content: 'Turno antiguo' },
+    { role: 'assistant', content: 'Ok', stats: { totalSec: '4.00', tokens: 10 } },
+    { role: 'user', content: 'Turno con herramientas' },
+    { role: 'assistant', content: null, stats: { totalSec: '1.50', tokens: 20 } },
+    { role: 'assistant', content: 'Hecho', stats: { totalSec: '2.00', turnSec: '65.25', tokens: 30 } }
+  ]);
+  assert.equal(mixed.totalSec, '7.50');
+  assert.equal(mixed.turnSec, '69.25');
 
   // normalizeUsageSummary acepta snake_case de runs.usage y descarta objetos vacíos.
   assert.equal(Turns.normalizeUsageSummary({ model_calls: 0 }), null);
