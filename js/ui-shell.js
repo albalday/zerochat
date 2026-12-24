@@ -167,16 +167,17 @@
   }
 
   /**
-   * En PWA instalada, evita que una pulsación accidental de «Atrás» cierre la app:
+   * En PWA instalada o en móvil, evita que una pulsación accidental de «Atrás» cierre la app:
    * arma una entrada de historial al primer gesto del usuario (requisito de Chrome Android),
-   * cierra antes diálogos o la barra lateral móvil, y absorbe el primer «Atrás» en el chat
-   * (una segunda pulsación seguida sin tocar nada sí cierra la PWA).
+   * deshace primero diálogos, barra lateral móvil y conversación anterior, y por último pide
+   * confirmación antes de salir (pulsar «Quedarse» re-arma la guarda con gesto real).
    */
-  function setupBackNavigation({ onDismissProfiles, onDismissSettings, onDismissSidebar }) {
-    if (!isStandalonePwa()) return;
+  function setupBackNavigation({ isMobile, onDismissProfiles, onDismissSettings, onDismissSidebar, onNavigatePreviousSession }) {
+    let exitPromptPending = false;
+    const shouldHandleBack = () => isStandalonePwa() || isMobile();
 
     const armBackGuard = () => {
-      if (hasBackGuard()) return;
+      if (!shouldHandleBack() || exitPromptPending || hasBackGuard()) return;
       window.history.pushState(BACK_GUARD_STATE, '');
     };
 
@@ -184,8 +185,8 @@
     listen(document, 'pointerdown', armBackGuard, { capture: true, passive: true });
     listen(document, 'keydown', armBackGuard, { capture: true, passive: true });
 
-    listen(window, 'popstate', () => {
-      if (hasBackGuard()) return;
+    listen(window, 'popstate', async () => {
+      if (!shouldHandleBack() || hasBackGuard() || exitPromptPending) return;
 
       const openDialogs = document.querySelectorAll('dialog[open]');
       if (openDialogs.length > 0) {
@@ -199,16 +200,36 @@
 
       if (onDismissSidebar()) {
         armBackGuard();
+        return;
+      }
+
+      if (await onNavigatePreviousSession()) {
+        armBackGuard();
+        return;
+      }
+
+      exitPromptPending = true;
+      const shouldLeave = await Dialogs.confirm(t('pwa_exit_confirm'), {
+        type: 'info',
+        title: t('pwa_exit_title'),
+        acceptText: t('pwa_exit_leave'),
+        cancelText: t('pwa_exit_stay')
+      });
+      exitPromptPending = false;
+      if (shouldLeave) {
+        window.history.back();
+      } else {
+        armBackGuard();
       }
     });
   }
 
-  function mount({ elements, onDismissProfiles, onDismissSettings, onDismissSidebar }) {
+  function mount({ elements, isMobile, onDismissProfiles, onDismissSettings, onDismissSidebar, onNavigatePreviousSession }) {
     listeners.dispose();
     setupViewportListeners(elements);
     setupLightDismissDialogs(onDismissProfiles);
     setupPasswordVisibilityToggle();
-    setupBackNavigation({ onDismissProfiles, onDismissSettings, onDismissSidebar });
+    setupBackNavigation({ isMobile, onDismissProfiles, onDismissSettings, onDismissSidebar, onNavigatePreviousSession });
   }
 
   return { mount, mountServiceWorker };

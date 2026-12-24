@@ -729,23 +729,24 @@ test('Browser UI - cambiar de chat restaura perfil y razonamiento propios y avis
   });
 });
 
-test('Browser UI - en PWA standalone el botón atrás cierra diálogos y barra lateral y absorbe el primer atrás en el chat', async () => {
+test('Browser UI - en móvil y PWA el botón atrás deshace diálogos, barra lateral, conversación anterior y pide confirmación al salir', async () => {
   const server = await startStaticServer();
   const browser = await createTestBrowser();
   try {
     const port = server.address().port;
+    const prevUrl = `http://127.0.0.1:${port}/index.html`;
     const url = `http://127.0.0.1:${port}/zerochat.html`;
 
-    // En navegador normal (no standalone) no añade guarda al historial.
-    const normalPage = await browser.newPage({ viewport: { width: 390, height: 800 }, isMobile: true });
-    await normalPage.goto(url, { waitUntil: 'load' });
-    await waitForAppReady(normalPage);
-    await normalPage.click('#btn-toggle-sidebar');
-    assert.equal(await normalPage.evaluate(() => Boolean(history.state?.zerochatBackGuard)), false);
+    // En escritorio sin PWA standalone no añade guarda al historial.
+    const desktopPage = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+    await desktopPage.goto(url, { waitUntil: 'load' });
+    await waitForAppReady(desktopPage);
+    await desktopPage.click('#user-input');
+    assert.equal(await desktopPage.evaluate(() => Boolean(history.state?.zerochatBackGuard)), false);
 
-    // En PWA standalone, el primer gesto arma la guarda y «Atrás» deshace capas antes de salir.
-    const pwaPage = await browser.newPage({ viewport: { width: 390, height: 800 }, isMobile: true });
-    await pwaPage.addInitScript(() => {
+    // En PWA standalone (incluso con pantalla ancha) sí arma la guarda al primer gesto.
+    const standalonePage = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+    await standalonePage.addInitScript(() => {
       const origMatchMedia = window.matchMedia.bind(window);
       window.matchMedia = query => (
         query === '(display-mode: standalone)'
@@ -753,45 +754,84 @@ test('Browser UI - en PWA standalone el botón atrás cierra diálogos y barra l
           : origMatchMedia(query)
       );
     });
-    await pwaPage.goto(url, { waitUntil: 'load' });
-    await waitForAppReady(pwaPage);
-    assert.equal(await pwaPage.evaluate(() => Boolean(history.state?.zerochatBackGuard)), false, 'No empuja historial antes del primer gesto');
+    await standalonePage.goto(url, { waitUntil: 'load' });
+    await waitForAppReady(standalonePage);
+    assert.equal(await standalonePage.evaluate(() => Boolean(history.state?.zerochatBackGuard)), false, 'No empuja historial antes del primer gesto');
+    await standalonePage.click('#user-input');
+    assert.equal(await standalonePage.evaluate(() => Boolean(history.state?.zerochatBackGuard)), true);
 
-    // Abrir barra lateral móvil y entrar en ajustes arma la guarda.
-    await pwaPage.click('#btn-toggle-sidebar');
-    assert.equal(await pwaPage.evaluate(() => Boolean(history.state?.zerochatBackGuard)), true);
-    await pwaPage.click('#btn-open-settings');
-    assert.equal(await pwaPage.evaluate(() => document.getElementById('chat-sidebar').classList.contains('mode-settings')), true);
+    // En navegador móvil (sin standalone) el flujo completo funciona igual.
+    const mobilePage = await browser.newPage({ viewport: { width: 390, height: 800 }, isMobile: true });
+    await mobilePage.goto(prevUrl, { waitUntil: 'load' });
+    await mobilePage.goto(url, { waitUntil: 'load' });
+    await waitForAppReady(mobilePage);
 
-    // Primer «Atrás» con la barra en ajustes: vuelve a la lista de chats y mantiene la guarda.
-    await pwaPage.evaluate(() => history.back());
-    await pwaPage.waitForFunction(() => !document.getElementById('chat-sidebar').classList.contains('mode-settings'));
-    const afterSettingsBack = await pwaPage.evaluate(() => ({
+    // Sembramos un chat normal y una conversación de agente para probar la vuelta atrás entre conversaciones.
+    await mobilePage.evaluate(async () => {
+      const now = Date.now();
+      await window.ChatStorage.saveConversation({ id: 'chat_human', title: 'Mi chat', createdAt: now - 2000, updatedAt: now - 2000 }, [{ id: 'm1', role: 'user', content: 'Hola' }]);
+      await window.ChatStorage.saveConversation({ id: 'chat_agent', title: 'Ejecución agente', agent: 'ops.bot', createdAt: now - 1000, updatedAt: now - 1000 }, [{ id: 'm2', role: 'user', content: 'Tarea' }]);
+    });
+    await openSavedSession(mobilePage, 'chat_human');
+
+    // Abrir barra lateral móvil, entrar en ajustes y volver con «Atrás».
+    await mobilePage.click('#btn-toggle-sidebar');
+    assert.equal(await mobilePage.evaluate(() => Boolean(history.state?.zerochatBackGuard)), true);
+    await mobilePage.click('#btn-open-settings');
+    assert.equal(await mobilePage.evaluate(() => document.getElementById('chat-sidebar').classList.contains('mode-settings')), true);
+
+    await mobilePage.evaluate(() => history.back());
+    await mobilePage.waitForFunction(() => !document.getElementById('chat-sidebar').classList.contains('mode-settings'));
+    assert.deepEqual(await mobilePage.evaluate(() => ({
       sidebarVisible: document.getElementById('chat-sidebar').classList.contains('sidebar-visible'),
       guarded: Boolean(history.state?.zerochatBackGuard)
-    }));
-    assert.deepEqual(afterSettingsBack, { sidebarVisible: true, guarded: true });
+    })), { sidebarVisible: true, guarded: true });
 
-    // Siguiente «Atrás» con la barra en chats: cierra la barra lateral y mantiene la guarda.
-    await pwaPage.evaluate(() => history.back());
-    await pwaPage.waitForFunction(() => document.getElementById('chat-sidebar').classList.contains('sidebar-hidden'));
-    assert.equal(await pwaPage.evaluate(() => Boolean(history.state?.zerochatBackGuard)), true);
+    // Siguiente «Atrás» cierra la barra lateral.
+    await mobilePage.evaluate(() => history.back());
+    await mobilePage.waitForFunction(() => document.getElementById('chat-sidebar').classList.contains('sidebar-hidden'));
+    assert.equal(await mobilePage.evaluate(() => Boolean(history.state?.zerochatBackGuard)), true);
 
     // Abrir un diálogo y pulsar «Atrás» lo cierra sin salir de la página.
-    await pwaPage.click('#btn-reasoning');
-    await pwaPage.waitForFunction(() => document.getElementById('reasoning-modal').open);
-    await pwaPage.evaluate(() => history.back());
-    await pwaPage.waitForFunction(() => !document.getElementById('reasoning-modal').open);
-    assert.equal(await pwaPage.evaluate(() => Boolean(history.state?.zerochatBackGuard)), true);
+    await mobilePage.click('#btn-reasoning');
+    await mobilePage.waitForFunction(() => document.getElementById('reasoning-modal').open);
+    await mobilePage.evaluate(() => history.back());
+    await mobilePage.waitForFunction(() => !document.getElementById('reasoning-modal').open);
+    assert.equal(await mobilePage.evaluate(() => Boolean(history.state?.zerochatBackGuard)), true);
 
-    // «Atrás» en la vista principal del chat: se absorbe sin abandonar la página y consume la guarda.
-    await pwaPage.evaluate(() => history.back());
-    await pwaPage.waitForFunction(() => !history.state?.zerochatBackGuard);
-    assert.equal(pwaPage.url(), url);
+    // Cambiar de «Mi chat» a la conversación de agente: «Atrás» vuelve a «Mi chat».
+    await mobilePage.click('#btn-toggle-sidebar');
+    await mobilePage.click('.sidebar-history-switch [data-history="agents"]');
+    await mobilePage.click('.sidebar-chat-item[data-session-id="chat_agent"]');
+    await mobilePage.waitForFunction(() => window.ChatState.get('sessions').activeId === 'chat_agent');
+    await mobilePage.evaluate(() => history.back());
+    await mobilePage.waitForFunction(() => window.ChatState.get('sessions').activeId === 'chat_human');
+    assert.equal(await mobilePage.evaluate(() => Boolean(history.state?.zerochatBackGuard)), true);
 
-    // Un nuevo toque en el chat re-arma la guarda.
-    await pwaPage.click('#user-input');
-    assert.equal(await pwaPage.evaluate(() => Boolean(history.state?.zerochatBackGuard)), true);
+    // Sin nada más que deshacer, «Atrás» muestra el diálogo de confirmación de salida.
+    // Primero saltamos una posible entrada previa (el chat nuevo inicial) hasta abrir el diálogo.
+    for (let i = 0; i < 3; i += 1) {
+      await mobilePage.evaluate(() => history.back());
+      const opened = await mobilePage.waitForFunction(() => document.getElementById('notice-dialog').open, null, { timeout: 1000 }).then(() => true).catch(() => false);
+      if (opened) break;
+    }
+    assert.equal(await mobilePage.evaluate(() => document.getElementById('notice-dialog').open), true);
+    assert.equal(await mobilePage.evaluate(() => document.getElementById('notice-title').textContent), await mobilePage.evaluate(() => window.ChatI18n.t('pwa_exit_title')));
+
+    // Elegir «Quedarse» cierra el diálogo, mantiene la página y re-arma la guarda.
+    await mobilePage.click('#notice-cancel');
+    await mobilePage.waitForFunction(() => !document.getElementById('notice-dialog').open);
+    assert.equal(mobilePage.url(), url);
+    assert.equal(await mobilePage.evaluate(() => Boolean(history.state?.zerochatBackGuard)), true);
+
+    // Al pulsar «Atrás» de nuevo y aceptar «Salir», abandona ZeroChat hacia la página anterior.
+    await mobilePage.evaluate(() => history.back());
+    await mobilePage.waitForFunction(() => document.getElementById('notice-dialog').open);
+    await Promise.all([
+      mobilePage.waitForURL(prevUrl),
+      mobilePage.click('#notice-accept')
+    ]);
+    assert.equal(mobilePage.url(), prevUrl);
   } finally {
     await browser.close();
     await stopStaticServer(server);

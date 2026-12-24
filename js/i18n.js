@@ -29,6 +29,10 @@
       pwa_update_available: 'Hay una nueva versión de ZeroChat lista para aplicar.',
       pwa_update_reload: 'Recargar ahora',
       pwa_update_later: 'Más tarde',
+      pwa_exit_title: 'Salir de ZeroChat',
+      pwa_exit_confirm: '¿Quieres salir de ZeroChat?',
+      pwa_exit_leave: 'Salir',
+      pwa_exit_stay: 'Quedarse',
 
       // Metadatos y Encabezados
       app_title: APP_TITLE,
@@ -1062,6 +1066,10 @@
       pwa_update_available: 'A new version of ZeroChat is ready to apply.',
       pwa_update_reload: 'Reload now',
       pwa_update_later: 'Later',
+      pwa_exit_title: 'Leave ZeroChat',
+      pwa_exit_confirm: 'Do you want to leave ZeroChat?',
+      pwa_exit_leave: 'Leave',
+      pwa_exit_stay: 'Stay',
 
       // Metadata & Headers
       app_title: APP_TITLE,
