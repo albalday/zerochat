@@ -1,5 +1,5 @@
 # Current state
-- Milestone: M120 Mejoras 12.0
+- Milestone: none open
 - Next task: none pending
-- Last closed: M117 (2026-12-22), M118 (2026-12-22)
+- Last closed: M118 (2026-12-22), M119 (2026-12-21), M120 (2026-12-24)
 - Last updated: 2026-12-24
