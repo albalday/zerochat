@@ -22,3 +22,10 @@
 ## M120 Mejoras 12.0: closed 2026-12-24
 
 ## M121 Semáforo de bajo nivel: closed 2026-12-24
+
+## M122 Navegación atrás en PWA móvil
+
+Goal: evitar que el botón «Atrás» de Android cierre la PWA accidentalmente, cerrando antes diálogos y la barra lateral móvil.
+Done when: la PWA instalada gestiona el botón atrás sin cerrar la app en la primera pulsación y las pruebas de navegador pasan en verde.
+- [x] M122-T1 Interceptar botón atrás en PWA standalone para cerrar diálogos/barra lateral y absorber la primera pulsación en el chat (2026-12-25)
+

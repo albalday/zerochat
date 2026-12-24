@@ -1022,6 +1022,7 @@ zerochat</code></pre>
     refreshVisibleSkills,
     openSettingsSection,
     closeSettingsModal,
+    closeSettingsPanelOnly,
     ensureDialogMarkup,
     resetAllData,
     mount

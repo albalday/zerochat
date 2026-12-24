@@ -729,4 +729,73 @@ test('Browser UI - cambiar de chat restaura perfil y razonamiento propios y avis
   });
 });
 
+test('Browser UI - en PWA standalone el botón atrás cierra diálogos y barra lateral y absorbe el primer atrás en el chat', async () => {
+  const server = await startStaticServer();
+  const browser = await createTestBrowser();
+  try {
+    const port = server.address().port;
+    const url = `http://127.0.0.1:${port}/zerochat.html`;
+
+    // En navegador normal (no standalone) no añade guarda al historial.
+    const normalPage = await browser.newPage({ viewport: { width: 390, height: 800 }, isMobile: true });
+    await normalPage.goto(url, { waitUntil: 'load' });
+    await waitForAppReady(normalPage);
+    await normalPage.click('#btn-toggle-sidebar');
+    assert.equal(await normalPage.evaluate(() => Boolean(history.state?.zerochatBackGuard)), false);
+
+    // En PWA standalone, el primer gesto arma la guarda y «Atrás» deshace capas antes de salir.
+    const pwaPage = await browser.newPage({ viewport: { width: 390, height: 800 }, isMobile: true });
+    await pwaPage.addInitScript(() => {
+      const origMatchMedia = window.matchMedia.bind(window);
+      window.matchMedia = query => (
+        query === '(display-mode: standalone)'
+          ? { matches: true, media: query, onchange: null, addListener() {}, removeListener() {}, addEventListener() {}, removeEventListener() {}, dispatchEvent() { return false; } }
+          : origMatchMedia(query)
+      );
+    });
+    await pwaPage.goto(url, { waitUntil: 'load' });
+    await waitForAppReady(pwaPage);
+    assert.equal(await pwaPage.evaluate(() => Boolean(history.state?.zerochatBackGuard)), false, 'No empuja historial antes del primer gesto');
+
+    // Abrir barra lateral móvil y entrar en ajustes arma la guarda.
+    await pwaPage.click('#btn-toggle-sidebar');
+    assert.equal(await pwaPage.evaluate(() => Boolean(history.state?.zerochatBackGuard)), true);
+    await pwaPage.click('#btn-open-settings');
+    assert.equal(await pwaPage.evaluate(() => document.getElementById('chat-sidebar').classList.contains('mode-settings')), true);
+
+    // Primer «Atrás» con la barra en ajustes: vuelve a la lista de chats y mantiene la guarda.
+    await pwaPage.evaluate(() => history.back());
+    await pwaPage.waitForFunction(() => !document.getElementById('chat-sidebar').classList.contains('mode-settings'));
+    const afterSettingsBack = await pwaPage.evaluate(() => ({
+      sidebarVisible: document.getElementById('chat-sidebar').classList.contains('sidebar-visible'),
+      guarded: Boolean(history.state?.zerochatBackGuard)
+    }));
+    assert.deepEqual(afterSettingsBack, { sidebarVisible: true, guarded: true });
+
+    // Siguiente «Atrás» con la barra en chats: cierra la barra lateral y mantiene la guarda.
+    await pwaPage.evaluate(() => history.back());
+    await pwaPage.waitForFunction(() => document.getElementById('chat-sidebar').classList.contains('sidebar-hidden'));
+    assert.equal(await pwaPage.evaluate(() => Boolean(history.state?.zerochatBackGuard)), true);
+
+    // Abrir un diálogo y pulsar «Atrás» lo cierra sin salir de la página.
+    await pwaPage.click('#btn-reasoning');
+    await pwaPage.waitForFunction(() => document.getElementById('reasoning-modal').open);
+    await pwaPage.evaluate(() => history.back());
+    await pwaPage.waitForFunction(() => !document.getElementById('reasoning-modal').open);
+    assert.equal(await pwaPage.evaluate(() => Boolean(history.state?.zerochatBackGuard)), true);
+
+    // «Atrás» en la vista principal del chat: se absorbe sin abandonar la página y consume la guarda.
+    await pwaPage.evaluate(() => history.back());
+    await pwaPage.waitForFunction(() => !history.state?.zerochatBackGuard);
+    assert.equal(pwaPage.url(), url);
+
+    // Un nuevo toque en el chat re-arma la guarda.
+    await pwaPage.click('#user-input');
+    assert.equal(await pwaPage.evaluate(() => Boolean(history.state?.zerochatBackGuard)), true);
+  } finally {
+    await browser.close();
+    await stopStaticServer(server);
+  }
+});
+
 });

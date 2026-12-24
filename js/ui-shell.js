@@ -153,11 +153,62 @@
     }
   }
 
-  function mount({ elements, onDismissProfiles }) {
+  const BACK_GUARD_STATE = Object.freeze({ zerochatBackGuard: true });
+
+  function isStandalonePwa() {
+    return Boolean(
+      (typeof window.matchMedia === 'function' && window.matchMedia('(display-mode: standalone)').matches)
+      || window.navigator?.standalone === true
+    );
+  }
+
+  function hasBackGuard() {
+    return Boolean(window.history.state && window.history.state.zerochatBackGuard === true);
+  }
+
+  /**
+   * En PWA instalada, evita que una pulsación accidental de «Atrás» cierre la app:
+   * arma una entrada de historial al primer gesto del usuario (requisito de Chrome Android),
+   * cierra antes diálogos o la barra lateral móvil, y absorbe el primer «Atrás» en el chat
+   * (una segunda pulsación seguida sin tocar nada sí cierra la PWA).
+   */
+  function setupBackNavigation({ onDismissProfiles, onDismissSettings, onDismissSidebar }) {
+    if (!isStandalonePwa()) return;
+
+    const armBackGuard = () => {
+      if (hasBackGuard()) return;
+      window.history.pushState(BACK_GUARD_STATE, '');
+    };
+
+    if (navigator.userActivation?.hasBeenActive) armBackGuard();
+    listen(document, 'pointerdown', armBackGuard, { capture: true, passive: true });
+    listen(document, 'keydown', armBackGuard, { capture: true, passive: true });
+
+    listen(window, 'popstate', () => {
+      if (hasBackGuard()) return;
+
+      const openDialogs = document.querySelectorAll('dialog[open]');
+      if (openDialogs.length > 0) {
+        const topDialog = openDialogs[openDialogs.length - 1];
+        if (topDialog.id === 'profiles-dialog') onDismissProfiles();
+        else if (topDialog.id === 'settings-dialog') onDismissSettings();
+        else topDialog.close();
+        armBackGuard();
+        return;
+      }
+
+      if (onDismissSidebar()) {
+        armBackGuard();
+      }
+    });
+  }
+
+  function mount({ elements, onDismissProfiles, onDismissSettings, onDismissSidebar }) {
     listeners.dispose();
     setupViewportListeners(elements);
     setupLightDismissDialogs(onDismissProfiles);
     setupPasswordVisibilityToggle();
+    setupBackNavigation({ onDismissProfiles, onDismissSettings, onDismissSidebar });
   }
 
   return { mount, mountServiceWorker };

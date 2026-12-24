@@ -640,7 +640,17 @@
   function setupEventListeners() {
     UIShell.mount({
       elements,
-      onDismissProfiles: () => UIProfiles.closeProfilesModal(false)
+      onDismissProfiles: () => UIProfiles.closeProfilesModal(false),
+      onDismissSettings: () => UISettings.closeSettingsPanelOnly(elements),
+      onDismissSidebar: () => {
+        if (!UISidebar.isMobile() || elements.chatSidebar.classList.contains('sidebar-hidden')) return false;
+        if (elements.chatSidebar.classList.contains('mode-settings')) {
+          UISidebar.setSidebarMode(elements, 'chat');
+        } else {
+          UISidebar.closeSidebar(elements);
+        }
+        return true;
+      }
     });
 
     UIComposer.mount(elements, {

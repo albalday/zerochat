@@ -435,8 +435,8 @@
   function createListenerGroup() {
     let controller = new AbortController();
     return {
-      listen(target, type, handler) {
-        target.addEventListener(type, handler, { signal: controller.signal });
+      listen(target, type, handler, options) {
+        target.addEventListener(type, handler, { ...options, signal: controller.signal });
       },
       onDispose(cleanup) {
         controller.signal.addEventListener('abort', cleanup, { once: true });
