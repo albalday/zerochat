@@ -1108,6 +1108,11 @@ class CommandPatternTest(HandlerTestCase):
         self.assertEqual(self.evaluate("run_command", {"command": "git push origin main"}).status, "ask")
         self.assertEqual(self.evaluate("run_command", {"command": "git reset --hard HEAD"}).status, "deny")
 
+    def test_skill_semaphore_respeta_denegacion_de_run_command(self):
+        set_patterns(self.controller, "*", "deny: python3 -I *semaphore.py *")
+        command = "python3 -I ~/zerochat/skills/zerochat/semaphore/scripts/semaphore.py gpu:2 -- python3 render.py"
+        self.assertEqual(self.evaluate("run_command", {"command": command}).status, "deny")
+
     def test_tool_wildcard_patterns_and_ask_exceptions(self):
         self.controller.import_state({
             "tools": {

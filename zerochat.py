@@ -10421,6 +10421,7 @@ class JobManager:
 
     def _launch(self, job: CommandJob, invocation: tuple[list[str], dict[str, str]] | None):
         env = {**{k: v for k, v in os.environ.items() if not k.startswith("ZEROCHAT_RUN_")}, "PYTHONUNBUFFERED": "1"}
+        env["ZEROCHAT_BACKEND_FILE"] = str(Path(__file__).resolve())
         if invocation is not None:
             argv, env = invocation
         elif DETECTED_OS == "windows":

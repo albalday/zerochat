@@ -232,3 +232,4 @@
 - 2026-12-24 M120-D2 Supersedes M95-D14: MAX_CONCURRENT_RUNS raised from 8 to 24 (fixed constant, no env/UI configurator). (M120-T1)
 - 2026-12-24 M120-D3 En HTTP, zerochatIntermediateWait permite devolver wait_continues sin consumir resultados. Solo la entrega final avanza model_cursor y delivered_results. ACP por stdio aplica el plazo lógico completo. (M120-T10)
 - 2026-12-24 M120-D4 El saldo silencioso de check_command se mide por job_id y turno con waited_s. Se limita antes de cada ejecución, incluso dentro de un lote. Al agotarse, otra espera positiva detiene el bucle. (M120-T11)
+- 2026-12-24 M120-D5 La skill semaphore protege un comando en primer plano con las mismas ranuras y especificación que los agentes. run_command expone ZEROCHAT_BACKEND_FILE para reutilizar el backend activo sin duplicar la lógica ni guardar una sesión. (M120-T2)
