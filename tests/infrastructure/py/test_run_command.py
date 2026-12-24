@@ -172,6 +172,29 @@ class RunCommandTest(unittest.TestCase):
         self.assertRegex(result["output"], r"^fin \d+\n$")
         wait_dead(int(result["output"].split()[1]))
 
+    def test_espera_intermedia_conserva_salida_hasta_el_error_final(self):
+        ctx = zerochat.project_context()
+        for size in (8000, 8001):
+            job = zerochat.CommandJob(1, None, "test", ctx, True, self.project / str(size))
+            self.addCleanup(job._log.close)
+            job._append(b"A" * 4000)
+            params = {"name": "check_command", "arguments": {"job_id": 1, "wait_seconds": 240},
+                      "_meta": {"zerochatIntermediateWait": True}}
+            with patch.object(zerochat.JOBS, "get", return_value=job), patch.object(zerochat, "_wait_job", return_value=("wait_elapsed", None)):
+                interim, _, _ = zerochat.call_tool(params, ctx)
+                self.assertTrue(json.loads(interim["content"][0]["text"])["wait_continues"])
+                job._append(b"B" * (size - 4000))
+                job.status, job.exit_code = "exited", 1
+                result = check(1)
+            output = result["new_output"]
+            self.assertEqual((result["success"], len(output), output[0], output[-1]), (False, 8000, "A", "B"))
+            if size == 8001:
+                self.assertTrue(result["truncated"])
+                self.assertIn("Output truncated", output)
+                self.assertEqual(result["log_file"], str(job.log_path))
+            else:
+                self.assertEqual(output, "A" * 4000 + "B" * 4000)
+
     def test_la_salida_larga_se_trunca_y_el_log_conserva_comienzo_y_final(self):
         result = run("python3 -c \"print('x' * 5000000)\"", timeout_seconds=30)
         self.assertIs(result["success"], True)

@@ -133,6 +133,8 @@
   }
 
   let cleanSession = null;
+  // Dos guardados del mismo chat pueden empezar en el mismo milisegundo.
+  const pendingSaves = new Map();
   let reloadSessionSeq = 0;
 
   const historySignature = history => JSON.stringify(history);
@@ -172,17 +174,23 @@
     const session = buildSessionMetadata({ sessionId, existing, history, options, overrides });
 
     const serverRunStart = Boolean(overrides.serverRun);
+    pendingSaves.set(sessionId, session);
     State.saveSessionMetadata(session);
     try {
       const saved = await Storage.saveConversation(session, history, { deferLocal: serverRunStart });
-      if (Number.isFinite(saved?.updatedAt) && saved.updatedAt !== session.updatedAt) {
-        State.saveSessionMetadata({ ...session, updatedAt: saved.updatedAt });
+      const current = getSavedSessions().find(item => item.id === sessionId);
+      if (pendingSaves.get(sessionId) === session && current?.updatedAt === session.updatedAt && current.title === session.title) {
+        if (Number.isFinite(saved?.updatedAt) && saved.updatedAt !== session.updatedAt) {
+          State.saveSessionMetadata({ id: sessionId, updatedAt: saved.updatedAt });
+        }
+        cleanSession = { id: sessionId, signature };
       }
-      cleanSession = { id: sessionId, signature };
     } catch (error) {
       console.warn('[ConversationService] Could not save conversation:', error);
       if (serverRunStart) throw error;
       await getDialogs().alert(t('chat_storage_save_error'), { type: 'error' });
+    } finally {
+      if (pendingSaves.get(sessionId) === session) pendingSaves.delete(sessionId);
     }
     if (serverRunStart) setTimeout(() => options.renderSidebarChats(), 0);
     else options.renderSidebarChats();

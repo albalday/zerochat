@@ -9962,18 +9962,16 @@ def truncate_terminal_output(text: str, max_chars: int = 8000, head_lines: int =
         return text, False
     lines = text.splitlines(keepends=True)
     # Por líneas solo si las de los extremos caben en max_chars: con líneas largas se recorta por caracteres.
-    if len(lines) <= head_lines + tail_lines or len("".join(lines[:head_lines] + lines[-tail_lines:])) > max_chars:
-        half = max_chars // 2
-        return (
-            text[:half]
-            + f"\n\n[... Output truncated due to length ({len(text)} total characters) ...]\n\n"
-            + text[-half:],
-            True
-        )
     omitted = len(lines) - head_lines - tail_lines
+    warning = f"\n\n[... Output truncated: omitted {omitted} lines ({len(text)} total characters) ...]\n\n"
+    if omitted <= 0 or len("".join(lines[:head_lines] + lines[-tail_lines:])) + len(warning) > max_chars:
+        warning = f"\n\n[... Output truncated due to length ({len(text)} total characters) ...]\n\n"
+        keep = max_chars - len(warning)
+        if keep <= 0:
+            return warning.strip()[:max_chars], True
+        return text[:keep // 2] + warning + text[-(keep - keep // 2):], True
     head = "".join(lines[:head_lines])
     tail = "".join(lines[-tail_lines:])
-    warning = f"\n\n[... Output truncated: omitted {omitted} lines ({len(text)} total characters) ...]\n\n"
     return head + warning + tail, True
 
 
@@ -10649,7 +10647,7 @@ def run_command(command: str, timeout_seconds: int = COMMAND_DEFAULT_TIMEOUT, ba
 
 
 def check_command(job_id: int | None = None, wait_seconds: int = 0, stop: bool = False, pattern: str | None = None,
-                  job_key: str | None = None, *, ctx: SecurityContext) -> str:
+                  job_key: str | None = None, *, ctx: SecurityContext, intermediate: bool = False) -> str:
     """Estado y salida nueva de un comando lanzado por run_command; puede esperarlo, con un patrón, o detenerlo.
     wait_seconds es un máximo: la espera vuelve en cuanto el comando termina. La persona puede cortarla con
     zerochat/jobs/end_wait y la clave de la invocación."""
@@ -10676,6 +10674,9 @@ def check_command(job_id: int | None = None, wait_seconds: int = 0, stop: bool =
     finally:
         WAITS.close(job_key)
     extra = {"returned_because": reason, "waited_s": round(time.monotonic() - started, 1)}
+    if intermediate and reason == "wait_elapsed":
+        # No avanzar model_cursor hasta entregar la salida completa, con un único recorte.
+        return json.dumps({"success": True, "wait_continues": True, **extra})
     if reason == "wait_elapsed" and job.total == job.model_cursor and not job.done.is_set():
         extra["note"] = (
             "No new output while waiting. The command may still be working without printing, or write its progress "
@@ -15826,7 +15827,7 @@ def _check_agents_args_error(target: SecurityContext, own_id: str, state: Contro
 
 def check_agents(agent: str | None = None, conversation_id: str | None = None, wait_seconds: int = 0,
                  project: str | None = None, offset: int = 0, include_turn: bool = False,
-                 ctx: SecurityContext | None = None) -> str:
+                 ctx: SecurityContext | None = None, *, intermediate: bool = False, stdio: bool = False) -> str:
     """Sin argumentos, el estado de cada agente del proyecto (y de todos los que lanzó este controlador en esta
     ejecución) con su respuesta final si cabe; con agent o conversation_id, su respuesta final por bloques desde offset
     y, con include_turn, los mensajes de su último turno. Con wait_seconds, antes espera como mucho ese tiempo a que
@@ -15842,7 +15843,7 @@ def check_agents(agent: str | None = None, conversation_id: str | None = None, w
     def read():
         return _selected(target, own_id, state, agent, conversation_id)
 
-    wait = max(0, min(int(wait_seconds or 0), TOOL_WAIT_MAX_SECONDS))
+    wait = max(0, min(int(wait_seconds or 0), AGENT_MAX_WAIT if stdio else TOOL_WAIT_MAX_SECONDS))
     extra = {}
     if wait:
         started = time.monotonic()
@@ -15852,6 +15853,9 @@ def check_agents(agent: str | None = None, conversation_id: str | None = None, w
         selected = read()
     if selected is None:
         return _tool_error("That agent or conversation is not an agent of this project.")
+    if intermediate and extra.get("returned_because") == "wait_elapsed":
+        # El listado marca como entregadas las respuestas que incluye. Solo lo consume el último tramo.
+        return json.dumps({"success": True, "wait_continues": True, **extra})
     if not detail:
         return json.dumps({"success": True, **_listing(selected, state), "runs": _runs(), **extra}, ensure_ascii=False)
     return _detail(*selected[0], state, offset, include_turn, extra)
@@ -16759,7 +16763,7 @@ def authorize_or_challenge(origin: str, tool_name: str, args: dict, ctx: Securit
     return None
 
 
-def call_tool(params: dict, ctx: SecurityContext) -> tuple[dict | None, dict | None, str]:
+def call_tool(params: dict, ctx: SecurityContext, *, stdio: bool = False) -> tuple[dict | None, dict | None, str]:
     """tools/call: evalúa, emite un reto o ejecuta la herramienta (local o de un servicio MCP) por el punto único."""
     tool_name = params.get("name", "")
     if tool_name in LOCAL_TOOL_HANDLERS:
@@ -16775,6 +16779,11 @@ def call_tool(params: dict, ctx: SecurityContext) -> tuple[dict | None, dict | N
     # el reto. Con ella se detiene un run_command y se corta la espera de un check_command (zerochat/jobs/*).
     job_key = meta.get("zerochatJobKey") if origin == "local" and tool_name in (COMMAND_TOOL, JOB_CONTROL_TOOL) else None
     conversation_id = str(meta.get("zerochatConversationId") or "")
+    # Solo el transporte decide si hay más tramos y si se aplica el límite HTTP.
+    if origin == "local" and tool_name in (JOB_CONTROL_TOOL, AGENTS_TOOL):
+        args["intermediate"] = not stdio and meta.get("zerochatIntermediateWait") is True
+        if tool_name == AGENTS_TOOL:
+            args["stdio"] = stdio
     # Las del controlador no piden permiso: lo dio quien lo pidió («Subagentes» en la interfaz o controller: true), y
     # fuera de un controlador sus manejadores se niegan. Con project, sus reglas de directorio deciden sin preguntar.
     if origin == "local" and tool_name in CONTROLLER_TOOLS:
@@ -17061,7 +17070,7 @@ class AcpToolServer:
             return _ask_user_result(args)
         result, error, _ = call_tool(
             {"name": name, "arguments": args, "_meta": {"zerochatConversationId": self.own_id}},
-            self.ctx,
+            self.ctx, stdio=True,
         )
         if error:
             return _text_result(str(error.get("message") or error), error=True)

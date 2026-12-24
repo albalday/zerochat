@@ -25,7 +25,12 @@
     if (!Array.isArray(chatHistory)) return null;
     for (let i = chatHistory.length - 1; i >= 0; i--) {
       const msg = chatHistory[i];
-      if (msg?.role === 'assistant' && msg.stats && typeof msg.stats === 'object') return msg.stats;
+      if (msg?.role !== 'assistant' || !msg.stats || typeof msg.stats !== 'object') continue;
+      // El detalle pertenece a la última llamada, la duración al turno que la contiene.
+      const throughLastStep = i === chatHistory.length - 1 ? chatHistory : chatHistory.slice(0, i + 1);
+      const start = getContextManager().findActiveTurnStartIndex(throughLastStep);
+      const turn = getMessageTurns().summarizeHistoryUsage(throughLastStep.slice(Math.max(0, start)));
+      return { ...msg.stats, turnSec: turn?.turnSec || turn?.totalSec };
     }
     return null;
   }
@@ -100,7 +105,7 @@
       turnCompletion: lastStats?.completionTokens || lastStats?.tokens || 0,
       turnReasoning,
       turnReasoningEstimated: lastStats?.reasoningEstimated === true && turnReasoning > 0,
-      turnTotalSec: lastStats?.totalSec || null,
+      turnTotalSec: lastStats?.turnSec || lastStats?.totalSec || null,
       turnSpeed: lastStats?.tokensPerSec || null,
       turnLatency: lastStats?.ttftSec || null,
       sessionUsage

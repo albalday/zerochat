@@ -631,8 +631,27 @@ test('AgentRuntime - repetir check_command o check_agents mientras lo vigilado a
   // Comando silencioso en marcha con espera real (wait_elapsed y wait_seconds >= 10): margen acotado de 6 esperas + 4 repeticiones = 10 ejecutadas antes de cortar en la 11.ª.
   assert.deepEqual(await run('check_command', [command('running', '', null, { returned_because: 'wait_elapsed' })], 10, { job_id: 4, wait_seconds: 60 }), { status: 'completed', executed: 10 });
   assert.deepEqual(await run('check_command', [command('running', '', null, { returned_because: 'wait_elapsed' })], 15, { job_id: 4, wait_seconds: 60 }), { status: 'loop_detected', executed: 10 });
-  // Con esperas largas (1800 s), el tope de tiempo silencioso (1800 s) deja solo 1 espera + 4 repeticiones = 5 ejecutadas antes de cortar en la 6.ª.
-  assert.deepEqual(await run('check_command', [command('running', '', null, { returned_because: 'wait_elapsed' })], 10, { job_id: 4, wait_seconds: 1800 }), { status: 'loop_detected', executed: 5 });
+  // El tiempo real se carga al trabajo aunque cambien los argumentos. La salida reinicia el saldo.
+  const limit = require('../../js/mcp.js').TOOL_LONG_WAIT_MAX_SECONDS;
+  const waits = [];
+  const registry = new ToolRegistry();
+  registry.registerTool(makeTool({ name: 'check_command', execute: async args => {
+    waits.push(args.wait_seconds);
+    return command('running', waits.length === 2 ? 'avance' : '', null, {
+      returned_because: 'wait_elapsed', waited_s: waits.length === 1 ? limit - 1 : args.wait_seconds
+    });
+  } }));
+  const api = scriptedApi([limit, 30, limit, 1].map(wait_seconds => ({ tool: 'check_command', args: { job_id: 4, wait_seconds } })));
+  const result = await runAgent(t, registry, { api, messages: [{ role: 'user', content: 'Espera.' }] });
+  assert.equal(result.status, 'loop_detected');
+  assert.deepEqual(waits, [limit, 1, limit]);
+  const sameBatch = { streamChatCompletion: async () => ({
+    accumulatedText: '',
+    toolCalls: [1, 2].map(id => ({ id: String(id), function: { name: 'check_command', arguments: JSON.stringify({ job_id: 4, wait_seconds: limit }) } }))
+  }) };
+  const partial = await runAgent(t, registry, { api: sameBatch, messages: [{ role: 'user', content: 'Espera.' }] });
+  assert.equal(partial.status, 'loop_detected');
+  assert.equal(waits.length, 4);
   // Tres esperas sin salida y luego termina: el final es avance y hacen falta cinco más iguales para detenerse.
   const transition = [command('running'), command('running'), command('running'), command('exited', '', 0)];
   assert.deepEqual(await run('check_command', transition, 8), { status: 'completed', executed: 8 });

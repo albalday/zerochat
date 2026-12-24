@@ -127,6 +127,7 @@ test('AgentCore - dispatchToolCall y executeToolBatch respetan contratos toModel
 
   const runtime = new AgentRuntime({ registry, executor });
   const batch = (toolCalls) => runtime.executeToolBatch(toolCalls, {
+    trackToolBatch: runtime.createLoopGuard(),
     stepIndex: 0,
     toolContext: {},
     signal: new AbortController().signal,

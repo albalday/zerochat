@@ -273,6 +273,36 @@ test('ConversationService - si el almacenamiento no borra la conversación, sigu
   assert.equal(alerts.length, 1);
 });
 
+test('ConversationService - un acuse tardío respeta cambios de título, borrados y guardados más recientes', async t => {
+  const pending = [];
+  t.mock.method(Storage, 'saveConversation', () => new Promise(resolve => pending.push(resolve)));
+  t.mock.method(Date, 'now', () => 1000);
+  const id = 'pending_session';
+  State.replaceConversation({ sessionId: id, sessions: [], messages: HISTORY });
+  const save = () => ConversationService.saveCurrentSession(appOptions(), { profileId: 'local' });
+  const first = save();
+  const second = save();
+  pending[0]({ updatedAt: 500 });
+  await first;
+  assert.equal(State.get('sessions').list[0].updatedAt, 1000);
+  pending[1]({ updatedAt: 600 });
+  await second;
+  assert.equal(State.get('sessions').list[0].updatedAt, 600);
+
+  const renamed = save();
+  State.saveSessionMetadata({ id, title: 'Nuevo', updatedAt: 1000 });
+  pending[2]({ updatedAt: 700 });
+  await renamed;
+  const current = State.get('sessions').list[0];
+  assert.deepEqual([current.title, current.updatedAt], ['Nuevo', 1000]);
+
+  const removed = save();
+  State.removeSession(id);
+  pending[3]({ updatedAt: 800 });
+  await removed;
+  assert.deepEqual(State.get('sessions').list, []);
+});
+
 test('ConversationService - saveCurrentSession ignora sesiones/borradores vacíos y protege ejecuciones en curso del servidor', async t => {
   await setupBranch(t, [{ id: 'm1', role: 'system', content: 'sys' }]);
   await ConversationService.saveCurrentSession(appOptions());

@@ -346,11 +346,10 @@ test('MCP Tools - «Subagentes» da las del controlador solo con el servidor loc
 });
 
 test('McpToolProvider - encadena tramos <= 240 s en check_command y check_agents hasta 1800 s', async () => {
-  const MCP = require('../../js/mcp.js');
+  const { TOOL_WAIT_CHUNK_SECONDS: chunk, TOOL_LONG_WAIT_MAX_SECONDS: max } = MCP;
   const originalFetch = global.fetch;
   const waitedChunks = [];
-  const replies = [];
-  let callIndex = 0;
+  let finishEarly = false;
   const reply = (id, result) => ({ ok: true, status: 200, json: async () => ({ jsonrpc: '2.0', id, result }) });
   try {
     global.fetch = async (_url, options) => {
@@ -361,8 +360,12 @@ test('McpToolProvider - encadena tramos <= 240 s en check_command y check_agents
           { name: 'check_agents', description: 'Agents', inputSchema: { type: 'object', properties: {} }, metadata: { controller: true } }
         ] });
       }
-      waitedChunks.push({ name: body.params.name, wait: body.params.arguments.wait_seconds });
-      const payload = replies[Math.min(callIndex++, replies.length - 1)];
+      const wait = body.params.arguments.wait_seconds;
+      const intermediate = body.params._meta?.zerochatIntermediateWait === true;
+      waitedChunks.push({ wait, intermediate });
+      const payload = finishEarly && waitedChunks.length === 2
+        ? { success: false, status: 'exited', exit_code: 1, new_output: 'AB', returned_because: 'command_finished', waited_s: 1 }
+        : { success: true, returned_because: 'wait_elapsed', waited_s: wait, wait_continues: intermediate };
       return reply(body.id, { content: [{ type: 'text', text: JSON.stringify(payload) }], isError: false });
     };
     const client = new MCP.McpClient({ id: 'mcp_proxy', name: 'ZeroChat Local Server', url: 'http://127.0.0.1:6388' });
@@ -371,33 +374,24 @@ test('McpToolProvider - encadena tramos <= 240 s en check_command y check_agents
     const checkAgents = tools.find(tool => tool.name === 'check_agents');
     const signal = new AbortController().signal;
 
-    // check_command: pide 600 s (3 tramos: 240, 240, 120), acumula salida y tiempo y corta si termina antes.
-    replies.push(
-      { success: true, status: 'running', new_output: 'a\n', returned_because: 'wait_elapsed', waited_s: 240 },
-      { success: true, status: 'running', new_output: 'b\n', returned_because: 'wait_elapsed', waited_s: 240 },
-      { success: true, status: 'exited', exit_code: 0, new_output: 'c\n', returned_because: 'command_finished', waited_s: 12.5 }
-    );
-    const cmdRes = await checkCommand.execute({ job_id: 1, wait_seconds: 600 }, { signal, invocationId: 'inv1' });
-    const cmdJson = JSON.parse(cmdRes.content);
-    assert.deepEqual(waitedChunks, [
-      { name: 'check_command', wait: 240 },
-      { name: 'check_command', wait: 240 },
-      { name: 'check_command', wait: 120 }
-    ]);
-    assert.equal(cmdJson.new_output, 'a\nb\nc\n');
-    assert.equal(cmdJson.waited_s, 492.5);
-    assert.equal(cmdJson.returned_because, 'command_finished');
-
-    // check_agents: recorta a 1800 s (7 × 240 + 120 = 8 tramos) y devuelve el último estado con waited_s acumulado.
+    for (const tool of [checkCommand, checkAgents]) {
+      for (const seconds of [chunk, chunk + 1, max, max + 1]) {
+        waitedChunks.length = 0;
+        const result = await tool.execute({ wait_seconds: seconds }, { signal, invocationId: 'inv' });
+        const expected = Math.min(max, seconds);
+        assert.equal(JSON.parse(result.content).waited_s, expected);
+        assert.equal(waitedChunks.length, Math.ceil(expected / chunk));
+        waitedChunks.forEach(({ wait, intermediate }, index) => {
+          assert.equal(wait, Math.min(chunk, expected - index * chunk));
+          assert.equal(intermediate, index < waitedChunks.length - 1);
+        });
+      }
+    }
     waitedChunks.length = 0;
-    replies.length = 0;
-    callIndex = 0;
-    replies.push({ success: true, agents: [{ conversation_id: 'c1', status: 'running' }], returned_because: 'wait_elapsed', waited_s: 100 });
-    const agRes = await checkAgents.execute({ wait_seconds: 5000 }, { signal, invocationId: 'inv2' });
-    const agJson = JSON.parse(agRes.content);
-    assert.deepEqual(waitedChunks.map(item => item.wait), [240, 240, 240, 240, 240, 240, 240, 120]);
-    assert.equal(agJson.waited_s, 800);
-    assert.equal(agJson.returned_because, 'wait_elapsed');
+    finishEarly = true;
+    const failed = await checkCommand.execute({ job_id: 1, wait_seconds: max }, { signal, invocationId: 'inv' });
+    const parsed = JSON.parse(failed.content);
+    assert.deepEqual([waitedChunks.length, parsed.waited_s, parsed.exit_code, parsed.new_output], [2, chunk + 1, 1, 'AB']);
   } finally {
     global.fetch = originalFetch;
   }

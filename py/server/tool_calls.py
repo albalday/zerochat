@@ -24,7 +24,7 @@ from security.controller import ACCESS_CONTROLLER
 from security.rules import COMMAND_TOOL, JOB_CONTROL_TOOL, POLICY_ALLOW, POLICY_ASK, POLICY_DENY, get_integrated_path_access
 from server.state import BROWSER_LEASES, BROWSER_LEASE_IDLE_SECONDS
 from storage.db import get_conversation_acp
-from tools.agents import CONTROLLER_TOOLS
+from tools.agents import AGENTS_TOOL, CONTROLLER_TOOLS
 from tools.browser_secret import PLAYWRIGHT_LOCAL_TOOLS
 from tools.knowledge import KNOWLEDGE_TOOLS
 from tools.common import _tool_error
@@ -232,7 +232,7 @@ def authorize_or_challenge(origin: str, tool_name: str, args: dict, ctx: Securit
     return None
 
 
-def call_tool(params: dict, ctx: SecurityContext) -> tuple[dict | None, dict | None, str]:
+def call_tool(params: dict, ctx: SecurityContext, *, stdio: bool = False) -> tuple[dict | None, dict | None, str]:
     """tools/call: evalúa, emite un reto o ejecuta la herramienta (local o de un servicio MCP) por el punto único."""
     tool_name = params.get("name", "")
     if tool_name in LOCAL_TOOL_HANDLERS:
@@ -248,6 +248,11 @@ def call_tool(params: dict, ctx: SecurityContext) -> tuple[dict | None, dict | N
     # el reto. Con ella se detiene un run_command y se corta la espera de un check_command (zerochat/jobs/*).
     job_key = meta.get("zerochatJobKey") if origin == "local" and tool_name in (COMMAND_TOOL, JOB_CONTROL_TOOL) else None
     conversation_id = str(meta.get("zerochatConversationId") or "")
+    # Solo el transporte decide si hay más tramos y si se aplica el límite HTTP.
+    if origin == "local" and tool_name in (JOB_CONTROL_TOOL, AGENTS_TOOL):
+        args["intermediate"] = not stdio and meta.get("zerochatIntermediateWait") is True
+        if tool_name == AGENTS_TOOL:
+            args["stdio"] = stdio
     # Las del controlador no piden permiso: lo dio quien lo pidió («Subagentes» en la interfaz o controller: true), y
     # fuera de un controlador sus manejadores se niegan. Con project, sus reglas de directorio deciden sin preguntar.
     if origin == "local" and tool_name in CONTROLLER_TOOLS:

@@ -58,18 +58,16 @@ def truncate_terminal_output(text: str, max_chars: int = 8000, head_lines: int =
         return text, False
     lines = text.splitlines(keepends=True)
     # Por líneas solo si las de los extremos caben en max_chars: con líneas largas se recorta por caracteres.
-    if len(lines) <= head_lines + tail_lines or len("".join(lines[:head_lines] + lines[-tail_lines:])) > max_chars:
-        half = max_chars // 2
-        return (
-            text[:half]
-            + f"\n\n[... Output truncated due to length ({len(text)} total characters) ...]\n\n"
-            + text[-half:],
-            True
-        )
     omitted = len(lines) - head_lines - tail_lines
+    warning = f"\n\n[... Output truncated: omitted {omitted} lines ({len(text)} total characters) ...]\n\n"
+    if omitted <= 0 or len("".join(lines[:head_lines] + lines[-tail_lines:])) + len(warning) > max_chars:
+        warning = f"\n\n[... Output truncated due to length ({len(text)} total characters) ...]\n\n"
+        keep = max_chars - len(warning)
+        if keep <= 0:
+            return warning.strip()[:max_chars], True
+        return text[:keep // 2] + warning + text[-(keep - keep // 2):], True
     head = "".join(lines[:head_lines])
     tail = "".join(lines[-tail_lines:])
-    warning = f"\n\n[... Output truncated: omitted {omitted} lines ({len(text)} total characters) ...]\n\n"
     return head + warning + tail, True
 
 
@@ -745,7 +743,7 @@ def run_command(command: str, timeout_seconds: int = COMMAND_DEFAULT_TIMEOUT, ba
 
 
 def check_command(job_id: int | None = None, wait_seconds: int = 0, stop: bool = False, pattern: str | None = None,
-                  job_key: str | None = None, *, ctx: SecurityContext) -> str:
+                  job_key: str | None = None, *, ctx: SecurityContext, intermediate: bool = False) -> str:
     """Estado y salida nueva de un comando lanzado por run_command; puede esperarlo, con un patrón, o detenerlo.
     wait_seconds es un máximo: la espera vuelve en cuanto el comando termina. La persona puede cortarla con
     zerochat/jobs/end_wait y la clave de la invocación."""
@@ -772,6 +770,9 @@ def check_command(job_id: int | None = None, wait_seconds: int = 0, stop: bool =
     finally:
         WAITS.close(job_key)
     extra = {"returned_because": reason, "waited_s": round(time.monotonic() - started, 1)}
+    if intermediate and reason == "wait_elapsed":
+        # No avanzar model_cursor hasta entregar la salida completa, con un único recorte.
+        return json.dumps({"success": True, "wait_continues": True, **extra})
     if reason == "wait_elapsed" and job.total == job.model_cursor and not job.done.is_set():
         extra["note"] = (
             "No new output while waiting. The command may still be working without printing, or write its progress "

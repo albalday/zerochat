@@ -230,7 +230,7 @@ class AcpToolServer:
             return _ask_user_result(args)
         result, error, _ = call_tool(
             {"name": name, "arguments": args, "_meta": {"zerochatConversationId": self.own_id}},
-            self.ctx,
+            self.ctx, stdio=True,
         )
         if error:
             return _text_result(str(error.get("message") or error), error=True)

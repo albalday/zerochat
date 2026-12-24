@@ -416,12 +416,11 @@
   // Margen acotado de esperas reales agotadas (wait_elapsed con wait_seconds >= 10) sobre un comando silencioso en marcha.
   const SILENT_COMMAND_WAIT_MIN_SECONDS = 10;
   const SILENT_COMMAND_WAIT_GRACE = 6;
-  const SILENT_COMMAND_WAIT_MAX_SECONDS = 1800;
 
   /**
    * Lo que una espera vio de lo vigilado, para compararlo con la llamada idéntica anterior: una firma de su estado
    * (la del comando, o estado, actividad y consumo de cada agente), `progress` si trajo salida nueva de un comando en
-   * marcha y `silentWait` si agotó una espera real (`wait_elapsed` con `wait_seconds >= 10`) en un comando en marcha.
+   * marcha y `silentWait` si agotó una espera real en un comando en marcha.
    * null si no es una espera o su resultado no se puede leer.
    */
   function waitActivity(toolName, resultText, args) {
@@ -430,12 +429,12 @@
     try { parsed = JSON.parse(resultText); } catch (_) { return null; }
     if (!parsed || typeof parsed !== 'object' || parsed.success === false) return null;
     if (toolName === 'check_command') {
-      const waitedSeconds = Number(args?.wait_seconds ?? 0);
+      const waitedSeconds = Number(parsed.waited_s ?? args?.wait_seconds ?? 0);
       const silentWait = parsed.status === 'running'
         && !parsed.new_output
         && parsed.returned_because === 'wait_elapsed'
         && Number.isFinite(waitedSeconds)
-        && waitedSeconds >= SILENT_COMMAND_WAIT_MIN_SECONDS;
+        && waitedSeconds > 0;
       return {
         progress: parsed.status === 'running' && Boolean(parsed.new_output),
         silentWait,
@@ -519,50 +518,49 @@
      */
     createLoopGuard() {
       const history = [];
-      // Última actividad que vio cada espera (por la huella de su llamada), contador de lotes con avance
-      // y contadores de esperas reales agotadas sin salida en comandos en marcha (acotados por llamadas y tiempo).
       const lastActivity = new Map();
-      const silentWaitCounts = new Map();
-      const silentWaitElapsed = new Map();
+      const silence = new Map();
       let progressMarks = 0;
       const track = toolCalls => {
         history.push(this.getToolBatchFingerprint(toolCalls));
         if (history.length > LOOP_HISTORY_SIZE) history.shift();
         return this.detectLoop(history);
       };
-      /**
-       * Tras ejecutar el lote: si alguna espera (check_command, check_agents) vio avance respecto a la misma llamada
-       * anterior, o agotó una espera real sobre un comando en marcha dentro del margen de silencio, el lote deja de
-       * contar como repetición. Un comando terminado, un sondeo sin espera o un comando silencioso pasado el margen
-       * siguen contando, y la quinta repetición se detiene.
-       */
-      track.observe = (toolCalls, results) => {
-        let progressed = false;
-        toolCalls.forEach((call, index) => {
-          const result = results[index] || {};
-          // Lo que recibe el modelo: el texto ya preparado o, sin él, el del resultado.
-          const text = result.resultText ?? (result.tool && result.result != null ? result.tool.toModel(result.args, result.result) : null);
-          const activity = waitActivity(call.function?.name, text, result.args);
-          if (!activity) return;
-          const key = this.getToolCallFingerprint(call);
-          const changed = lastActivity.has(key) && lastActivity.get(key) !== activity.signature;
-          if (activity.progress || changed) {
-            progressed = true;
-            silentWaitCounts.delete(key);
-            silentWaitElapsed.delete(key);
-          } else if (activity.silentWait) {
-            const count = (silentWaitCounts.get(key) || 0) + 1;
-            const elapsed = (silentWaitElapsed.get(key) || 0) + activity.waitedSeconds;
-            silentWaitCounts.set(key, count);
-            silentWaitElapsed.set(key, elapsed);
-            if (count <= SILENT_COMMAND_WAIT_GRACE && elapsed <= SILENT_COMMAND_WAIT_MAX_SECONDS) progressed = true;
-          } else {
-            silentWaitCounts.delete(key);
-            silentWaitElapsed.delete(key);
+      // Se limita cada llamada justo antes de ejecutarla, incluso si un lote espera dos veces al mismo trabajo.
+      track.allowWait = call => {
+        if (call.function?.name !== 'check_command') return true;
+        const args = this.executor.parseArguments(call.function.arguments);
+        if (!args || args.stop || !(args.wait_seconds > 0)) return true;
+        const elapsed = silence.get(args.job_id)?.elapsed || 0;
+        const remaining = Math.floor(getMCP().TOOL_LONG_WAIT_MAX_SECONDS - elapsed);
+        if (remaining <= 0) return false;
+        if (args.wait_seconds > remaining) {
+          call.function.arguments = JSON.stringify({ ...args, wait_seconds: remaining });
+        }
+        return true;
+      };
+      track.observe = (call, result) => {
+        const name = call.function?.name;
+        if (!WAIT_TOOLS.has(name)) return;
+        const text = result.resultText ?? (result.tool && result.result != null ? result.tool.toModel(result.args, result.result) : null);
+        const activity = waitActivity(name, text, result.args);
+        if (!activity) return;
+        const key = name === 'check_command' ? result.args?.job_id : this.getToolCallFingerprint(call);
+        let progressed = activity.progress || (lastActivity.has(key) && lastActivity.get(key) !== activity.signature);
+        lastActivity.set(key, activity.signature);
+        if (name === 'check_command') {
+          if (progressed) silence.delete(key);
+          else if (activity.silentWait) {
+            const budget = silence.get(key) || { elapsed: 0, count: 0 };
+            budget.elapsed += activity.waitedSeconds;
+            if (activity.waitedSeconds >= SILENT_COMMAND_WAIT_MIN_SECONDS) {
+              budget.count++;
+              progressed = budget.count <= SILENT_COMMAND_WAIT_GRACE;
+            }
+            silence.set(key, budget);
           }
-          lastActivity.set(key, activity.signature);
-        });
-        if (progressed && history.length > 0) history[history.length - 1] = `progress:${++progressMarks}`;
+        }
+        if (progressed) history[history.length - 1] = `progress:${++progressMarks}`;
       };
       return track;
     }
@@ -571,12 +569,13 @@
      * Ejecuta en orden las llamadas de un paso hasta que se cancele el turno. Devuelve los
      * resultados y los mensajes tool para el historial.
      */
-    async executeToolBatch(toolCalls, { stepIndex, toolContext, signal, dispatchToolCall, offeredTools, createMessageId, callbacks }) {
+    async executeToolBatch(toolCalls, { trackToolBatch, stepIndex, toolContext, signal, dispatchToolCall, offeredTools, createMessageId, callbacks }) {
       const results = [];
       const toolMessages = [];
 
       for (const [toolIndex, call] of toolCalls.entries()) {
         if (signal.aborted) break;
+        if (!trackToolBatch.allowWait(call)) return { results, toolMessages, waitLimit: true };
         callbacks.onToolStart?.(call);
 
         // Solo se ejecuta lo que se ofreció al modelo en este paso: una herramienta registrada pero desactivada
@@ -586,6 +585,7 @@
           ? { success: false, toolName: name, error: `Tool '${name}' is not available in this conversation: it is disabled or not active. It was not executed.`, result: null, executionTimeMs: 0 }
           : await dispatchToolCall(call, toolContext);
         results.push(execResult);
+        trackToolBatch.observe(call, execResult);
 
         const { content, images } = toToolMessageContent(execResult);
         callbacks.onToolComplete?.(execResult, stepIndex);
@@ -897,10 +897,14 @@
 
           const offeredTools = new Set(stepToolDefinitions.map(definition => definition?.function?.name));
           const batch = await this.executeToolBatch(toolCalls, {
-            stepIndex, toolContext, signal: abortSignal, dispatchToolCall, offeredTools, createMessageId, callbacks
+            trackToolBatch, stepIndex, toolContext, signal: abortSignal, dispatchToolCall, offeredTools, createMessageId, callbacks
           });
           toolCallCount += batch.results.length;
-          trackToolBatch.observe(toolCalls, batch.results);
+          if (batch.waitLimit && !batch.results.length) {
+            status = 'loop_detected';
+            finish(status, [text, loopNotice].filter(Boolean).join('\n\n'), step.stats);
+            break;
+          }
 
           // Cada assistant con tool_calls va seguido de los mensajes tool de sus resultados: solo se guardan las
           // llamadas ejecutadas (el lote se corta al ceder el turno o al cancelar).
@@ -923,6 +927,11 @@
 
           // Una herramienta puede ceder el turno al usuario (ask_user) o requerir aprobación interactiva:
           // el bucle termina y la respuesta del usuario llega como el siguiente mensaje.
+          if (batch.waitLimit) {
+            status = 'loop_detected';
+            finish(status, loopNotice);
+            break;
+          }
           if (batch.results.some(endsTurn)) break;
         }
       } catch (err) {

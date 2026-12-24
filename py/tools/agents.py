@@ -355,7 +355,7 @@ def _check_agents_args_error(target: SecurityContext, own_id: str, state: Contro
 
 def check_agents(agent: str | None = None, conversation_id: str | None = None, wait_seconds: int = 0,
                  project: str | None = None, offset: int = 0, include_turn: bool = False,
-                 ctx: SecurityContext | None = None) -> str:
+                 ctx: SecurityContext | None = None, *, intermediate: bool = False, stdio: bool = False) -> str:
     """Sin argumentos, el estado de cada agente del proyecto (y de todos los que lanzó este controlador en esta
     ejecución) con su respuesta final si cabe; con agent o conversation_id, su respuesta final por bloques desde offset
     y, con include_turn, los mensajes de su último turno. Con wait_seconds, antes espera como mucho ese tiempo a que
@@ -371,7 +371,7 @@ def check_agents(agent: str | None = None, conversation_id: str | None = None, w
     def read():
         return _selected(target, own_id, state, agent, conversation_id)
 
-    wait = max(0, min(int(wait_seconds or 0), TOOL_WAIT_MAX_SECONDS))
+    wait = max(0, min(int(wait_seconds or 0), AGENT_MAX_WAIT if stdio else TOOL_WAIT_MAX_SECONDS))
     extra = {}
     if wait:
         started = time.monotonic()
@@ -381,6 +381,9 @@ def check_agents(agent: str | None = None, conversation_id: str | None = None, w
         selected = read()
     if selected is None:
         return _tool_error("That agent or conversation is not an agent of this project.")
+    if intermediate and extra.get("returned_because") == "wait_elapsed":
+        # El listado marca como entregadas las respuestas que incluye. Solo lo consume el último tramo.
+        return json.dumps({"success": True, "wait_continues": True, **extra})
     if not detail:
         return json.dumps({"success": True, **_listing(selected, state), "runs": _runs(), **extra}, ensure_ascii=False)
     return _detail(*selected[0], state, offset, include_turn, extra)

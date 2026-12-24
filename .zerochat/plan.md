@@ -32,4 +32,9 @@ Done when: se hayan completado las tareas acordadas y las validaciones aplicable
 - [x] M120-T7 Respetar el límite de caracteres al truncar resultados de herramientas y transcripciones (2026-12-23)
 - [x] M120-T8 Revisar el tiempo de espera máximo de check_agents y de la espera de run_command. (2026-12-24)
 - [x] M120-T9 Evaluar cómo mostrar el tiempo total del agente en el resumen. (2026-12-24)
+- [x] M120-T10 Preservar resultados y límites de esperas encadenadas, alinear ACP y probar bordes (F-01/02/03/05/08) (2026-12-24)
+- [x] M120-T11 Acotar el silencio por trabajo antes de esperar (F-04) (2026-12-24)
+- [x] M120-T12 Unificar el tiempo de turno en telemetría (F-06) (2026-12-24)
+- [x] M120-T13 Evitar que acuses tardíos restauren metadatos (F-07) (2026-12-24)
+- [x] M120-T14 Sincronizar la ayuda de esperas y concurrencia en español e inglés tras la auditoría (2026-12-24)
 

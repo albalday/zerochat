@@ -803,6 +803,20 @@ class ServerRunsInfrastructureTest(unittest.TestCase):
         self.assertIsNone(zerochat.validate_local_tool_arguments("check_agents", {"wait_seconds": 30}))
         self.assertIsNotNone(zerochat.validate_local_tool_arguments("check_agents", {"wait_seconds": "30"}))
 
+        run("diario", "completed", result_text="primero")
+        run("mensual", "running", **alive)
+        params = {"name": "check_agents", "arguments": {"wait_seconds": 900}, "_meta": {"zerochatIntermediateWait": True}}
+        with mock.patch.object(zerochat, "_wait_for_change", side_effect=lambda read, wait: (read(), "wait_elapsed")) as waiting:
+            interim, _, _ = zerochat.call_tool(params, ctx)
+            self.assertTrue(json.loads(interim["content"][0]["text"])["wait_continues"])
+            self.assertEqual(waiting.call_args.args[1], zerochat.TOOL_WAIT_MAX_SECONDS)
+            final, _, _ = zerochat.call_tool(params, ctx, stdio=True)
+            self.assertEqual(waiting.call_args.args[1], 900)
+            agents = json.loads(final["content"][0]["text"])["agents"]
+            self.assertEqual(next(a for a in agents if a["conversation_id"] == "diario")["result_text"], "primero")
+            self.assertTrue(next(a for a in check()["agents"] if a["conversation_id"] == "diario")["result_seen"])
+        run("mensual", "completed")
+
         # (1) Ninguno en marcha (terminados, en pausa o sin ejecución): vuelve al momento, sin agotar wait_seconds.
         run("diario", "completed")
         run("semanal", "needs_input")

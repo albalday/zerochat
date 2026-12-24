@@ -102,11 +102,14 @@ test('Backend Higiene - paridad JS-Python de niveles de razonamiento y contratos
     assert.ok(match, `${name} debe existir en rag/store.py`);
     return match[1].split(',').map(item => item.trim().replace(/^"|"$/g, '')).filter(Boolean).sort();
   };
-  const parsePyInt = name => {
-    const match = ragStore.match(new RegExp(`^${name}\\s*=\\s*(\\d+)\\s*$`, 'm'));
-    assert.ok(match, `${name} debe existir en rag/store.py`);
+  const parsePyInt = (name, source = ragStore) => {
+    const match = source.match(new RegExp(`^${name}\\s*=\\s*(\\d+)\\s*$`, 'm'));
+    assert.ok(match, `${name} debe existir en Python`);
     return Number(match[1]);
   };
+  const MCP = require('../../js/mcp.js');
+  assert.equal(parsePyInt('TOOL_WAIT_MAX_SECONDS', limits), MCP.TOOL_WAIT_CHUNK_SECONDS);
+  assert.equal(parsePyInt('TOOL_LONG_WAIT_MAX_SECONDS', limits), MCP.TOOL_LONG_WAIT_MAX_SECONDS);
   assert.deepEqual(parsePySet('RAG_FILE_TYPES'), [...Defaults.RAG_FILE_TYPES].sort());
   assert.deepEqual(parsePySet('RAG_LANGUAGES'), Object.keys(Defaults.RAG_LANGUAGE_LABEL_KEYS).sort());
   assert.equal(parsePyInt('RAG_MAX_NAME_CHARS'), Defaults.RAG_MAX_NAME_CHARS);

@@ -43,7 +43,7 @@ describe('ChatUITelemetry - computeTelemetryViewModel', () => {
     assert.equal(vm.turnCompletion, 600);
     assert.equal(vm.turnReasoning, 150);
     assert.equal(vm.turnReasoningEstimated, false);
-    assert.equal(vm.turnTotalSec, '2.50');
+    assert.equal(vm.turnTotalSec, '6.00');
     assert.equal(vm.cachedTokens, 14000);
     // El total de sesión expone el porcentaje de caché sobre entrada además del resumen.
     assert.ok(vm.sessionUsage);
@@ -57,11 +57,13 @@ describe('ChatUITelemetry - computeTelemetryViewModel', () => {
       stats: null,
       config: baseConfig,
       chatHistory: [
+        ...chatHistory,
         ...chatHistory.slice(0, -1),
         { ...chatHistory.at(-1), stats: { ...chatHistory.at(-1).stats, turnSec: '95.40' } }
       ]
     });
-    assert.equal(withWall.sessionUsage.totalSec, '95.40');
+    assert.equal(withWall.turnTotalSec, '95.40');
+    assert.equal(withWall.sessionUsage.totalSec, '101.40');
   });
 
   test('con stats en vivo refleja la caché en la píldora y prioriza el detalle del paso vivo', () => {

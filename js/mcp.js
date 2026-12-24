@@ -343,39 +343,29 @@
    * Encadena llamadas HTTP de espera (<= TOOL_WAIT_CHUNK_SECONDS) para check_command y check_agents cuando el modelo
    * pide wait_seconds > 240 s, sin despertar al modelo entre tramos y respetando el headersTimeout de Node/navegadores.
    */
-  async function callLongWait(client, toolName, args, callOptions, { isCommandWait = false } = {}) {
+  async function callLongWait(client, toolName, args, callOptions) {
     const requested = Number(args?.wait_seconds);
     if (!Number.isFinite(requested) || requested <= TOOL_WAIT_CHUNK_SECONDS) {
       return client.callTool(toolName, args, callOptions);
     }
     let remaining = Math.min(Math.floor(requested), TOOL_LONG_WAIT_MAX_SECONDS);
     let totalWaited = 0;
-    let accumulatedOutput = '';
     let lastResult = null;
     while (remaining > 0) {
       const chunk = Math.min(remaining, TOOL_WAIT_CHUNK_SECONDS);
       remaining -= chunk;
-      lastResult = await client.callTool(toolName, { ...args, wait_seconds: chunk }, callOptions);
-      let parsed = null;
-      if (typeof lastResult?.content === 'string') {
-        try { parsed = JSON.parse(lastResult.content); } catch (_) { parsed = null; }
-      }
-      if (!parsed || typeof parsed !== 'object' || parsed.success === false) {
-        return lastResult;
-      }
-      totalWaited += Number.isFinite(Number(parsed.waited_s)) ? Number(parsed.waited_s) : chunk;
-      if (isCommandWait && typeof parsed.new_output === 'string' && parsed.new_output) {
-        accumulatedOutput += parsed.new_output;
-      }
-      const keepWaiting = parsed.returned_because === 'wait_elapsed' && remaining > 0 && !callOptions.signal?.aborted;
-      if (!keepWaiting) {
+      const options = remaining > 0
+        ? { ...callOptions, meta: { ...callOptions.meta, zerochatIntermediateWait: true } }
+        : callOptions;
+      lastResult = await client.callTool(toolName, { ...args, wait_seconds: chunk }, options);
+      let parsed;
+      try { parsed = JSON.parse(lastResult.content); } catch (_) { return lastResult; }
+      if (!Number.isFinite(parsed?.waited_s)) return lastResult;
+      totalWaited += parsed.waited_s;
+      // Un servidor anterior puede entregar ya datos consumidos. No descartarlos en otro tramo.
+      if (parsed.returned_because !== 'wait_elapsed' || !remaining || callOptions.signal?.aborted
+          || parsed.wait_continues !== true) {
         parsed.waited_s = Math.round(totalWaited * 10) / 10;
-        if (isCommandWait) {
-          parsed.new_output = accumulatedOutput;
-          if (accumulatedOutput && typeof parsed.note === 'string' && parsed.note.startsWith('No new output while waiting.')) {
-            delete parsed.note;
-          }
-        }
         const serialized = JSON.stringify(parsed);
         return { ...lastResult, content: serialized, rawResult: parsed };
       }
@@ -482,7 +472,7 @@
                 meta: Object.keys(meta).length ? meta : undefined
               };
               const invoke = () => (isLocalWait || isLocalAgentWait
-                ? callLongWait(this.client, rt.name, args, callOptions, { isCommandWait: isLocalWait })
+                ? callLongWait(this.client, rt.name, args, callOptions)
                 : this.client.callTool(rt.name, args, callOptions));
               return await withCommandJobStop(this.client, jobKey, context.signal, invoke, isLocalWait ? 'zerochat/jobs/end_wait' : undefined);
             } catch (error) {
@@ -1439,6 +1429,8 @@
     withCommandJobStop,
     LOCAL_SERVER_ID,
     PROJECT_GONE_CODE,
+    TOOL_WAIT_CHUNK_SECONDS,
+    TOOL_LONG_WAIT_MAX_SECONDS,
     LOCAL_COMMAND_TOOL
   };
 });
