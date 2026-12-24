@@ -237,6 +237,8 @@ class RunCommandTest(unittest.TestCase):
 
 @unittest.skipIf(os.name == "nt", "Comandos POSIX")
 class BackgroundCommandTest(unittest.TestCase):
+    SEMAPHORE_SCRIPT = Path(__file__).resolve().parents[3] / "skills/zerochat/semaphore/scripts/semaphore.py"
+
     def setUp(self):
         self.data_dir = use_data_dir(self)
         self.project = (self.data_dir / "project").resolve()
@@ -270,11 +272,35 @@ class BackgroundCommandTest(unittest.TestCase):
             text, offset = text + page["text"], page["next"]
         return text, offset
 
-    def test_skill_semaphore_espera_solo_durante_el_comando(self):
-        script = Path(__file__).resolve().parents[3] / "skills/zerochat/semaphore/scripts/semaphore.py"
+    def test_skill_semaphore_entre_herramientas(self):
+        def acquire(request, *extra, background=True):
+            cmd = shlex.join([sys.executable, "-I", str(self.SEMAPHORE_SCRIPT), "--acquire", request, *extra, "index"])
+            return run(cmd, background=background)
 
+        def admitted(job, request):
+            marker = f"ACQUIRED {request} index"
+            if marker not in job["output"]:
+                job = check(job["job_id"], pattern=marker, wait_seconds=5)
+                self.assertIn(marker, job["new_output"], job)
+            self.assertEqual(job["status"], "running", job)
+
+        first = acquire("first")
+        admitted(first, "first")
+        ctx = zerochat.project_context()
+        zerochat.write_file("index.txt", "one", ctx=ctx)
+        expired = acquire("short", "--timeout", "1", background=False)
+        self.assertEqual(expired["exit_code"], zerochat.RUN_EXIT_LIMIT, expired)
+        self.assertNotIn("ACQUIRED", expired["output"])
+        second = acquire("second")
+        self.assertEqual(second["output"], "", second)
+        self.assertEqual(json.loads(zerochat.read_file("index.txt", ctx=ctx))["content"], "one")
+        self.assertEqual(check(first["job_id"], stop=True)["status"], "stopped")
+        admitted(second, "second")
+        self.assertEqual(check(second["job_id"], stop=True)["status"], "stopped")
+
+    def test_skill_semaphore_comando_compatible(self):
         def command(spec, *args, timeout=5):
-            return shlex.join([sys.executable, "-I", str(script), "--timeout", str(timeout), spec, "--", *args])
+            return shlex.join([sys.executable, "-I", str(self.SEMAPHORE_SCRIPT), "--timeout", str(timeout), spec, "--", *args])
 
         # El comando protegido ocupa la plaza hasta salir, incluso si pasa a segundo plano.
         gate = self._gate("gate-semaphore")

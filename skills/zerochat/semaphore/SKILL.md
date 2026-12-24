@@ -1,28 +1,32 @@
 ---
 name: semaphore
-description: Protect a critical section within a turn. Run one command exclusively or limit concurrent commands sharing a named resource across ZeroChat agents and projects.
+description: Serialize or limit concurrency in a user-defined section of a turn across any tools, including file operations, HTTP, MCP and commands. Wait before entering and release on exit.
 ---
 
-# Protect part of a turn
+# Protect a critical section
 
-Use one `run_command` call for the critical section. Prepare inputs before it and process the result afterwards. Use the script next to this skill at `scripts/semaphore.py`. Use the actual installed path if the data directory is customized.
+Use the boundaries and resource specified by the user. For example, acquire `index`, call `read_file`, fetch updates over HTTP, call `write_file`, then release. Keep unrelated work outside. For a whole subagent use its `semaphore` setting.
 
-Exclusive access to a shared index:
+## 1. Acquire
 
-```sh
-python3 -I "$HOME/zerochat/skills/zerochat/semaphore/scripts/semaphore.py" index -- python3 rebuild_index.py
-```
-
-At most three GPU jobs at once, waiting up to 600 seconds for a slot:
+Start the helper once with `run_command(background=true)`. Replace `req-7c41bd92` with a fresh request ID for each attempt so concurrent commands in one project are distinct. Replace `index` with the shared resource.
 
 ```sh
-python3 -I "$HOME/zerochat/skills/zerochat/semaphore/scripts/semaphore.py" --timeout 600 gpu:3 -- python3 render.py scene.json
+python3 -I "$HOME/zerochat/skills/zerochat/semaphore/scripts/semaphore.py" --acquire req-7c41bd92 index
 ```
 
-On Windows use `python -I` and the installed script path. Use Python 3.10 or later. Outside ZeroChat's command environment the interpreter needs the ZeroChat package.
+Use the actual installed path to this skill's script. On Windows use `python -I`. Use Python 3.10+ and a managed background job that you can stop.
 
-- Agree on one name and capacity per resource. Use 1–64 lowercase ASCII letters, digits, hyphens or underscores, starting with a letter or digit. The default is one slot. Use `name:N` for up to N concurrent holders, within the backend's run limit.
-- Locks are shared with whole-run semaphores on the same host and ZeroChat data directory. Never reacquire a lock held by your own run. For an entire agent use its existing `semaphore` setting.
-- Pass the executable and arguments separately. For several dependent operations, run a trusted foreground script that completes all of them before returning. Do not detach work, place shell operators outside the protected command, or hold a lock across tool calls. Respect project permissions for the full operation.
-- The script waits for a slot, runs the command, and releases the slot on exit, including failure. Output and exit status come from the command. Optional `--timeout` (1–86400 seconds) limits only the queue wait. On expiry the script prints the semaphore limit and exits with code 6 without starting the command. By default it waits until admitted.
-- If `run_command` returns a running job, keep its `job_id` and use `check_command` with `wait_seconds` until it finishes. Do not relaunch it. Ending a wait leaves the job queued or running. To cancel the job use `check_command` with `stop=true`.
+- Keep your own returned `job_id`. Never adopt a job from a duplicate-command error.
+- Enter only when the job is running and its output contains `ACQUIRED req-7c41bd92 index` with your ID and normalized resource. If still waiting, use `check_command(job_id, pattern="ACQUIRED req-7c41bd92", wait_seconds=120)` and inspect `new_output`. Repeat on wait expiry without starting another job.
+- Optional `--timeout 600` before the resource limits queue time (1–86400 seconds, exit 6 on expiry). By default the helper waits until admitted. If it exits, do not enter. If abandoning a wait, release the job immediately.
+
+## 2. Run the protected steps
+
+Use the requested tools directly with their normal permissions. Wait for all protected work to finish. If the holder exits unexpectedly, stop accessing the resource.
+
+## 3. Release
+
+Always call `check_command(job_id, stop=true)` on your holder as soon as the section ends, including on error or cancellation. Confirm the job has stopped. If interrupted before cleanup, identify and stop your own leftover job before retrying. The OS releases the slot when the holder exits.
+
+All participants on the same host and ZeroChat data directory must use the same name and capacity. Use `index` for exclusive access or `gpu:3` for up to three holders within the backend's run limit. Names and request IDs use 1–64 lowercase ASCII letters, digits, hyphens or underscores, starting with a letter or digit. Whole-run semaphores share these slots. Never reacquire a resource held by your own run.

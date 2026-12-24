@@ -20,3 +20,8 @@
 ## M119 Refactorización de py/run_mode/state.py en tres módulos: closed 2026-12-21
 
 ## M120 Mejoras 12.0: closed 2026-12-24
+
+## M121 Semáforo de bajo nivel
+Goal: controlar la concurrencia de una zona del turno delimitada por el usuario.
+Done when: la skill permite esperar, usar cualquier secuencia de herramientas y liberar la plaza compartida con los agentes.
+- [x] M121-T1 Rediseñar semaphore con entrada y salida entre llamadas a herramientas, actualizar la ayuda y verificar la exclusión. (2026-12-24)

@@ -1110,8 +1110,9 @@ class CommandPatternTest(HandlerTestCase):
 
     def test_skill_semaphore_respeta_denegacion_de_run_command(self):
         set_patterns(self.controller, "*", "deny: python3 -I *semaphore.py *")
-        command = "python3 -I ~/zerochat/skills/zerochat/semaphore/scripts/semaphore.py gpu:2 -- python3 render.py"
-        self.assertEqual(self.evaluate("run_command", {"command": command}).status, "deny")
+        script = "python3 -I ~/zerochat/skills/zerochat/semaphore/scripts/semaphore.py"
+        for args in ("--acquire req-1 gpu:2", "gpu:2 -- python3 render.py"):
+            self.assertEqual(self.evaluate("run_command", {"command": f"{script} {args}"}).status, "deny")
 
     def test_tool_wildcard_patterns_and_ask_exceptions(self):
         self.controller.import_state({
