@@ -176,12 +176,17 @@ test('Turns.compactStepStats, addStepUsage, summarizeHistoryUsage y normalizeUsa
   assert.equal(mixed.totalSec, '7.50');
   assert.equal(mixed.turnSec, '69.25');
 
-  // normalizeUsageSummary acepta snake_case de runs.usage y descarta objetos vacíos.
+  // normalizeUsageSummary acepta snake_case de runs.usage, conserva turnSec/totalSec y descarta objetos vacíos.
   assert.equal(Turns.normalizeUsageSummary({ model_calls: 0 }), null);
   assert.deepEqual(Turns.normalizeUsageSummary({
     model_calls: 3, prompt_tokens: 1500, completion_tokens: 200, cached_tokens: 900, reasoning_tokens: 50, estimated: true
   }), {
     modelCalls: 3, promptTokens: 1500, completionTokens: 200, cachedTokens: 900, reasoningTokens: 50, reasoningEstimated: false, estimated: true
+  });
+  assert.deepEqual(Turns.normalizeUsageSummary({
+    modelCalls: 2, promptTokens: 100, completionTokens: 20, totalSec: '3.50', turnSec: '69.25'
+  }), {
+    modelCalls: 2, promptTokens: 100, completionTokens: 20, cachedTokens: 0, reasoningTokens: 0, reasoningEstimated: false, estimated: false, turnSec: '69.25', totalSec: '3.50'
   });
 });
 

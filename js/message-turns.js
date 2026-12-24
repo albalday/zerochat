@@ -265,7 +265,9 @@
     const completionTokens = positiveInt(raw.completionTokens ?? raw.completion_tokens ?? raw.tokens);
     const cachedTokens = positiveInt(raw.cachedTokens ?? raw.cached_tokens);
     const reasoningTokens = positiveInt(raw.reasoningTokens ?? raw.reasoning_tokens);
-    if (modelCalls === 0 && promptTokens === 0 && completionTokens === 0 && reasoningTokens === 0) return null;
+    const turnSec = positiveFixed(raw.turnSec ?? raw.turn_sec, 2);
+    const totalSec = positiveFixed(raw.totalSec ?? raw.total_sec, 2);
+    if (modelCalls === 0 && promptTokens === 0 && completionTokens === 0 && reasoningTokens === 0 && !turnSec && !totalSec) return null;
     return {
       modelCalls,
       promptTokens,
@@ -273,7 +275,9 @@
       cachedTokens,
       reasoningTokens,
       reasoningEstimated: raw.reasoningEstimated === true && reasoningTokens > 0,
-      estimated: raw.estimated === true
+      estimated: raw.estimated === true,
+      ...(turnSec ? { turnSec } : {}),
+      ...(totalSec ? { totalSec } : {})
     };
   }
 

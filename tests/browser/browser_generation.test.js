@@ -486,7 +486,7 @@ describe('Browser UI - generación, estado y paneles auxiliares', { concurrency:
           { id: 'u_m1', role: 'user', content: 'Informe diario' },
           { id: 'a_m1_turn_0_assistant', role: 'assistant', content: null, tool_calls: [{ id: 'tc1', function: { name: 'search_web', arguments: '{"query":"x"}' } }], stats: { promptTokens: 800, completionTokens: 120, tokens: 120, reasoningTokens: 90, reasoningEstimated: true, cachedTokens: 400, totalSec: '1.10' } },
           { id: 't_m1_turn_0_tool', role: 'tool', tool_call_id: 'tc1', name: 'search_web', content: '{"ok":true}' },
-          { id: 'a_m1_final', role: 'assistant', content: 'Resumen listo.', stats: { promptTokens: 1200, completionTokens: 200, tokens: 200, reasoningTokens: 110, cachedTokens: 600, ttftSec: '0.45', tokensPerSec: '40.0', totalSec: '2.40' } }
+          { id: 'a_m1_final', role: 'assistant', content: 'Resumen listo.', stats: { promptTokens: 1200, completionTokens: 200, tokens: 200, reasoningTokens: 110, cachedTokens: 600, ttftSec: '0.45', tokensPerSec: '40.0', totalSec: '2.40', turnSec: '65.20' } }
         ];
         const session = { id: 'sess_agent_metrics', title: 'Informe', agent: 'informes.diario', createdAt: Date.now(), updatedAt: Date.now() };
         window.ChatState.set('sessions', { activeId: session.id, list: [session] });
@@ -525,7 +525,21 @@ describe('Browser UI - generación, estado y paneles auxiliares', { concurrency:
       assert.ok(footers[1].reasoning.startsWith('~') && footers[1].reasoningTitle.length > 0);
       const supervisionText = await page.$eval('#agent-supervision-text', el => el.textContent);
       assert.match(supervisionText, /informes\.diario/);
+      assert.match(supervisionText, /1:06/);
       assert.match(supervisionText, /~/);
+      const runningSupervisionText = await page.evaluate(() => {
+        window.ChatUIComposer.renderAgentSupervisionNotice(
+          {
+            agentSupervisionNotice: document.getElementById('agent-supervision-notice'),
+            agentSupervisionText: document.getElementById('agent-supervision-text'),
+            btnStopAgent: document.getElementById('btn-stop-agent')
+          },
+          'informes.diario',
+          { usage: window.ChatMessageTurns.summarizeHistoryUsage(window.ChatState.get('messages')), running: true }
+        );
+        return document.getElementById('agent-supervision-text').textContent;
+      });
+      assert.doesNotMatch(runningSupervisionText, /1:06/);
 
       // Abrir el panel de telemetría: muestra razonamiento del último paso y la sección de totales rellena.
       // El panel vive en el compositor, oculto al supervisar un agente: se abre con la misma conversación como humana.

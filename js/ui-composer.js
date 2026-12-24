@@ -279,12 +279,16 @@
     });
   }
 
-  function formatSupervisionUsage(rawUsage) {
+  function formatSupervisionUsage(rawUsage, { running = false } = {}) {
     const usage = resolveDep('ChatMessageTurns', './message-turns.js').normalizeUsageSummary(rawUsage);
     if (!usage) return '';
-    const { formatTokenCount, formatEstimatedCount } = Utils;
+    const { formatTokenCount, formatEstimatedCount, formatDuration } = Utils;
     const parts = [];
     if (usage.modelCalls > 0) parts.push(t('stat_calls', { count: usage.modelCalls }));
+    if (!running) {
+      const durationSec = Number(usage.turnSec) || Number(usage.totalSec) || 0;
+      if (durationSec > 0) parts.push(formatDuration(durationSec));
+    }
     if (usage.promptTokens > 0) parts.push(t('agent_supervision_usage_in', { tokens: formatTokenCount(usage.promptTokens) }));
     if (usage.completionTokens > 0) parts.push(t('agent_supervision_usage_out', { tokens: formatTokenCount(usage.completionTokens) }));
     if (usage.reasoningTokens > 0) {
@@ -306,7 +310,7 @@
       return;
     }
     const base = t('agent_supervision_notice', { agent: agentName });
-    const usageText = formatSupervisionUsage(usage);
+    const usageText = formatSupervisionUsage(usage, { running });
     const text = usageText ? `${base} (${usageText})` : base;
     elements.agentSupervisionText.textContent = needsServer ? `${text} ${t('agent_supervision_reconnect')}` : text;
   }
