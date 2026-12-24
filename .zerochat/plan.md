@@ -23,11 +23,13 @@
 ## M120 Mejoras 12.0
 Goal: reunir y aplicar mejoras para ZeroChat 12.0.
 Done when: se hayan completado las tareas acordadas y las validaciones aplicables.
-- [ ] M120-T1 Parametrizar el límite global de ejecuciones simultáneas de agentes, conservando 8 como valor predeterminado.
+- [x] M120-T1 Parametrizar el límite global de ejecuciones simultáneas de agentes, conservando 8 como valor predeterminado. (2026-12-24)
 - [ ] M120-T2 Crear una skill de sincronización con un mecanismo implementado mediante script, utilizable desde run_command y con espera del comando.
 - [x] M120-T3 Corregir el refresco en vivo del chat tras finalizar una ejecución rápida en servidor (como comandos / de CLI) cuando el reloj del cliente va adelantado respecto al del servidor: buildSessionMetadata usa Date.now() del navegador mientras el backend guarda updated_at con la hora del servidor, por lo que reloadActiveSession y hasNewerSavedSteps descartan la recarga si el desfase supera la duración del turno. Posible solución: actualizar updatedAt en el estado local con el updated_at devuelto por el servidor al guardar (zerochat/conversations/save) o forzar la recarga en reloadActiveSession cuando finaliza un serverRun sin bloquearla por comparación de relojes. (2026-12-22)
 - [x] M120-T4 Corregir interferencias entre reglas en js/markdown.js (código en línea antes de bloques de pensamiento, URLs con paréntesis equilibrados protegidas frente a LaTeX y separación de bloques sin línea en blanco) y carrera de invalidación en resolvedRagImagesCache. (2026-12-22)
 - [x] M120-T5 Corregir el SVG provisional RAG, unificar listas y limpiar comentarios y redundancias en markdown.js. (2026-12-22)
 - [x] M120-T6 Corregir los hallazgos de la auditoría de agent-core.js sobre avisos del plan, narración y prueba de autorización (2026-12-22)
 - [x] M120-T7 Respetar el límite de caracteres al truncar resultados de herramientas y transcripciones (2026-12-23)
+- [x] M120-T8 Revisar el tiempo de espera máximo de check_agents y de la espera de run_command. (2026-12-24)
+- [ ] M120-T9 Evaluar cómo mostrar el tiempo total del agente en el resumen.
 

@@ -631,6 +631,8 @@ test('AgentRuntime - repetir check_command o check_agents mientras lo vigilado a
   // Comando silencioso en marcha con espera real (wait_elapsed y wait_seconds >= 10): margen acotado de 6 esperas + 4 repeticiones = 10 ejecutadas antes de cortar en la 11.ª.
   assert.deepEqual(await run('check_command', [command('running', '', null, { returned_because: 'wait_elapsed' })], 10, { job_id: 4, wait_seconds: 60 }), { status: 'completed', executed: 10 });
   assert.deepEqual(await run('check_command', [command('running', '', null, { returned_because: 'wait_elapsed' })], 15, { job_id: 4, wait_seconds: 60 }), { status: 'loop_detected', executed: 10 });
+  // Con esperas largas (1800 s), el tope de tiempo silencioso (1800 s) deja solo 1 espera + 4 repeticiones = 5 ejecutadas antes de cortar en la 6.ª.
+  assert.deepEqual(await run('check_command', [command('running', '', null, { returned_because: 'wait_elapsed' })], 10, { job_id: 4, wait_seconds: 1800 }), { status: 'loop_detected', executed: 5 });
   // Tres esperas sin salida y luego termina: el final es avance y hacen falta cinco más iguales para detenerse.
   const transition = [command('running'), command('running'), command('running'), command('exited', '', 0)];
   assert.deepEqual(await run('check_command', transition, 8), { status: 'completed', executed: 8 });

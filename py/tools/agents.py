@@ -19,7 +19,7 @@ import time
 import uuid
 from pathlib import Path
 
-from core.limits import MAX_CONCURRENT_RUNS, RUN_REASONING_LEVELS, TOOL_WAIT_MAX_SECONDS
+from core.limits import MAX_CONCURRENT_RUNS, RUN_REASONING_LEVELS, TOOL_LONG_WAIT_MAX_SECONDS, TOOL_WAIT_MAX_SECONDS
 from core.live_events import live_change_seq, wait_live_change
 from core.process import _kill_process_tree
 from run_mode.run_file import (
@@ -80,8 +80,8 @@ AGENT_LIST_TOTAL_CHARS = 24000
 AGENT_RESULT_PAGE_CHARS = 20000
 # Texto de los mensajes del último turno que devuelve el detalle con include_turn, entre todos.
 AGENT_TURN_MAX_CHARS = 20000
-# Tope de wait_seconds: el único de las esperas de herramientas (TOOL_WAIT_MAX_SECONDS).
-AGENT_MAX_WAIT = TOOL_WAIT_MAX_SECONDS
+# Tope total de wait_seconds en check_agents: el cliente encadena tramos HTTP <= TOOL_WAIT_MAX_SECONDS.
+AGENT_MAX_WAIT = TOOL_LONG_WAIT_MAX_SECONDS
 # Los agentes corren en otros procesos: su final llega sin sondeo (se espera su PID, watch_run_exit), pero una
 # ejecución nueva (lanzada por cron o por un script) solo se ve en SQLite, así que la espera la relee cada tanto.
 AGENT_WAIT_RECHECK_SECONDS = 5.0
@@ -371,7 +371,7 @@ def check_agents(agent: str | None = None, conversation_id: str | None = None, w
     def read():
         return _selected(target, own_id, state, agent, conversation_id)
 
-    wait = max(0, min(int(wait_seconds or 0), AGENT_MAX_WAIT))
+    wait = max(0, min(int(wait_seconds or 0), TOOL_WAIT_MAX_SECONDS))
     extra = {}
     if wait:
         started = time.monotonic()

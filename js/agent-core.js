@@ -416,6 +416,7 @@
   // Margen acotado de esperas reales agotadas (wait_elapsed con wait_seconds >= 10) sobre un comando silencioso en marcha.
   const SILENT_COMMAND_WAIT_MIN_SECONDS = 10;
   const SILENT_COMMAND_WAIT_GRACE = 6;
+  const SILENT_COMMAND_WAIT_MAX_SECONDS = 1800;
 
   /**
    * Lo que una espera vio de lo vigilado, para compararlo con la llamada idéntica anterior: una firma de su estado
@@ -438,6 +439,7 @@
       return {
         progress: parsed.status === 'running' && Boolean(parsed.new_output),
         silentWait,
+        waitedSeconds: Number.isFinite(waitedSeconds) && waitedSeconds > 0 ? waitedSeconds : 0,
         signature: `${parsed.status}:${parsed.exit_code ?? ''}`
       };
     }
@@ -518,9 +520,10 @@
     createLoopGuard() {
       const history = [];
       // Última actividad que vio cada espera (por la huella de su llamada), contador de lotes con avance
-      // y contador de esperas reales agotadas sin salida en comandos en marcha (acotado por SILENT_COMMAND_WAIT_GRACE).
+      // y contadores de esperas reales agotadas sin salida en comandos en marcha (acotados por llamadas y tiempo).
       const lastActivity = new Map();
       const silentWaitCounts = new Map();
+      const silentWaitElapsed = new Map();
       let progressMarks = 0;
       const track = toolCalls => {
         history.push(this.getToolBatchFingerprint(toolCalls));
@@ -546,12 +549,16 @@
           if (activity.progress || changed) {
             progressed = true;
             silentWaitCounts.delete(key);
+            silentWaitElapsed.delete(key);
           } else if (activity.silentWait) {
             const count = (silentWaitCounts.get(key) || 0) + 1;
+            const elapsed = (silentWaitElapsed.get(key) || 0) + activity.waitedSeconds;
             silentWaitCounts.set(key, count);
-            if (count <= SILENT_COMMAND_WAIT_GRACE) progressed = true;
+            silentWaitElapsed.set(key, elapsed);
+            if (count <= SILENT_COMMAND_WAIT_GRACE && elapsed <= SILENT_COMMAND_WAIT_MAX_SECONDS) progressed = true;
           } else {
             silentWaitCounts.delete(key);
+            silentWaitElapsed.delete(key);
           }
           lastActivity.set(key, activity.signature);
         });

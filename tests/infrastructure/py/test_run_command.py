@@ -274,10 +274,13 @@ class BackgroundCommandTest(unittest.TestCase):
                 self.assertIs(invalid["success"], False)
 
     def test_las_esperas_de_comandos_no_pasan_del_tope_unico_en_la_interfaz_ni_en_modo_ejecucion(self):
-        # El fetch de Node del runner corta a los 300 s sin respuesta: run_command y check_command responden antes
-        # del mismo tope (TOOL_WAIT_MAX_SECONDS) se pidan los segundos que se pidan, con o sin ejecución desatendida.
+        # El fetch de Node del runner corta a los 300 s sin respuesta: run_command y cada tramo HTTP de check_command
+        # responden antes de TOOL_WAIT_MAX_SECONDS; check_command y check_agents admiten esperas encadenadas hasta
+        # TOOL_LONG_WAIT_MAX_SECONDS (1800 s).
         self.assertLess(zerochat.TOOL_WAIT_MAX_SECONDS, 300)
-        self.assertEqual((zerochat.COMMAND_MAX_TIMEOUT, zerochat.COMMAND_MAX_WAIT, zerochat.AGENT_MAX_WAIT), (zerochat.TOOL_WAIT_MAX_SECONDS,) * 3)
+        self.assertEqual(zerochat.COMMAND_MAX_TIMEOUT, zerochat.TOOL_WAIT_MAX_SECONDS)
+        self.assertEqual((zerochat.COMMAND_MAX_WAIT, zerochat.AGENT_MAX_WAIT), (zerochat.TOOL_LONG_WAIT_MAX_SECONDS,) * 2)
+        self.assertEqual(zerochat.TOOL_LONG_WAIT_MAX_SECONDS, 1800)
         real_start = zerochat.JOBS.start
         for run_session in (None, zerochat.RunSession("Hola")):
             with self.subTest(run_mode=run_session is not None):
@@ -298,7 +301,8 @@ class BackgroundCommandTest(unittest.TestCase):
                     seen_waits.append(wait)
                     return "wait_elapsed", None
 
-                with patch.object(zerochat, "COMMAND_MAX_TIMEOUT", 1), patch.object(zerochat, "COMMAND_MAX_WAIT", 1), \
+                with patch.object(zerochat, "COMMAND_MAX_TIMEOUT", 1), patch.object(zerochat, "TOOL_WAIT_MAX_SECONDS", 1), \
+                        patch.object(zerochat, "COMMAND_MAX_WAIT", 1), \
                         patch.object(zerochat, "RUN_SESSION", run_session), \
                         patch.object(zerochat.JOBS, "start", side_effect=start_recording_timeout), \
                         patch.object(zerochat, "_wait_job", side_effect=fake_wait_job):

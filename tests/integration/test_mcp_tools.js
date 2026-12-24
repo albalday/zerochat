@@ -344,3 +344,61 @@ test('MCP Tools - «Subagentes» da las del controlador solo con el servidor loc
     ChatState.set('mcp', previousMcp);
   }
 });
+
+test('McpToolProvider - encadena tramos <= 240 s en check_command y check_agents hasta 1800 s', async () => {
+  const MCP = require('../../js/mcp.js');
+  const originalFetch = global.fetch;
+  const waitedChunks = [];
+  const replies = [];
+  let callIndex = 0;
+  const reply = (id, result) => ({ ok: true, status: 200, json: async () => ({ jsonrpc: '2.0', id, result }) });
+  try {
+    global.fetch = async (_url, options) => {
+      const body = JSON.parse(options.body || '{}');
+      if (body.method === 'tools/list') {
+        return reply(body.id, { tools: [
+          { name: 'check_command', description: 'Check', inputSchema: { type: 'object', properties: {} } },
+          { name: 'check_agents', description: 'Agents', inputSchema: { type: 'object', properties: {} }, metadata: { controller: true } }
+        ] });
+      }
+      waitedChunks.push({ name: body.params.name, wait: body.params.arguments.wait_seconds });
+      const payload = replies[Math.min(callIndex++, replies.length - 1)];
+      return reply(body.id, { content: [{ type: 'text', text: JSON.stringify(payload) }], isError: false });
+    };
+    const client = new MCP.McpClient({ id: 'mcp_proxy', name: 'ZeroChat Local Server', url: 'http://127.0.0.1:6388' });
+    const tools = await new MCP.McpToolProvider(client, { id: 'mcp_prov_test' }).discoverTools();
+    const checkCommand = tools.find(tool => tool.name === 'check_command');
+    const checkAgents = tools.find(tool => tool.name === 'check_agents');
+    const signal = new AbortController().signal;
+
+    // check_command: pide 600 s (3 tramos: 240, 240, 120), acumula salida y tiempo y corta si termina antes.
+    replies.push(
+      { success: true, status: 'running', new_output: 'a\n', returned_because: 'wait_elapsed', waited_s: 240 },
+      { success: true, status: 'running', new_output: 'b\n', returned_because: 'wait_elapsed', waited_s: 240 },
+      { success: true, status: 'exited', exit_code: 0, new_output: 'c\n', returned_because: 'command_finished', waited_s: 12.5 }
+    );
+    const cmdRes = await checkCommand.execute({ job_id: 1, wait_seconds: 600 }, { signal, invocationId: 'inv1' });
+    const cmdJson = JSON.parse(cmdRes.content);
+    assert.deepEqual(waitedChunks, [
+      { name: 'check_command', wait: 240 },
+      { name: 'check_command', wait: 240 },
+      { name: 'check_command', wait: 120 }
+    ]);
+    assert.equal(cmdJson.new_output, 'a\nb\nc\n');
+    assert.equal(cmdJson.waited_s, 492.5);
+    assert.equal(cmdJson.returned_because, 'command_finished');
+
+    // check_agents: recorta a 1800 s (7 × 240 + 120 = 8 tramos) y devuelve el último estado con waited_s acumulado.
+    waitedChunks.length = 0;
+    replies.length = 0;
+    callIndex = 0;
+    replies.push({ success: true, agents: [{ conversation_id: 'c1', status: 'running' }], returned_because: 'wait_elapsed', waited_s: 100 });
+    const agRes = await checkAgents.execute({ wait_seconds: 5000 }, { signal, invocationId: 'inv2' });
+    const agJson = JSON.parse(agRes.content);
+    assert.deepEqual(waitedChunks.map(item => item.wait), [240, 240, 240, 240, 240, 240, 240, 120]);
+    assert.equal(agJson.waited_s, 800);
+    assert.equal(agJson.returned_because, 'wait_elapsed');
+  } finally {
+    global.fetch = originalFetch;
+  }
+});

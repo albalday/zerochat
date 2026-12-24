@@ -851,8 +851,9 @@ class ServerRunsInfrastructureTest(unittest.TestCase):
         self.assertEqual((result["returned_because"], result["status"], result["error"]), ("needs_attention", "error", "The agent's run process ended unexpectedly."))
         self.assertEqual(result["last_turn"][0]["content"], "Empieza")
 
-        # El plazo tiene tope (por debajo del que el runner de Node espera una respuesta) y uno negativo no espera.
-        self.assertLess(zerochat.AGENT_MAX_WAIT, 300)
+        # El plazo total llega a 1800 s y cada tramo HTTP queda por debajo del timeout de Node; uno negativo no espera.
+        self.assertLess(zerochat.TOOL_WAIT_MAX_SECONDS, 300)
+        self.assertEqual(zerochat.AGENT_MAX_WAIT, zerochat.TOOL_LONG_WAIT_MAX_SECONDS)
         self.assertNotIn("returned_because", check(wait_seconds=-5))
         self.assertFalse(check(agent="ventas.diario", wait_seconds=1)["success"])
 

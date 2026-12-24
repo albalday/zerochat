@@ -146,14 +146,17 @@ MAX_COMMAND_LENGTH = 16384
 MAX_RPC_METHOD_LENGTH = 128
 MAX_TOOL_NAME_LENGTH = 128
 LONG_POLL_MAX_WAIT_MS = 30000
-# Lo más que una herramienta retiene su respuesta (run_command, check_command, check_agents), en la interfaz y en el
-# runner: el fetch de Node corta a los 300 s sin recibir cabeceras (headersTimeout de undici) y los navegadores tienen
-# plazos parecidos, así que un tope único por debajo vale para los dos.
+# Lo más que una petición HTTP de herramienta retiene su respuesta (run_command y cada tramo de check_command y
+# check_agents), en la interfaz y en el runner: el fetch de Node corta a los 300 s sin recibir cabeceras
+# (headersTimeout de undici) y los navegadores tienen plazos parecidos, así que un tope único por debajo vale para los dos.
 TOOL_WAIT_MAX_SECONDS = 240
+# Tope total de wait_seconds en check_command y check_agents: el cliente encadena tramos HTTP <= TOOL_WAIT_MAX_SECONDS
+# sin despertar al modelo entre medias.
+TOOL_LONG_WAIT_MAX_SECONDS = 1800
 # Tope de cada contador de consumo de una ejecución (zerochat/run/usage y ACP).
 RUN_USAGE_MAX = 10 ** 12
 # Ejecuciones en marcha a la vez en esta máquina (interfaz, agentes y concurrencia máxima de un semáforo).
-MAX_CONCURRENT_RUNS = 8
+MAX_CONCURRENT_RUNS = 24
 # Niveles de razonamiento válidos en perfiles, conversaciones y ejecuciones.
 RUN_REASONING_LEVELS = ("none", "low", "medium", "high", "xhigh")
 # Catálogos de skills: tope de escaneo y niveles configurables por proyecto en project_environments.
@@ -9926,9 +9929,10 @@ def _wait_job(job, wait: float, terms: tuple[str, ...] | None, cancel: threading
 
 
 COMMAND_DEFAULT_TIMEOUT = 30
-# Lo que run_command espera antes de pasar el comando a segundo plano y check_command espera su final, como mucho.
+# Lo que run_command espera antes de pasar el comando a segundo plano, y lo que check_command puede esperar en total
+# (el cliente encadena tramos de hasta TOOL_WAIT_MAX_SECONDS por petición HTTP).
 COMMAND_MAX_TIMEOUT = TOOL_WAIT_MAX_SECONDS
-COMMAND_MAX_WAIT = TOOL_WAIT_MAX_SECONDS
+COMMAND_MAX_WAIT = TOOL_LONG_WAIT_MAX_SECONDS
 # Lo que espera un comando en segundo plano antes de responder: deja ver un fallo inmediato.
 BACKGROUND_STARTUP_WAIT = 2.5
 MAX_RUNNING_JOBS = 8
@@ -10662,7 +10666,7 @@ def check_command(job_id: int | None = None, wait_seconds: int = 0, stop: bool =
     if stop:
         JOBS.stop(job, "model")
         return _job_result(job, output_field="new_output")
-    wait = _clamp_seconds(wait_seconds, 0, 0, COMMAND_MAX_WAIT)
+    wait = _clamp_seconds(wait_seconds, 0, 0, TOOL_WAIT_MAX_SECONDS)
     if not wait and terms is None:
         return _job_result(job, output_field="new_output")
     cancel = WAITS.open(job_key, job)
@@ -15547,8 +15551,8 @@ AGENT_LIST_TOTAL_CHARS = 24000
 AGENT_RESULT_PAGE_CHARS = 20000
 # Texto de los mensajes del último turno que devuelve el detalle con include_turn, entre todos.
 AGENT_TURN_MAX_CHARS = 20000
-# Tope de wait_seconds: el único de las esperas de herramientas (TOOL_WAIT_MAX_SECONDS).
-AGENT_MAX_WAIT = TOOL_WAIT_MAX_SECONDS
+# Tope total de wait_seconds en check_agents: el cliente encadena tramos HTTP <= TOOL_WAIT_MAX_SECONDS.
+AGENT_MAX_WAIT = TOOL_LONG_WAIT_MAX_SECONDS
 # Los agentes corren en otros procesos: su final llega sin sondeo (se espera su PID, watch_run_exit), pero una
 # ejecución nueva (lanzada por cron o por un script) solo se ve en SQLite, así que la espera la relee cada tanto.
 AGENT_WAIT_RECHECK_SECONDS = 5.0
@@ -15838,7 +15842,7 @@ def check_agents(agent: str | None = None, conversation_id: str | None = None, w
     def read():
         return _selected(target, own_id, state, agent, conversation_id)
 
-    wait = max(0, min(int(wait_seconds or 0), AGENT_MAX_WAIT))
+    wait = max(0, min(int(wait_seconds or 0), TOOL_WAIT_MAX_SECONDS))
     extra = {}
     if wait:
         started = time.monotonic()

@@ -17,7 +17,7 @@ import time
 from pathlib import Path
 
 from core.environment import DETECTED_OS
-from core.limits import TOOL_WAIT_MAX_SECONDS
+from core.limits import TOOL_LONG_WAIT_MAX_SECONDS, TOOL_WAIT_MAX_SECONDS
 from core.live_events import notify_live_change
 from core.process import _kill_process_tree, _pid_alive, _process_start_token
 from security.context import SecurityContext
@@ -25,9 +25,10 @@ from tools.common import _atomic_write_text, _tool_error, text_terms
 from tools.job_waits import WAITS, _wait_job
 
 COMMAND_DEFAULT_TIMEOUT = 30
-# Lo que run_command espera antes de pasar el comando a segundo plano y check_command espera su final, como mucho.
+# Lo que run_command espera antes de pasar el comando a segundo plano, y lo que check_command puede esperar en total
+# (el cliente encadena tramos de hasta TOOL_WAIT_MAX_SECONDS por petición HTTP).
 COMMAND_MAX_TIMEOUT = TOOL_WAIT_MAX_SECONDS
-COMMAND_MAX_WAIT = TOOL_WAIT_MAX_SECONDS
+COMMAND_MAX_WAIT = TOOL_LONG_WAIT_MAX_SECONDS
 # Lo que espera un comando en segundo plano antes de responder: deja ver un fallo inmediato.
 BACKGROUND_STARTUP_WAIT = 2.5
 MAX_RUNNING_JOBS = 8
@@ -761,7 +762,7 @@ def check_command(job_id: int | None = None, wait_seconds: int = 0, stop: bool =
     if stop:
         JOBS.stop(job, "model")
         return _job_result(job, output_field="new_output")
-    wait = _clamp_seconds(wait_seconds, 0, 0, COMMAND_MAX_WAIT)
+    wait = _clamp_seconds(wait_seconds, 0, 0, TOOL_WAIT_MAX_SECONDS)
     if not wait and terms is None:
         return _job_result(job, output_field="new_output")
     cancel = WAITS.open(job_key, job)

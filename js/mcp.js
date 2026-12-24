@@ -49,6 +49,10 @@
   const REQUEST_GZIP_MIN_BYTES = 8192;
   const LOCAL_COMMAND_TOOL = 'run_command';
   const LOCAL_WAIT_TOOL = 'check_command';
+  const LOCAL_AGENT_WAIT_TOOL = 'check_agents';
+  // Tope de cada petición HTTP de espera (debajo del headersTimeout de 300 s de undici) y tope total encadenado.
+  const TOOL_WAIT_CHUNK_SECONDS = 240;
+  const TOOL_LONG_WAIT_MAX_SECONDS = 1800;
 
   /**
    * Los chats sin proyecto (los hechos sin conexión o en la carpeta general) guardan el proyecto vacío y trabajan
@@ -335,6 +339,50 @@
     }
   }
 
+  /**
+   * Encadena llamadas HTTP de espera (<= TOOL_WAIT_CHUNK_SECONDS) para check_command y check_agents cuando el modelo
+   * pide wait_seconds > 240 s, sin despertar al modelo entre tramos y respetando el headersTimeout de Node/navegadores.
+   */
+  async function callLongWait(client, toolName, args, callOptions, { isCommandWait = false } = {}) {
+    const requested = Number(args?.wait_seconds);
+    if (!Number.isFinite(requested) || requested <= TOOL_WAIT_CHUNK_SECONDS) {
+      return client.callTool(toolName, args, callOptions);
+    }
+    let remaining = Math.min(Math.floor(requested), TOOL_LONG_WAIT_MAX_SECONDS);
+    let totalWaited = 0;
+    let accumulatedOutput = '';
+    let lastResult = null;
+    while (remaining > 0) {
+      const chunk = Math.min(remaining, TOOL_WAIT_CHUNK_SECONDS);
+      remaining -= chunk;
+      lastResult = await client.callTool(toolName, { ...args, wait_seconds: chunk }, callOptions);
+      let parsed = null;
+      if (typeof lastResult?.content === 'string') {
+        try { parsed = JSON.parse(lastResult.content); } catch (_) { parsed = null; }
+      }
+      if (!parsed || typeof parsed !== 'object' || parsed.success === false) {
+        return lastResult;
+      }
+      totalWaited += Number.isFinite(Number(parsed.waited_s)) ? Number(parsed.waited_s) : chunk;
+      if (isCommandWait && typeof parsed.new_output === 'string' && parsed.new_output) {
+        accumulatedOutput += parsed.new_output;
+      }
+      const keepWaiting = parsed.returned_because === 'wait_elapsed' && remaining > 0 && !callOptions.signal?.aborted;
+      if (!keepWaiting) {
+        parsed.waited_s = Math.round(totalWaited * 10) / 10;
+        if (isCommandWait) {
+          parsed.new_output = accumulatedOutput;
+          if (accumulatedOutput && typeof parsed.note === 'string' && parsed.note.startsWith('No new output while waiting.')) {
+            delete parsed.note;
+          }
+        }
+        const serialized = JSON.stringify(parsed);
+        return { ...lastResult, content: serialized, rawResult: parsed };
+      }
+    }
+    return lastResult;
+  }
+
   /** Resumen serializable de una herramienta para ChatState y los ajustes. */
   function summarizeTool(tool) {
     return {
@@ -381,6 +429,7 @@
         const isLocalCommand = isLocal && toolName === LOCAL_COMMAND_TOOL;
         // check_command: su tarjeta muestra la espera y abortar el turno corta la espera, no el comando.
         const isLocalWait = isLocal && toolName === LOCAL_WAIT_TOOL;
+        const isLocalAgentWait = isLocal && toolName === LOCAL_AGENT_WAIT_TOOL;
         const usesBrowser = (isLocal && getAgentCore().PLAYWRIGHT_LOCAL_TOOLS.has(toolName)) || (external && sourceServer === PLAYWRIGHT_SERVER_ID);
         // check_agents, launch_agent…: el servidor las marca; se encienden con «Subagentes», no en Ajustes.
         const isController = isLocal && rt.metadata?.controller === true;
@@ -427,11 +476,15 @@
             const conversationId = usesBrowser ? getState().get('sessions').activeId : null;
             const meta = { ...(jobKey ? { zerochatJobKey: jobKey } : {}), ...(conversationId ? { zerochatConversationId: conversationId } : {}) };
             try {
-              return await withCommandJobStop(this.client, jobKey, context.signal, () => this.client.callTool(rt.name, args, {
+              const callOptions = {
                 signal: context.signal,
                 timeoutMs: options.timeoutMs,
                 meta: Object.keys(meta).length ? meta : undefined
-              }), isLocalWait ? 'zerochat/jobs/end_wait' : undefined);
+              };
+              const invoke = () => (isLocalWait || isLocalAgentWait
+                ? callLongWait(this.client, rt.name, args, callOptions, { isCommandWait: isLocalWait })
+                : this.client.callTool(rt.name, args, callOptions));
+              return await withCommandJobStop(this.client, jobKey, context.signal, invoke, isLocalWait ? 'zerochat/jobs/end_wait' : undefined);
             } catch (error) {
               if (isTransportFailure(error)) await this.onTransportFailure?.(error);
               throw error;
