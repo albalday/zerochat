@@ -3637,6 +3637,82 @@ def _advance_ps_redir(text: str, pos: int) -> int:
     return redir.end() if redir else pos + 1
 
 
+class _PosixDialect:
+    @staticmethod
+    def scan(cmd: str) -> tuple[list[tuple[str, object]], list[str]] | None:
+        return _PosixScanner(cmd).run()
+
+    preprocess = staticmethod(_extract_heredocs_posix)
+    shell_wrappers = True
+    path_variables = True
+    cd_names = _CD_NAMES_POSIX
+    null_sink = "/dev/null"
+    global_commands = WORKSPACE_TRUST_GLOBAL_COMMANDS
+    extra_rules: tuple[str, ...] = ()
+    path_separators = "/"
+
+    def normalize_case(self, text: str) -> str:
+        return text
+
+    def normalize_path(self, text: str) -> str:
+        return text
+
+    def executable_name(self, token: str) -> str:
+        return token.rsplit("/", 1)[-1]
+
+    def executable_aliases(self, token: str) -> tuple[str, ...]:
+        base = self.executable_name(token)
+        return base, base.lower()
+
+    def is_absolute_path(self, text: str) -> bool:
+        # Descarta patrones de sed, awk y grep con un primer directorio inexistente.
+        return text.startswith("/") and Path(*Path(text).parts[:2]).exists()
+
+    def is_system_executable(self, path: str) -> bool:
+        return path.startswith(_SYSTEM_EXEC_PREFIXES_POSIX)
+
+
+class _PowerShellDialect(_PosixDialect):
+    scan = staticmethod(_scan_powershell)
+    shell_wrappers = False
+    path_variables = False
+    cd_names = _CD_NAMES_POWERSHELL
+    null_sink = "$null"
+    global_commands = POWERSHELL_GLOBAL_COMMANDS
+    extra_rules = ("ask: start-process *runas*",)
+    path_separators = "/\\"
+
+    @staticmethod
+    def preprocess(cmd: str) -> tuple[str, list[str]]:
+        return cmd, []
+
+    def normalize_case(self, text: str) -> str:
+        return text.lower()
+
+    def normalize_path(self, text: str) -> str:
+        return text.replace("\\", "/")
+
+    def executable_name(self, token: str) -> str:
+        return self.normalize_path(token).rsplit("/", 1)[-1].removesuffix(".exe")
+
+    def executable_aliases(self, token: str) -> tuple[str, ...]:
+        return (self.executable_name(token),)
+
+    def is_absolute_path(self, text: str) -> bool:
+        return text.startswith(("/", "\\")) or bool(_WINDOWS_DRIVE_PATH.match(text))
+
+    def is_system_executable(self, path: str) -> bool:
+        return self.normalize_path(path.lower()).startswith(("c:/windows/system32/", "c:/windows/syswow64/"))
+
+
+_POWERSHELL_DIALECT = _PowerShellDialect()
+_SHELL_DIALECTS = {"posix": _PosixDialect(), "powershell": _POWERSHELL_DIALECT}
+
+
+def _shell_dialect() -> _PosixDialect:
+    return _SHELL_DIALECTS[COMMAND_SHELL]
+
+
 def _strip_leading_env_and_wrappers(words: list[ShellWord]) -> tuple[list[ShellWord] | None, list[ShellWord], list[ShellWord]]:
     """Retira asignaciones `VAR=val` iniciales y wrappers transparentes; devuelve (palabras | None si es opaco, env_vals, chdirs)."""
     env_vals: list[ShellWord] = []
@@ -3654,9 +3730,7 @@ def _strip_leading_env_and_wrappers(words: list[ShellWord]) -> tuple[list[ShellW
             changed = True
         if not cur:
             break
-        head = cur[0].text.rsplit("/", 1)[-1]
-        if COMMAND_SHELL == "powershell":
-            head = head.lower()
+        head = _shell_dialect().normalize_case(cur[0].text.rsplit("/", 1)[-1])
         rest, opaque = _unwrap_transparent_prefix(head, cur[1:], env_vals, chdirs)
         if opaque:
             return None, env_vals, chdirs
@@ -3763,9 +3837,8 @@ def _extract_segment_parts(group: list[tuple[str, object]]) -> tuple[list[ShellW
 
 
 def _is_null_sink(target: str) -> bool:
-    if COMMAND_SHELL == "powershell":
-        return target.lower() == "$null"
-    return target == "/dev/null"
+    dialect = _shell_dialect()
+    return dialect.normalize_case(target) == dialect.null_sink
 
 
 def _strip_control_keywords(words: list[ShellWord]) -> tuple[list[ShellWord], list[ShellWord]]:
@@ -3791,7 +3864,7 @@ def _strip_control_keywords(words: list[ShellWord]) -> tuple[list[ShellWord], li
 
 def _extract_shell_c_inner(words: list[ShellWord]) -> tuple[str, list[ShellWord]] | None:
     """Detecta `<bash|sh|zsh|dash> [flags] -c '<inner>' [args...]` o `eval <inner>` en POSIX."""
-    if COMMAND_SHELL == "powershell" or len(words) < 2:
+    if not _shell_dialect().shell_wrappers or len(words) < 2:
         return None
     head = words[0].text.rsplit("/", 1)[-1]
     if head == "eval":
@@ -3888,12 +3961,9 @@ def parse_shell_commands(cmd: str, *, _depth: int = 4) -> list[ParsedCommand] | 
     """
     if not isinstance(cmd, str):
         return None
-    if COMMAND_SHELL == "powershell":
-        scanned = _scan_powershell(cmd)
-        extra_substs: list[str] = []
-    else:
-        preprocessed, extra_substs = _extract_heredocs_posix(cmd)
-        scanned = _PosixScanner(preprocessed).run()
+    dialect = _shell_dialect()
+    preprocessed, extra_substs = dialect.preprocess(cmd)
+    scanned = dialect.scan(preprocessed)
     if scanned is None:
         return None
     tokens, substs = scanned
@@ -3954,7 +4024,7 @@ def _assemble_parsed_commands(tokens: list[tuple[str, object]], depth_limit: int
 
 def _expand_path_words(words: list[ShellWord], cwd: str) -> list[ShellWord]:
     """Expande `~`/`~/` fuera de comillas y `$HOME`/`$PWD` fuera de comillas simples para validarlos como rutas."""
-    if COMMAND_SHELL == "powershell":
+    if not _shell_dialect().path_variables:
         return words
     values = {"HOME": str(Path.home()), "PWD": cwd}
     expanded = []
@@ -3979,7 +4049,7 @@ def _expand_path_words(words: list[ShellWord], cwd: str) -> list[ShellWord]:
 
 def expand_plain_path(raw: str, cwd: str) -> str:
     """Expande `~`, `$HOME` y `$PWD` en una ruta de redirección o `cd` (POSIX)."""
-    if COMMAND_SHELL == "powershell":
+    if not _shell_dialect().path_variables:
         return raw
     home = str(Path.home())
     if raw == "~":
@@ -4012,7 +4082,7 @@ def rebinds_path_variables(segments: list[str]) -> bool:
 
 def references_path_variables(parsed: list[ParsedCommand]) -> bool:
     """Si algún subcomando expande `~`, `$HOME` o `$PWD` en palabras o redirecciones (POSIX)."""
-    if COMMAND_SHELL == "powershell":
+    if not _shell_dialect().path_variables:
         return False
     for pc in parsed:
         for raw in (*pc.reads, *pc.writes):
@@ -4030,14 +4100,13 @@ def references_path_variables(parsed: list[ParsedCommand]) -> bool:
 
 def _is_cd(word: str) -> bool:
     """Detecta órdenes de cambio de carpeta según la shell activa."""
-    if COMMAND_SHELL == "powershell":
-        return word.lower() in _CD_NAMES_POWERSHELL
-    return word in _CD_NAMES_POSIX
+    dialect = _shell_dialect()
+    return dialect.normalize_case(word) in dialect.cd_names
 
 
 def shell_words(segment: str) -> list[ShellWord]:
     """Palabras de un subcomando simple con el contexto de comillas de cada carácter (`ShellWord`)."""
-    scanned = _scan_powershell(segment) if COMMAND_SHELL == "powershell" else _PosixScanner(segment).run()
+    scanned = _shell_dialect().scan(segment)
     if scanned is None:
         raise ValueError("Comillas sin cerrar o sintaxis no válida.")
     tokens, _ = scanned
@@ -4084,15 +4153,13 @@ def get_integrated_path_access(tool_name: str) -> str:
 
 def default_command_rules() -> tuple[str, ...]:
     """Frenos `ask` integrados por defecto para órdenes globales de sistema (privilegios, discos, energía, servicios)."""
-    cmds = POWERSHELL_GLOBAL_COMMANDS if COMMAND_SHELL == "powershell" else WORKSPACE_TRUST_GLOBAL_COMMANDS
-    rules = ["ask: mkfs*" if cmd == "mkfs" else f"ask: {cmd} *" for cmd in sorted(cmds)]
-    if COMMAND_SHELL == "powershell":
-        rules.append("ask: start-process *runas*")
-    return tuple(rules)
+    dialect = _shell_dialect()
+    rules = ["ask: mkfs*" if cmd == "mkfs" else f"ask: {cmd} *" for cmd in sorted(dialect.global_commands)]
+    return (*rules, *dialect.extra_rules)
 
 
 def _has_dotdot_segment(text: str) -> bool:
-    norm = text.replace("\\", "/") if COMMAND_SHELL == "powershell" else text
+    norm = _shell_dialect().normalize_path(text)
     return norm == ".." or norm.startswith("../") or norm.endswith("/..") or "/../" in norm
 
 
@@ -4105,22 +4172,15 @@ def _looks_like_path(text: str) -> bool:
         return True
     if _has_dotdot_segment(text):
         return True
-    if COMMAND_SHELL == "powershell":
-        return text.startswith(("/", "\\")) or bool(_WINDOWS_DRIVE_PATH.match(text))
-    # Una ruta absoluta cuya carpeta de primer nivel no existe no es una ruta, sino un script o patrón ('/re/p' de
-    # sed, awk o grep): leerla no alcanza nada y crearla en / exige ser root.
-    return text.startswith("/") and Path(*Path(text).parts[:2]).exists()
+    return _shell_dialect().is_absolute_path(text)
 
 
 def is_system_executable(path: str) -> bool:
-    if COMMAND_SHELL == "powershell":
-        low = path.lower().replace("/", "\\")
-        return low.startswith(("c:\\windows\\system32\\", "c:\\windows\\syswow64\\"))
-    return path.startswith(_SYSTEM_EXEC_PREFIXES_POSIX)
+    return _shell_dialect().is_system_executable(path)
 
 
 def _is_bare_root_separator(text: str) -> bool:
-    return text in ("/", "\\") if COMMAND_SHELL == "powershell" else text == "/"
+    return len(text) == 1 and text in _shell_dialect().path_separators
 
 
 def _extract_path_candidate(raw: str) -> str:
@@ -4150,7 +4210,8 @@ def _extract_path_candidate(raw: str) -> str:
 def _command_head(words: list[ShellWord]) -> str:
     if not words:
         return ""
-    return words[0].text.rsplit("/", 1)[-1].rsplit("\\", 1)[-1].lower().removesuffix(".exe")
+    # La clasificación de escrituras reconoce nombres de ambos sistemas.
+    return _POWERSHELL_DIALECT.executable_name(words[0].text.lower())
 
 
 def _command_writes_paths(words: list[ShellWord]) -> bool:
@@ -4401,30 +4462,18 @@ def _match_command_candidate(candidate: str, expression: str) -> bool:
 
 def _command_candidates(command_text: str) -> tuple[str, ...]:
     """Variantes del texto normalizado de un subcomando: original y con el nombre base del ejecutable."""
-    parts = command_text.split(" ", 1)
-    first = parts[0]
-    rest = f" {parts[1]}" if len(parts) > 1 else ""
-    if COMMAND_SHELL == "powershell":
-        low = command_text.lower()
-        first_l = first.lower()
-        rest_l = rest.lower()
-        base = first_l.rsplit("\\", 1)[-1].rsplit("/", 1)[-1].removesuffix(".exe")
-        return (low, f"{base}{rest_l}") if base and base != first_l else (low,)
-    base = first.rsplit("/", 1)[-1]
-    base_low = base.lower()
-    cands = [command_text]
-    if base and base != first:
-        cands.append(f"{base}{rest}")
-    if base_low and base_low != base and f"{base_low}{rest}" not in cands:
-        cands.append(f"{base_low}{rest}")
-    return tuple(cands)
+    dialect = _shell_dialect()
+    original = dialect.normalize_case(command_text)
+    first, separator, rest = original.partition(" ")
+    aliases = dialect.executable_aliases(first)
+    return tuple(dict.fromkeys([original, *(base + separator + rest for base in aliases if base)]))
 
 
 def command_expr_matches(command_text: str, expression: str) -> bool:
     """Comprueba si un subcomando normalizado casa con una expresión de comando (`git *`, `*`, etc.)."""
     if not command_text or not expression:
         return False
-    target_expr = expression.lower() if COMMAND_SHELL == "powershell" else expression
+    target_expr = _shell_dialect().normalize_case(expression)
     return any(_match_command_candidate(cand, target_expr) for cand in _command_candidates(command_text))
 
 
@@ -4500,10 +4549,7 @@ def check_command_pattern_limit(patterns: list[str], label: str = "commandPatter
 
 
 def _base_executable(token: str) -> str:
-    base = token.rsplit("/", 1)[-1]
-    if COMMAND_SHELL == "powershell":
-        base = base.rsplit("\\", 1)[-1].removesuffix(".exe")
-    return base or token
+    return _shell_dialect().executable_name(token) or token
 
 
 def _split_privilege_prefix(tokens: list[str]) -> tuple[str, list[str]]:

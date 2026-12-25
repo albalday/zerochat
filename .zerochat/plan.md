@@ -37,7 +37,7 @@ Done when: la PWA instalada gestiona el botón atrás sin cerrar la app en la pr
 
 Goal: reducir duplicación, asimetrías y acoplamiento a globales en módulos clave sin alterar contratos públicos.
 Done when: las refactorizaciones del hito están aplicadas, las pruebas aplicables pasan en verde y no quedan asimetrías ni código muerto.
-- [ ] M123-T1 Refactorizar `py/security/rules.py` para encapsular las bifurcaciones de `COMMAND_SHELL` (18 `if` en 17 funciones) en un objeto dialecto POSIX/PowerShell dentro del propio módulo, eliminar asimetrías entre helpers hermanos (`_command_head`, `_base_executable`, `_command_candidates`) y mantener intacta la API pública y las pruebas de seguridad.
+- [x] M123-T1 Refactorizar `py/security/rules.py` para encapsular las bifurcaciones de `COMMAND_SHELL` (18 `if` en 17 funciones) en un objeto dialecto POSIX/PowerShell dentro del propio módulo, eliminar asimetrías entre helpers hermanos (`_command_head`, `_base_executable`, `_command_candidates`) y mantener intacta la API pública y las pruebas de seguridad. (2026-12-25)
 - [ ] M123-T2 Unificar en puntos de código los límites de knowledge_search y knowledge_read en js/rag-service.js con py/tools/knowledge.py sin partir pares sustitutos UTF-16, probando bordes N y N+1 con emojis (F-06)
 - [ ] M123-T3 Retirar métodos y estado exclusivos de pruebas en js/run-node.js y js/headless-adapters.js, limpiar sus aserciones acopladas y compartir el arranque común en tests/unit/test_run_node.js (F-01, F-09)
 - [ ] M123-T4 Centralizar en js/utils.js getUrlArg (desacoplando js/tools/builtin/web.tools.js y js/run-node.js de js/tool-cards.js), la normalización image/jpg y la fuente de formatos del patrón base64 de js/ingestionEngine.js (F-07, F-08)
