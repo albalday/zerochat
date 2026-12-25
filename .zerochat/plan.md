@@ -33,3 +33,16 @@ Done when: la PWA instalada gestiona el botón atrás sin cerrar la app en la pr
 - [x] M122-T4 Simplificar navegación atrás en móvil/PWA a confirmación de salida en ui-shell.js (2026-12-25)
 - [x] M122-T5 Agrupar traducciones de i18n.js por clave en formato [es, en] (2026-12-25)
 
+## M124 Auditoría de simplificación de ZeroChat
+
+Goal: identificar cómo reducir el código mantenido y la complejidad sin cambiar funcionalidad, contratos, seguridad ni cobertura de comportamiento.
+Done when: `docs/audit-simplificacion.md` recoge la línea base, los ámbitos revisados y las propuestas priorizadas según `docs/audit.md`, sin modificar la aplicación ni las pruebas ni imponer cuotas de reducción.
+- [ ] M124-T1 Establecer una línea base reproducible con git status, npm run lint y npm test. Medir líneas, complejidad y duplicación por subsistema, separando pruebas y excluyendo terceros y artefactos generados.
+- [ ] M124-T2 Rastrear código muerto, opciones especulativas, compatibilidad sin consumidores y capas que solo delegan. Verificar usos dinámicos y contratos publicados.
+- [ ] M124-T3 Revisar motor JS, proveedores, herramientas y runner para localizar flujos equivalentes, bifurcaciones redundantes y abstracciones prescindibles entre navegador y Node.
+- [ ] M124-T4 Revisar interfaz, persistencia del cliente, HTML y CSS para detectar estado derivable, renderizado repetido y estilos consolidables sin alterar la cascada ni la accesibilidad.
+- [ ] M124-T5 Revisar backend, CLI, servicios y scripts para detectar validaciones repetidas, flujos simplificables y utilidades sustituibles por la biblioteca estándar. Distinguir controles de seguridad independientes y descontar el alcance de M123.
+- [ ] M124-T6 Contrastar decisiones, límites, formatos y transformaciones entre subsistemas según docs/audit.md §3.2. Distinguir duplicación semántica de coincidencias accidentales.
+- [ ] M124-T7 Revisar pruebas redundantes entre niveles, preparaciones repetidas y acoplamiento a la implementación. Identificar qué prueba conservaría cada garantía y qué lagunas impedirían verificar equivalencia.
+- [ ] M124-T8 Consolidar el informe con referencias, ahorro neto estimado sin doble cómputo, impacto en legibilidad, riesgos y pruebas de equivalencia por propuesta. Priorizar cambios independientes para revisión del usuario.
+
