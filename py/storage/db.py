@@ -163,8 +163,6 @@ STORAGE_MIGRATIONS: list[tuple[int, str, str]] = [
 ]
 # Tope de un secreto guardado (una API key cabe de sobra).
 MAX_SECRET_LENGTH = 4096
-PROJECT_ENVIRONMENT_FIELDS = ("enabledTools", "mcpServers", "browserConfig", "serverRagBranchIds", "skillCatalogLevels")
-PROJECT_ENVIRONMENT_KEYS = frozenset(PROJECT_ENVIRONMENT_FIELDS)
 MAX_PROJECT_PROMPT_LENGTH = 32768
 MAX_PROJECT_MCP_SERVERS = 64
 MAX_PROJECT_RAG_BRANCHES = 64
@@ -1325,18 +1323,6 @@ def get_server_id() -> str:
         return server_id
 
 
-def _empty_project_environment() -> dict:
-    return {
-        "enabledTools": {},
-        "mcpServers": [],
-        "browserConfig": dict(BROWSER_CONFIG_DEFAULTS),
-        "serverRagBranchIds": [],
-        "skillCatalogLevels": {},
-        "saved": False,
-        "updatedAt": 0,
-    }
-
-
 def _clean_project_tool_id(raw, label: str) -> str:
     if not isinstance(raw, str):
         raise ValueError(f"{label} debe ser un texto")
@@ -1412,13 +1398,20 @@ def _validate_skill_catalog_levels(raw) -> dict[str, str]:
     return cleaned
 
 
-_PROJECT_ENV_VALIDATORS = {
-    "enabledTools": _validate_enabled_tools,
-    "mcpServers": lambda raw: _validate_project_id_list(raw, "mcpServers", MAX_PROJECT_MCP_SERVERS),
-    "browserConfig": validate_browser_config,
-    "serverRagBranchIds": _validate_rag_branch_ids,
-    "skillCatalogLevels": _validate_skill_catalog_levels,
+# Cada campo comparte aquí su fábrica de valores por defecto y su validador.
+_PROJECT_ENVIRONMENT = {
+    "enabledTools": (dict, _validate_enabled_tools),
+    "mcpServers": (list, lambda raw: _validate_project_id_list(raw, "mcpServers", MAX_PROJECT_MCP_SERVERS)),
+    "browserConfig": (lambda: dict(BROWSER_CONFIG_DEFAULTS), validate_browser_config),
+    "serverRagBranchIds": (list, _validate_rag_branch_ids),
+    "skillCatalogLevels": (dict, _validate_skill_catalog_levels),
 }
+PROJECT_ENVIRONMENT_FIELDS = tuple(_PROJECT_ENVIRONMENT)
+PROJECT_ENVIRONMENT_KEYS = frozenset(_PROJECT_ENVIRONMENT)
+
+
+def _empty_project_environment() -> dict:
+    return {**{key: factory() for key, (factory, _) in _PROJECT_ENVIRONMENT.items()}, "saved": False, "updatedAt": 0}
 
 
 def validate_project_environment_patch(raw) -> dict:
@@ -1428,7 +1421,7 @@ def validate_project_environment_patch(raw) -> dict:
     unknown = sorted(set(raw) - PROJECT_ENVIRONMENT_KEYS)
     if unknown:
         raise ValueError(f"Campos desconocidos en el entorno del proyecto: {', '.join(unknown)}")
-    return {key: _PROJECT_ENV_VALIDATORS[key](raw[key]) for key in raw}
+    return {key: _PROJECT_ENVIRONMENT[key][1](raw[key]) for key in raw}
 
 
 def _row_to_project_environment(row) -> dict:

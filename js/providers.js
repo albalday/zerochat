@@ -861,6 +861,14 @@
     formatMessages(messages, capabilities) {
       const normalized = super.formatMessages(messages || [], capabilities);
       const formatted = [];
+      // Gemini exige un turno de usuario antes de empezar con un turno de asistente.
+      const appendAssistant = message => {
+        const previous = formatted.at(-1);
+        if (!previous || previous.role === 'system') {
+          formatted.push({ role: 'user', content: 'Continue' });
+        }
+        formatted.push(message);
+      };
       normalized.forEach(m => {
         if (!m || !m.role) return;
 
@@ -906,13 +914,7 @@
             return out;
           });
 
-          // Regla Gemini: Un turno assistant con tool_calls NUNCA puede ir inmediatamente después de system
-          const prevMsg = formatted.length > 0 ? formatted[formatted.length - 1] : null;
-          if (!prevMsg || prevMsg.role === 'system') {
-            formatted.push({ role: 'user', content: 'Continue' });
-          }
-
-          formatted.push({
+          appendAssistant({
             role: 'assistant',
             content: m.content || null,
             tool_calls: cleanToolCalls
@@ -923,12 +925,7 @@
           const toolContent = serializeContent(m.content);
 
           if (!MessageTurns.hasMatchingToolCall(formatted, { tool_call_id: toolCallId, name: toolName })) {
-            const prevMsg = formatted.length > 0 ? formatted[formatted.length - 1] : null;
-            // Si el mensaje anterior a este asistente autogenerado es system, insertar user primero
-            if (!prevMsg || prevMsg.role === 'system') {
-              formatted.push({ role: 'user', content: 'Continue' });
-            }
-            formatted.push({
+            appendAssistant({
               role: 'assistant',
               content: null,
               tool_calls: [{
@@ -949,12 +946,7 @@
             content: toolContent
           });
         } else if (m.role === 'assistant') {
-          // Si el mensaje es assistant (texto) y va inmediatamente después de system, insertar user antes
-          const prevMsg = formatted.length > 0 ? formatted[formatted.length - 1] : null;
-          if (!prevMsg || prevMsg.role === 'system') {
-            formatted.push({ role: 'user', content: 'Continue' });
-          }
-          formatted.push(m);
+          appendAssistant(m);
         } else if (m.role === 'user') {
           // Regla Gemini: Un turno 'user' NUNCA puede ir inmediatamente después de un turno 'tool'
           const prevMsg = formatted.length > 0 ? formatted[formatted.length - 1] : null;
