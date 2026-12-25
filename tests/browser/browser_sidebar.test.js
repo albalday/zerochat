@@ -799,6 +799,14 @@ test('Browser UI - en móvil y PWA el botón atrás deshace diálogos, barra lat
     await mobilePage.waitForFunction(() => !document.getElementById('reasoning-modal').open);
     assert.equal(await mobilePage.evaluate(() => Boolean(history.state?.zerochatBackGuard)), true);
 
+    // Abrir el panel de logs (aside, no dialog) y pulsar «Atrás» lo cierra sin sacar el diálogo de salida.
+    await mobilePage.click('#btn-toggle-debug');
+    await mobilePage.waitForFunction(() => !document.getElementById('debug-panel').hidden);
+    await mobilePage.evaluate(() => history.back());
+    await mobilePage.waitForFunction(() => document.getElementById('debug-panel').hidden);
+    assert.equal(await mobilePage.evaluate(() => document.getElementById('notice-dialog').open), false);
+    assert.equal(await mobilePage.evaluate(() => Boolean(history.state?.zerochatBackGuard)), true);
+
     // Cambiar de «Mi chat» a la conversación de agente: «Atrás» vuelve a «Mi chat».
     await mobilePage.click('#btn-toggle-sidebar');
     await mobilePage.click('.sidebar-history-switch [data-history="agents"]');

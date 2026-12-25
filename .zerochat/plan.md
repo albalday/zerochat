@@ -29,4 +29,5 @@ Goal: evitar que el botón «Atrás» de Android cierre la PWA accidentalmente, 
 Done when: la PWA instalada gestiona el botón atrás sin cerrar la app en la primera pulsación y las pruebas de navegador pasan en verde.
 - [x] M122-T1 Interceptar botón atrás en PWA standalone para cerrar diálogos/barra lateral y absorber la primera pulsación en el chat (2026-12-25)
 - [x] M122-T2 Extender navegación atrás a móvil, volver a conversación anterior y pedir confirmación antes de salir (2026-12-25)
+- [x] M122-T3 Cerrar panel de logs y popover de contexto con el botón atrás en móvil/PWA (2026-12-25)
 

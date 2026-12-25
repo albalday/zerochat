@@ -644,6 +644,14 @@
       onDismissProfiles: () => UIProfiles.closeProfilesModal(false),
       onDismissSettings: () => UISettings.closeSettingsPanelOnly(elements),
       onDismissSidebar: () => {
+        if (!elements.debugPanel.hidden) {
+          Debug.togglePanel(false);
+          return true;
+        }
+        if (!elements.contextHubPopover.hidden) {
+          elements.btnCloseContextPopover.click();
+          return true;
+        }
         if (!UISidebar.isMobile() || elements.chatSidebar.classList.contains('sidebar-hidden')) return false;
         if (elements.chatSidebar.classList.contains('mode-settings')) {
           UISidebar.setSidebarMode(elements, 'chat');
