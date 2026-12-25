@@ -641,26 +641,7 @@
     UIShell.mount({
       elements,
       isMobile: UISidebar.isMobile,
-      onDismissProfiles: () => UIProfiles.closeProfilesModal(false),
-      onDismissSettings: () => UISettings.closeSettingsPanelOnly(elements),
-      onDismissSidebar: () => {
-        if (!elements.debugPanel.hidden) {
-          Debug.togglePanel(false);
-          return true;
-        }
-        if (!elements.contextHubPopover.hidden) {
-          elements.btnCloseContextPopover.click();
-          return true;
-        }
-        if (!UISidebar.isMobile() || elements.chatSidebar.classList.contains('sidebar-hidden')) return false;
-        if (elements.chatSidebar.classList.contains('mode-settings')) {
-          UISidebar.setSidebarMode(elements, 'chat');
-        } else {
-          UISidebar.closeSidebar(elements);
-        }
-        return true;
-      },
-      onNavigatePreviousSession: navigatePreviousSession
+      onDismissProfiles: () => UIProfiles.closeProfilesModal(false)
     });
 
     UIComposer.mount(elements, {
@@ -823,39 +804,6 @@
     });
   }
 
-  const MAX_SESSION_BACK_HISTORY = 20;
-  const sessionBackStack = [];
-  let lastTrackedSessionId = null;
-  let navigatingBackSession = false;
-
-  async function navigatePreviousSession() {
-    if (GenerationController.isGenerating()) return false;
-    const { activeId, list } = State.get('sessions');
-    const savedIds = new Set(list.map(item => item.id));
-    while (sessionBackStack.length > 0) {
-      const target = sessionBackStack.pop();
-      if (target === '') {
-        if (!savedIds.has(activeId)) continue;
-        navigatingBackSession = true;
-        try {
-          createNewSession();
-        } finally {
-          navigatingBackSession = false;
-        }
-        return true;
-      }
-      if (target === activeId || !savedIds.has(target)) continue;
-      navigatingBackSession = true;
-      try {
-        await ConversationService.switchToSession(target, { ...getConversationServiceOptions(), confirmProjectSwitch: true });
-      } finally {
-        navigatingBackSession = false;
-      }
-      return true;
-    }
-    return false;
-  }
-
   function subscribeToState() {
     // La conversación se pinta tras actualizar el estado: se sincroniza una vez en la siguiente vuelta.
     let askUserSyncTimer = null;
@@ -874,20 +822,7 @@
     };
     State.subscribe('streaming', syncTurnControls);
     State.subscribe('messages', syncTurnControls);
-    lastTrackedSessionId = State.get('sessions').activeId;
-    State.subscribe(state => state.sessions.activeId, nextId => {
-      const prevId = lastTrackedSessionId;
-      lastTrackedSessionId = nextId;
-      if (!navigatingBackSession && prevId && nextId && prevId !== nextId) {
-        const list = State.get('sessions').list;
-        const prevSaved = list.some(item => item.id === prevId);
-        const nextSaved = list.some(item => item.id === nextId);
-        const entry = prevSaved ? prevId : (nextSaved ? '' : null);
-        if (entry !== null && sessionBackStack[sessionBackStack.length - 1] !== entry) {
-          sessionBackStack.push(entry);
-          if (sessionBackStack.length > MAX_SESSION_BACK_HISTORY) sessionBackStack.shift();
-        }
-      }
+    State.subscribe(state => state.sessions.activeId, () => {
       syncComposerBusyControls();
       syncCompactButton();
       syncLiveServerRun();

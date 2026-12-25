@@ -30,4 +30,5 @@ Done when: la PWA instalada gestiona el botón atrás sin cerrar la app en la pr
 - [x] M122-T1 Interceptar botón atrás en PWA standalone para cerrar diálogos/barra lateral y absorber la primera pulsación en el chat (2026-12-25)
 - [x] M122-T2 Extender navegación atrás a móvil, volver a conversación anterior y pedir confirmación antes de salir (2026-12-25)
 - [x] M122-T3 Cerrar panel de logs y popover de contexto con el botón atrás en móvil/PWA (2026-12-25)
+- [x] M122-T4 Simplificar navegación atrás en móvil/PWA a confirmación de salida en ui-shell.js (2026-12-25)
 

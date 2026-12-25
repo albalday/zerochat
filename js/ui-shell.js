@@ -168,11 +168,10 @@
 
   /**
    * En PWA instalada o en móvil, evita que una pulsación accidental de «Atrás» cierre la app:
-   * arma una entrada de historial al primer gesto del usuario (requisito de Chrome Android),
-   * deshace primero diálogos, barra lateral móvil y conversación anterior, y por último pide
-   * confirmación antes de salir (pulsar «Quedarse» re-arma la guarda con gesto real).
+   * arma una entrada de historial al primer gesto del usuario (requisito de Chrome Android) y
+   * pide confirmación antes de salir (pulsar «Quedarse» re-arma la guarda con gesto real).
    */
-  function setupBackNavigation({ isMobile, onDismissProfiles, onDismissSettings, onDismissSidebar, onNavigatePreviousSession }) {
+  function setupBackNavigation({ isMobile }) {
     let exitPromptPending = false;
     const shouldHandleBack = () => isStandalonePwa() || isMobile();
 
@@ -187,27 +186,6 @@
 
     listen(window, 'popstate', async () => {
       if (!shouldHandleBack() || hasBackGuard() || exitPromptPending) return;
-
-      const openDialogs = document.querySelectorAll('dialog[open]');
-      if (openDialogs.length > 0) {
-        const topDialog = openDialogs[openDialogs.length - 1];
-        if (topDialog.id === 'profiles-dialog') onDismissProfiles();
-        else if (topDialog.id === 'settings-dialog') onDismissSettings();
-        else topDialog.close();
-        armBackGuard();
-        return;
-      }
-
-      if (onDismissSidebar()) {
-        armBackGuard();
-        return;
-      }
-
-      if (await onNavigatePreviousSession()) {
-        armBackGuard();
-        return;
-      }
-
       exitPromptPending = true;
       const shouldLeave = await Dialogs.confirm(t('pwa_exit_confirm'), {
         type: 'info',
@@ -216,20 +194,17 @@
         cancelText: t('pwa_exit_stay')
       });
       exitPromptPending = false;
-      if (shouldLeave) {
-        window.history.back();
-      } else {
-        armBackGuard();
-      }
+      if (shouldLeave) window.history.back();
+      else armBackGuard();
     });
   }
 
-  function mount({ elements, isMobile, onDismissProfiles, onDismissSettings, onDismissSidebar, onNavigatePreviousSession }) {
+  function mount({ elements, isMobile, onDismissProfiles }) {
     listeners.dispose();
     setupViewportListeners(elements);
     setupLightDismissDialogs(onDismissProfiles);
     setupPasswordVisibilityToggle();
-    setupBackNavigation({ isMobile, onDismissProfiles, onDismissSettings, onDismissSidebar, onNavigatePreviousSession });
+    setupBackNavigation({ isMobile });
   }
 
   return { mount, mountServiceWorker };
