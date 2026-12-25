@@ -43,6 +43,7 @@ Done when: las refactorizaciones del hito están aplicadas, las pruebas aplicabl
 - [x] M123-T4 Centralizar en js/utils.js getUrlArg (desacoplando js/tools/builtin/web.tools.js y js/run-node.js de js/tool-cards.js), la normalización image/jpg y la fuente de formatos del patrón base64 de js/ingestionEngine.js (F-07, F-08) (2026-12-25)
 - [x] M123-T5 Unificar en un helper local la inserción del turno sintético Continue de Gemini en js/providers.js y derivar de una única definición los campos y validadores de entorno de proyecto en py/storage/db.py (F-02, F-05) (2026-12-25)
 - [x] M123-T6 Sustituir las esperas por reloj en tests/unit/test_storage.js, tests/integration/test_conversation_service.js y tests/infrastructure/py/test_semaphore.py por sincronización determinista (F-10) (2026-12-25)
+- [x] M123-T7 Auditoría de simplificación arquitectónica de ocho áreas y síntesis transversal (2026-12-25)
 
 ## M124 Auditoría de simplificación de ZeroChat: closed 2026-12-25
 
