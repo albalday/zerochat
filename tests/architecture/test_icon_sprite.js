@@ -66,12 +66,12 @@ test('Iconos - el marcado, el catálogo de iconos y los textos de los controles 
 
   // Textos de controles: claves btn_* y las que zerochat.html aplica dentro de botones, opciones,
   // etiquetas y resúmenes. Las exportaciones y el contenido explicativo pueden llevar emojis.
-  const { TRANSLATIONS } = require('../../js/i18n.js');
-  const controlKeys = new Set(Object.keys(TRANSLATIONS.es).filter(key => key.startsWith('btn_')));
+  const { LANGUAGES, TRANSLATIONS } = require('../../js/i18n.js');
+  const controlKeys = new Set(Object.keys(TRANSLATIONS).filter(key => key.startsWith('btn_')));
   for (const control of html.matchAll(/<(button|option|label|summary)\b[\s\S]*?<\/\1>/g)) {
     for (const match of control[0].matchAll(/data-i18n[\w-]*="([\w.-]+)"/g)) controlKeys.add(match[1]);
   }
-  const offenders = Object.entries(TRANSLATIONS).flatMap(([language, dictionary]) =>
-    [...controlKeys].filter(key => emoji.test(dictionary[key] || '')).map(key => `${language}.${key}`));
+  const offenders = LANGUAGES.flatMap((language, index) =>
+    [...controlKeys].filter(key => emoji.test(TRANSLATIONS[key]?.[index] || '')).map(key => `${language}.${key}`));
   assert.deepEqual(offenders, [], 'Los textos de los controles deben usar iconos de ChatIcons, no emojis');
 });

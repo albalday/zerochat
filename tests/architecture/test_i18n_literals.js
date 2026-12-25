@@ -58,7 +58,7 @@ test('ChatI18n - toda clave de los diccionarios se usa', () => {
   const stalePrefixes = DYNAMIC_KEY_PREFIXES.filter(prefix => !new RegExp(`['"\`]${prefix}(?:\\$\\{|['"\`]\\s*\\+)`).test(corpus));
   assert.deepEqual(stalePrefixes, [], 'Cada prefijo dinámico debe seguir componiéndose en el código');
 
-  const unused = Object.keys(TRANSLATIONS.es)
+  const unused = Object.keys(TRANSLATIONS)
     .filter(key => !new RegExp(`['"\`]${key}['"\`]`).test(corpus))
     .filter(key => !DYNAMIC_KEY_PREFIXES.some(prefix => key.startsWith(prefix)));
   assert.deepEqual(unused, [], `Claves sin uso en es y en:\n${unused.join('\n')}`);
