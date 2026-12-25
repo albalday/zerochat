@@ -8,7 +8,7 @@
 })(typeof self !== 'undefined' ? self : this, function (Utils, Icons) {
   'use strict';
 
-  const { escapeHtml, resolveDep } = Utils;
+  const { escapeHtml, getUrlArg, resolveDep } = Utils;
   const getCards = () => resolveDep('ChatToolCards', './tool-cards.js');
 
   const SEARCH_ICON_SVG = Icons.get('search', { size: 14 });
@@ -84,10 +84,10 @@
     ],
     category: 'web',
     settings: { titleKey: 'agent_web_title', descKey: 'agent_web_desc' },
-    execute: (args, context) => context.services.webBrowser.fetchPage(getCards().getUrlArg(args)),
+    execute: (args, context) => context.services.webBrowser.fetchPage(getUrlArg(args)),
     result: {
       toModel: (_args, result) => JSON.stringify(result),
-      toMarkdown: args => `> **fetch_web_page**\n> URL: "${getCards().getUrlArg(args)}"\n\n`
+      toMarkdown: args => `> **fetch_web_page**\n> URL: "${getUrlArg(args)}"\n\n`
     },
     view: getCards().createWebRequestView({
       icon: 'globe',
@@ -101,7 +101,7 @@
 
   function createImageLiveCard(args, ui) {
     const card = ui.createCardWrapper();
-    const url = getCards().getUrlArg(args);
+    const url = getUrlArg(args);
     card.innerHTML = getCards().renderCardHtml({
       className: 'web-request-card image-request-card',
       titleHtml: `<span>${escapeHtml(ui.t('tool_image_title'))}</span>`,
@@ -137,7 +137,7 @@
     const success = Boolean(imgData) || (typeof message?.content === 'string' && message.content.startsWith(IMAGE_SUCCESS_MODEL_PREFIX));
     const result = {
       success,
-      url: imgData?.url || getCards().getUrlArg(args),
+      url: imgData?.url || getUrlArg(args),
       mimeType: imgData?.mimeType,
       byteSize: imgData?.byteSize,
       dataUrl: imgData?.dataUrl
@@ -155,12 +155,12 @@
     aliases: ['download_web_image', 'fetch_image', 'get_image'],
     category: 'web',
     settings: { titleKey: 'agent_image_title', descKey: 'agent_image_desc' },
-    execute: (args, context) => context.services.webBrowser.fetchImage(getCards().getUrlArg(args)),
+    execute: (args, context) => context.services.webBrowser.fetchImage(getUrlArg(args)),
     result: {
       toModel: (args, result) => (result.success
-        ? `${IMAGE_SUCCESS_MODEL_PREFIX} ${result.url || getCards().getUrlArg(args)}. Inspect it visually to answer.`
+        ? `${IMAGE_SUCCESS_MODEL_PREFIX} ${result.url || getUrlArg(args)}. Inspect it visually to answer.`
         : JSON.stringify(result)),
-      toMarkdown: args => `> **download_image**\n> URL: "${getCards().getUrlArg(args)}"\n\n`
+      toMarkdown: args => `> **download_image**\n> URL: "${getUrlArg(args)}"\n\n`
     },
     view: {
       createLiveCard: createImageLiveCard,

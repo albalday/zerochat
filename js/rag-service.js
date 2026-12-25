@@ -14,7 +14,7 @@
 })(typeof self !== 'undefined' ? self : this, function (Utils, Defaults) {
   'use strict';
 
-  const { resolveDep, dataUrlByteSize, SAFE_IMAGE_MIME_TYPES } = Utils;
+  const { resolveDep, dataUrlByteSize, normalizeImageMimeType, SAFE_IMAGE_MIME_TYPES } = Utils;
   const {
     KNOWLEDGE_MAX_QUERY_CHARS, KNOWLEDGE_MAX_QUERY_TERMS, KNOWLEDGE_DEFAULT_RESULTS, KNOWLEDGE_MAX_RESULTS, KNOWLEDGE_RESULTS_PER_DOCUMENT,
     KNOWLEDGE_LIST_MAX, KNOWLEDGE_READ_MAX_NEIGHBORS, KNOWLEDGE_READ_MAX_CHARS, KNOWLEDGE_CHUNK_SEPARATOR, KNOWLEDGE_RRF_K, KNOWLEDGE_STOPWORDS,
@@ -299,7 +299,7 @@
     if (!image?.dataUrl) return errorResult(`Image ${ref} is not in the active knowledge branches.`);
     const [header, data = ''] = String(image.dataUrl).split(',', 2);
     const rawMime = header.startsWith('data:') ? header.slice(5).split(';')[0].trim().toLowerCase() : '';
-    const mimeType = rawMime === 'image/jpg' ? 'image/jpeg' : rawMime;
+    const mimeType = normalizeImageMimeType(rawMime);
     if (!SAFE_IMAGE_MIME_TYPES.has(mimeType)) return errorResult(`Image format '${mimeType || 'unknown'}' is not supported for vision.`);
     const bytes = dataUrlByteSize(image.dataUrl);
     if (bytes <= 0) return errorResult('The stored image is empty.');

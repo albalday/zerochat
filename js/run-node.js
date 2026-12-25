@@ -60,7 +60,6 @@
       },
       getAuthorizationResponder: () => authorizationResponder,
       createMcpToolView: () => null,
-      getUrlArg: args => args?.url || args?.URL || args?.uri || args?.link || args?.href || args?.path || args?.input || '',
       createWebRequestView: () => ({ createLiveCard: () => null, updateLiveCard: () => null }),
       createTextResultView: () => ({ createLiveCard: () => null, updateLiveCard: () => null }),
       renderCardHtml: () => '',

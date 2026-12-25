@@ -60,7 +60,7 @@
     return resolveDep('ChatOfficeParser', './office-parser.js');
   }
 
-  const { resolveDep, fetchWithTimeout, toVisionImage, formatBytes, IMAGE_MIME_TYPES, SAFE_IMAGE_MIME_TYPES } = Utils;
+  const { resolveDep, fetchWithTimeout, toVisionImage, formatBytes, normalizeImageMimeType, IMAGE_MIME_TYPES, SAFE_IMAGE_MIME_TYPES } = Utils;
 
   const getMcpManager = () => resolveDep('ChatMCP', './mcp.js').manager;
 
@@ -617,8 +617,7 @@
    * Admite únicamente formatos raster estándar: PNG, JPEG, WebP y GIF. Excluye SVG y otros formatos.
    */
   function detectVisionImageMimeType(fileName, contentType = '') {
-    const cleanType = String(contentType || '').split(';')[0].trim().toLowerCase();
-    if (cleanType === 'image/jpg') return 'image/jpeg';
+    const cleanType = normalizeImageMimeType(String(contentType || '').split(';')[0].trim().toLowerCase());
     if (VISION_IMAGE_MIME_TYPES.has(cleanType)) return cleanType;
     const match = String(fileName || '').toLowerCase().match(/\.([a-z0-9]+)(?:[?#]|$)/i);
     const ext = match ? match[1] : '';

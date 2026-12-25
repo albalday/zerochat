@@ -71,14 +71,21 @@
     Object.values(IMAGE_MIME_TYPES).filter(mime => mime !== 'image/svg+xml')
   ));
 
-  /** Patrón de data URLs de imagen en base64 derivado de IMAGE_MIME_TYPES (incluye el alias no estándar image/jpg). */
-  const DATA_IMAGE_URL_PATTERN = new RegExp(
-    `^data:image/(?:${[...new Set([
-      ...Object.values(IMAGE_MIME_TYPES).map(mime => mime.slice('image/'.length).replace(/\+/g, '\\+')),
-      'jpg'
-    ])].join('|')});base64,[A-Za-z0-9+/=\\s]+$`,
-    'i'
-  );
+  const IMAGE_MIME_ALIASES = new Map([['image/jpg', IMAGE_MIME_TYPES.jpg]]);
+
+  function normalizeImageMimeType(mimeType) {
+    return IMAGE_MIME_ALIASES.get(mimeType) || mimeType;
+  }
+
+  const imageMimePattern = [...new Set([...Object.values(IMAGE_MIME_TYPES), ...IMAGE_MIME_ALIASES.keys()])]
+    .map(mime => mime.replace(/\+/g, '\\+')).join('|');
+  const DATA_IMAGE_URL_SOURCE = `data:(${imageMimePattern});base64,[A-Za-z0-9+/=\\s]+`;
+  const DATA_IMAGE_URL_PATTERN = new RegExp(`^${DATA_IMAGE_URL_SOURCE}$`, 'i');
+
+  /** URL de una llamada: los modelos la envían con nombres distintos. */
+  function getUrlArg(args) {
+    return args?.url || args?.URL || args?.uri || args?.link || args?.href || args?.path || args?.input || '';
+  }
 
   /**
    * URL del backend (zerochat.py o el proxy inverso que lo publica): solo un origen http(s), sin ruta,
@@ -658,6 +665,9 @@
     sanitizeImageUrl,
     IMAGE_MIME_TYPES,
     SAFE_IMAGE_MIME_TYPES,
+    DATA_IMAGE_URL_SOURCE,
+    normalizeImageMimeType,
+    getUrlArg,
     readLaunchFragment,
     projectName,
     NO_PROJECT_NAME,

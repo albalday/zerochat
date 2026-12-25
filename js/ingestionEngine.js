@@ -5,7 +5,7 @@
 })(typeof self !== 'undefined' ? self : this, function (Utils) {
   'use strict';
 
-  const { resolveDep, createId, toVisionImageRecord, dataUrlByteSize } = Utils;
+  const { resolveDep, createId, toVisionImageRecord, dataUrlByteSize, normalizeImageMimeType, DATA_IMAGE_URL_SOURCE } = Utils;
 
   function getFileParser() {
     return resolveDep('ChatFileParser', './file-parser.js');
@@ -138,13 +138,13 @@
       let rawText = await extractTextFromPlainText(file);
       const images = [];
       let imgCounter = 1;
-      rawText = rawText.replace(/!\[([^\]]*)\]\((data:image\/(?:png|jpeg|jpg|webp|gif|svg\+xml);base64,[A-Za-z0-9+/=\s]+)\)/gi, (match, alt, dataUrl) => {
+      const inlineImage = new RegExp(String.raw`!\[([^\]]*)\]\((${DATA_IMAGE_URL_SOURCE})\)`, 'gi');
+      rawText = rawText.replace(inlineImage, (_match, alt, dataUrl, mime) => {
         const imgId = `img_${imgCounter++}`;
         const cleanDataUrl = dataUrl.replace(/\s+/g, '');
-        const mimeMatch = cleanDataUrl.match(/^data:(image\/[a-zA-Z+]+);base64,/i);
-        const rawMime = mimeMatch ? mimeMatch[1].toLowerCase() : 'image/png';
-        const mimeType = rawMime === 'image/jpg' ? 'image/jpeg' : rawMime;
-        const normalizedUrl = rawMime === 'image/jpg' ? cleanDataUrl.replace(/^data:image\/jpg;/i, 'data:image/jpeg;') : cleanDataUrl;
+        const rawMime = mime.toLowerCase();
+        const mimeType = normalizeImageMimeType(rawMime);
+        const normalizedUrl = mimeType === rawMime ? cleanDataUrl : `data:${mimeType}${cleanDataUrl.slice(5 + mime.length)}`;
         const label = (alt && alt.trim()) || `Image ${imgCounter - 1}`;
         images.push({
           id: imgId,

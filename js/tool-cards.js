@@ -3,7 +3,7 @@
   if (typeof exports === 'object' && typeof module !== 'undefined') module.exports = factory(require('./utils.js'), require('./i18n.js'), require('./icons.js'));
   else root.ChatToolCards = factory(root.ChatUtils, root.ChatI18n, root.ChatIcons);
 }(typeof self !== 'undefined' ? self : this, function (Utils, I18n, Icons) {
-  const { escapeHtml, resolveDep } = Utils;
+  const { escapeHtml, getUrlArg, resolveDep } = Utils;
   const { t } = I18n;
   const getRegistry = () => resolveDep('ChatAgentCore', './agent-core.js').registry;
   const getMcp = () => resolveDep('ChatMCP', './mcp.js');
@@ -146,11 +146,6 @@
   }
 
   const isSuccessResult = result => result.success !== false && !result.error;
-
-  /** URL de una llamada: los modelos la envían con nombres distintos. */
-  function getUrlArg(args) {
-    return args.url || args.URL || args.uri || args.link || args.href || args.path || args.input || '';
-  }
 
   /**
    * Vista de las herramientas que descargan una URL (fetch_web_page): la tarjeta con su icono,
