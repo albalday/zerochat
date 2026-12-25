@@ -43,6 +43,6 @@ Done when: `docs/audit-simplificacion.md` recoge la línea base, los ámbitos re
 - [x] M124-T4 Revisar interfaz, persistencia del cliente, HTML y CSS para detectar estado derivable, renderizado repetido y estilos consolidables sin alterar la cascada ni la accesibilidad. (2026-12-25)
 - [x] M124-T5 Revisar backend, CLI, servicios y scripts para detectar validaciones repetidas, flujos simplificables y utilidades sustituibles por la biblioteca estándar. Distinguir controles de seguridad independientes y descontar el alcance de M123. (2026-12-25)
 - [x] M124-T6 Contrastar decisiones, límites, formatos y transformaciones entre subsistemas según docs/audit.md §3.2. Distinguir duplicación semántica de coincidencias accidentales. (2026-12-25)
-- [ ] M124-T7 Revisar pruebas redundantes entre niveles, preparaciones repetidas y acoplamiento a la implementación. Identificar qué prueba conservaría cada garantía y qué lagunas impedirían verificar equivalencia.
-- [ ] M124-T8 Consolidar el informe con referencias, ahorro neto estimado sin doble cómputo, impacto en legibilidad, riesgos y pruebas de equivalencia por propuesta. Priorizar cambios independientes para revisión del usuario.
+- [x] M124-T7 Revisar pruebas redundantes entre niveles, preparaciones repetidas y acoplamiento a la implementación. Identificar qué prueba conservaría cada garantía y qué lagunas impedirían verificar equivalencia. (2026-12-25)
+- [x] M124-T8 Consolidar el informe con referencias, ahorro neto estimado sin doble cómputo, impacto en legibilidad, riesgos y pruebas de equivalencia por propuesta. Priorizar cambios independientes para revisión del usuario. (2026-12-25)
 

@@ -1,8 +1,33 @@
 # Auditoría de simplificación de ZeroChat
 
+## Resultado y propuestas para discusión
+
+La revisión identifica **diez hallazgos**. El más importante es un fallo reproducible de Unicode en RAG (F-06). Para simplificar con el menor riesgo, empezaría por retirar el estado del runner que solo leen las pruebas (F-01) y después compartir la preparación de cuatro casos del mismo fichero (F-09). Los dos cambios se pueden revisar por separado.
+
+**Ahorro estimado en producción de 32 a 50 líneas** para F-01 a F-05, aproximadamente el 0,04–0,07 % de las 72 503 líneas medidas. En pruebas se podrían retirar otras **44–49 líneas** entre las 26 asociadas a F-01 y las 18–23 de F-09. El subtotal conjunto es **76–99 líneas**. Cada intervalo descuenta el código de sustitución previsto en su propio ámbito. Se han ajustado las estimaciones iniciales para contar también declaraciones, llamadas y particularidades de cada variante.
+
+Ese subtotal corresponde únicamente a los cambios cuantificables. F-07 y F-08 pueden requerir tantas líneas como ahorran. F-06, F-10 y la cobertura adicional de equivalencia podrían aumentar el total. La cifra final requeriría medir cada cambio aplicado. El análisis no permite proyectar una reducción general del 10–20 %.
+
+### Orden sugerido de cambios independientes
+
+| Orden | Cambio | Riesgo y efecto sobre la lectura | Comprobación antes de aceptarlo |
+|---|---|---|---|
+| 1 | F-06 · Resolver el corte Unicode por separado | Alto por el cambio observable y el presupuesto de contexto. Acordar la unidad antes de implementar. | Repetir los dos ejemplos en N y N+1, incluidas las ramas mixtas. |
+| 2 | F-01 · Limpiar la vista sin DOM y sus pruebas | Bajo. Queda visible la interfaz que usa el motor. | Mantener autorización, historial y resultados de comandos. |
+| 3 | F-09 · Reutilizar el arranque en pruebas | Bajo. Cada caso mostrará directamente su escenario. | Ejecutar los cuatro casos por separado y juntos. |
+| 4 | F-10 · Sincronizar las pruebas | Medio. Separar almacenamiento y semáforo en dos cambios. Las señales deben mostrar el orden exigido. | Forzar cada orden, observar los efectos y garantizar la limpieza ante un fallo. |
+| 5 | F-02 · Centralizar la transición de Gemini | Medio por el protocolo del proveedor. Una sola operación expresa cuándo insertar el usuario sintético. | El [caso actual](../tests/integration/test_providers.js#L402) cubre una llamada tras sistema y una herramienta huérfana tras usuario. Añadir a la tabla texto y herramienta huérfana al inicio y tras sistema. |
+| 6 | F-05 · Usar las claves del registro de validación | Bajo si se conserva el orden. El alta de un campo tendrá una sola lista. | Verificar parches parciales, claves desconocidas y lectura de configuraciones existentes. |
+| 7 | F-07 · Reunir los alias de URL | Bajo. Desacopla extracción y presentación. | Contrastar precedencia, argumentos vacíos y URL exportada. |
+| 8 | F-08 · Compartir la política de formatos | Medio. Mantener legibles los patrones y explícita la exclusión de SVG para visión. | Contrastar extracción Markdown, alias, límites binarios y rechazo en visión. |
+| 9 | F-03 · Reducir la plantilla de instrucciones | Bajo si se conserva el DOM. Descartar si exige un generador genérico. | Ejecutar la [prueba de Ajustes](../tests/browser/browser_settings_navigation.test.js#L47) con Chromium disponible. |
+| 10 | F-04 · Compartir los metadatos de conversación | Medio por la persistencia. Aceptar solo si se distinguen con claridad cabecera y registro. | Ampliar la [ida y vuelta existente](../tests/unit/test_storage.js#L165) con `serverRun: false` frente a ausencia, y comprobar campos pendientes. |
+
+Las propuestas son candidatas para revisión. El diagnóstico no requiere cambios en la ayuda. Si se acuerda una unidad distinta para los límites RAG, comprobar antes de publicar cómo se explica en ambos idiomas.
+
 ## Alcance y línea base
 
-Revisión de M124-T1 a T6 sobre ZeroChat 12.1.6, commit `7925657e`. El árbol partía con cambios locales de planificación en `.zerochat/plan.md` y `.zerochat/state.md`. El código bajo revisión coincide con el de ese commit. Quedan fuera de esta entrega la auditoría de la suite y la consolidación global de propuestas de M124-T7 y T8. La revisión de `py/security/rules.py` se solapa con M123-T1 y queda fuera de las propuestas de este informe.
+Revisión de M124-T1 a T8 sobre ZeroChat 12.1.6, commit `7925657e`. El árbol partía con cambios locales de planificación en `.zerochat/plan.md` y `.zerochat/state.md`. El código bajo revisión coincide con el de ese commit. La revisión de `py/security/rules.py` se solapa con M123-T1 y queda fuera de las propuestas de este informe.
 
 - **Lint.** `npm run lint` pasó con Ruff y Pyright.
 - **Suite completa.** `npm test` no dio una ejecución completa en verde. La fase de navegador falló al lanzar Chromium con `shutdown: Operation not permitted`. La prueba de higiene del backend, ejecutada también por separado, devolvió `spawnSync python3 EPERM` en cuatro casos que invocan Python desde Node. El reintento acotado de la suite no llegó a emitir un resumen completo. La pasada aislada de unitarias registró 38 ficheros verdes y 3 fallidos. Los tres ficheros fallidos ejercitan procesos hijos y su causa individual queda sin verificar.
@@ -34,18 +59,20 @@ Los mayores recuentos en JS están en `file-parser.js` (591), `mcp.js` (347) y `
 
 ## Hallazgos
 
-Los intervalos indican ahorro neto preliminar, sin cambios de formato. Cada propuesta cabe en un cambio independiente.
+Los intervalos estiman líneas netas retirables después de añadir la lógica común, sin cambios de formato. Los detalles de cada propuesta figuran después de la tabla.
 
 | ID | Prioridad | Área | Archivos | Propuesta | Líneas estimadas |
 |---|---|---|---|---|---:|
-| F-01 | Media | Código muerto | [run-node.js](../js/run-node.js#L71), [headless-adapters.js](../js/headless-adapters.js#L26) | Retirar métodos de tarjetas y estado de bloque usados solo por pruebas | 19–25 |
-| F-02 | Media | Arquitectura | [providers.js](../js/providers.js#L861) | Expresar una vez la regla de precedencia de mensajes de Gemini | 10–16 |
-| F-03 | Media | Código muerto/Duplicación | [ui-settings.js](../js/ui-settings.js#L634) | Renderizar las tres tarjetas de instrucciones con la misma plantilla | 11–17 |
-| F-04 | Media | Arquitectura | [storage.js](../js/storage.js#L295) | Unificar la proyección de metadatos de conversación | 4–9 |
-| F-05 | Media | Arquitectura | [db.py](../py/storage/db.py#L166) | Usar el registro de validadores como fuente de campos del entorno | 2–5 |
+| F-01 | Media | Código muerto | [run-node.js](../js/run-node.js#L71), [headless-adapters.js](../js/headless-adapters.js#L26) | Retirar métodos de tarjetas y estado de bloque usados solo por pruebas | 19–22 |
+| F-02 | Media | Arquitectura | [providers.js](../js/providers.js#L861) | Expresar una vez la regla de precedencia de mensajes de Gemini | 6–10 |
+| F-03 | Media | Código muerto/Duplicación | [ui-settings.js](../js/ui-settings.js#L634) | Renderizar las tres tarjetas de instrucciones con la misma plantilla | 6–11 |
+| F-04 | Media | Arquitectura | [storage.js](../js/storage.js#L295) | Unificar la proyección de metadatos de conversación | 0–5 |
+| F-05 | Media | Arquitectura | [db.py](../py/storage/db.py#L166) | Usar el registro de validadores como fuente de campos del entorno | 1–2 |
 | F-06 | Alta | Estabilidad | [rag-service.js](../js/rag-service.js#L203), [knowledge.py](../py/tools/knowledge.py#L149) | Corregir el corte Unicode en RAG y acordar la unidad de los límites | Corrección funcional |
 | F-07 | Media | Arquitectura | [tool-cards.js](../js/tool-cards.js#L151), [run-node.js](../js/run-node.js#L63) | Resolver los alias de URL una sola vez en el motor compartido | Marginal |
 | F-08 | Media | Código muerto/Duplicación | [utils.js](../js/utils.js#L59), [ingestionEngine.js](../js/ingestionEngine.js#L141) | Derivar el patrón de imagen Markdown y la normalización de JPG de la política común | Marginal |
+| F-09 | Media | Pruebas | [test_run_node.js](../tests/unit/test_run_node.js#L81) | Compartir la preparación de cuatro pruebas del runner | 18–23 en pruebas |
+| F-10 | Media | Pruebas | [test_storage.js](../tests/unit/test_storage.js#L490), [test_conversation_service.js](../tests/integration/test_conversation_service.js#L750), [test_semaphore.py](../tests/infrastructure/py/test_semaphore.py#L103) | Hacer determinista la comprobación de tres órdenes de ejecución | Fiabilidad |
 
 ### F-01 · Estado y métodos sin consumidor en el runner Node
 
@@ -103,6 +130,32 @@ Trasladar la precedencia a una única función compartida de JS, accesible desde
 El patrón de imágenes de Markdown en `ingestionEngine.js:141` enumera manualmente los formatos que `utils.js:59–81` ya determina desde `IMAGE_MIME_TYPES`. La conversión de `image/jpg` a `image/jpeg` se repite en [ingesta](../js/ingestionEngine.js#L146), [lectura RAG](../js/rag-service.js#L295) y [descarga web](../js/web-browser.js#L619). Son tres consumidores de una misma convención, según `docs/audit.md` §3.2.
 
 Compartir la fuente del patrón base64, conservando el anclaje de la URL completa en el sanitizador y las capturas del Markdown en la ingesta. Centralizar solo la normalización del alias. La lista ráster para visión sigue excluyendo SVG y el transporte MCP mantiene su validación de base64. Verificar en [ingesta](../tests/integration/test_ingestion_engine.js#L218) JPG, mayúsculas, espacios y tipos desconocidos, y en la lectura para visión que SVG siga excluido. El recuento neto dependerá de la forma de compartir el patrón.
+
+### F-09 · Cuatro preparaciones equivalentes del runner
+
+En [test_run_node.js](../tests/unit/test_run_node.js#L81), los casos de las líneas 81, 140, 184 y 226 sustituyen la conexión y el arranque de RunMode, capturan las opciones y esperan a que arranque el adaptador. Las diferencias de puerto e identificador carecen de aserciones en estos cuatro casos. Un auxiliar local que reciba el contexto de prueba y devuelva las opciones puede sustituir unas 38 líneas por unas 15–20. Usar los mismos métodos reales y mantener los mocks ligados a cada prueba, según `tests/README.md` §6.
+
+Conservar por separado el caso de la línea 27, que comprueba la orquestación, y las cuatro verificaciones de comportamiento. La primera protege los metadatos al reanudar, la segunda la creación con proyecto, la tercera la inyección de contexto y la cuarta la clasificación de errores según los pasos previos. Cada caso debe poder ejecutarse aisladamente. Esta preparación es independiente de las aserciones retirables de F-01.
+
+### F-10 · Tres esperas que pueden ocultar un fallo o producir uno intermitente
+
+| Caso y evidencia | Sustitución propuesta y garantía que debe sobrevivir |
+|---|---|
+| [Guardado local](../tests/unit/test_storage.js#L504) retrasa 25 ms la primera apertura de IndexedDB | Retener la apertura con una promesa controlada y liberarla desde la prueba tras observar la respuesta de guardado. Conservar la aserción de que el listado posterior no vuelve a subir la copia. |
+| [Repintado diferido](../tests/integration/test_conversation_service.js#L777) espera 10 ms tras leer de IndexedDB | Controlar el temporizador con `t.mock.timers` y comprobar cero repintados al volver del guardado y uno al avanzar el reloj. Conservar la lectura del historial. |
+| [Espera del semáforo](../tests/infrastructure/py/test_semaphore.py#L103) libera la plaza tras 350 ms | Señalizar con `threading.Event` desde el registro de espera que ya intercepta el caso. Liberar tras observar la espera, con límite de seguridad y limpieza garantizada. Conservar las comprobaciones del bloqueo y de la liberación al morir el proceso. |
+
+Aplican `docs/audit.md` §3.5 y `tests/README.md` §6. Hay una laguna de equivalencia en el guardado. El caso unitario usa la ruta ordinaria y la prueba de repintado prepara una ejecución optimista sin forzar una conexión real al backend. Para modificar [la ruta diferida](../js/storage.js#L805) haría falta comprobar con el backend simulado conectado que el guardado remoto puede terminar mientras IndexedDB sigue retenida y que la copia acaba marcada como sincronizada. Esta garantía difiere de la mera actualización de la barra lateral.
+
+### Cobertura que conservar entre niveles
+
+Se rastrearon las 19 ventanas repetidas de pruebas de la medición inicial y las esperas explícitas. La revisión manual se concentró en sus consumidores y en las garantías de F-01 a F-08.
+
+- **F-01.** Retirar junto al código el [caso del texto interno](../tests/unit/test_headless_adapters.js#L6) y las [aserciones de la vista simulada](../tests/unit/test_run_node.js#L73), unas 26 líneas entre ambos. La autorización y la denegación por defecto siguen en la línea 26 del primero. El análisis del resultado del comando se verifica en [la tarjeta real](../tests/unit/test_command_card.js#L8). Mantener las comprobaciones de ejecución de herramientas del runner.
+- **Sincronización.** [La prueba unitaria](../tests/unit/test_storage.js#L285) conserva orden RPC, fecha, contenido y ausencia de segunda subida. [Playwright](../tests/browser/browser_sidebar.test.js#L611) comprueba además que pulsar Conectar inicia la sincronización, mantiene el chat activo y permite cambiar entre el local y el remoto. La preparación parecida no justifica borrar ese flujo de interfaz.
+- **MCP.** Las simulaciones de inicialización de [cliente](../tests/integration/test_mcp.js#L9) y [herramientas](../tests/integration/test_mcp_tools.js#L9) comparten el sobre JSON-RPC y divergen en el catálogo y lo que verifican. Mantenerlas locales. Las pruebas de nombres públicos de ambos lenguajes ejecutan implementaciones independientes contra una tabla compartida.
+
+Pasaron los ficheros de almacenamiento, conversación, adaptador sin DOM y tarjetas de comandos, los cuatro casos seleccionados del runner y el caso de espera del semáforo. Las pruebas de navegador se revisaron por lectura debido al bloqueo de Chromium descrito en la línea base.
 
 ### Contratos contrastados que conviene conservar
 
