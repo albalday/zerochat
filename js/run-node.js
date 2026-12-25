@@ -69,17 +69,6 @@
     globalThis.ChatToolCards = HeadlessToolCards;
 
     const HeadlessCommandCard = {
-      parseResult: raw => {
-        const text = typeof raw === 'string' ? raw : (typeof raw?.content === 'string' ? raw.content : null);
-        if (!text) return null;
-        try {
-          const data = JSON.parse(text);
-          return data && typeof data === 'object' && typeof data.status === 'string' ? data : null;
-        } catch (_) {
-          return null;
-        }
-      },
-      isFailure: state => state?.status === 'error' || (state?.status === 'exited' && state?.exitCode !== 0),
       createView: () => ({ createLiveCard: () => null, renderHistoryCard: () => null }),
       createWaitView: () => ({ createLiveCard: () => null, renderHistoryCard: () => null })
     };

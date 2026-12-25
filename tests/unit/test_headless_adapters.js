@@ -3,26 +3,6 @@ const assert = require('node:assert/strict');
 const HeadlessAdapters = require('../../js/headless-adapters.js');
 const ToolCards = require('../../js/tool-cards.js');
 
-test('HeadlessAdapters - createHeadlessTurnView gestiona bloques de texto sin DOM', () => {
-  const view = HeadlessAdapters.createHeadlessTurnView();
-  assert.equal(typeof view.scrollToBottom, 'function');
-  view.scrollToBottom();
-
-  const block1 = view.createBlock();
-  block1.render('chunk 1', { streaming: true });
-  assert.equal(block1.getText(), 'chunk 1');
-
-  block1.render('chunk 1 final', { streaming: false });
-  assert.equal(block1.getText(), 'chunk 1 final');
-
-  block1.remove();
-  assert.equal(block1.getText(), '');
-
-  const block2 = view.createBlock({ reset: true });
-  block2.render('reset block');
-  assert.equal(block2.getText(), 'reset block');
-});
-
 test('HeadlessAdapters - createHeadlessTurnView delega autorizaciones al responder activo, al inyectado o deniega por defecto', async () => {
   globalThis.ChatToolCards = ToolCards;
   ToolCards.setAuthorizationResponder(name => (name === 'read_file' ? 'allow_session' : 'deny'));

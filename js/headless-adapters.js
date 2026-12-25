@@ -21,7 +21,7 @@
 
   /**
    * Vista de turno desacoplada del DOM para ChatEngine.executeAgentTurnLoop.
-   * Acumula el texto generado y responde a autorizaciones mediante el responder activo.
+   * Responde a autorizaciones mediante el responder activo.
    */
   function createHeadlessTurnView(options = {}) {
     const getResponder = typeof options.getAuthorizationResponder === 'function'
@@ -47,19 +47,8 @@
     };
 
     return {
-      createBlock(_options = {}) {
-        let blockText = '';
-        return {
-          render(text, _renderOptions) {
-            blockText = text;
-          },
-          remove() {
-            blockText = '';
-          },
-          getText() {
-            return blockText;
-          }
-        };
+      createBlock() {
+        return { render() {}, remove() {} };
       },
       scrollToBottom() {},
       cards

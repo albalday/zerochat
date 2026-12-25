@@ -3,7 +3,6 @@ const assert = require('node:assert/strict');
 const RunNode = require('../../js/run-node.js');
 const RunMode = require('../../js/run-mode.js');
 const MCP = require('../../js/mcp.js');
-const ToolSecurity = require('../../js/tool-security.js');
 const State = require('../../js/state.js');
 const Engine = require('../../js/chat-engine.js');
 
@@ -51,7 +50,7 @@ test('RunNode - startHeadlessRun valida parámetros y orquesta la conexión con 
   assert.deepEqual(result, { ok: true });
 });
 
-test('RunNode - expone herramientas/tarjetas de Node e inhabilita las de UI', async () => {
+test('RunNode - expone herramientas de Node e inhabilita las de UI', async () => {
   for (const globalName of ['ChatBuiltinWaitTool']) {
     const tool = globalThis[globalName];
     assert.ok(tool, `${globalName} debe estar registrado en globalThis`);
@@ -69,30 +68,17 @@ test('RunNode - expone herramientas/tarjetas de Node e inhabilita las de UI', as
   const jsTool = globalThis.ChatBuiltinExecuteJavascriptTool;
   const jsRes = await jsTool.execute({ code: 'return 19 + 23;' }, { services: { sandbox: globalThis.ChatSandbox } });
   assert.equal(jsTool.result.toModel({ code: 'return 19 + 23;' }, jsRes), '42');
-
-  const view = globalThis.ChatCommandCard.createView();
-  assert.equal(typeof view.createLiveCard, 'function');
-  assert.equal(typeof view.renderHistoryCard, 'function');
-  assert.deepEqual(globalThis.ChatCommandCard.parseResult('{"status": "running", "job_id": 12}'), { status: 'running', job_id: 12 });
-  assert.equal(globalThis.ChatCommandCard.isFailure({ status: 'exited', exitCode: 1 }), true);
-  assert.equal(globalThis.ChatCommandCard.isFailure({ status: 'exited', exitCode: 0 }), false);
 });
 
-test('RunNode - switchToSession y submitComposerText preservan serverRun y profileId', async t => {
-  let capturedOptions = null;
+async function startWithCapturedOptions(t) {
   t.mock.method(MCP.manager, 'connect', async () => ({ success: true }));
-  t.mock.method(RunMode, 'start', async (_runId, opts) => {
-    capturedOptions = opts;
-    return { ok: true };
-  });
+  const start = t.mock.method(RunMode, 'start', async () => ({ ok: true }));
+  await RunNode.startHeadlessRun(['--port', '8282', '--token', 'test_tok', '--run', 'run_test']);
+  return start.mock.calls[0].arguments[1];
+}
 
-  await RunNode.startHeadlessRun([
-    '--port', '8282',
-    '--token', 'test_tok',
-    '--run', 'run_preserve_test'
-  ]);
-
-  assert.ok(capturedOptions);
+test('RunNode - switchToSession y submitComposerText preservan serverRun y profileId', async t => {
+  const capturedOptions = await startWithCapturedOptions(t);
 
   let savedPayload = null;
   t.mock.method(MCP.manager, 'request', async (method, params) => {
@@ -138,18 +124,7 @@ test('RunNode - switchToSession y submitComposerText preservan serverRun y profi
 });
 
 test('RunNode - startNewSession guarda project, title y createdAt del proyecto conectado y omite general', async t => {
-  let capturedOptions = null;
-  t.mock.method(MCP.manager, 'connect', async () => ({ success: true }));
-  t.mock.method(RunMode, 'start', async (_runId, opts) => {
-    capturedOptions = opts;
-    return { ok: true };
-  });
-
-  await RunNode.startHeadlessRun([
-    '--port', '8283',
-    '--token', 'test_tok',
-    '--run', 'run_new_session_project'
-  ]);
+  const capturedOptions = await startWithCapturedOptions(t);
 
   const savedPayloads = [];
   t.mock.method(MCP.manager, 'request', async (method, params) => {
@@ -180,17 +155,10 @@ test('RunNode - startNewSession guarda project, title y createdAt del proyecto c
 });
 
 
-
 test('RunNode - submitComposerText pasa al bucle la carpeta del proyecto y, con projectMode, sus normas y estado como la interfaz', async t => {
   const ProjectContext = require('../../js/project-context.js');
   const Config = require('../../js/config-store.js');
-  let capturedOptions = null;
-  t.mock.method(MCP.manager, 'connect', async () => ({ success: true }));
-  t.mock.method(RunMode, 'start', async (_runId, opts) => {
-    capturedOptions = opts;
-    return { ok: true };
-  });
-  await RunNode.startHeadlessRun(['--port', '8284', '--token', 'test_tok', '--run', 'run_project_context']);
+  const capturedOptions = await startWithCapturedOptions(t);
 
   t.mock.method(MCP.manager, 'request', async () => ({ success: true }));
   const project = { cwd: '/repo/proyecto-b', status: 'ready', block: 'Normas y estado' };
@@ -224,13 +192,7 @@ test('RunNode - submitComposerText pasa al bucle la carpeta del proyecto y, con 
 });
 
 test('RunNode - submitComposerText devuelve errorKind model_unavailable solo sin pasos previos', async t => {
-  let capturedOptions = null;
-  t.mock.method(MCP.manager, 'connect', async () => ({ success: true }));
-  t.mock.method(RunMode, 'start', async (_runId, opts) => {
-    capturedOptions = opts;
-    return { ok: true };
-  });
-  await RunNode.startHeadlessRun(['--port', '8285', '--token', 'test_tok', '--run', 'run_model_unavailable']);
+  const capturedOptions = await startWithCapturedOptions(t);
   t.mock.method(MCP.manager, 'request', async () => ({ success: true }));
 
   const networkError = Object.assign(new Error('fetch failed'), { modelUnavailable: true });
