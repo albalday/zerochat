@@ -2,7 +2,7 @@
 
 ## Alcance y línea base
 
-Revisión de M124-T1 a T5 sobre ZeroChat 12.1.6, commit `7925657e`. El árbol partía con cambios locales de planificación en `.zerochat/plan.md` y `.zerochat/state.md`. El código bajo revisión coincide con el de ese commit. Quedan fuera de esta entrega la comparación transversal de contratos, la auditoría de la suite y la consolidación global de propuestas de M124-T6 a T8. La revisión de `py/security/rules.py` se solapa con M123-T1 y queda fuera de las propuestas de este informe.
+Revisión de M124-T1 a T6 sobre ZeroChat 12.1.6, commit `7925657e`. El árbol partía con cambios locales de planificación en `.zerochat/plan.md` y `.zerochat/state.md`. El código bajo revisión coincide con el de ese commit. Quedan fuera de esta entrega la auditoría de la suite y la consolidación global de propuestas de M124-T7 y T8. La revisión de `py/security/rules.py` se solapa con M123-T1 y queda fuera de las propuestas de este informe.
 
 - **Lint.** `npm run lint` pasó con Ruff y Pyright.
 - **Suite completa.** `npm test` no dio una ejecución completa en verde. La fase de navegador falló al lanzar Chromium con `shutdown: Operation not permitted`. La prueba de higiene del backend, ejecutada también por separado, devolvió `spawnSync python3 EPERM` en cuatro casos que invocan Python desde Node. El reintento acotado de la suite no llegó a emitir un resumen completo. La pasada aislada de unitarias registró 38 ficheros verdes y 3 fallidos. Los tres ficheros fallidos ejercitan procesos hijos y su causa individual queda sin verificar.
@@ -43,6 +43,9 @@ Los intervalos indican ahorro neto preliminar, sin cambios de formato. Cada prop
 | F-03 | Media | Código muerto/Duplicación | [ui-settings.js](../js/ui-settings.js#L634) | Renderizar las tres tarjetas de instrucciones con la misma plantilla | 11–17 |
 | F-04 | Media | Arquitectura | [storage.js](../js/storage.js#L295) | Unificar la proyección de metadatos de conversación | 4–9 |
 | F-05 | Media | Arquitectura | [db.py](../py/storage/db.py#L166) | Usar el registro de validadores como fuente de campos del entorno | 2–5 |
+| F-06 | Alta | Estabilidad | [rag-service.js](../js/rag-service.js#L203), [knowledge.py](../py/tools/knowledge.py#L149) | Corregir el corte Unicode en RAG y acordar la unidad de los límites | Corrección funcional |
+| F-07 | Media | Arquitectura | [tool-cards.js](../js/tool-cards.js#L151), [run-node.js](../js/run-node.js#L63) | Resolver los alias de URL una sola vez en el motor compartido | Marginal |
+| F-08 | Media | Código muerto/Duplicación | [utils.js](../js/utils.js#L59), [ingestionEngine.js](../js/ingestionEngine.js#L141) | Derivar el patrón de imagen Markdown y la normalización de JPG de la política común | Marginal |
 
 ### F-01 · Estado y métodos sin consumidor en el runner Node
 
@@ -73,6 +76,43 @@ Compartir la proyección de campos comunes en ese módulo y dejar explícitos lo
 `py/storage/db.py:166–167` enumera las cinco claves del entorno. `_PROJECT_ENV_VALIDATORS` (línea 1415) vuelve a enumerarlas. El primer conjunto decide qué se acepta y qué se lee, el registro decide cómo validar y el orden de la tupla gobierna las escrituras. Un nuevo campo puede quedar admitido sin validador o validado sin llegar a persistirse.
 
 Usar las claves del registro para la comprobación, el filtrado y la escritura. El orden actual del registro coincide con el de la tupla. Mantener los valores por defecto, el error de campo desconocido y el tratamiento de claves antiguas durante la lectura. Se aplica la fuente única de `AGENTS.md` §2 y el contrato de persistencia de `py/README.md` §5. Verificar con los casos de guardado y lectura parcial del entorno en infraestructura. Los validadores con semántica distinta, como un identificador de rama RAG frente a un identificador de servicio, conservan sus topes y predicados.
+
+### F-06 · Una consulta válida cambia de resultado al activar la rama local
+
+El contrato de las cuatro herramientas de conocimiento se comparte entre ramas (M108-D7). La prueba de arquitectura compara los valores numéricos de los topes. Sin embargo, JavaScript cuenta unidades UTF-16 y Python cuenta puntos de código. La consulta mixta también atraviesa la validación local antes de la RPC. En la lectura, el corte con `slice` puede producir texto Unicode mal formado. Véanse [búsqueda y delegación](../js/rag-service.js#L198), [lectura local](../js/rag-service.js#L247) y [lectura del servidor](../py/tools/knowledge.py#L282).
+
+Reproducción con las entradas reales de `ChatRagService` sobre IndexedDB de pruebas y del backend sobre una rama SQLite temporal. Se emplearon los mismos datos en ambos lados.
+
+| Caso | Navegador | Servidor |
+|---|---|---|
+| `knowledge_search` con «turbina» completada con «a» hasta 499 letras y un 😀 final | Rechazo por superar 500 | La RPC de búsqueda acepta los 500 puntos de código |
+| `knowledge_read` de `doc_n` con `after=1`, títulos S0 y S1, 30 000 letras «a» en el primer fragmento y 9 938 letras «b» más 😀 en el segundo | Aviso de truncado y sustituto alto U+D83D aislado. `isWellFormed()` devuelve falso | Conserva 😀 y entrega los 40 000 puntos de código con cabeceras y separador |
+
+**Decisión previa a implementar.** Contar puntos de código en JS conservaría las entradas válidas y el comportamiento del servidor, aunque podría duplicar las unidades UTF-16 admitidas en el peor caso. Conviene comprobar el presupuesto de contexto y usar un recorrido acotado. Mantener el presupuesto actual del navegador y retroceder un carácter si el corte divide un par solucionaría el texto roto, pero conservaría la diferencia de aceptación. Esta corrección cambia resultados observables y queda fuera del ahorro de refactorización.
+
+Ampliar los casos existentes en [integración JS](../tests/integration/test_rag_service.js#L87) e [infraestructura Python](../tests/infrastructure/py/test_knowledge_tools.py#L138) con el mismo ejemplo en N y N+1, situando el emoji justo en el límite y a ambos lados. Verificar texto íntegro, aviso e identificador de fragmento, además de la delegación mixta. Aplican `AGENTS.md` §2 y §4.
+
+### F-07 · La presentación decide qué URL descarga el motor
+
+Las dos implementaciones de `getUrlArg` eligen por orden `url`, `URL`, `uri`, `link`, `href`, `path` e `input`. El adaptador de Node admite además argumentos nulos. [Las herramientas web](../js/tools/builtin/web.tools.js#L87) consultan la vista para ejecutar la petición, mostrarla y exportarla. El runner mantiene por ello una copia de la regla. Este caso es independiente de los métodos sin consumidor de F-01.
+
+Trasladar la precedencia a una única función compartida de JS, accesible desde las herramientas y la vista, manteniendo el contrato de cada adaptador para argumentos ausentes. Conservar la validación de red en el transporte. El beneficio es que la URL solicitada y la presentada siempre procedan de la misma decisión. Aplican `AGENTS.md` §2 y `js/README.md` §6 y §9. En [las pruebas de herramientas](../tests/integration/test_builtin_tools.js#L50), comprobar argumentos con dos alias distintos y con el primero vacío, tanto para página como para imagen, incluida su exportación.
+
+### F-08 · Los formatos de imagen se vuelven a enumerar en la ingesta
+
+El patrón de imágenes de Markdown en `ingestionEngine.js:141` enumera manualmente los formatos que `utils.js:59–81` ya determina desde `IMAGE_MIME_TYPES`. La conversión de `image/jpg` a `image/jpeg` se repite en [ingesta](../js/ingestionEngine.js#L146), [lectura RAG](../js/rag-service.js#L295) y [descarga web](../js/web-browser.js#L619). Son tres consumidores de una misma convención, según `docs/audit.md` §3.2.
+
+Compartir la fuente del patrón base64, conservando el anclaje de la URL completa en el sanitizador y las capturas del Markdown en la ingesta. Centralizar solo la normalización del alias. La lista ráster para visión sigue excluyendo SVG y el transporte MCP mantiene su validación de base64. Verificar en [ingesta](../tests/integration/test_ingestion_engine.js#L218) JPG, mayúsculas, espacios y tipos desconocidos, y en la lectura para visión que SVG siga excluido. El recuento neto dependerá de la forma de compartir el patrón.
+
+### Contratos contrastados que conviene conservar
+
+| Contrato | Motivo |
+|---|---|
+| Nombres MCP en [JS](../js/mcp.js#L30) y [Python](../py/mcp/manager.py#L45) | Cada entorno tiene que resolver la identidad canónica sin consultar al otro. Ya contrastan escapes, separadores y nombres inválidos con una tabla común en ambas suites. |
+| Esperas de herramientas en [JS](../js/mcp.js#L343) y [Python](../py/core/limits.py#L17) | Los 240 segundos acotan un tramo HTTP. El límite total regula la petición lógica. [La prueba de arquitectura](../tests/architecture/test_backend_hygiene.js#L111) compara ambas magnitudes por separado. |
+| Imágenes en [ingesta](../js/ingestionEngine.js#L82), [lectura de ficheros](../py/tools/filesystem.py#L207) y [MCP](../js/mcp-results.js#L19) | 6 MiB binarios producen 8 MiB en base64. Conviene derivar en JS el máximo codificado del binario y verificar la relación con Python. Cada frontera debe seguir validando su propia entrada. Los 10 MiB de extracción de Office limitan otra fase. |
+
+**Validación de T6.** Pasaron los cuatro ficheros de integración JS de RAG, herramientas nativas, ingesta y MCP, los cinco casos de Python de herramientas de conocimiento y el caso de paridad de nombres MCP. La reproducción adicional de F-06 muestra el hueco de cobertura de Unicode en los bordes.
 
 ## Observaciones de las revisiones
 
