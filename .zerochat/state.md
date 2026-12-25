@@ -1,5 +1,5 @@
 # Current state
-- Milestone: M122 Navegación atrás en PWA móvil
-- Next task: none pending
-- Last closed: M119 (2026-12-21), M120 (2026-12-24), M121 (2026-12-24)
+- Milestone: M123 Refactorizaciones de calidad
+- Next task: M123-T1
+- Last closed: M120 (2026-12-24), M121 (2026-12-24), M124 (2026-12-25)
 - Last updated: 2026-12-25

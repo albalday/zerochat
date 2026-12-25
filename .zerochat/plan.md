@@ -33,16 +33,16 @@ Done when: la PWA instalada gestiona el botón atrás sin cerrar la app en la pr
 - [x] M122-T4 Simplificar navegación atrás en móvil/PWA a confirmación de salida en ui-shell.js (2026-12-25)
 - [x] M122-T5 Agrupar traducciones de i18n.js por clave en formato [es, en] (2026-12-25)
 
-## M124 Auditoría de simplificación de ZeroChat
+## M123 Refactorizaciones de calidad
 
-Goal: identificar cómo reducir el código mantenido y la complejidad sin cambiar funcionalidad, contratos, seguridad ni cobertura de comportamiento.
-Done when: `docs/audit-simplificacion.md` recoge la línea base, los ámbitos revisados y las propuestas priorizadas según `docs/audit.md`, sin modificar la aplicación ni las pruebas ni imponer cuotas de reducción.
-- [x] M124-T1 Establecer una línea base reproducible con git status, npm run lint y npm test. Medir líneas, complejidad y duplicación por subsistema, separando pruebas y excluyendo terceros y artefactos generados. (2026-12-25)
-- [x] M124-T2 Rastrear código muerto, opciones especulativas, compatibilidad sin consumidores y capas que solo delegan. Verificar usos dinámicos y contratos publicados. (2026-12-25)
-- [x] M124-T3 Revisar motor JS, proveedores, herramientas y runner para localizar flujos equivalentes, bifurcaciones redundantes y abstracciones prescindibles entre navegador y Node. (2026-12-25)
-- [x] M124-T4 Revisar interfaz, persistencia del cliente, HTML y CSS para detectar estado derivable, renderizado repetido y estilos consolidables sin alterar la cascada ni la accesibilidad. (2026-12-25)
-- [x] M124-T5 Revisar backend, CLI, servicios y scripts para detectar validaciones repetidas, flujos simplificables y utilidades sustituibles por la biblioteca estándar. Distinguir controles de seguridad independientes y descontar el alcance de M123. (2026-12-25)
-- [x] M124-T6 Contrastar decisiones, límites, formatos y transformaciones entre subsistemas según docs/audit.md §3.2. Distinguir duplicación semántica de coincidencias accidentales. (2026-12-25)
-- [x] M124-T7 Revisar pruebas redundantes entre niveles, preparaciones repetidas y acoplamiento a la implementación. Identificar qué prueba conservaría cada garantía y qué lagunas impedirían verificar equivalencia. (2026-12-25)
-- [x] M124-T8 Consolidar el informe con referencias, ahorro neto estimado sin doble cómputo, impacto en legibilidad, riesgos y pruebas de equivalencia por propuesta. Priorizar cambios independientes para revisión del usuario. (2026-12-25)
+Goal: reducir duplicación, asimetrías y acoplamiento a globales en módulos clave sin alterar contratos públicos.
+Done when: las refactorizaciones del hito están aplicadas, las pruebas aplicables pasan en verde y no quedan asimetrías ni código muerto.
+- [ ] M123-T1 Refactorizar `py/security/rules.py` para encapsular las bifurcaciones de `COMMAND_SHELL` (18 `if` en 17 funciones) en un objeto dialecto POSIX/PowerShell dentro del propio módulo, eliminar asimetrías entre helpers hermanos (`_command_head`, `_base_executable`, `_command_candidates`) y mantener intacta la API pública y las pruebas de seguridad.
+- [ ] M123-T2 Unificar en puntos de código los límites de knowledge_search y knowledge_read en js/rag-service.js con py/tools/knowledge.py sin partir pares sustitutos UTF-16, probando bordes N y N+1 con emojis (F-06)
+- [ ] M123-T3 Retirar métodos y estado exclusivos de pruebas en js/run-node.js y js/headless-adapters.js, limpiar sus aserciones acopladas y compartir el arranque común en tests/unit/test_run_node.js (F-01, F-09)
+- [ ] M123-T4 Centralizar en js/utils.js getUrlArg (desacoplando js/tools/builtin/web.tools.js y js/run-node.js de js/tool-cards.js), la normalización image/jpg y la fuente de formatos del patrón base64 de js/ingestionEngine.js (F-07, F-08)
+- [ ] M123-T5 Unificar en un helper local la inserción del turno sintético Continue de Gemini en js/providers.js y derivar de una única definición los campos y validadores de entorno de proyecto en py/storage/db.py (F-02, F-05)
+- [ ] M123-T6 Sustituir las esperas por reloj en tests/unit/test_storage.js, tests/integration/test_conversation_service.js y tests/infrastructure/py/test_semaphore.py por sincronización determinista (F-10)
+
+## M124 Auditoría de simplificación de ZeroChat: closed 2026-12-25
 
