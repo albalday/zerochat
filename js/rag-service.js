@@ -123,12 +123,14 @@
   /** Extracto de una línea alrededor del primer término encontrado. */
   function snippet(content, terms) {
     const text = String(content).replace(/\s+/g, ' ').trim();
-    if (text.length <= SNIPPET_MAX_CHARS) return text;
+    const chars = [...text];
+    if (chars.length <= SNIPPET_MAX_CHARS) return text;
     const folded = foldDiacritics(text);
     const found = terms.map(term => folded.indexOf(foldDiacritics(term))).filter(index => index >= 0);
-    const start = found.length ? Math.max(0, Math.min(...found) - Math.floor(SNIPPET_MAX_CHARS / 3)) : 0;
-    const end = Math.min(text.length, start + SNIPPET_MAX_CHARS);
-    return `${start > 0 ? '…' : ''}${text.slice(start, end).trim()}${end < text.length ? '…' : ''}`;
+    const matchStart = found.length ? [...folded.slice(0, Math.min(...found))].length : 0;
+    const start = Math.max(0, matchStart - Math.floor(SNIPPET_MAX_CHARS / 3));
+    const end = start + SNIPPET_MAX_CHARS;
+    return `${start > 0 ? '…' : ''}${chars.slice(start, end).join('').trim()}${end < chars.length ? '…' : ''}`;
   }
 
   const clampLimit = raw => Math.max(1, Math.min(Number.parseInt(raw, 10) || KNOWLEDGE_DEFAULT_RESULTS, KNOWLEDGE_MAX_RESULTS));
@@ -200,7 +202,11 @@
     if (!hasActiveKnowledge(config)) return errorResult(NO_BRANCHES);
     if (config.localRagActive !== true) return serverTool('knowledge_search', args, signal);
     const query = String(args.query ?? '');
-    if (query.length > KNOWLEDGE_MAX_QUERY_CHARS) return errorResult(`query cannot exceed ${KNOWLEDGE_MAX_QUERY_CHARS} characters.`);
+    let queryChars = 0;
+    for (const char of query) {
+      queryChars += 1;
+      if (queryChars > KNOWLEDGE_MAX_QUERY_CHARS) return errorResult(`query cannot exceed ${KNOWLEDGE_MAX_QUERY_CHARS} characters.`);
+    }
     const document = String(args.document ?? '').trim();
     const terms = queryTerms(query);
     if (!terms.length) return errorResult('The query has no searchable words.');
@@ -256,14 +262,15 @@
     for (const row of rows) {
       const text = `--- ${row.id} · ${row.title}${pagesLabel(row.pageStart, row.pageEnd)} ---\n${row.content}`;
       const separator = parts.length ? KNOWLEDGE_CHUNK_SEPARATOR.length : 0;
-      if (used + separator + text.length > KNOWLEDGE_READ_MAX_CHARS) {
+      const chars = [...text];
+      if (used + separator + chars.length > KNOWLEDGE_READ_MAX_CHARS) {
         const remaining = Math.max(0, KNOWLEDGE_READ_MAX_CHARS - used - separator);
-        if (remaining) parts.push(text.slice(0, remaining));
+        if (remaining) parts.push(chars.slice(0, remaining).join(''));
         truncatedAt = row.id;
         break;
       }
       parts.push(text);
-      used += separator + text.length;
+      used += separator + chars.length;
     }
     let body = parts.join(KNOWLEDGE_CHUNK_SEPARATOR);
     if (truncatedAt) body += `\n[truncated at ${KNOWLEDGE_READ_MAX_CHARS} characters: read ${truncatedAt} on its own to see the rest]`;

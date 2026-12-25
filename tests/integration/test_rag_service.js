@@ -7,7 +7,7 @@ const MCP = require('../../js/mcp.js');
 const Defaults = require('../../js/defaults.js');
 const { clearRagData } = require('../helpers/rag-data.js');
 
-const { KNOWLEDGE_MAX_QUERY_CHARS, KNOWLEDGE_LIST_MAX,KNOWLEDGE_READ_MAX_CHARS, KNOWLEDGE_CHUNK_SEPARATOR, KNOWLEDGE_RESULTS_PER_DOCUMENT } = Defaults;
+const { KNOWLEDGE_MAX_QUERY_CHARS, KNOWLEDGE_LIST_MAX, KNOWLEDGE_READ_MAX_CHARS, KNOWLEDGE_CHUNK_SEPARATOR, KNOWLEDGE_RESULTS_PER_DOCUMENT } = Defaults;
 const SERVER_BRANCH = { id: 'manuales', name: 'Manuales', language: 'english', description: 'Service guides' };
 
 /**
@@ -84,8 +84,9 @@ test('RagService - solo la rama del navegador: busca con tope por documento, fil
   await saveText('beta.md', ['turbina beta']);
   const fiscal = await saveText('fiscal.md', ['ingresos del ejercicio 2018']);
   assert.match((await RagService.knowledgeSearch({ query: ' , ' })).error, /no searchable words/);
-  assert.equal((await RagService.knowledgeSearch({ query: 'turbina'.padEnd(KNOWLEDGE_MAX_QUERY_CHARS) })).success, true);
-  assert.match((await RagService.knowledgeSearch({ query: 'turbina'.padEnd(KNOWLEDGE_MAX_QUERY_CHARS + 1) })).error,
+  const query = 'turbina '.padEnd(KNOWLEDGE_MAX_QUERY_CHARS - 1) + '😀';
+  assert.equal((await RagService.knowledgeSearch({ query })).success, true);
+  assert.match((await RagService.knowledgeSearch({ query: query + '😀' })).error,
     new RegExp(`cannot exceed ${KNOWLEDGE_MAX_QUERY_CHARS} characters`));
 
   const search = await RagService.knowledgeSearch({ query: 'turbina', limit: 20 });
@@ -121,12 +122,17 @@ test('RagService - lee fragmentos del navegador con vecinos, alias y el tope de 
   // Dos fragmentos que suman justo KNOWLEDGE_READ_MAX_CHARS con cabeceras y separador, y uno más.
   const second = KNOWLEDGE_READ_MAX_CHARS - header('doc_n', 0) - 30000 - KNOWLEDGE_CHUNK_SEPARATOR.length - header('doc_n', 1);
   const pair = (id, extra) => RagStorage.saveDocument({ id, title: `${id}.md`, chunks: [
-    { order: 0, title: 'S0', content: 'a'.repeat(30000) }, { order: 1, title: 'S1', content: 'b'.repeat(second + extra) }
+    { order: 0, title: 'S0', content: 'a'.repeat(30000) }, { order: 1, title: 'S1', content: 'b'.repeat(second - 1) + '😀' + 'x'.repeat(extra) }
   ] });
   await pair('doc_n', 0);
   await pair('doc_m', 1);
-  assert.doesNotMatch((await RagService.knowledgeRead({ chunk_id: 'doc_n', after: 1 })).text, /\[truncated/);
-  assert.match((await RagService.knowledgeRead({ chunk_id: 'doc_m', after: 1 })).text, new RegExp(`\\[truncated at ${KNOWLEDGE_READ_MAX_CHARS} characters`));
+  const exact = (await RagService.knowledgeRead({ chunk_id: 'doc_n', after: 1 })).text;
+  assert.doesNotMatch(exact, /\[truncated/);
+  const over = (await RagService.knowledgeRead({ chunk_id: 'doc_m', after: 1 })).text;
+  const [body, footer] = over.split('\n[truncated');
+  assert.equal([...body].length, KNOWLEDGE_READ_MAX_CHARS);
+  assert.ok(body.endsWith('😀'));
+  assert.ok(footer.startsWith(` at ${KNOWLEDGE_READ_MAX_CHARS} characters`));
 });
 
 test('RagService - imagen del navegador como evidencia visual con los formatos de visión', async () => {
