@@ -487,38 +487,34 @@ test('Storage IndexedDB - gestión, deduplicación y validación de bordes en bl
   );
 });
 
-test('Storage.saveConversation marca synced incluso si el backend responde antes que la escritura local', async t => {
+test('Storage.saveConversation marca synced incluso si el backend responde antes que la escritura local', { timeout: 5000 }, async t => {
   const MCP = require('../../js/mcp.js');
   await clearConversations(Storage);
   let connected = true;
   const rpcCalls = [];
+  const backendResponse = Promise.withResolvers();
   const remoteRecord = { id: 'race_conv', title: 'Race', createdAt: 100, updatedAt: 500, messageCount: 1 };
   t.mock.method(MCP.manager, 'isConnected', () => connected);
   t.mock.method(MCP.manager, 'request', async (method, params) => {
     rpcCalls.push(method);
-    if (method === 'zerochat/conversations/save') return { conversation: params.conversation, conversationsRev: 'rev-race' };
+    if (method === 'zerochat/conversations/save') {
+      backendResponse.resolve();
+      return { conversation: params.conversation, conversationsRev: 'rev-race' };
+    }
     if (method === 'zerochat/conversations/list') return { conversations: [remoteRecord] };
     throw new Error(`Unexpected RPC ${method}`);
   });
 
-  // Retrasa solo la apertura de IndexedDB de writeLocalConversation para que uploadConversation acabe primero.
+  // La escritura local empieza después de que el backend responda.
   const originalOpen = Database.openDatabase;
-  let delayedOnce = false;
-  Database.openDatabase = async () => {
-    if (!delayedOnce) {
-      delayedOnce = true;
-      await new Promise(resolve => setTimeout(resolve, 25));
-    }
+  t.mock.method(Database, 'openDatabase', async () => {
+    await backendResponse.promise;
     return originalOpen();
-  };
-  try {
-    await Storage.saveConversation(
-      { id: 'race_conv', title: 'Race', createdAt: 100, updatedAt: 500 },
-      [{ id: 'm1', role: 'user', content: 'hola' }]
-    );
-  } finally {
-    Database.openDatabase = originalOpen;
-  }
+  });
+  await Storage.saveConversation(
+    { id: 'race_conv', title: 'Race', createdAt: 100, updatedAt: 500 },
+    [{ id: 'm1', role: 'user', content: 'hola' }]
+  );
 
   rpcCalls.length = 0;
   await Storage.getConversationsList();

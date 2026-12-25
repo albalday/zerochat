@@ -769,6 +769,7 @@ test('ConversationService - saveCurrentSession con serverRun no bloquea en el re
     serverRuns: [{ conversationId: 'srv_decouple_1', runId: '', status: 'running', optimistic: true }]
   });
 
+  t.mock.timers.enable({ apis: ['setTimeout'] });
   let sidebarRendered = 0;
   await ConversationService.saveCurrentSession(
     appOptions({ renderSidebarChats() { sidebarRendered++; } }),
@@ -778,7 +779,7 @@ test('ConversationService - saveCurrentSession con serverRun no bloquea en el re
   assert.equal(sidebarRendered, 0);
   const stored = await Storage.getConversation('srv_decouple_1');
   assert.equal(stored.history.length, 2);
-  await new Promise(resolve => setTimeout(resolve, 10));
+  t.mock.timers.tick(1);
   assert.equal(sidebarRendered, 1);
 });
 

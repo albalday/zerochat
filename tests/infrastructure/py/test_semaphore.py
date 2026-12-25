@@ -2,7 +2,6 @@ import os
 import signal
 import subprocess
 import sys
-import threading
 import time
 import unittest
 from pathlib import Path
@@ -102,26 +101,27 @@ class RunSemaphoreTest(unittest.TestCase):
 
     def test_espera_en_cola_y_liberacion_por_cierre_o_sigkill(self):
         holder = self._spawn_holder(self.locks_dir / "whatsapp.0.lock")
-        session = zerochat.RunSession("Hola", "local", agent="whatsapp", track_run=True, semaphore="whatsapp")
+        session = zerochat.RunSession("Hola", "local", agent="whatsapp", track_run=True,
+                                      semaphore="whatsapp", semaphore_timeout_seconds=5)
         steps: list[str] = []
         orig_set_step = session.set_step
-        session.set_step = lambda text: (steps.append(text), orig_set_step(text))
+        waiting = "Waiting for semaphore: whatsapp"
 
-        def release_later():
-            time.sleep(0.35)
-            assert holder.stdin is not None
-            holder.stdin.write("\n")
-            holder.stdin.flush()
-            holder.wait(timeout=5)
+        def record_step(text: str):
+            steps.append(text)
+            orig_set_step(text)
+            if text == waiting:
+                assert holder.stdin is not None
+                holder.stdin.write("\n")
+                holder.stdin.flush()
+                holder.wait(timeout=5)
 
-        t = threading.Thread(target=release_later, daemon=True)
-        t.start()
+        session.set_step = record_step
         with zerochat.acquire_run_semaphore(session) as acquired:
             self.assertTrue(acquired)
             # Mientras estamos dentro, la ranura 0 está bloqueada por este proceso.
             self.assertIsNone(zerochat._try_lock_file(self.locks_dir / "whatsapp.0.lock"))
-        t.join(timeout=5)
-        self.assertIn("Waiting for semaphore: whatsapp", steps)
+        self.assertIn(waiting, steps)
         self.assertEqual(steps[-1], "")
 
         # Tras salir del contexto, la ranura vuelve a estar libre.
