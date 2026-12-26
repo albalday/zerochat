@@ -29,6 +29,25 @@
     return true;
   }
 
+  // Los selectores reciben instantáneas aisladas, con referencias nuevas en cada pasada.
+  // Comparamos el contenido de su resultado cuando devuelve datos planos.
+  function isSelectedEqual(a, b, pairs = new WeakMap()) {
+    if (Object.is(a, b)) return true;
+    if (a === null || b === null || typeof a !== 'object' || typeof b !== 'object') return false;
+    if (Array.isArray(a)) {
+      if (!Array.isArray(b) || a.length !== b.length) return false;
+    } else if (Object.getPrototypeOf(a) !== Object.prototype || Object.getPrototypeOf(b) !== Object.prototype) {
+      return false;
+    }
+
+    if (pairs.has(a)) return pairs.get(a) === b;
+    pairs.set(a, b);
+    const keys = Object.keys(a);
+    return keys.length === Object.keys(b).length && keys.every(
+      key => Object.hasOwn(b, key) && isSelectedEqual(a[key], b[key], pairs)
+    );
+  }
+
   const CANONICAL_SLICES = Object.freeze([
     'config',
     'sessions',
@@ -226,14 +245,14 @@
         // Modo selector: (state) => selector(state), callback: (selected, prevSelected)
         const selector = selectorOrListener;
         const callback = optionalListener;
-        let lastSelectedValue = selector(clone(state));
+        let lastSelectedValue = clone(selector(clone(state)));
 
         listenerEntry = (nextState) => {
           const currentSelectedValue = selector(nextState);
-          if (!isShallowEqual(lastSelectedValue, currentSelectedValue)) {
+          if (!isSelectedEqual(lastSelectedValue, currentSelectedValue)) {
             const prev = lastSelectedValue;
-            lastSelectedValue = currentSelectedValue;
-            callback(currentSelectedValue, prev);
+            lastSelectedValue = clone(currentSelectedValue);
+            callback(clone(currentSelectedValue), prev);
           }
         };
       } else if (typeof selectorOrListener === 'string' && typeof optionalListener === 'function') {
@@ -253,7 +272,7 @@
         };
       } else if (typeof selectorOrListener === 'function') {
         // Modo listener global: callback(newState, prevState)
-        listenerEntry = selectorOrListener;
+        listenerEntry = (nextSnapshot, prevSnapshot) => selectorOrListener(nextSnapshot, prevSnapshot);
       } else {
         throw new Error('ChatState.subscribe: invalid arguments');
       }
@@ -570,10 +589,10 @@
      */
     function clearGenerationStatus() {
       const next = { phase: 'idle', percent: null, text: '', message: '', detail: '', startedAt: null };
-      setState({
-        ui: Object.assign({}, state.ui, { generationStatus: next })
-      });
-      return getState().ui.generationStatus;
+      if (!isShallowEqual(state.ui.generationStatus, next)) {
+        setState({ ui: { generationStatus: next } });
+      }
+      return clone(state.ui.generationStatus);
     }
 
     return {

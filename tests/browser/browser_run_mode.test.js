@@ -27,8 +27,14 @@ describe('Browser UI - ejecución en servidor', { concurrency: 2 }, () => {
     await closeGlobalBrowser();
   });
 
-  test('Browser UI - Nueva conversación mantiene acotadas las copias del historial', async () => {
+  test('Browser UI - Nueva conversación mantiene acotadas las copias del historial', async t => {
     const page = await browser.newPage();
+    const warnings = [];
+    page.on('console', message => {
+      if (message.text().includes('[ChatState] Max re-entrant notification passes reached.')) {
+        warnings.push(message.text());
+      }
+    });
     try {
       await page.goto(`http://127.0.0.1:${server.address().port}/zerochat.html`);
       await waitForAppReady(page);
@@ -72,10 +78,12 @@ describe('Browser UI - ejecución en servidor', { concurrency: 2 }, () => {
       for (const status of [null, 'completed', 'running']) {
         const small = await measure(100, status);
         const large = await measure(450, status);
+        t.diagnostic(`450 sesiones, ${status ?? 'sin ejecución'}: ${Math.round(large.elapsedMs)} ms, ${large.copies} copias`);
         assert.ok(small.opened && large.opened);
         assert.deepEqual(large.runs, status ? [status] : []);
         assert.ok(large.copies <= small.copies + 10, `Copias con 100 y 450 sesiones: ${small.copies} y ${large.copies}`);
       }
+      assert.deepEqual(warnings, []);
     } finally {
       await page.close();
     }
@@ -241,10 +249,15 @@ describe('Browser UI - ejecución en servidor', { concurrency: 2 }, () => {
 
     // Permite abrir una conversación nueva mientras la primera sigue corriendo en el servidor.
     const beforeNewChat = rpcMethods.length;
-    await page.evaluate(() => {
-      window.ChatMCP.manager.scheduleLiveWatch(25000);
+    const keepsLiveWatch = await page.evaluate(async () => {
+      const manager = window.ChatMCP.manager;
+      manager.scheduleLiveWatch(25000);
+      const watch = manager.liveWatchAbort;
       document.getElementById('btn-sidebar-new-chat').click();
+      await new Promise(requestAnimationFrame);
+      return manager.liveWatchAbort === watch && !watch.signal.aborted;
     });
+    assert.equal(keepsLiveWatch, true);
     await page.waitForFunction(prevId => window.ChatState.get('sessions').activeId !== prevId, activeConvId);
     const newSessionView = await page.evaluate(() => ({
       liveWrapper: Boolean(document.querySelector('.server-run-live-wrapper')),

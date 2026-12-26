@@ -182,3 +182,40 @@ test('ChatState - notificaciones reentrantes entre slices entregan el cambio y c
     console.warn = origWarn;
   }
 });
+
+test('ChatState - un selector de ejecuciones solo notifica cambios de contenido', () => {
+  const store = ChatState.createStore();
+  const running = { conversationId: 'session', status: 'running', usage: { tokens: 1 } };
+  store.set('mcp', { serverRuns: [running] });
+  const seen = [];
+  store.subscribe(state => state.mcp.serverRuns, (runs, prev) => {
+    seen.push([runs[0].status, runs[0].usage.tokens, prev[0].usage.tokens]);
+    runs[0].usage.tokens = 99;
+  });
+
+  store.set('ui', { noticeSequence: 1 });
+  store.set('mcp', { serverRuns: structuredClone([running]) });
+  assert.deepEqual(seen, []);
+  store.set('mcp', { serverRuns: [{ ...running, usage: { tokens: 2 } }] });
+  store.set('ui', { noticeSequence: 2 });
+  store.set('mcp', { serverRuns: [{ ...running, status: 'completed', usage: { tokens: 2 } }] });
+  assert.deepEqual(seen, [['running', 2, 1], ['completed', 2, 2]]);
+  assert.equal(store.get('mcp').serverRuns[0].usage.tokens, 2);
+});
+
+test('ChatState - limpiar el progreso solo escribe si hay campos por restablecer', () => {
+  const store = ChatState.createStore();
+  store.setGenerationStatus({ phase: 'custom', text: 'Trabajando' });
+  let notifications = 0;
+  store.subscribe(() => { notifications++; });
+
+  const cleared = store.clearGenerationStatus();
+  cleared.text = 'Cambio externo';
+  assert.equal(store.clearGenerationStatus().text, '');
+  assert.equal(notifications, 1);
+
+  store.setGenerationStatus({ phase: 'idle', detail: 'Detalle residual' });
+  assert.equal(store.clearGenerationStatus().detail, '');
+  store.clearGenerationStatus();
+  assert.equal(notifications, 3);
+});
