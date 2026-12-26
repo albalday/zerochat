@@ -865,3 +865,277 @@ test('Storage.saveConversation adopta en local el updatedAt devuelto por el serv
     await clearConversations(Storage);
   }
 });
+
+test('Storage no pide cola incremental sobre mensajes locales no sincronizados ni tras marcarlos pendientes', async t => {
+  const MCP = require('../../js/mcp.js');
+  await clearConversations(Storage);
+  let connected = false;
+  const getParams = [];
+  const serverConv = {
+    id: 'offline_diverge',
+    title: 'Diverge',
+    createdAt: 100,
+    updatedAt: 300,
+    messageCount: 3,
+    history: [
+      { id: 'm1', role: 'user', content: 'versión servidor' },
+      { id: 'm2', role: 'assistant', content: 'respuesta servidor' },
+      { id: 'm3', role: 'user', content: 'turno nuevo servidor' }
+    ]
+  };
+  t.mock.method(MCP.manager, 'isConnected', () => connected);
+  t.mock.method(MCP.manager, 'request', async (method, params) => {
+    if (method === 'zerochat/conversations/list') {
+      const { history: _h, ...header } = serverConv;
+      return { conversations: [header] };
+    }
+    if (method === 'zerochat/conversations/get') {
+      getParams.push(params);
+      // Si el cliente pidiera afterPosition con el mismo id m2, el servidor solo devolvería m3 y corrompería m1.
+      if (params.afterPosition === 2 && params.expectedPrevId === 'm2') {
+        return { conversation: { ...serverConv, incremental: true, afterPosition: 2, history: [serverConv.history[2]] } };
+      }
+      return { conversation: serverConv };
+    }
+    throw new Error(`Unexpected RPC ${method}`);
+  });
+
+  try {
+    // 1. Edición offline más antigua que el servidor, leída directamente sin listar antes.
+    await Storage.saveConversation(
+      { id: 'offline_diverge', title: 'Diverge', createdAt: 100, updatedAt: 200 },
+      [
+        { id: 'm1', role: 'user', content: 'edición offline descartada' },
+        { id: 'm2', role: 'assistant', content: 'respuesta servidor' }
+      ]
+    );
+    connected = true;
+    const direct = await Storage.getConversation('offline_diverge');
+    assert.equal(getParams[0].afterPosition, undefined);
+    assert.equal(direct.history[0].content, 'versión servidor');
+
+    // 2. Edición offline más antigua marcada como messagesPending por getConversationsList antes de abrirla.
+    connected = false;
+    await Storage.saveConversation(
+      { id: 'offline_diverge', title: 'Diverge', createdAt: 100, updatedAt: 250 },
+      [
+        { id: 'm1', role: 'user', content: 'otra edición offline descartada' },
+        { id: 'm2', role: 'assistant', content: 'respuesta servidor' }
+      ]
+    );
+    connected = true;
+    getParams.length = 0;
+    await Storage.getConversationsList();
+    const afterList = await Storage.getConversation('offline_diverge');
+    assert.equal(getParams[0].afterPosition, undefined);
+    assert.equal(afterList.history[0].content, 'versión servidor');
+    assert.equal(afterList.history.length, 3);
+  } finally {
+    connected = false;
+    await clearConversations(Storage);
+  }
+});
+
+test('Storage.getConversationsList no sobrescribe cabeceras actualizadas en paralelo por writePendingHeaders', async t => {
+  const MCP = require('../../js/mcp.js');
+  await clearConversations(Storage);
+  let connected = true;
+  t.mock.method(MCP.manager, 'isConnected', () => connected);
+  const remoteHeader = { id: 'race_pending', title: 'Remota', createdAt: 100, updatedAt: 200, messageCount: 1 };
+  const remoteFull = { ...remoteHeader, history: [{ id: 'm2', role: 'user', content: 'descargada' }] };
+  t.mock.method(MCP.manager, 'request', async (method, params) => {
+    if (method === 'zerochat/conversations/list') return { conversations: [remoteHeader] };
+    if (method === 'zerochat/conversations/get') return { conversation: remoteFull };
+    if (method === 'zerochat/conversations/save') return { conversation: params.conversation };
+    throw new Error(`Unexpected RPC ${method}`);
+  });
+
+  // Guarda versión inicial sincronizada (updatedAt 100).
+  await Storage.saveConversation(
+    { id: 'race_pending', title: 'Inicial', createdAt: 100, updatedAt: 100 },
+    [{ id: 'm1', role: 'user', content: 'inicial' }]
+  );
+
+  // Intercepta openDatabase para descargar la conversación completa justo entre la lectura local y writePendingHeaders.
+  const originalOpen = Database.openDatabase;
+  let openCount = 0;
+  let raced = false;
+  t.mock.method(Database, 'openDatabase', async () => {
+    openCount += 1;
+    // En getConversationsList: 1=before, 2=localRecords, 3=writePendingHeaders.
+    if (openCount === 3 && !raced) {
+      raced = true;
+      await Storage.getConversation('race_pending');
+    }
+    return originalOpen();
+  });
+
+  try {
+    const listed = await Storage.getConversationsList();
+    const item = listed.find(c => c.id === 'race_pending');
+    assert.equal(item.updatedAt, 200);
+    assert.equal(item.messagesPending, undefined, 'writePendingHeaders no debe remarcar messagesPending sobre la descarga paralela');
+  } finally {
+    connected = false;
+    await clearConversations(Storage);
+  }
+});
+
+test('Storage.saveConversation unifica retorno inválido y con deferLocal no expone ventana synced:false ni pisa versiones más nuevas', async t => {
+  const MCP = require('../../js/mcp.js');
+  await clearConversations(Storage);
+  assert.deepEqual(await Storage.saveConversation({}), { saved: false, updatedAt: null });
+
+  let connected = true;
+  const rpcCalls = [];
+  const serverRecord = { id: 'defer_conv', title: 'Defer', createdAt: 100, updatedAt: 500, messageCount: 1 };
+  t.mock.method(MCP.manager, 'isConnected', () => connected);
+  t.mock.method(MCP.manager, 'request', async (method, params) => {
+    rpcCalls.push(method);
+    if (method === 'zerochat/conversations/save') {
+      return { conversation: { ...params.conversation, updatedAt: 500 } };
+    }
+    if (method === 'zerochat/conversations/list') return { conversations: [serverRecord] };
+    throw new Error(`Unexpected RPC ${method}`);
+  });
+
+  const blockBgWrite = Promise.withResolvers();
+  const bgWriteStarted = Promise.withResolvers();
+  const bgWriteDone = Promise.withResolvers();
+  const originalOpen = Database.openDatabase;
+  let interceptNextOpen = true;
+  t.mock.method(Database, 'openDatabase', async () => {
+    if (interceptNextOpen) {
+      interceptNextOpen = false;
+      bgWriteStarted.resolve();
+      await blockBgWrite.promise;
+      const db = await originalOpen();
+      const origTx = db.transaction.bind(db);
+      return new Proxy(db, {
+        get(target, prop) {
+          if (prop !== 'transaction') return Reflect.get(target, prop, target);
+          return (...args) => {
+            const tx = origTx(...args);
+            tx.addEventListener('complete', () => bgWriteDone.resolve(), { once: true });
+            tx.addEventListener('abort', () => bgWriteDone.resolve(), { once: true });
+            return tx;
+          };
+        }
+      });
+    }
+    return originalOpen();
+  });
+
+  try {
+    const res = await Storage.saveConversation(
+      { id: 'defer_conv', title: 'Defer', createdAt: 100, updatedAt: 400 },
+      [{ id: 'm1', role: 'user', content: 'paso 0' }],
+      { deferLocal: true }
+    );
+    assert.deepEqual(res, { saved: true, updatedAt: 500 });
+    await bgWriteStarted.promise;
+
+    // Mientras la escritura diferida sigue pendiente, getConversationsList no re-sube la conversación.
+    rpcCalls.length = 0;
+    await Storage.getConversationsList();
+    assert.deepEqual(rpcCalls, ['zerochat/conversations/list']);
+
+    // Si entretanto llega una versión más nueva (updatedAt 600), la escritura diferida antigua (500) no la pisa.
+    connected = false;
+    await Storage.saveConversation(
+      { id: 'defer_conv', title: 'Más nueva', createdAt: 100, updatedAt: 600 },
+      [{ id: 'm1', role: 'user', content: 'paso 1' }]
+    );
+    blockBgWrite.resolve();
+    await bgWriteDone.promise;
+    const current = await Storage.getConversation('defer_conv');
+    assert.equal(current.updatedAt, 600);
+    assert.equal(current.history[0].content, 'paso 1');
+  } finally {
+    blockBgWrite.resolve();
+    connected = false;
+    await clearConversations(Storage);
+  }
+});
+
+test('Storage.renameConversation rechaza títulos en blanco y sincroniza renombrados offline sobre cabeceras pendientes', async t => {
+  const MCP = require('../../js/mcp.js');
+  await clearConversations(Storage);
+  let connected = true;
+  const rpcCalls = [];
+  const serverConvs = new Map([
+    ['pend_ren', {
+      id: 'pend_ren', title: 'Original', createdAt: 100, updatedAt: 200, messageCount: 2,
+      history: [{ id: 'm1', role: 'user', content: 'uno' }, { id: 'm2', role: 'assistant', content: 'dos' }]
+    }]
+  ]);
+  t.mock.method(MCP.manager, 'isConnected', () => connected);
+  t.mock.method(MCP.manager, 'request', async (method, params) => {
+    rpcCalls.push({ method, params });
+    if (method === 'zerochat/conversations/list') {
+      return { conversations: [...serverConvs.values()].map(({ history: _h, ...header }) => header) };
+    }
+    if (method === 'zerochat/conversations/rename') {
+      const conv = serverConvs.get(params.id);
+      conv.title = params.title;
+      conv.updatedAt = 500;
+      return { renamed: true, updatedAt: 500 };
+    }
+    if (method === 'zerochat/conversations/get') return { conversation: serverConvs.get(params.id) || null };
+    throw new Error(`Unexpected RPC ${method}`);
+  });
+
+  try {
+    // 1. Títulos vacíos, solo espacios o no string no llaman al servidor ni tocan IndexedDB.
+    await Storage.getConversationsList();
+    rpcCalls.length = 0;
+    assert.equal(await Storage.renameConversation('pend_ren', '   '), false);
+    assert.equal(await Storage.renameConversation('pend_ren', null), false);
+    assert.deepEqual(rpcCalls, []);
+
+    // 2. Sin conexión, renombrar una cabecera messagesPending conserva el título y al reconectar usa conversations/rename (nunca save vacío).
+    connected = false;
+    t.mock.method(Date, 'now', () => 300);
+    assert.equal(await Storage.renameConversation('pend_ren', '  Renombrada offline  '), true);
+    connected = true;
+    rpcCalls.length = 0;
+    const listed = await Storage.getConversationsList();
+    assert.deepEqual(rpcCalls.map(c => c.method), ['zerochat/conversations/list', 'zerochat/conversations/rename']);
+    assert.equal(serverConvs.get('pend_ren').title, 'Renombrada offline');
+    assert.equal(listed.find(c => c.id === 'pend_ren')?.title, 'Renombrada offline');
+    assert.equal(listed.find(c => c.id === 'pend_ren')?.updatedAt, 500);
+    // Los mensajes remotos siguen intactos al abrirla.
+    const opened = await Storage.getConversation('pend_ren');
+    assert.equal(opened.history.length, 2);
+  } finally {
+    connected = false;
+    await clearConversations(Storage);
+  }
+});
+
+test('Storage.getConversationsList relee IndexedDB tras uploadUnsynced para devolver el updatedAt del servidor', async t => {
+  const MCP = require('../../js/mcp.js');
+  await clearConversations(Storage);
+  let connected = false;
+  t.mock.method(MCP.manager, 'isConnected', () => connected);
+  t.mock.method(MCP.manager, 'request', async (method, params) => {
+    if (method === 'zerochat/conversations/list') return { conversations: [] };
+    if (method === 'zerochat/conversations/save') {
+      return { conversation: { ...params.conversation, updatedAt: 777 } };
+    }
+    throw new Error(`Unexpected RPC ${method}`);
+  });
+
+  try {
+    await Storage.saveConversation(
+      { id: 'skew_upload', title: 'Local', createdAt: 100, updatedAt: 99999 },
+      [{ id: 'm1', role: 'user', content: 'hola' }]
+    );
+    connected = true;
+    const list = await Storage.getConversationsList();
+    assert.equal(list.find(c => c.id === 'skew_upload')?.updatedAt, 777);
+  } finally {
+    connected = false;
+    await clearConversations(Storage);
+  }
+});

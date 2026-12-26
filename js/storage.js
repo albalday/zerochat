@@ -399,11 +399,19 @@
     });
   }
 
-  function writeLocalConversation(sessionMeta, messages = [], { synced = false } = {}) {
+  function writeLocalConversation(sessionMeta, messages = [], { synced = false, onlyIfNotNewer = false } = {}) {
     const sessionId = sessionMeta.id;
     return attempt('save the conversation', async db => {
       const tx = db.transaction([STORES.conversations, STORES.messages, STORES.blobs], 'readwrite');
-      tx.objectStore(STORES.conversations).put(toConversationRecord(sessionMeta, messages.length, Date.now(), synced));
+      const conversations = tx.objectStore(STORES.conversations);
+      if (onlyIfNotNewer) {
+        const current = await requestResult(conversations.get(sessionId));
+        if (current && (current.updatedAt || 0) > (sessionMeta.updatedAt || 0)) {
+          await transactionDone(tx);
+          return false;
+        }
+      }
+      conversations.put(toConversationRecord(sessionMeta, messages.length, Date.now(), synced));
       const messageStore = tx.objectStore(STORES.messages);
       const newBlobIds = new Set(blobIdsOf(messages));
       const candidates = new Set();
@@ -422,13 +430,34 @@
     });
   }
 
+  function recordMatchesSnapshot(current, previous) {
+    if (!previous) return !current;
+    return Boolean(current)
+      && current.updatedAt === previous.updatedAt
+      && current.synced === previous.synced
+      && current.messagesPending === previous.messagesPending
+      && current.title === previous.title
+      && current.unsyncedMessages === previous.unsyncedMessages
+      && current.titlePendingSync === previous.titlePendingSync;
+  }
+
   /** Guarda en una transacción las cabeceras remotas cuyos mensajes se descargarán al abrirlas. */
-  function writePendingHeaders(headers) {
+  function writePendingHeaders(headers, expected = null) {
     return attempt('save the conversation headers', async db => {
       const tx = db.transaction(STORES.conversations, 'readwrite');
       const store = tx.objectStore(STORES.conversations);
       const now = Date.now();
-      for (const header of headers) store.put({ ...toConversationRecord(header, header.messageCount || 0, now, true), messagesPending: true });
+      await Promise.all(headers.map(async header => {
+        const current = await requestResult(store.get(header.id));
+        if (expected && !recordMatchesSnapshot(current, expected.get(header.id))) return;
+        // Conserva si los mensajes locales venían de una edición offline descartada para no pedir cola incremental sobre ellos.
+        const hasUnsyncedMessages = Boolean(current && (!current.synced || current.unsyncedMessages));
+        store.put({
+          ...toConversationRecord(header, header.messageCount || 0, now, true),
+          messagesPending: true,
+          ...(hasUnsyncedMessages ? { unsyncedMessages: true } : {})
+        });
+      }));
       await transactionDone(tx);
     });
   }
@@ -439,6 +468,7 @@
    * desfasado entre dispositivos diga otra cosa.
    */
   const localWins = (local, remote) => !local.synced && !local.messagesPending && (local.updatedAt || 0) >= (remote.updatedAt || 0);
+  const pendingTitleWins = (local, remote) => Boolean(local?.titlePendingSync) && (local.updatedAt || 0) >= (remote.updatedAt || 0);
 
   /** Marca como sincronizada la copia local si sigue siendo la que se subió (`expectedUpdatedAt`) y adopta la fecha del servidor. */
   function markSynced(sessionId, expectedUpdatedAt, syncedUpdatedAt = expectedUpdatedAt) {
@@ -446,7 +476,10 @@
       const tx = db.transaction(STORES.conversations, 'readwrite');
       const store = tx.objectStore(STORES.conversations);
       const record = await requestResult(store.get(sessionId));
-      if (record && record.updatedAt === expectedUpdatedAt) store.put({ ...record, updatedAt: syncedUpdatedAt, synced: true });
+      if (record && record.updatedAt === expectedUpdatedAt) {
+        const { unsyncedMessages: _unsynced, titlePendingSync: _pendingTitle, ...clean } = record;
+        store.put({ ...clean, updatedAt: syncedUpdatedAt, synced: true });
+      }
       await transactionDone(tx);
     });
   }
@@ -594,11 +627,28 @@
     return saved?.conversation || null;
   }
 
+  async function syncPendingRename(record) {
+    const res = await requestBackend('zerochat/conversations/rename', { id: record.id, title: record.title });
+    ackConversationsRev(res);
+    const syncedAt = Number(res?.updatedAt) || record.updatedAt;
+    await attempt('rename the conversation', async db => {
+      const tx = db.transaction(STORES.conversations, 'readwrite');
+      const store = tx.objectStore(STORES.conversations);
+      const current = await requestResult(store.get(record.id));
+      if (current && current.updatedAt === record.updatedAt && current.titlePendingSync) {
+        const { titlePendingSync: _pendingTitle, ...rest } = current;
+        store.put({ ...rest, updatedAt: syncedAt, synced: true });
+      }
+      await transactionDone(tx);
+    });
+    return syncedAt;
+  }
+
   /**
    * Sube las conversaciones locales sin sincronizar. Un fallo (el servidor rechaza guardar la de una
    * ejecución en marcha) deja esa conversación sin sincronizar para el siguiente intento.
    */
-  async function uploadUnsynced(records) {
+  async function uploadUnsynced(records, pendingRenames = []) {
     for (const record of records) {
       try {
         const { history, ...header } = await readLocalConversation(record.id);
@@ -607,6 +657,13 @@
         await markSynced(header.id, header.updatedAt, syncedAt);
       } catch (error) {
         console.warn(`[ChatStorage] Could not upload conversation ${record.id}:`, error);
+      }
+    }
+    for (const record of pendingRenames) {
+      try {
+        await syncPendingRename(record);
+      } catch (error) {
+        console.warn(`[ChatStorage] Could not sync rename for conversation ${record.id}:`, error);
       }
     }
   }
@@ -662,7 +719,7 @@
       const local = localMap.get(remote.id);
       const changedAtSameDate = local?.updatedAt === remote.updatedAt && snapshot
         && remote !== baseline?.headers.get(remote.id) && !headerMatches(local, remote);
-      if (!local || (!localWins(local, remote) && (local.updatedAt !== remote.updatedAt || changedAtSameDate))) {
+      if (!local || (!localWins(local, remote) && !pendingTitleWins(local, remote) && (local.updatedAt !== remote.updatedAt || changedAtSameDate))) {
         stale.push(remote);
       }
     }
@@ -671,16 +728,22 @@
       const remote = remoteMap.get(local.id);
       return remote ? localWins(local, remote) : !local.synced && !local.messagesPending;
     });
-    if (stale.length > 0) await writePendingHeaders(stale);
+    const pendingRenames = localRecords.filter(local => {
+      const remote = remoteMap.get(local.id);
+      return Boolean(remote && pendingTitleWins(local, remote));
+    });
+    if (isCurrent() && stale.length > 0) await writePendingHeaders(stale, localMap);
     if (isCurrent() && missing.length > 0) {
       const expected = new Map(missing.map(item => [item.id, item]));
       await deleteLocalConversations('prune deleted conversations', expected.keys(), expected);
     }
     if (isCurrent()) {
       remoteConversationList = snapshot ? { client, snapshot, headers: remoteMap } : null;
-      await uploadUnsynced(unsynced);
+      await uploadUnsynced(unsynced, pendingRenames);
     }
-    return stale.length > 0 || missing.length > 0 ? readLocalConversationsList() : localRecords.map(toConversationHeader);
+    return stale.length > 0 || missing.length > 0 || unsynced.length > 0 || pendingRenames.length > 0
+      ? readLocalConversationsList()
+      : localRecords.map(toConversationHeader);
   }
 
   /**
@@ -697,11 +760,13 @@
 
   async function buildRemoteGetParams(sessionId, local) {
     const canSkipUnchanged = Boolean(local && local.synced && !local.messagesPending && Number.isFinite(local.updatedAt));
+    // Solo se pide cola incremental si los mensajes locales proceden de una copia sincronizada con el servidor.
+    const canFetchIncremental = Boolean(local && local.synced && !local.unsyncedMessages && local.messageCount > 0);
     let localHistory = null;
     const params = { id: sessionId };
     if (canSkipUnchanged) {
       params.knownUpdatedAt = local.updatedAt;
-    } else if (local && local.messageCount > 0) {
+    } else if (canFetchIncremental) {
       try {
         const localConv = await readLocalConversation(sessionId);
         if (localConv?.history?.length > 0) {
@@ -741,7 +806,11 @@
         }
         const latestLocal = await readLocalConversationRecord(sessionId);
         if (latestLocal && localWins(latestLocal, remote)) return readLocalConversation(sessionId);
-        if (!latestLocal || latestLocal.messagesPending || latestLocal.updatedAt !== remote.updatedAt) {
+        if (latestLocal && pendingTitleWins(latestLocal, remote)) {
+          const syncedAt = await syncPendingRename(latestLocal);
+          remote = { ...remote, title: latestLocal.title, updatedAt: syncedAt };
+        }
+        if (!latestLocal || latestLocal.messagesPending || latestLocal.updatedAt !== remote.updatedAt || latestLocal.titlePendingSync) {
           await writeLocalConversation(remote, remote.history || [], { synced: true });
         }
         recordSyncedPrefix(sessionId, remote.history);
@@ -847,30 +916,32 @@
    * fecha. Sin conexión queda sin sincronizar y se sube al conectar.
    */
   async function saveConversation(sessionMeta, messages = [], { deferLocal = false } = {}) {
-    if (!sessionMeta?.id) return false;
+    if (!sessionMeta?.id) return { saved: false, updatedAt: null };
     const meta = { ...sessionMeta, updatedAt: sessionMeta.updatedAt || Date.now() };
     const preparedMessages = await prepareMessagesForStorage(messages);
-    const localWrite = writeLocalConversation(meta, preparedMessages);
     let syncedAt = meta.updatedAt;
     if (isBackendConnected()) {
       if (deferLocal) {
-        const backgroundWrite = localWrite.then(
-          () => true,
-          error => { console.warn('[ChatStorage] Background local save failed:', error); return false; }
-        );
-        const serverSaved = await uploadConversation(meta, preparedMessages);
+        let serverSaved;
+        try {
+          serverSaved = await uploadConversation(meta, preparedMessages);
+        } catch (error) {
+          writeLocalConversation(meta, preparedMessages, { onlyIfNotNewer: true })
+            .catch(localError => console.warn('[ChatStorage] Background local save failed:', localError));
+          throw error;
+        }
         if (Number.isFinite(serverSaved?.updatedAt)) syncedAt = serverSaved.updatedAt;
-        // markSynced espera a que localWrite escriba meta.updatedAt en IndexedDB para evitar la carrera.
-        backgroundWrite
-          .then(ok => (ok ? markSynced(meta.id, meta.updatedAt, syncedAt) : null))
-          .catch(error => console.warn('[ChatStorage] Background markSynced failed:', error));
+        // Se graba directamente como synced tras confirmar el servidor para evitar la ventana intermedia sin sincronizar.
+        writeLocalConversation({ ...meta, updatedAt: syncedAt }, preparedMessages, { synced: true, onlyIfNotNewer: true })
+          .catch(error => console.warn('[ChatStorage] Background local save failed:', error));
       } else {
+        const localWrite = writeLocalConversation(meta, preparedMessages);
         const [, serverSaved] = await Promise.all([localWrite, uploadConversation(meta, preparedMessages)]);
         if (Number.isFinite(serverSaved?.updatedAt)) syncedAt = serverSaved.updatedAt;
         await markSynced(meta.id, meta.updatedAt, syncedAt);
       }
     } else {
-      await localWrite;
+      await writeLocalConversation(meta, preparedMessages);
     }
     return { saved: true, updatedAt: syncedAt };
   }
@@ -889,8 +960,7 @@
         if (expected) {
           const previous = expected.get(id);
           const current = await requestResult(conversations.get(id));
-          if (!current || current.updatedAt !== previous.updatedAt || current.synced !== previous.synced
-              || current.messagesPending !== previous.messagesPending) continue;
+          if (!recordMatchesSnapshot(current, previous)) continue;
         }
         deleted.push(id);
         conversations.delete(id);
@@ -934,8 +1004,9 @@
   }
 
   async function renameConversation(sessionId, newTitle) {
-    if (!sessionId || !newTitle) return false;
+    if (!sessionId || typeof newTitle !== 'string') return false;
     const title = newTitle.trim();
+    if (!title) return false;
     const remoteResult = isBackendConnected()
       ? await requestBackend('zerochat/conversations/rename', { id: sessionId, title })
       : null;
@@ -946,8 +1017,13 @@
       const store = tx.objectStore(STORES.conversations);
       const conversation = await requestResult(store.get(sessionId));
       // Renombrada sin conexión, se sube al conectar; conectada, conserva la fecha exacta de SQLite.
-      const { synced: _synced, ...record } = conversation || {};
-      if (conversation) store.put({ ...record, title, updatedAt, ...(remoteResult && conversation.synced ? { synced: true } : {}) });
+      if (conversation) {
+        const { synced: _synced, titlePendingSync: _pendingTitle, ...record } = conversation;
+        const syncFields = remoteResult
+          ? (conversation.synced ? { synced: true } : {})
+          : (conversation.messagesPending ? { titlePendingSync: true } : {});
+        store.put({ ...record, title, updatedAt, ...syncFields });
+      }
       await transactionDone(tx);
       return Boolean(conversation);
     });
