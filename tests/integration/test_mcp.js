@@ -5,22 +5,10 @@ const assert = require('node:assert/strict');
 const AgentCore = require('../../js/agent-core.js');
 const MCP = require('../../js/mcp.js');
 const ChatState = require('../../js/state.js');
+const { mockFetch, rpcResult } = require('../helpers/network-mock.js');
 
-const rpcResult = (body, makeResult) => ({
-  ok: true,
-  status: 200,
-  json: async () => ({
-    jsonrpc: '2.0',
-    id: body.id,
-    result: typeof makeResult === 'function' ? makeResult() : makeResult
-  })
-});
-
-test('MCP - Descubrimiento, invocación, errores JSON-RPC y cabeceras del cliente', async () => {
-  const originalFetch = global.fetch;
-
-  try {
-    global.fetch = async (url, options) => {
+test('MCP - Descubrimiento, invocación, errores JSON-RPC y cabeceras del cliente', async t => {
+  mockFetch(t, async (_url, options) => {
       const body = JSON.parse(options.body || '{}');
       if (body.method === 'initialize') {
         return rpcResult(body, () => ({
@@ -71,7 +59,7 @@ test('MCP - Descubrimiento, invocación, errores JSON-RPC y cabeceras del client
           error: { code: -32601, message: 'Method not found' }
         })
       };
-    };
+    });
 
     const client = new MCP.McpClient({
       id: 'weather_server',
@@ -111,17 +99,11 @@ test('MCP - Descubrimiento, invocación, errores JSON-RPC y cabeceras del client
     assert.equal(callRes.success, false);
     assert.equal(callRes.isError, true);
     assert.ok(callRes.content.includes('Parámetro inválido'));
-  } finally {
-    global.fetch = originalFetch;
-  }
 });
 
-test('MCP - Cancelación con AbortSignal, truncado de salida y capturas Base64 como evidencia visual', async () => {
-  const originalFetch = global.fetch;
+test('MCP - Cancelación con AbortSignal, truncado de salida y capturas Base64 como evidencia visual', async t => {
   const screenshotBase64 = 'A'.repeat(70000);
-
-  try {
-    const client = new MCP.McpClient({
+  const client = new MCP.McpClient({
       id: 'local_server',
       name: 'ZeroChat Local Server',
       url: 'https://mcp.local/rpc'
@@ -134,13 +116,13 @@ test('MCP - Cancelación con AbortSignal, truncado de salida y capturas Base64 c
       /(aborted|cancel)/i
     );
 
-    global.fetch = async (url, options) => {
+    mockFetch(t, async (_url, options) => {
       const body = JSON.parse(options.body || '{}');
       const text = body.params?.name === 'read_file'
         ? JSON.stringify({ success: true, path: '/repo/shot.png', mime_type: 'image/png', image_base64: screenshotBase64 })
         : 'X'.repeat(70000);
       return rpcResult(body, () => ({ content: [{ type: 'text', text }], isError: false }));
-    };
+    });
 
     const hugeRes = await client.callTool('large_dump', {});
     assert.equal(hugeRes.success, true);
@@ -153,76 +135,70 @@ test('MCP - Cancelación con AbortSignal, truncado de salida y capturas Base64 c
     assert.ok(response.content.includes('attached as visual evidence'));
     assert.equal(response.content.includes(screenshotBase64), false);
     assert.equal(response.content.includes('[... MCP content truncated due to size limit ...]'), false);
-  } finally {
-    global.fetch = originalFetch;
-  }
 });
 
-test('MCP - probeConnection, degradación por salud fallida y conexión silenciosa del arranque', async () => {
-  const originalFetch = global.fetch;
+test('MCP - probeConnection, degradación por salud fallida y conexión silenciosa del arranque', async t => {
   const previousState = ChatState.get('mcp');
-
-  try {
-    const emptyRes = await MCP.probeConnection('');
-    assert.equal(emptyRes.success, false);
-    assert.match(emptyRes.error, /Invalid or empty URL/);
-
-    global.fetch = async () => { throw new Error('connect ECONNREFUSED 127.0.0.1:6388'); };
-    const failRes = await MCP.probeConnection('http://127.0.0.1:6388', { timeoutMs: 500 });
-    assert.equal(failRes.success, false);
-    assert.match(failRes.error, /Cannot reach the local server/);
-
-    const manager = new MCP.McpManager();
-    ChatState.set('mcp', { ...previousState, status: 'connected', endpoint: 'http://127.0.0.1:6388', tools: [{ id: 'mcp_test_tool' }] });
-    manager.target = { url: 'http://127.0.0.1:6388', proxyKey: null };
-    const degraded = await manager.verifyConnection({ timeoutMs: 500 });
-    assert.equal(degraded.success, false);
-    assert.equal(ChatState.get('mcp').status, 'error');
-    assert.equal(ChatState.get('mcp').tools.length, 0);
-
-    const resInactive = await MCP.manager.connect({ url: 'http://127.0.0.1:6388', timeoutMs: 500, silentOnFailure: true });
-    assert.equal(resInactive.available, false);
-    assert.equal(resInactive.success, false);
-
-    global.fetch = async (_url, options = {}) => {
-      if (options.method === 'POST') {
-        return { ok: true, status: 200, json: async () => ({ jsonrpc: '2.0', error: { code: -32601, message: 'initialize unavailable' } }) };
-      }
-      return { ok: false, status: 503, text: async () => 'Service unavailable' };
-    };
-    assert.equal((await MCP.probeConnection('http://127.0.0.1:6388', { timeoutMs: 500 })).success, false);
-
-    global.fetch = async (url, options) => {
-      const body = JSON.parse(options?.body || '{}');
-      if (body.method === 'initialize') {
-        return rpcResult(body, () => ({
-          protocolVersion: '2024-11-05',
-          serverInfo: { name: 'mcp-proxy-auto', version: '1.0.0' },
-          capabilities: { tools: {} }
-        }));
-      }
-      if (body.method === 'tools/list') {
-        return rpcResult(body, () => ({
-          tools: [{ name: 'auto_tool', description: 'Herramienta de prueba autoconectada', inputSchema: { type: 'object', properties: {} } }]
-        }));
-      }
-      return { ok: false, status: 404, text: async () => 'Not Found' };
-    };
-
-    const probeOk = await MCP.probeConnection('http://127.0.0.1:6388', { timeoutMs: 1000 });
-    assert.equal(probeOk.success, true);
-    assert.equal(probeOk.serverInfo.name, 'mcp-proxy-auto');
-
-    const resActive = await MCP.manager.connect({ url: 'http://127.0.0.1:6388', timeoutMs: 1000, silentOnFailure: true });
-    assert.equal(resActive.success, true);
-    assert.equal(resActive.tools.length, 1);
-    assert.equal(resActive.tools[0].metadata.originalName, 'auto_tool');
-  } finally {
-    global.fetch = originalFetch;
+  t.after(async () => {
     MCP.manager.setLiveStateWatch(false);
     await MCP.manager.disconnect();
     ChatState.set('mcp', previousState);
-  }
+  });
+
+  const emptyRes = await MCP.probeConnection('');
+  assert.equal(emptyRes.success, false);
+  assert.match(emptyRes.error, /Invalid or empty URL/);
+
+  mockFetch(t, async () => { throw new Error('connect ECONNREFUSED 127.0.0.1:6388'); });
+  const failRes = await MCP.probeConnection('http://127.0.0.1:6388', { timeoutMs: 500 });
+  assert.equal(failRes.success, false);
+  assert.match(failRes.error, /Cannot reach the local server/);
+
+  const manager = new MCP.McpManager();
+  ChatState.set('mcp', { ...previousState, status: 'connected', endpoint: 'http://127.0.0.1:6388', tools: [{ id: 'mcp_test_tool' }] });
+  manager.target = { url: 'http://127.0.0.1:6388', proxyKey: null };
+  const degraded = await manager.verifyConnection({ timeoutMs: 500 });
+  assert.equal(degraded.success, false);
+  assert.equal(ChatState.get('mcp').status, 'error');
+  assert.equal(ChatState.get('mcp').tools.length, 0);
+
+  const resInactive = await MCP.manager.connect({ url: 'http://127.0.0.1:6388', timeoutMs: 500, silentOnFailure: true });
+  assert.equal(resInactive.available, false);
+  assert.equal(resInactive.success, false);
+
+  mockFetch(t, async (_url, options = {}) => {
+    if (options.method === 'POST') {
+      return { ok: true, status: 200, json: async () => ({ jsonrpc: '2.0', error: { code: -32601, message: 'initialize unavailable' } }) };
+    }
+    return { ok: false, status: 503, text: async () => 'Service unavailable' };
+  });
+  assert.equal((await MCP.probeConnection('http://127.0.0.1:6388', { timeoutMs: 500 })).success, false);
+
+  mockFetch(t, async (_url, options) => {
+    const body = JSON.parse(options?.body || '{}');
+    if (body.method === 'initialize') {
+      return rpcResult(body, () => ({
+        protocolVersion: '2024-11-05',
+        serverInfo: { name: 'mcp-proxy-auto', version: '1.0.0' },
+        capabilities: { tools: {} }
+      }));
+    }
+    if (body.method === 'tools/list') {
+      return rpcResult(body, () => ({
+        tools: [{ name: 'auto_tool', description: 'Herramienta de prueba autoconectada', inputSchema: { type: 'object', properties: {} } }]
+      }));
+    }
+    return { ok: false, status: 404, text: async () => 'Not Found' };
+  });
+
+  const probeOk = await MCP.probeConnection('http://127.0.0.1:6388', { timeoutMs: 1000 });
+  assert.equal(probeOk.success, true);
+  assert.equal(probeOk.serverInfo.name, 'mcp-proxy-auto');
+
+  const resActive = await MCP.manager.connect({ url: 'http://127.0.0.1:6388', timeoutMs: 1000, silentOnFailure: true });
+  assert.equal(resActive.success, true);
+  assert.equal(resActive.tools.length, 1);
+  assert.equal(resActive.tools[0].metadata.originalName, 'auto_tool');
 });
 
 test('MCP - publicToolName, aislamiento de herramientas homónimas y validación de nombres', async () => {
@@ -1051,12 +1027,11 @@ test('MCP - servicios lazy registran herramientas cacheadas sin arrancarse en re
 });
 
 test('MCP - mantiene el proyecto de la pestaña tras desconectar y reconectar al mismo servidor, pero no al cambiar de servidor', async (t) => {
-  const originalFetch = global.fetch;
   const previousMcp = ChatState.get('mcp');
   const manager = new MCP.McpManager();
   const initProjects = [];
 
-  global.fetch = async (url, options = {}) => {
+  mockFetch(t, async (url, options = {}) => {
     const body = JSON.parse(options.body || '{}');
     const rawProject = options.headers?.['X-ZeroChat-Project'];
     const requestedProject = rawProject ? decodeURIComponent(rawProject) : null;
@@ -1074,12 +1049,11 @@ test('MCP - mantiene el proyecto de la pestaña tras desconectar y reconectar al
       return rpcResult(body, () => ({ cwd: body.params.path }));
     }
     return rpcResult(body, {});
-  };
+  });
 
   t.after(() => {
     manager.setLiveStateWatch(false);
     manager.dropClient();
-    global.fetch = originalFetch;
     ChatState.set('mcp', previousMcp);
   });
 
@@ -1110,13 +1084,12 @@ test('MCP - mantiene el proyecto de la pestaña tras desconectar y reconectar al
 });
 
 test('MCP - connect y refreshExternalTools descartan respuestas obsoletas en llamadas concurrentes', async (t) => {
-  const originalFetch = global.fetch;
   const previousMcp = ChatState.get('mcp');
   const manager = new MCP.McpManager();
 
   let releaseFirst;
   const firstPending = new Promise(resolve => { releaseFirst = resolve; });
-  global.fetch = async (url, options = {}) => {
+  mockFetch(t, async (url, options = {}) => {
     const body = JSON.parse(options.body || '{}');
     if (body.method === 'initialize') {
       if (url.includes('6388')) await firstPending;
@@ -1128,12 +1101,11 @@ test('MCP - connect y refreshExternalTools descartan respuestas obsoletas en lla
       }));
     }
     return rpcResult(body, {});
-  };
+  });
 
   t.after(() => {
     manager.setLiveStateWatch(false);
     manager.dropClient();
-    global.fetch = originalFetch;
     ChatState.set('mcp', previousMcp);
   });
 

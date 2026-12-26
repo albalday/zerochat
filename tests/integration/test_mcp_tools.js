@@ -5,79 +5,62 @@ const AgentCore = require('../../js/agent-core.js');
 const MCP = require('../../js/mcp.js');
 const ChatState = require('../../js/state.js');
 const ToolSecurity = require('../../js/tool-security.js');
+const { mockFetch, rpcResult } = require('../helpers/network-mock.js');
 
-test('MCP Tools - Contrato declarativo y descubrimiento de herramientas nativas del sistema', async () => {
-  const originalFetch = global.fetch;
-
-  try {
-    global.fetch = async (url, options) => {
-      const body = JSON.parse(options.body || '{}');
-      if (body.method === 'initialize') {
-        return {
-          ok: true,
-          status: 200,
-          json: async () => ({
-            jsonrpc: '2.0',
-            id: body.id,
-            result: {
-              protocolVersion: '2024-11-05',
-              serverInfo: { name: 'ZeroChat Local Tools', version: '1.0.0' },
-              capabilities: { tools: {} }
+test('MCP Tools - Contrato declarativo y descubrimiento de herramientas nativas del sistema', async t => {
+  t.after(() => ChatState.set('mcp', { status: 'disconnected' }));
+  mockFetch(t, async (_url, options) => {
+    const body = JSON.parse(options.body || '{}');
+    if (body.method === 'initialize') {
+      return rpcResult(body, {
+        protocolVersion: '2024-11-05',
+        serverInfo: { name: 'ZeroChat Local Tools', version: '1.0.0' },
+        capabilities: { tools: {} }
+      });
+    }
+    if (body.method === 'tools/list') {
+      return rpcResult(body, {
+        tools: [
+          {
+            name: 'list_directory',
+            description: 'Lista archivos y carpetas de un directorio local, sin recorrer subdirectorios.',
+            inputSchema: {
+              type: 'object',
+              properties: {
+                path: { type: 'string', description: 'Ruta del directorio' }
+              }
             }
-          })
-        };
-      }
-      if (body.method === 'tools/list') {
-        return {
-          ok: true,
-          status: 200,
-          json: async () => ({
-            jsonrpc: '2.0',
-            id: body.id,
-            result: {
-              tools: [
-                {
-                  name: 'list_directory',
-                  description: 'Lista archivos y carpetas de un directorio local, sin recorrer subdirectorios.',
-                  inputSchema: {
-                    type: 'object',
-                    properties: {
-                      path: { type: 'string', description: 'Ruta del directorio' }
-                    }
-                  }
-                },
-                {
-                  name: 'read_file',
-                  description: 'Lee el contenido de texto de un archivo local.',
-                  inputSchema: {
-                    type: 'object',
-                    properties: {
-                      path: { type: 'string', description: 'Ruta del archivo' },
-                      max_bytes: { type: 'integer', description: 'Límite de bytes' }
-                    },
-                    required: ['path']
-                  }
-                },
-                {
-                  name: 'run_command',
-                  description: 'Ejecuta un comando en la terminal local.',
-                  inputSchema: {
-                    type: 'object',
-                    properties: {
-                      command: { type: 'string', description: 'Comando shell' },
-                      cwd: { type: 'string', description: 'Directorio de trabajo' },
-                      timeout_seconds: { type: 'integer', description: 'Timeout en segundos' }
-                    },
-                    required: ['command']
-                  }
-                }
-              ]
+          },
+          {
+            name: 'read_file',
+            description: 'Lee el contenido de texto de un archivo local.',
+            inputSchema: {
+              type: 'object',
+              properties: {
+                path: { type: 'string', description: 'Ruta del archivo' },
+                max_bytes: { type: 'integer', description: 'Límite de bytes' }
+              },
+              required: ['path']
             }
-          })
-        };
-      }
-      return { ok: false, status: 404, text: async () => 'Not Found' };
-    };
+          },
+          {
+            name: 'run_command',
+            description: 'Ejecuta un comando en la terminal local.',
+            inputSchema: {
+              type: 'object',
+              properties: {
+                command: { type: 'string', description: 'Comando shell' },
+                cwd: { type: 'string', description: 'Directorio de trabajo' },
+                timeout_seconds: { type: 'integer', description: 'Timeout en segundos' }
+              },
+              required: ['command']
+            }
+          }
+        ]
+      });
+    }
+    return { ok: false, status: 404, text: async () => 'Not Found' };
+  });
 
     const client = new MCP.McpClient({
       id: 'mcp_proxy',
@@ -143,15 +126,10 @@ test('MCP Tools - Contrato declarativo y descubrimiento de herramientas nativas 
     assert.equal(Boolean(registry.getTool('list_directory')), false);
     assert.equal(Boolean(registry.getTool('read_file')), false);
     assert.equal(Boolean(registry.getTool('run_command')), false);
-  } finally {
-    global.fetch = originalFetch;
-    ChatState.set('mcp', { status: 'disconnected' });
-  }
 });
 
 
-test('MCP Tools - run_command del servidor local envía la clave de la invocación y se detiene al abortar', async () => {
-  const originalFetch = global.fetch;
+test('MCP Tools - run_command del servidor local envía la clave de la invocación y se detiene al abortar', async t => {
   const calls = [];
   // La primera petición con ese método, ya llegada o cuando llegue.
   const arrivals = new Map();
@@ -159,35 +137,33 @@ test('MCP Tools - run_command del servidor local envía la clave de la invocaci�
     const call = calls.find(item => item.method === method);
     return call ? Promise.resolve(call) : new Promise(resolve => arrivals.set(method, resolve));
   };
-  try {
-    global.fetch = async (url, options) => {
-      const body = JSON.parse(options.body || '{}');
-      calls.push(body);
-      arrivals.get(body.method)?.(body);
-      arrivals.delete(body.method);
-      const reply = result => ({ ok: true, status: 200, json: async () => ({ jsonrpc: '2.0', id: body.id, result }) });
-      if (body.method === 'initialize') {
-        return reply({ protocolVersion: '2024-11-05', serverInfo: { name: 'ZeroChat Local Server', version: '1.0.0' }, capabilities: { tools: {} } });
-      }
-      if (body.method === 'tools/list') {
-        return reply({ tools: [
-          { name: 'run_command', description: 'Run a command', inputSchema: { type: 'object', required: ['command'] } },
-          { name: 'read_file', description: 'Read a file', inputSchema: { type: 'object', required: ['path'] } },
-          { name: 'browser_session', description: 'Browser session', inputSchema: { type: 'object' } }
-        ] });
-      }
-      if (body.method === 'tools/call' && body.params.name === 'run_command') {
-        // Simula un comando largo: la petición solo termina al abortarse.
-        return new Promise((resolve, reject) => {
-          options.signal.addEventListener('abort', () => reject(Object.assign(new Error('aborted'), { name: 'AbortError' })), { once: true });
-        });
-      }
-      if (body.method === 'tools/call') {
-        return reply({ content: [{ type: 'text', text: '{"success": true}' }], isError: false });
-      }
-      if (body.method === 'zerochat/jobs/stop') return reply({ status: 'stopped' });
-      return { ok: false, status: 404 };
-    };
+  mockFetch(t, async (_url, options) => {
+    const body = JSON.parse(options.body || '{}');
+    calls.push(body);
+    arrivals.get(body.method)?.(body);
+    arrivals.delete(body.method);
+    if (body.method === 'initialize') {
+      return rpcResult(body, { protocolVersion: '2024-11-05', serverInfo: { name: 'ZeroChat Local Server', version: '1.0.0' }, capabilities: { tools: {} } });
+    }
+    if (body.method === 'tools/list') {
+      return rpcResult(body, { tools: [
+        { name: 'run_command', description: 'Run a command', inputSchema: { type: 'object', required: ['command'] } },
+        { name: 'read_file', description: 'Read a file', inputSchema: { type: 'object', required: ['path'] } },
+        { name: 'browser_session', description: 'Browser session', inputSchema: { type: 'object' } }
+      ] });
+    }
+    if (body.method === 'tools/call' && body.params.name === 'run_command') {
+      // Simula un comando largo: la petición solo termina al abortarse.
+      return new Promise((_resolve, reject) => {
+        options.signal.addEventListener('abort', () => reject(Object.assign(new Error('aborted'), { name: 'AbortError' })), { once: true });
+      });
+    }
+    if (body.method === 'tools/call') {
+      return rpcResult(body, { content: [{ type: 'text', text: '{"success": true}' }], isError: false });
+    }
+    if (body.method === 'zerochat/jobs/stop') return rpcResult(body, { status: 'stopped' });
+    return { ok: false, status: 404 };
+  });
 
     const client = new MCP.McpClient({ id: 'mcp_proxy', name: 'ZeroChat Local Server', url: 'http://127.0.0.1:6388' });
     const tools = await new MCP.McpToolProvider(client, { id: 'mcp_prov_test' }).discoverTools();
@@ -216,46 +192,37 @@ test('MCP Tools - run_command del servidor local envía la clave de la invocaci�
     await tools.find(t => t.name === 'browser_session').execute({ name: 'wa' }, { invocationId: 'inv-nav-12345', signal: new AbortController().signal });
     ChatState.set('sessions', previousSessions);
     assert.deepEqual(calls.find(call => call.method === 'tools/call').params._meta, { zerochatConversationId: 'conv-navegador' });
-  } finally {
-    global.fetch = originalFetch;
-  }
 });
 
-test('MCP Tools - respuesta a retos de autorización mediante executeToolCall y resolución interactiva', async () => {
-  const originalFetch = global.fetch;
+test('MCP Tools - respuesta a retos de autorización mediante executeToolCall y resolución interactiva', async t => {
+  t.after(() => ToolSecurity.manager.setMcpClient(null));
   const calls = [];
-  try {
-    global.fetch = async (url, options) => {
-      const body = JSON.parse(options.body || '{}');
-      calls.push(body);
-      const reply = result => ({
-        ok: true,
-        status: 200,
-        json: async () => ({ jsonrpc: '2.0', id: body.id, result })
+  mockFetch(t, async (_url, options) => {
+    const body = JSON.parse(options.body || '{}');
+    calls.push(body);
+    if (body.method === 'tools/call') {
+      return rpcResult(body, {
+        requiresAuthorization: true,
+        challengeId: 'ch-challenge-99',
+        toolName: 'run_command',
+        serverName: 'mcp-proxy',
+        arguments: { command: 'git status' },
+        ruleOffer: { type: 'command', command: 'git' },
+        content: [{ type: 'text', text: 'Esta herramienta requiere autorización del usuario.' }]
       });
-      if (body.method === 'tools/call') {
-        return reply({
-          requiresAuthorization: true,
-          challengeId: 'ch-challenge-99',
-          toolName: 'run_command',
-          serverName: 'mcp-proxy',
-          arguments: { command: 'git status' },
-          ruleOffer: { type: 'command', command: 'git' },
-          content: [{ type: 'text', text: 'Esta herramienta requiere autorización del usuario.' }]
-        });
-      }
-      if (body.method === 'zerochat/security/authorize') {
-        return reply({
-          authorized: true,
-          challengeId: body.params.challengeId,
-          result: {
-            content: [{ type: 'text', text: 'On branch dev\nnothing to commit' }],
-            isError: false
-          }
-        });
-      }
-      return { ok: false, status: 404 };
-    };
+    }
+    if (body.method === 'zerochat/security/authorize') {
+      return rpcResult(body, {
+        authorized: true,
+        challengeId: body.params.challengeId,
+        result: {
+          content: [{ type: 'text', text: 'On branch dev\nnothing to commit' }],
+          isError: false
+        }
+      });
+    }
+    return { ok: false, status: 404 };
+  });
 
     const client = new MCP.McpClient({ id: 'mcp_proxy', name: 'mcp-proxy', url: 'http://127.0.0.1:6388' });
     ToolSecurity.manager.setMcpClient(client);
@@ -298,101 +265,83 @@ test('MCP Tools - respuesta a retos de autorización mediante executeToolCall y 
     assert.ok(authCall);
     assert.equal(authCall.params.challengeId, 'ch-challenge-99');
     assert.equal(authCall.params.decision, 'allow_always');
-  } finally {
-    global.fetch = originalFetch;
-    ToolSecurity.manager.setMcpClient(null);
-  }
 });
 
-test('MCP Tools - «Subagentes» da las del controlador solo con el servidor local y las knowledge_* del servidor no se registran', async () => {
-  const originalFetch = global.fetch;
+test('MCP Tools - «Subagentes» da las del controlador solo con el servidor local y las knowledge_* del servidor no se registran', async t => {
   const previousMcp = ChatState.get('mcp');
-  const calls = [];
-  const reply = result => ({ ok: true, status: 200, json: async () => ({ jsonrpc: '2.0', id: calls.at(-1).id, result }) });
-  try {
-    global.fetch = async (_url, options) => {
-      const body = JSON.parse(options.body || '{}');
-      calls.push(body);
-      if (body.method === 'tools/list') {
-        return reply({ tools: [
-          { name: 'read_file', description: 'Read', inputSchema: { type: 'object', properties: {} } },
-          { name: 'check_agents', description: 'Agents', inputSchema: { type: 'object', properties: {} }, metadata: { controller: true } },
-          { name: 'knowledge_search', description: 'Search', inputSchema: { type: 'object', properties: {} }, metadata: { knowledge: true } }
-        ] });
-      }
-      return reply({ content: [{ type: 'text', text: '{"success": true}' }], isError: false });
-    };
-    const ChatConfig = require('../../js/config-store.js');
-    const client = new MCP.McpClient({ id: 'mcp_proxy', name: 'ZeroChat Local Server', url: 'http://127.0.0.1:6388' });
-    const tools = await new MCP.McpToolProvider(client, { id: 'mcp_prov_test' }).discoverTools();
-    const readFile = tools.find(tool => tool.name === 'read_file');
-    const checkAgents = tools.find(tool => tool.name === 'check_agents');
-    // Las nativas knowledge_* son su único dueño en ToolRegistry: consultan las del servidor por tools/call.
-    assert.equal(tools.some(tool => tool.name === 'knowledge_search'), false);
-    const enabled = config => [readFile, checkAgents].map(tool => AgentCore.registry.isToolEnabledNow(tool, config));
-    const on = ChatConfig.normalize({ subagents: true });
-    const off = ChatConfig.normalize({ subagents: false, enabledTools: { check_agents: true } });
+  t.after(() => ChatState.set('mcp', previousMcp));
+  mockFetch(t, async (_url, options) => {
+    const body = JSON.parse(options.body || '{}');
+    if (body.method === 'tools/list') {
+      return rpcResult(body, { tools: [
+        { name: 'read_file', description: 'Read', inputSchema: { type: 'object', properties: {} } },
+        { name: 'check_agents', description: 'Agents', inputSchema: { type: 'object', properties: {} }, metadata: { controller: true } },
+        { name: 'knowledge_search', description: 'Search', inputSchema: { type: 'object', properties: {} }, metadata: { knowledge: true } }
+      ] });
+    }
+    return rpcResult(body, { content: [{ type: 'text', text: '{"success": true}' }], isError: false });
+  });
+  const ChatConfig = require('../../js/config-store.js');
+  const client = new MCP.McpClient({ id: 'mcp_proxy', name: 'ZeroChat Local Server', url: 'http://127.0.0.1:6388' });
+  const tools = await new MCP.McpToolProvider(client, { id: 'mcp_prov_test' }).discoverTools();
+  const readFile = tools.find(tool => tool.name === 'read_file');
+  const checkAgents = tools.find(tool => tool.name === 'check_agents');
+  // Las nativas knowledge_* son su único dueño en ToolRegistry: consultan las del servidor por tools/call.
+  assert.equal(tools.some(tool => tool.name === 'knowledge_search'), false);
+  const enabled = config => [readFile, checkAgents].map(tool => AgentCore.registry.isToolEnabledNow(tool, config));
+  const on = ChatConfig.normalize({ subagents: true });
+  const off = ChatConfig.normalize({ subagents: false, enabledTools: { check_agents: true } });
 
-    assert.equal(checkAgents.settings.showInSettings, false, 'Sin interruptor en Ajustes: lo enciende «Subagentes»');
-    ChatState.set('mcp', { status: 'connected', serverInfo: { cwd: '/home/user/proj' } });
-    assert.deepEqual(enabled(on), [true, true], 'Con servidor local, agentes del controlador');
-    assert.deepEqual(enabled(off), [true, false], 'Apagado, ni un enabledTools guardado las enciende');
-    ChatState.set('mcp', { status: 'disconnected' });
-    assert.deepEqual(enabled(on), [false, false], 'Sin servidor local, nada');
-  } finally {
-    global.fetch = originalFetch;
-    ChatState.set('mcp', previousMcp);
-  }
+  assert.equal(checkAgents.settings.showInSettings, false, 'Sin interruptor en Ajustes: lo enciende «Subagentes»');
+  ChatState.set('mcp', { status: 'connected', serverInfo: { cwd: '/home/user/proj' } });
+  assert.deepEqual(enabled(on), [true, true], 'Con servidor local, agentes del controlador');
+  assert.deepEqual(enabled(off), [true, false], 'Apagado, ni un enabledTools guardado las enciende');
+  ChatState.set('mcp', { status: 'disconnected' });
+  assert.deepEqual(enabled(on), [false, false], 'Sin servidor local, nada');
 });
 
-test('McpToolProvider - encadena tramos <= 240 s en check_command y check_agents hasta 1800 s', async () => {
+test('McpToolProvider - encadena tramos <= 240 s en check_command y check_agents hasta 1800 s', async t => {
   const { TOOL_WAIT_CHUNK_SECONDS: chunk, TOOL_LONG_WAIT_MAX_SECONDS: max } = MCP;
-  const originalFetch = global.fetch;
   const waitedChunks = [];
   let finishEarly = false;
-  const reply = (id, result) => ({ ok: true, status: 200, json: async () => ({ jsonrpc: '2.0', id, result }) });
-  try {
-    global.fetch = async (_url, options) => {
-      const body = JSON.parse(options.body || '{}');
-      if (body.method === 'tools/list') {
-        return reply(body.id, { tools: [
-          { name: 'check_command', description: 'Check', inputSchema: { type: 'object', properties: {} } },
-          { name: 'check_agents', description: 'Agents', inputSchema: { type: 'object', properties: {} }, metadata: { controller: true } }
-        ] });
-      }
-      const wait = body.params.arguments.wait_seconds;
-      const intermediate = body.params._meta?.zerochatIntermediateWait === true;
-      waitedChunks.push({ wait, intermediate });
-      const payload = finishEarly && waitedChunks.length === 2
-        ? { success: false, status: 'exited', exit_code: 1, new_output: 'AB', returned_because: 'command_finished', waited_s: 1 }
-        : { success: true, returned_because: 'wait_elapsed', waited_s: wait, wait_continues: intermediate };
-      return reply(body.id, { content: [{ type: 'text', text: JSON.stringify(payload) }], isError: false });
-    };
-    const client = new MCP.McpClient({ id: 'mcp_proxy', name: 'ZeroChat Local Server', url: 'http://127.0.0.1:6388' });
-    const tools = await new MCP.McpToolProvider(client, { id: 'mcp_prov_test' }).discoverTools();
-    const checkCommand = tools.find(tool => tool.name === 'check_command');
-    const checkAgents = tools.find(tool => tool.name === 'check_agents');
-    const signal = new AbortController().signal;
-
-    for (const tool of [checkCommand, checkAgents]) {
-      for (const seconds of [chunk, chunk + 1, max, max + 1]) {
-        waitedChunks.length = 0;
-        const result = await tool.execute({ wait_seconds: seconds }, { signal, invocationId: 'inv' });
-        const expected = Math.min(max, seconds);
-        assert.equal(JSON.parse(result.content).waited_s, expected);
-        assert.equal(waitedChunks.length, Math.ceil(expected / chunk));
-        waitedChunks.forEach(({ wait, intermediate }, index) => {
-          assert.equal(wait, Math.min(chunk, expected - index * chunk));
-          assert.equal(intermediate, index < waitedChunks.length - 1);
-        });
-      }
+  mockFetch(t, async (_url, options) => {
+    const body = JSON.parse(options.body || '{}');
+    if (body.method === 'tools/list') {
+      return rpcResult(body, { tools: [
+        { name: 'check_command', description: 'Check', inputSchema: { type: 'object', properties: {} } },
+        { name: 'check_agents', description: 'Agents', inputSchema: { type: 'object', properties: {} }, metadata: { controller: true } }
+      ] });
     }
-    waitedChunks.length = 0;
-    finishEarly = true;
-    const failed = await checkCommand.execute({ job_id: 1, wait_seconds: max }, { signal, invocationId: 'inv' });
-    const parsed = JSON.parse(failed.content);
-    assert.deepEqual([waitedChunks.length, parsed.waited_s, parsed.exit_code, parsed.new_output], [2, chunk + 1, 1, 'AB']);
-  } finally {
-    global.fetch = originalFetch;
+    const wait = body.params.arguments.wait_seconds;
+    const intermediate = body.params._meta?.zerochatIntermediateWait === true;
+    waitedChunks.push({ wait, intermediate });
+    const payload = finishEarly && waitedChunks.length === 2
+      ? { success: false, status: 'exited', exit_code: 1, new_output: 'AB', returned_because: 'command_finished', waited_s: 1 }
+      : { success: true, returned_because: 'wait_elapsed', waited_s: wait, wait_continues: intermediate };
+    return rpcResult(body, { content: [{ type: 'text', text: JSON.stringify(payload) }], isError: false });
+  });
+  const client = new MCP.McpClient({ id: 'mcp_proxy', name: 'ZeroChat Local Server', url: 'http://127.0.0.1:6388' });
+  const tools = await new MCP.McpToolProvider(client, { id: 'mcp_prov_test' }).discoverTools();
+  const checkCommand = tools.find(tool => tool.name === 'check_command');
+  const checkAgents = tools.find(tool => tool.name === 'check_agents');
+  const signal = new AbortController().signal;
+
+  for (const tool of [checkCommand, checkAgents]) {
+    for (const seconds of [chunk, chunk + 1, max, max + 1]) {
+      waitedChunks.length = 0;
+      const result = await tool.execute({ wait_seconds: seconds }, { signal, invocationId: 'inv' });
+      const expected = Math.min(max, seconds);
+      assert.equal(JSON.parse(result.content).waited_s, expected);
+      assert.equal(waitedChunks.length, Math.ceil(expected / chunk));
+      waitedChunks.forEach(({ wait, intermediate }, index) => {
+        assert.equal(wait, Math.min(chunk, expected - index * chunk));
+        assert.equal(intermediate, index < waitedChunks.length - 1);
+      });
+    }
   }
+  waitedChunks.length = 0;
+  finishEarly = true;
+  const failed = await checkCommand.execute({ job_id: 1, wait_seconds: max }, { signal, invocationId: 'inv' });
+  const parsed = JSON.parse(failed.content);
+  assert.deepEqual([waitedChunks.length, parsed.waited_s, parsed.exit_code, parsed.new_output], [2, chunk + 1, 1, 'AB']);
 });

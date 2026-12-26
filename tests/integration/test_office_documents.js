@@ -9,6 +9,7 @@ const RagIndex = require('../../js/rag-index.js');
 const Ingestion = require('../../js/ingestionEngine.js');
 const WebBrowser = require('../../js/web-browser.js');
 const { clearRagData } = require('../helpers/rag-data.js');
+const { mockFetch } = require('../helpers/network-mock.js');
 const LocalSource = require('../../js/rag-sources.js').local;
 
 const FIXTURES = path.resolve(__dirname, '../fixtures/office');
@@ -56,50 +57,40 @@ test('Ingesta RAG: los documentos ofimáticos se indexan con sus imágenes antes
   assert.ok(found.hits.some(hit => hit.documentTitle === 'ventas.ods'));
 });
 
-test('Herramientas web: un documento ofimático se descarga una sola vez, también si falla, y se lee en local', async () => {
-  const originalFetch = global.fetch;
+test('Herramientas web: un documento ofimático se descarga una sola vez, también si falla, y se lee en local', async t => {
   const requested = [];
-  global.fetch = async url => {
+  mockFetch(t, async url => {
     requested.push(String(url));
     if (url === 'https://example.com/files/informe.odt') return new Response(fixtureBytes('pandoc.odt'), { headers: { 'content-type': 'application/octet-stream' } });
     if (url === 'https://example.com/files/acta.doc') return new Response(new Uint8Array([0xD0, 0xCF, 0x11, 0xE0]), { headers: { 'content-type': 'application/msword' } });
     return new Response('unexpected request', { status: 503 });
-  };
-  try {
-    const text = await WebBrowser.fetchPage('https://example.com/files/informe.odt');
-    assert.equal(text.success, true);
-    assert.match(text.content, /^\[OpenDocument text: informe\.odt\]\n\[URL: https:\/\/example\.com\/files\/informe\.odt\]/);
-    assert.match(text.content, /^# Informe trimestral$/m);
-    assert.match(text.content, /\[Image: Image 1 \(page 1\)\]/);
-    assert.doesNotMatch(text.content, /rag-image:/);
-    assert.deepEqual(requested, ['https://example.com/files/informe.odt']);
+  });
+  const text = await WebBrowser.fetchPage('https://example.com/files/informe.odt');
+  assert.equal(text.success, true);
+  assert.match(text.content, /^\[OpenDocument text: informe\.odt\]\n\[URL: https:\/\/example\.com\/files\/informe\.odt\]/);
+  assert.match(text.content, /^# Informe trimestral$/m);
+  assert.match(text.content, /\[Image: Image 1 \(page 1\)\]/);
+  assert.doesNotMatch(text.content, /rag-image:/);
+  assert.deepEqual(requested, ['https://example.com/files/informe.odt']);
 
-    // Con backend, un documento sin extensión llega en base64 por su Content-Type y se lee igual.
-    const manager = require('../../js/mcp.js').manager;
-    const origIsProxyConnected = manager.isConnected;
-    const origFetchWebResource = manager.fetchWebResource;
-    manager.isConnected = () => true;
-    manager.fetchWebResource = async () => ({
-      ok: true,
-      status: 200,
-      content_type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-      base64: Buffer.from(fixtureBytes('exceljs.xlsx')).toString('base64')
-    });
-    try {
-      const backendSheet = await WebBrowser.fetchPage('https://example.com/export?id=8');
-      assert.equal(backendSheet.success, true);
-      assert.match(backendSheet.content, /^## Sheet: Ventas$/m);
-    } finally {
-      manager.isConnected = origIsProxyConnected;
-      manager.fetchWebResource = origFetchWebResource;
-    }
+  // Con backend, un documento sin extensión llega en base64 por su Content-Type y se lee igual.
+  const manager = require('../../js/mcp.js').manager;
+  const isConnectedMock = t.mock.method(manager, 'isConnected', () => true);
+  const fetchWebMock = t.mock.method(manager, 'fetchWebResource', async () => ({
+    ok: true,
+    status: 200,
+    content_type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    base64: Buffer.from(fixtureBytes('exceljs.xlsx')).toString('base64')
+  }));
+  const backendSheet = await WebBrowser.fetchPage('https://example.com/export?id=8');
+  assert.equal(backendSheet.success, true);
+  assert.match(backendSheet.content, /^## Sheet: Ventas$/m);
+  isConnectedMock.mock.restore();
+  fetchWebMock.mock.restore();
 
-    requested.length = 0;
-    const legacy = await WebBrowser.fetchPage('https://example.com/files/acta.doc');
-    assert.equal(legacy.success, false);
-    assert.match(legacy.error, /Word 97-2003 files \(\.doc\) are not supported/);
-    assert.deepEqual(requested, ['https://example.com/files/acta.doc'], 'Un documento que falla se pide una sola vez');
-  } finally {
-    global.fetch = originalFetch;
-  }
+  requested.length = 0;
+  const legacy = await WebBrowser.fetchPage('https://example.com/files/acta.doc');
+  assert.equal(legacy.success, false);
+  assert.match(legacy.error, /Word 97-2003 files \(\.doc\) are not supported/);
+  assert.deepEqual(requested, ['https://example.com/files/acta.doc'], 'Un documento que falla se pide una sola vez');
 });

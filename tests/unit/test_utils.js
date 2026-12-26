@@ -1,6 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert');
 const ChatUtils = require('../../js/utils.js');
+const { mockFetch } = require('../helpers/network-mock.js');
 
 test('ChatUtils - escapa HTML y sanea URLs y orígenes de imagen no confiables', () => {
   assert.strictEqual(ChatUtils.escapeHtml('<script>alert("XSS")&\'test\'</script>'), '&lt;script&gt;alert(&quot;XSS&quot;)&amp;&#39;test&#39;&lt;/script&gt;');
@@ -31,37 +32,32 @@ test('ChatUtils - escapa HTML y sanea URLs y orígenes de imagen no confiables',
 });
 
 test('ChatUtils - fetchWithTimeout combina la señal de quien llama con el plazo', async t => {
-  const originalFetch = global.fetch;
   const signals = [];
-  global.fetch = async (_url, options) => { signals.push(options.signal); return { ok: true }; };
+  mockFetch(t, async (_url, options) => { signals.push(options.signal); return { ok: true }; });
   // Reloj simulado: el plazo vence al avanzarlo, sin esperas reales.
   t.mock.timers.enable({ apis: ['setTimeout'] });
-  try {
-    const caller = new AbortController();
-    await ChatUtils.fetchWithTimeout('http://x', { signal: caller.signal }, 20);
-    t.mock.timers.tick(40);
-    assert.equal(signals[0].aborted, false, 'Terminada la petición, el plazo ya no la cancela');
+  const caller = new AbortController();
+  await ChatUtils.fetchWithTimeout('http://x', { signal: caller.signal }, 20);
+  t.mock.timers.tick(40);
+  assert.equal(signals[0].aborted, false, 'Terminada la petición, el plazo ya no la cancela');
 
-    global.fetch = (_url, options) => new Promise((_resolve, reject) => {
-      options.signal.addEventListener('abort', () => reject(options.signal.reason), { once: true });
-    });
-    const withCaller = new AbortController();
-    const timedOut = ChatUtils.fetchWithTimeout('http://x', { signal: withCaller.signal }, 20);
-    t.mock.timers.tick(20);
-    await assert.rejects(timedOut, /abort/i, 'El plazo se aplica aunque haya señal propia');
+  mockFetch(t, (_url, options) => new Promise((_resolve, reject) => {
+    options.signal.addEventListener('abort', () => reject(options.signal.reason), { once: true });
+  }));
+  const withCaller = new AbortController();
+  const timedOut = ChatUtils.fetchWithTimeout('http://x', { signal: withCaller.signal }, 20);
+  t.mock.timers.tick(20);
+  await assert.rejects(timedOut, /abort/i, 'El plazo se aplica aunque haya señal propia');
 
-    const cancelled = new AbortController();
-    const pending = ChatUtils.fetchWithTimeout('http://x', { signal: cancelled.signal }, 0);
-    let settled = false;
-    pending.catch(() => {}).finally(() => { settled = true; });
-    t.mock.timers.tick(10 ** 6);
-    await Promise.resolve();
-    assert.equal(settled, false, 'Con plazo 0 solo cancela quien llama');
-    cancelled.abort();
-    await assert.rejects(pending);
-  } finally {
-    global.fetch = originalFetch;
-  }
+  const cancelled = new AbortController();
+  const pending = ChatUtils.fetchWithTimeout('http://x', { signal: cancelled.signal }, 0);
+  let settled = false;
+  pending.catch(() => {}).finally(() => { settled = true; });
+  t.mock.timers.tick(10 ** 6);
+  await Promise.resolve();
+  assert.equal(settled, false, 'Con plazo 0 solo cancela quien llama');
+  cancelled.abort();
+  await assert.rejects(pending);
 });
 
 

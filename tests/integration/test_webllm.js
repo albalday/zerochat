@@ -1,5 +1,6 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
+const { mockFetch, sseResponse } = require('../helpers/network-mock.js');
 
 const previousNavigator = global.navigator;
 const previousIndexedDB = global.indexedDB;
@@ -301,50 +302,29 @@ test('WebLLM - rechaza sin fallback al hilo principal si no hay Web Worker, si f
   }
 });
 
-test('WebLLM - ChatAPI usa el transporte local sin fetch y conserva el streaming SSE', async () => {
-  const originalFetch = global.fetch;
-  global.fetch = async () => { throw new Error('No debe haber tráfico HTTP para WebLLM'); };
-  const originalCreate = WebLLM.adapter.createStreamResponse;
-  try {
-    WebLLM.adapter.createStreamResponse = async () => ({
-      ok: true,
-      body: new ReadableStream({
-        start(controller) {
-          controller.enqueue(new TextEncoder().encode('data: {"choices":[{"delta":{"content":"local"}}]}\n\n'));
-          controller.enqueue(new TextEncoder().encode('data: [DONE]\n\n'));
-          controller.close();
-        }
-      })
-    });
-    const result = await API.streamChatCompletion({
-      apiType: 'webllm', apiUrl: 'webllm://local', model: 'test-model', messages: []
-    });
-    assert.equal(result.accumulatedText, 'local');
-  } finally {
-    WebLLM.adapter.createStreamResponse = originalCreate;
-    global.fetch = originalFetch;
-  }
+test('WebLLM - ChatAPI usa el transporte local sin fetch y conserva el streaming SSE', async t => {
+  mockFetch(t, async () => { throw new Error('No debe haber tráfico HTTP para WebLLM'); });
+  t.mock.method(WebLLM.adapter, 'createStreamResponse', async () => sseResponse([{ choices: [{ delta: { content: 'local' } }] }]));
+  const result = await API.streamChatCompletion({
+    apiType: 'webllm', apiUrl: 'webllm://local', model: 'test-model', messages: []
+  });
+  assert.equal(result.accumulatedText, 'local');
 });
 
-test('WebLLM - la librería descargada solo se ejecuta si su huella SHA-384 coincide; si no o si falla la descarga se rechaza y se puede reintentar', async () => {
-  const originalFetch = global.fetch;
+test('WebLLM - la librería descargada solo se ejecuta si su huella SHA-384 coincide; si no o si falla la descarga se rechaza y se puede reintentar', async t => {
   const requested = [];
-  try {
-    // webllmModuleUrl es la descarga que usan loadWebLLM y el worker: verifica antes de dar la URL que se importa.
-    global.fetch = async url => {
-      requested.push(url);
-      return requested.length === 1
-        ? new Response('export const CreateMLCEngine = () => "alterada";', { status: 200 })
-        : new Response('', { status: 500 });
-    };
-    await assert.rejects(WebLLM.webllmModuleUrl(), /failed the integrity check/);
-    await assert.rejects(WebLLM.webllmModuleUrl(), /HTTP 500/);
-    // Cada fallo olvida la descarga: el siguiente intento vuelve a pedirla en vez de repetir el error guardado.
-    assert.equal(requested.length, 2);
-    assert.match(requested[0], /^https:\/\/cdn\.jsdelivr\.net\/npm\/@mlc-ai\/web-llm@/);
-  } finally {
-    global.fetch = originalFetch;
-  }
+  // webllmModuleUrl es la descarga que usan loadWebLLM y el worker: verifica antes de dar la URL que se importa.
+  mockFetch(t, async url => {
+    requested.push(url);
+    return requested.length === 1
+      ? new Response('export const CreateMLCEngine = () => "alterada";', { status: 200 })
+      : new Response('', { status: 500 });
+  });
+  await assert.rejects(WebLLM.webllmModuleUrl(), /failed the integrity check/);
+  await assert.rejects(WebLLM.webllmModuleUrl(), /HTTP 500/);
+  // Cada fallo olvida la descarga: el siguiente intento vuelve a pedirla en vez de repetir el error guardado.
+  assert.equal(requested.length, 2);
+  assert.match(requested[0], /^https:\/\/cdn\.jsdelivr\.net\/npm\/@mlc-ai\/web-llm@/);
   const bytes = new TextEncoder().encode('export const ok = true;');
   await WebLLM.verifyModuleIntegrity(bytes, Buffer.from(await crypto.subtle.digest('SHA-384', bytes)).toString('base64'));
 });
