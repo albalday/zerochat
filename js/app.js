@@ -123,7 +123,10 @@
 
   const getActiveProfileId = () => getRuntimeConfig().activeProfile?.id || '';
 
-  const getActiveSession = () => State.get('sessions').list.find(s => s.id === getCurrentSessionId());
+  const getActiveSession = () => {
+    const { list, activeId } = State.get('sessions');
+    return list.find(session => session.id === activeId);
+  };
 
   function persistActiveSessionSettings(overrides) {
     const existing = getActiveSession();

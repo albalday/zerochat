@@ -120,7 +120,8 @@
   function hasNewerSavedSteps(run) {
     if (!run || run.conversationId !== getActiveId()) return false;
     const savedAt = run.conversationUpdatedAt;
-    const shown = getState().get('sessions').list.find(session => session.id === getActiveId());
+    const { list, activeId } = getState().get('sessions');
+    const shown = list.find(session => session.id === activeId);
     return Number.isFinite(savedAt) && savedAt > (shown?.updatedAt || 0);
   }
 

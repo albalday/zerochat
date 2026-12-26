@@ -476,7 +476,8 @@
     const mode = await askBranchMode(history, boundary);
     if (!mode || await blockSessionTransitionIfBusy('chat_new_blocked_generating')) return false;
 
-    const parentSession = getSavedSessions().find(session => session.id === getActiveSessionId());
+    const { list, activeId } = getState().get('sessions');
+    const parentSession = list.find(session => session.id === activeId);
     const branchSessionId = createId('session');
     const branchHistory = mode.summarize
       ? await buildSummarizedBranchHistory(history, boundary, branchSessionId, options)

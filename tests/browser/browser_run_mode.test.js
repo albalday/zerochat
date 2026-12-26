@@ -27,6 +27,60 @@ describe('Browser UI - ejecución en servidor', { concurrency: 2 }, () => {
     await closeGlobalBrowser();
   });
 
+  test('Browser UI - Nueva conversación mantiene acotadas las copias del historial', async () => {
+    const page = await browser.newPage();
+    try {
+      await page.goto(`http://127.0.0.1:${server.address().port}/zerochat.html`);
+      await waitForAppReady(page);
+
+      const measure = (count, status) => page.evaluate(async ({ count, status }) => {
+        const sessionId = 'outgoing';
+        const sessions = Array.from({ length: count }, (_, index) => ({
+          id: `saved_${index}`, title: 'Saved', updatedAt: Date.now()
+        }));
+        const running = status === 'running';
+        ChatState.replaceConversation({
+          sessionId, sessions, messages: running ? [{ id: 'prompt', role: 'user', content: 'sleep' }] : []
+        });
+        ChatState.set('mcp', { serverRuns: status ? [{ conversationId: sessionId, status }] : [] });
+        const frame = () => new Promise(requestAnimationFrame);
+        await frame();
+        await frame();
+
+        let copies = 0;
+        const clone = window.structuredClone;
+        window.structuredClone = value => {
+          if (value?.list?.length === count && typeof value.activeId === 'string') copies++;
+          return clone(value);
+        };
+        try {
+          const startedAt = performance.now();
+          document.getElementById('btn-sidebar-new-chat').click();
+          await frame();
+          await frame();
+          return {
+            copies,
+            elapsedMs: performance.now() - startedAt,
+            opened: ChatState.get('sessions').activeId !== sessionId,
+            runs: ChatState.get('mcp').serverRuns.map(run => run.status)
+          };
+        } finally {
+          window.structuredClone = clone;
+        }
+      }, { count, status });
+
+      for (const status of [null, 'completed', 'running']) {
+        const small = await measure(100, status);
+        const large = await measure(450, status);
+        assert.ok(small.opened && large.opened);
+        assert.deepEqual(large.runs, status ? [status] : []);
+        assert.ok(large.copies <= small.copies + 10, `Copias con 100 y 450 sesiones: ${small.copies} y ${large.copies}`);
+      }
+    } finally {
+      await page.close();
+    }
+  });
+
   test('Browser UI - Ejecutar en servidor con perfil de servidor: switch, pasos grabados, cambio de chat y reanudación de permisos y ask_user', async () => {
     const page = await browser.newPage();
     const savedConversations = new Map();
