@@ -395,3 +395,24 @@ class HttpTransportOptimizationTest(unittest.TestCase):
             # Con since_tools_rev distinto, vuelve a incluir externalTools.
             refreshed = zerochat._heartbeat({"since_rev": "otro-rev", "since_tools_rev": "otro-tools-rev"}, ctx)[0]
             self.assertIn("externalTools", refreshed)
+
+    def test_heartbeat_agrupa_estados_de_proyecto_y_acota_el_lote(self):
+        use_data_dir(self)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            other = root / "proyecto %20"
+            other.mkdir()
+            gone = root / "borrado"
+            ctx = zerochat.SecurityContext(workspace_dir=root)
+            limit = zerochat.MAX_HEARTBEAT_PROJECTS
+            paths = [str(other), str(gone), *([str(other)] * (limit - 2))]
+            result, error, _ = zerochat._heartbeat({"projects": paths}, ctx)
+            self.assertIsNone(error)
+            self.assertEqual(result["cwd"], str(root))
+            extra, missing = result["project_states"]
+            other_rules = zerochat.ACCESS_CONTROLLER.get_default_directory_rules(zerochat.SecurityContext(other))
+            self.assertEqual((extra["cwd"], extra["policies"]["directoryRules"]), (str(other), other_rules))
+            self.assertEqual(missing, {"cwd": str(gone), "gone": True})
+            _, error, _ = zerochat._heartbeat({"projects": [*paths, str(root)]}, ctx)
+            self.assertEqual(error["code"], zerochat.INVALID_PARAMS)
+            self.assertIn(str(limit), error["message"])

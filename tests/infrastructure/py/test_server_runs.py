@@ -1633,6 +1633,20 @@ class ServerRunsInfrastructureTest(unittest.TestCase):
         self.assertEqual(zerochat.list_server_runs(), [])
         zerochat.RUN_SESSION = None
 
+    def test_el_latido_acota_las_ejecuciones_completadas_y_conserva_las_activas(self):
+        limit = zerochat.MAX_CONCURRENT_RUNS
+        upsert_run({"run_id": "activa", "conversation_id": "activa", "status": "needs_input"})
+        save_conv("activa")
+        for index in range(limit + 1):
+            conv = f"terminada_{index}"
+            save_conv(conv)
+            upsert_run({"run_id": conv, "conversation_id": conv, "status": "completed", "finished_at": index + 1})
+            if index >= limit - 1:
+                with self.subTest(completed=index + 1):
+                    by_id = {run["conversation_id"]: run["status"] for run in zerochat.list_server_runs()}
+                    self.assertEqual(by_id.pop("activa"), "needs_input")
+                    self.assertEqual(set(by_id), {f"terminada_{i}" for i in range(index + 1 - limit, index + 1)})
+
     def test_server_logs_ring_buffer_y_entrega_en_heartbeat(self):
         use_data_dir(self)
         start_seq = zerochat.latest_server_log_seq()

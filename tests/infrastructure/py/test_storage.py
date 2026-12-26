@@ -1,3 +1,4 @@
+from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 import stat
@@ -45,6 +46,20 @@ class StorageEngineTest(unittest.TestCase):
         with mock.patch.dict(os.environ, {"ZEROCHAT_DATA_DIR": str(self.data_dir / "otra")}):
             self.assertNotEqual(zerochat.get_server_id(), first_id)
         self.assertEqual(zerochat.get_server_id(), first_id)
+
+    def test_el_latido_usa_una_conexion_y_puede_leer_mientras_otro_hilo_escribe(self):
+        zerochat.get_server_id()
+        ctx = zerochat.project_context()
+        expected = zerochat.conversations_revision()
+        with ThreadPoolExecutor(max_workers=1) as executor:
+            with zerochat.open_storage() as writer, zerochat._immediate_transaction(writer):
+                writer.execute("UPDATE settings SET value_json = value_json + 1 WHERE key = ?;",
+                               (zerochat._CONVERSATIONS_REVISION_KEY,))
+                with mock.patch.object(zerochat, "open_storage", wraps=zerochat.open_storage) as opens:
+                    snapshot = executor.submit(zerochat.live_state, ctx).result(timeout=3)
+                opens.assert_called_once_with()
+                self.assertEqual(snapshot["conversations_rev"], expected)
+        self.assertEqual(zerochat.live_state(ctx)["conversations_rev"], str(int(expected) + 1))
 
     def test_reemplazar_sqlite_invalida_la_identidad_y_las_instantaneas(self):
         first_id = zerochat.get_server_id()

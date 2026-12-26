@@ -702,6 +702,35 @@ test('Browser UI - la tarjeta de run_command sigue al comando, muestra su log al
     const viaHeartbeat = await page.evaluate(before => window.__jobCalls.slice(before).map(call => [call.method, call.params.id]), before);
     assert.deepEqual(viaHeartbeat, [['zerochat/jobs/get', 11]]);
 
+    // Si la tarjeta desaparece durante una lectura puntual, aborta la petición.
+    assert.equal(await page.evaluate(async () => {
+      const card = window.__commandCard;
+      const manager = window.ChatMCP.manager;
+      const originalRequest = manager.request;
+      let logStarted;
+      let logAborted;
+      const started = new Promise(resolve => { logStarted = resolve; });
+      const aborted = new Promise(resolve => { logAborted = resolve; });
+      manager.request = (method, params, options) => {
+        if (method !== 'zerochat/jobs/log') return originalRequest.call(manager, method, params, options);
+        return new Promise((_resolve, reject) => {
+          options.signal.addEventListener('abort', () => {
+            logAborted(true);
+            reject(options.signal.reason);
+          }, { once: true });
+          logStarted();
+        });
+      };
+      try {
+        card.querySelector('.tool-execution-card').classList.remove('collapsed');
+        await started;
+        card.remove();
+        return await aborted;
+      } finally {
+        manager.request = originalRequest;
+      }
+    }), true);
+
     assert.deepEqual(errors, []);
   } finally {
     await browser.close();

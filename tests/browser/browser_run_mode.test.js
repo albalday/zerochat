@@ -1,6 +1,6 @@
 const { describe, test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
-const { createTestBrowser, closeGlobalBrowser, startStaticServer, stopStaticServer } = require('../helpers/browser-env.js');
+const { createTestBrowser, closeGlobalBrowser, startStaticServer, stopStaticServer, waitForAppReady } = require('../helpers/browser-env.js');
 
 // Ejecución en servidor desde la interfaz web: switch, pasos grabados y reanudación en bandeja HITL.
 
@@ -32,6 +32,7 @@ describe('Browser UI - ejecución en servidor', { concurrency: 2 }, () => {
     const savedConversations = new Map();
     const startCalls = [];
     const cancelCalls = [];
+    const rpcMethods = [];
     let currentRuns = [];
 
     const json = (route, body) => route.fulfill({ status: 200, headers: CORS, contentType: 'application/json', body: JSON.stringify(body) });
@@ -39,6 +40,7 @@ describe('Browser UI - ejecución en servidor', { concurrency: 2 }, () => {
       const request = route.request();
       if (request.method() === 'OPTIONS') return route.fulfill({ status: 204, headers: CORS });
       const { id, method, params } = JSON.parse(request.postData());
+      rpcMethods.push(method);
       const reply = result => json(route, { jsonrpc: '2.0', id, result });
       const liveState = () => ({
         serverId: 'srv-run-mode-test',
@@ -178,7 +180,11 @@ describe('Browser UI - ejecución en servidor', { concurrency: 2 }, () => {
     });
 
     // Permite abrir una conversación nueva mientras la primera sigue corriendo en el servidor.
-    await page.evaluate(() => document.getElementById('btn-sidebar-new-chat').click());
+    const beforeNewChat = rpcMethods.length;
+    await page.evaluate(() => {
+      window.ChatMCP.manager.scheduleLiveWatch(25000);
+      document.getElementById('btn-sidebar-new-chat').click();
+    });
     await page.waitForFunction(prevId => window.ChatState.get('sessions').activeId !== prevId, activeConvId);
     const newSessionView = await page.evaluate(() => ({
       liveWrapper: Boolean(document.querySelector('.server-run-live-wrapper')),
@@ -186,6 +192,7 @@ describe('Browser UI - ejecución en servidor', { concurrency: 2 }, () => {
       stopHidden: document.getElementById('btn-stop-stream').hidden
     }));
     assert.deepEqual(newSessionView, { liveWrapper: false, sendDisabled: false, stopHidden: true });
+    assert.deepEqual(rpcMethods.slice(beforeNewChat), [], 'Crear el chat vacío no emite peticiones al backend');
 
     // Volver a la conversación en ejecución restaura su vista en vivo y bloqueo de envío.
     await page.locator(`.sidebar-chat-item[data-session-id="${activeConvId}"]`).evaluate(el => el.click());
@@ -376,5 +383,74 @@ describe('Browser UI - ejecución en servidor', { concurrency: 2 }, () => {
       document.querySelector('.server-run-banner:not(.is-completed)') !== null
       && window.ChatState.get('mcp').serverRuns.some(run => run.runId === 'srv_run_5')
     ));
+  });
+
+  test('Browser UI - dos proyectos comparten un pulso y la segunda pestaña lo continúa al desconectar la primera', async () => {
+    const context = await browser.newContext();
+    const url = `http://127.0.0.1:${BACKEND_PORT}`;
+    const requests = [];
+    let releaseFirstPulse;
+    let announceFirstPulse;
+    const firstPulseStarted = new Promise(resolve => { announceFirstPulse = resolve; });
+    const firstPulseGate = new Promise(resolve => { releaseFirstPulse = resolve; });
+    const jobsFor = cwd => [{ id: cwd === '/left' ? 1 : 2, status: 'running', background: true, output_bytes: 10 }];
+    try {
+      await context.route(`${url}/**`, async route => {
+        const request = route.request();
+        if (request.method() === 'OPTIONS') return route.fulfill({ status: 204, headers: CORS });
+        const { id, method, params } = JSON.parse(request.postData());
+        const cwd = decodeURIComponent(request.headers()['x-zerochat-project'] || '/left');
+        const base = { serverId: 'live-coordination', cwd, exit_on_close: false, servers: [], runs: [] };
+        let result = {};
+        if (method === 'initialize') {
+          result = {
+            protocolVersion: '2024-11-05', serverInfo: { name: 'ZeroChat', cwd },
+            heartbeatProjectLimit: 32, liveState: { ...base, jobs: [] }
+          };
+        } else if (method === 'zerochat/heartbeat') {
+          requests.push({ cwd, projects: params.projects });
+          if (requests.length === 1) {
+            announceFirstPulse();
+            await firstPulseGate;
+          }
+          result = {
+            ...base, rev: 'coord-' + requests.length, jobs: jobsFor(cwd),
+            project_states: (params.projects || []).map(path => ({ cwd: path, jobs: jobsFor(path) }))
+          };
+        }
+        await route.fulfill({ headers: CORS, json: { jsonrpc: '2.0', id, result } });
+      });
+      const [left, right] = await Promise.all([context.newPage(), context.newPage()]);
+      const open = async (page, cwd) => {
+        await page.goto(`http://127.0.0.1:${server.address().port}/zerochat.html`, { waitUntil: 'load' });
+        await waitForAppReady(page);
+        await page.evaluate(async ({ url, cwd }) => {
+          const manager = window.ChatMCP.manager;
+          manager.setInitialProject(cwd);
+          const result = await manager.connect({ url, token: 'live-token', reconcile: false });
+          if (!result.success) throw new Error(result.error);
+        }, { url, cwd });
+      };
+      await open(left, '/left');
+      await open(right, '/right');
+      await left.waitForFunction(() => [...window.ChatMCP.manager.livePeers.values()].some(peer => peer.cwd === '/right'));
+
+      const leftPulse = left.evaluate(() => window.ChatMCP.manager.runLivePulse());
+      await Promise.race([firstPulseStarted, leftPulse.then(() => assert.fail('La primera pestaña no consultó el latido'))]);
+      await right.evaluate(() => window.ChatMCP.manager.runLivePulse());
+      assert.deepEqual(requests, [{ cwd: '/left', projects: ['/right'] }]);
+      releaseFirstPulse();
+      await leftPulse;
+      await right.waitForFunction(() => window.ChatState.get('mcp').commandJobs[0]?.id === 2);
+      assert.equal(await left.evaluate(() => window.ChatState.get('mcp').commandJobs[0]?.id), 1);
+
+      await left.evaluate(() => window.ChatMCP.manager.stop());
+      await right.waitForFunction(() => window.ChatMCP.manager.livePeers.size === 0);
+      await right.evaluate(() => window.ChatMCP.manager.runLivePulse());
+      assert.deepEqual(requests[1], { cwd: '/right', projects: undefined });
+    } finally {
+      releaseFirstPulse();
+      await context.close();
+    }
   });
 });

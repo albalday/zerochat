@@ -685,6 +685,38 @@ test('ConversationService - durante un turno permite borrar chats inactivos, blo
   }
 });
 
+test('ConversationService - crea un chat vacío mientras está pendiente el guardado del arranque en servidor', async t => {
+  const mcp = State.get('mcp');
+  const sessions = State.get('sessions');
+  const messages = State.get('messages');
+  t.after(() => {
+    State.set('mcp', mcp);
+    State.set('sessions', sessions);
+    State.replaceMessages(messages);
+  });
+  const sessionId = 'server_start_pending';
+  State.replaceConversation({
+    sessionId,
+    messages: [{ id: 'm1', role: 'user', content: 'Ejecuta la tarea' }]
+  });
+  State.set('mcp', { serverRuns: [{ conversationId: sessionId, status: 'running', optimistic: true }] });
+  let release;
+  const gate = new Promise(resolve => { release = resolve; });
+  const save = t.mock.method(Storage, 'saveConversation', () => gate);
+  const options = appOptions();
+  const starting = ConversationService.saveCurrentSession(options, { serverRun: true });
+  try {
+    assert.equal(await ConversationService.createNewSession(options), true);
+    assert.notEqual(State.get('sessions').activeId, sessionId);
+    assert.equal(save.mock.callCount(), 1);
+    assert.equal(save.mock.calls[0].arguments[0].id, sessionId);
+    assert.equal(State.get('mcp').serverRuns[0].conversationId, sessionId);
+  } finally {
+    release({ saved: true });
+    await starting;
+  }
+});
+
 test('GenerationController - envío en modo servidor fija estado optimista antes de guardar/arrancar y lo revierte si falla', async t => {
   await clearConversations(Storage);
   const previousMcp = State.get('mcp');
