@@ -45,7 +45,7 @@ describe('Browser UI - ejecución en servidor', { concurrency: 2 }, () => {
         serverId: 'srv-run-mode-test',
         cwd: '/tmp/run',
         jobs: [],
-        exit_on_close: true,
+        exit_on_close: false,
         servers: [],
         runs: currentRuns,
         focus_run: currentFocusRun
@@ -196,6 +196,13 @@ describe('Browser UI - ejecución en servidor', { concurrency: 2 }, () => {
     await page.waitForFunction(id => window.ChatState.get('sessions').activeId === id, activeConvId);
     assert.equal(await page.locator('.server-run-live-wrapper').count(), 1);
 
+    const setHidden = hidden => page.evaluate(value => {
+      Object.defineProperty(document, 'hidden', { configurable: true, value });
+      Object.defineProperty(document, 'visibilityState', { configurable: true, value: value ? 'hidden' : 'visible' });
+      document.dispatchEvent(new Event('visibilitychange'));
+    }, hidden);
+    await setHidden(true);
+
     // La ejecución en el servidor se pausa pidiendo permiso de write_file (needs_input).
     const convRecord = savedConversations.get(activeConvId);
     convRecord.history.push(
@@ -220,7 +227,6 @@ describe('Browser UI - ejecución en servidor', { concurrency: 2 }, () => {
       status: 'needs_input',
       pending: { kind: 'tool_approval', text: 'write_file' }
     };
-    await page.evaluate(() => window.ChatMCP.manager.readLiveState());
     await page.waitForFunction(() => document.querySelector('.tool-card-auth-prompt .btn-auth-allow-once') !== null);
 
     const pausedView = await page.evaluate(id => ({
@@ -229,6 +235,7 @@ describe('Browser UI - ejecución en servidor', { concurrency: 2 }, () => {
       authPrompt: Boolean(document.querySelector('.tool-card-auth-prompt'))
     }), activeConvId);
     assert.deepEqual(pausedView, { liveWrapper: false, needsInputIcon: true, authPrompt: true });
+    await setHidden(false);
 
     // Al pulsar "Permitir una vez", retira el paso pausado y relanza la ejecución en el servidor con esa decisión.
     await page.locator('.tool-card-auth-prompt .btn-auth-allow-once').click();

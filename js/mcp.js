@@ -522,7 +522,6 @@
       this.liveWatchAbort = null;
       this.heartbeatLoop = null;
       this.heartbeatRefresh = null;
-      this.pageHidden = false;
       this.heartbeatRequestAbort = null;
       this.reconnectTimer = null;
       this.heartbeatCheckInFlight = false;
@@ -644,6 +643,7 @@
       getAgentCore().registry.unregisterProvider(LOCAL_PROVIDER_ID);
       getAgentCore().registry.unregisterProvider(EXTERNAL_PROVIDER_ID);
       this.client = null;
+      this.liveToolsRev = '';
     }
 
     /**
@@ -836,7 +836,6 @@
     /** Corta la espera del latido en curso para que la siguiente lectura empiece sin `since_rev`. */
     restartLiveWait() {
       this.liveStateRev = '';
-      this.liveToolsRev = '';
       this.heartbeatRequestAbort?.abort();
       if (this.liveWatchAbort) {
         this.liveWatchAbort.abort();
@@ -847,7 +846,7 @@
 
     scheduleLiveWatch() {
       const watch = this.liveWatchAbort;
-      if (!watch || this.heartbeatRefresh || (this.pageHidden && !getState().get('mcp').exitOnClose)) return;
+      if (!watch || this.heartbeatRefresh) return;
       if (this.isConnected()) {
         clearTimeout(this.reconnectTimer);
         this.reconnectTimer = null;
@@ -912,17 +911,8 @@
 
     /** Al volver a la pestaña se relee enseguida el estado vivo o se reconecta, en cualquier modo de servidor. */
     async onPageVisible() {
-      this.pageHidden = false;
       if (this.isConnected() || this.target) await this.sendHeartbeat();
       this.scheduleLiveWatch();
-    }
-
-    onPageHidden() {
-      this.pageHidden = true;
-      if (getState().get('mcp').exitOnClose) return;
-      clearTimeout(this.reconnectTimer);
-      this.reconnectTimer = null;
-      this.restartLiveWait();
     }
 
     /** Sondea el destino de la conexión con el token de la sesión. */
@@ -1077,7 +1067,8 @@
         const focusId = getState().get('sessions')?.activeId || null;
         const params = {
           log_seq: this.serverLogSeq,
-          ...(focusId ? { focus_conversation_id: focusId } : {})
+          ...(focusId ? { focus_conversation_id: focusId } : {}),
+          ...(this.liveToolsRev ? { since_tools_rev: this.liveToolsRev } : {})
         };
         try {
           const payload = await this.request('zerochat/heartbeat', params, { timeoutMs: HEARTBEAT_TIMEOUT_MS, signal: request.signal });

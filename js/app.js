@@ -765,10 +765,8 @@
         .catch(error => console.warn('[App] Could not open the requested conversation:', error));
     }
     // Al volver a la pestaña se relee enseguida el estado vivo del servidor local (o se reconecta).
-    if (document.visibilityState === 'hidden') MCP.manager.onPageHidden();
     document.addEventListener('visibilitychange', () => {
       if (document.visibilityState === 'visible') MCP.manager.onPageVisible();
-      else MCP.manager.onPageHidden();
     });
     ProfileCheck.start();
     updateNewTabLink();

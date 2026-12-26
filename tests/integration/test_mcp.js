@@ -508,12 +508,6 @@ test('MCP - el latido periódico y la vuelta a la pestaña funcionan igual con y
   try {
     assert.equal((await manager.connect({ url: 'http://127.0.0.1:6388', token: 'tok' })).success, true);
     assert.notEqual(manager.liveWatchAbort, null, 'sin auto-cierre también hay seguimiento activo');
-    const visibleWatch = manager.liveWatchAbort;
-    manager.onPageHidden();
-    assert.equal(visibleWatch.signal.aborted, true);
-    await manager.heartbeatLoop;
-    assert.equal(manager.heartbeatLoop, null);
-
     // Otra pestaña cambia el directorio: se ve al volver a esta sin esperar al siguiente tick.
     state.live = { ...state.live, cwd: '/otro' };
     const beatsBefore = state.beats || 0;
@@ -534,9 +528,6 @@ test('MCP - el latido periódico y la vuelta a la pestaña funcionan igual con y
     state.live = { ...state.live, exit_on_close: true };
     await manager.connect({ url: 'http://127.0.0.1:6388' });
     assert.notEqual(manager.liveWatchAbort, null);
-    const watchdog = manager.liveWatchAbort;
-    manager.onPageHidden();
-    assert.equal(watchdog.signal.aborted, false);
     const beats = state.beats || 0;
     await manager.onPageVisible();
     assert.ok(state.beats > beats);
@@ -913,6 +904,7 @@ test('MCP - startServerRun, cancelServerRun y readLiveState con focus_conversati
   let heartbeatResponse = {
     ok: true,
     rev: 'rev_1',
+    externalToolsRev: 'tools_1',
     exit_on_close: false,
     runs: [{ conversation_id: 'conv_srv_1', run_id: 'run_srv_1', status: 'running' }],
     focus_run: { conversation_id: 'conv_srv_1', run_id: 'run_srv_1', status: 'running', step_text: 'step 1' }
@@ -968,6 +960,7 @@ test('MCP - startServerRun, cancelServerRun y readLiveState con focus_conversati
     // Al cambiar de conversación y volver, sigue manteniendo el seguimiento activo único.
     ChatState.set('sessions', { activeId: 'conv_otra', list: [] });
     await manager.readLiveState();
+    assert.deepEqual(calls[2].params, { log_seq: 0, focus_conversation_id: 'conv_otra', since_tools_rev: 'tools_1' });
     assert.notEqual(manager.liveWatchAbort, null);
     ChatState.set('sessions', { activeId: 'conv_srv_1', list: [] });
     await manager.readLiveState();
