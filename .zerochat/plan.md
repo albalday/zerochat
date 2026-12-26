@@ -44,6 +44,15 @@ Done when: las refactorizaciones del hito están aplicadas, las pruebas aplicabl
 - [x] M123-T5 Unificar en un helper local la inserción del turno sintético Continue de Gemini en js/providers.js y derivar de una única definición los campos y validadores de entorno de proyecto en py/storage/db.py (F-02, F-05) (2026-12-25)
 - [x] M123-T6 Sustituir las esperas por reloj en tests/unit/test_storage.js, tests/integration/test_conversation_service.js y tests/infrastructure/py/test_semaphore.py por sincronización determinista (F-10) (2026-12-25)
 - [x] M123-T7 Auditoría de simplificación arquitectónica de ocho áreas y síntesis transversal (2026-12-25)
+- [ ] M123-T8 Unificar registro de herramientas locales y manejadores en py/tools/registry.py y adaptar errores RPC en py/server/rpc.py (6A, 6C)
+- [ ] M123-T9 Compartir transacción interna de escritura y vinculación de blobs entre save_conversation y append_conversation_messages en py/storage/db.py (4B)
+- [ ] M123-T10 Declarar acciones de autorización en un solo punto, unificar vista de imágenes (web/RAG/MCP) y acciones de cabecera MCP en js/tool-cards.js (3A, 3B, 3C)
+- [ ] M123-T11 Unificar recorrido e hidratación de imágenes navegador/runner, resolución única de claves en js/profile-repository.js, barrido único al borrar mensajes y prefijo confirmado en js/storage.js (4A, 4D, 4E, 4F)
+- [ ] M123-T12 Retirar movimiento CSS anulado e is-new-message, mover preferencias laterales a sidebar.css limpiando selectores muertos y retirar box-sizing redundantes (1A, 1B, 1F)
+- [ ] M123-T13 Derivar referencias DOM con data-ref en js/app.js, simplificar selector de aviso en js/ui-dialogs.js, refactorizar notificaciones/secretos en js/ui-settings.js y transiciones en js/ui-project-panel.js (2A, 2B, 2D, 2E, 2F)
+- [ ] M123-T14 Declarar capacidades por diferencia, compartir lectura de catálogos y puntos de caché en js/providers.js, y unificar estadísticas de llamada en js/api.js (5B, 5C, 5D)
+- [ ] M123-T15 Unificar secuencia buildPayload en js/providers.js para compartir orden y decisiones comunes con Messages API (5A)
+- [ ] M123-T16 Simplificar ciclo de vida de Chromium con appPage en tests/browser/, respuestas rpcResult en test_mcp.js y limpieza use_patch en tests/infrastructure/py/ (8.1, 8.2, 8.3)
 
 ## M124 Auditoría de simplificación de ZeroChat: closed 2026-12-25
 
