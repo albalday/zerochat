@@ -99,53 +99,6 @@
     })
   };
 
-  function createImageLiveCard(args, ui) {
-    const card = ui.createCardWrapper();
-    const url = getUrlArg(args);
-    card.innerHTML = getCards().renderCardHtml({
-      className: 'web-request-card image-request-card',
-      titleHtml: `<span>${escapeHtml(ui.t('tool_image_title'))}</span>`,
-      badgeHtml: `<span class="tool-card-badge status-loading">${ui.SPINNER_SVG} <span>${escapeHtml(ui.t('tool_badge_downloading'))}</span></span>`,
-      bodyHtml: `<div class="tool-card-result"><div class="url-badge"><a href="${Utils.sanitizeUrl(url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(url)}</a></div><div class="web-image-result"></div></div>`
-    });
-    return card;
-  }
-
-  function updateImageLiveCard(card, _args, result, elapsedMs, ui) {
-    const success = result.success !== false && !result.error;
-    getCards().renderStatusBadge(card.querySelector('.tool-card-badge'), success, ui.t(success ? 'tool_status_success' : 'tool_status_error', { ms: elapsedMs }));
-    const resultDiv = card.querySelector('.web-image-result');
-    Utils.setText(resultDiv, success ? `${result.mimeType || 'image'} · ${Utils.formatBytes(result.byteSize || 0)}` : result.error || '');
-    if (success && result.dataUrl) {
-      const figure = card.ownerDocument.createElement('figure');
-      figure.className = 'rag-image-preview';
-      const img = card.ownerDocument.createElement('img');
-      img.className = 'rag-image-thumb';
-      img.src = result.dataUrl;
-      img.alt = result.fileName || result.url || ui.t('tool_image_title');
-      img.loading = 'lazy';
-      img.decoding = 'async';
-      Utils.makeImageOpenable(img, result.dataUrl, ui.t('image_open_tab'));
-      figure.appendChild(img);
-      resultDiv.appendChild(figure);
-    }
-  }
-
-  function renderImageHistoricalCard(args, message, ui) {
-    const card = createImageLiveCard(args, ui);
-    const imgData = message?.images?.find(item => item?.dataUrl);
-    const success = Boolean(imgData) || (typeof message?.content === 'string' && message.content.startsWith(IMAGE_SUCCESS_MODEL_PREFIX));
-    const result = {
-      success,
-      url: imgData?.url || getUrlArg(args),
-      mimeType: imgData?.mimeType,
-      byteSize: imgData?.byteSize,
-      dataUrl: imgData?.dataUrl
-    };
-    updateImageLiveCard(card, args, result, 0, ui);
-    return card;
-  }
-
   const downloadImage = {
     definition: {
       name: 'download_image',
@@ -162,11 +115,25 @@
         : JSON.stringify(result)),
       toMarkdown: args => `> **download_image**\n> URL: "${getUrlArg(args)}"\n\n`
     },
-    view: {
-      createLiveCard: createImageLiveCard,
-      updateLiveCard: updateImageLiveCard,
-      renderHistoricalCard: renderImageHistoricalCard
-    }
+    view: getCards().createImageResultView({
+      cardClass: 'web-request-card image-request-card',
+      titleKey: 'tool_image_title',
+      badgeKey: 'tool_badge_downloading',
+      resultClass: 'web-image-result',
+      referenceHtml: args => {
+        const url = getUrlArg(args);
+        return `<div class="url-badge"><a href="${Utils.sanitizeUrl(url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(url)}</a></div>`;
+      },
+      summary: result => `${result.mimeType || 'image'} · ${Utils.formatBytes(result.byteSize || 0)}`,
+      alt: (result, ui) => result.fileName || result.url || ui.t('tool_image_title'),
+      recover: (args, message, imgData) => ({
+        success: Boolean(imgData) || (typeof message?.content === 'string' && message.content.startsWith(IMAGE_SUCCESS_MODEL_PREFIX)),
+        url: imgData?.url || getUrlArg(args),
+        mimeType: imgData?.mimeType,
+        byteSize: imgData?.byteSize,
+        dataUrl: imgData?.dataUrl
+      })
+    })
   };
 
   return [searchWeb, fetchWebPage, downloadImage];

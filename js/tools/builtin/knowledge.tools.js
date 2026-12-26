@@ -139,54 +139,6 @@
     });
   }
 
-  function createImageLiveCard(args, ui) {
-    const card = ui.createCardWrapper();
-    card.innerHTML = getCards().renderCardHtml({
-      titleHtml: `<span>${escapeHtml(ui.t('tool_rag_image_title'))}</span>`,
-      badgeHtml: `<span class="tool-card-badge status-loading">${ui.SPINNER_SVG} <span>${escapeHtml(ui.t('tool_badge_executing'))}</span></span>`,
-      bodyHtml: `<div class="tool-card-result"><code>${escapeHtml(args.ref || '')}</code><div class="rag-image-result"></div></div>`
-    });
-    return card;
-  }
-
-  function updateImageLiveCard(card, _args, result, elapsedMs, ui) {
-    const success = result.success !== false && !result.error;
-    getCards().renderStatusBadge(card.querySelector('.tool-card-badge'), success, ui.t(success ? 'tool_status_success' : 'tool_status_error', { ms: elapsedMs }));
-    const resultDiv = card.querySelector('.rag-image-result');
-    Utils.setText(resultDiv, success ? result.label || result.imageRef || '' : result.error || '');
-    if (success && result.dataUrl) {
-      const figure = card.ownerDocument.createElement('figure');
-      figure.className = 'rag-image-preview';
-      const img = card.ownerDocument.createElement('img');
-      img.className = 'rag-image-thumb';
-      img.src = result.dataUrl;
-      img.alt = result.label || result.imageRef || ui.t('tool_rag_image_title');
-      img.loading = 'lazy';
-      img.decoding = 'async';
-      Utils.makeImageOpenable(img, result.dataUrl, ui.t('image_open_tab'));
-      figure.appendChild(img);
-      resultDiv.appendChild(figure);
-    }
-  }
-
-  function renderImageHistoricalCard(args, message, ui) {
-    const card = createImageLiveCard(args, ui);
-    const imgData = message?.images?.find(item => item?.dataUrl);
-    let saved = {};
-    try {
-      saved = JSON.parse(message?.content || '{}') || {};
-    } catch (_) { /* contenido que no es JSON: un error de texto */ }
-    const result = {
-      success: Boolean(imgData) || saved.success === true,
-      imageRef: imgData?.imageRef || saved.ref || args.ref,
-      label: saved.label,
-      error: saved.error,
-      dataUrl: imgData?.dataUrl
-    };
-    updateImageLiveCard(card, args, result, 0, ui);
-    return card;
-  }
-
   const knowledgeImage = {
     definition: {
       name: 'knowledge_image',
@@ -210,11 +162,27 @@
         ? `> **knowledge_image** (${result.imageRef})\n\n`
         : `> **knowledge_image** (${args.ref || ''}) · ${result.error || 'Error'}\n\n`)
     },
-    view: {
-      createLiveCard: createImageLiveCard,
-      updateLiveCard: updateImageLiveCard,
-      renderHistoricalCard: renderImageHistoricalCard
-    }
+    view: getCards().createImageResultView({
+      titleKey: 'tool_rag_image_title',
+      badgeKey: 'tool_badge_executing',
+      resultClass: 'rag-image-result',
+      referenceHtml: args => `<code>${escapeHtml(args.ref || '')}</code>`,
+      summary: result => result.label || result.imageRef || '',
+      alt: (result, ui) => result.label || result.imageRef || ui.t('tool_rag_image_title'),
+      recover: (args, message, imgData) => {
+        let saved = {};
+        try {
+          saved = JSON.parse(message?.content || '{}') || {};
+        } catch (_) { /* contenido que no es JSON: un error de texto */ }
+        return {
+          success: Boolean(imgData) || saved.success === true,
+          imageRef: imgData?.imageRef || saved.ref || args.ref,
+          label: saved.label,
+          error: saved.error,
+          dataUrl: imgData?.dataUrl
+        };
+      }
+    })
   };
 
   return [knowledgeSearch, knowledgeDocuments, knowledgeRead, knowledgeImage];

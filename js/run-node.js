@@ -62,6 +62,7 @@
       createMcpToolView: () => null,
       createWebRequestView: () => ({ createLiveCard: () => null, updateLiveCard: () => null }),
       createTextResultView: () => ({ createLiveCard: () => null, updateLiveCard: () => null }),
+      createImageResultView: () => ({ createLiveCard: () => null, updateLiveCard: () => null, renderHistoricalCard: () => null }),
       renderCardHtml: () => '',
       renderStatusBadge: () => {}
     };

@@ -203,20 +203,90 @@
     };
   }
 
-  function appendMcpScreenshot(card, dataUrl, t) {
-    const figure = card.ownerDocument.createElement('figure');
-    figure.className = 'mcp-screenshot-preview';
-    const image = card.ownerDocument.createElement('img');
-    image.className = 'mcp-screenshot-image';
+  function appendImageFigure(container, { dataUrl, figureClass, imageClass, alt, caption, openTitle }) {
+    const doc = container.ownerDocument;
+    const figure = doc.createElement('figure');
+    figure.className = figureClass;
+    const image = doc.createElement('img');
+    image.className = imageClass;
     image.src = dataUrl;
-    image.alt = t('mcp_screenshot_alt');
+    image.alt = alt;
     image.loading = 'lazy';
     image.decoding = 'async';
-    Utils.makeImageOpenable(image, dataUrl, t('image_open_tab'));
-    const caption = card.ownerDocument.createElement('figcaption');
-    caption.textContent = t('mcp_screenshot_caption');
-    figure.append(image, caption);
-    card.querySelector('.tool-card-result').appendChild(figure);
+    Utils.makeImageOpenable(image, dataUrl, openTitle);
+    figure.appendChild(image);
+    if (caption) {
+      const figcaption = doc.createElement('figcaption');
+      figcaption.textContent = caption;
+      figure.appendChild(figcaption);
+    }
+    container.appendChild(figure);
+  }
+
+  /** Vista común de herramientas que devuelven una imagen (descarga web o imagen de conocimiento). */
+  function createImageResultView({ cardClass = '', titleKey, badgeKey, resultClass, referenceHtml, summary, alt, recover }) {
+    const createLiveCard = (args, ui) => {
+      const card = ui.createCardWrapper();
+      card.innerHTML = renderCardHtml({
+        className: cardClass,
+        titleHtml: `<span>${escapeHtml(ui.t(titleKey))}</span>`,
+        badgeHtml: `<span class="tool-card-badge status-loading">${ui.SPINNER_SVG} <span>${escapeHtml(ui.t(badgeKey))}</span></span>`,
+        bodyHtml: `<div class="tool-card-result">${referenceHtml(args)}<div class="${resultClass}"></div></div>`
+      });
+      return card;
+    };
+    const updateLiveCard = (card, _args, result, elapsedMs, ui) => {
+      const success = isSuccessResult(result);
+      renderStatusBadge(card.querySelector('.tool-card-badge'), success, ui.t(success ? 'tool_status_success' : 'tool_status_error', { ms: elapsedMs }));
+      const resultDiv = card.querySelector(`.${resultClass}`);
+      Utils.setText(resultDiv, success ? summary(result) : result.error || '');
+      if (success && result.dataUrl) {
+        appendImageFigure(resultDiv, {
+          dataUrl: result.dataUrl,
+          figureClass: 'rag-image-preview',
+          imageClass: 'rag-image-thumb',
+          alt: alt(result, ui),
+          openTitle: ui.t('image_open_tab')
+        });
+      }
+    };
+    return {
+      createLiveCard,
+      updateLiveCard,
+      renderHistoricalCard(args, message, ui) {
+        const card = createLiveCard(args, ui);
+        const imgData = message?.images?.find(item => item?.dataUrl);
+        updateLiveCard(card, args, recover(args, message, imgData), 0, ui);
+        return card;
+      }
+    };
+  }
+
+  function appendMcpScreenshot(card, dataUrl, t) {
+    appendImageFigure(card.querySelector('.tool-card-result'), {
+      dataUrl,
+      figureClass: 'mcp-screenshot-preview',
+      imageClass: 'mcp-screenshot-image',
+      alt: t('mcp_screenshot_alt'),
+      caption: t('mcp_screenshot_caption'),
+      openTitle: t('image_open_tab')
+    });
+  }
+
+  function prependHeaderAction(card, { className, icon, title, label, onClick }) {
+    if (card.querySelector(`.${className}`)) return;
+    const actions = card.querySelector('.tool-card-header-actions');
+    if (!actions) return;
+    const btn = card.ownerDocument.createElement('button');
+    btn.type = 'button';
+    btn.className = className;
+    btn.title = title;
+    Utils.setTrustedHtml(btn, `${Icons.get(icon, { size: 12 })} <span>${escapeHtml(label)}</span>`);
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      onClick();
+    });
+    actions.prepend(btn);
   }
 
   function appendFilePreviewAction(card, args, t) {
@@ -224,21 +294,13 @@
     const content = typeof args?.content === 'string' ? args.content : '';
     if (!path || !content) return;
     if (!Utils.isPreviewable(path.match(/\.([^./\\]+)$/)?.[1])) return;
-
-    if (card.querySelector('.btn-file-preview')) return;
-    const actions = card.querySelector('.tool-card-header-actions');
-    if (!actions) return;
-
-    const btn = card.ownerDocument.createElement('button');
-    btn.type = 'button';
-    btn.className = 'btn-file-preview';
-    btn.title = t('tool_preview_file_title');
-    Utils.setTrustedHtml(btn, `${Icons.get('external-link', { size: 12 })} <span>${escapeHtml(t('tool_preview_file_btn'))}</span>`);
-    btn.addEventListener('click', (e) => {
-      e.stopPropagation();
-      Utils.openDocumentInNewTab(content);
+    prependHeaderAction(card, {
+      className: 'btn-file-preview',
+      icon: 'external-link',
+      title: t('tool_preview_file_title'),
+      label: t('tool_preview_file_btn'),
+      onClick: () => Utils.openDocumentInNewTab(content)
     });
-    actions.prepend(btn);
   }
 
   /** Ruta absoluta que devuelve write_file/edit_file del servidor local; '' si el resultado no la trae. */
@@ -273,30 +335,24 @@
   function appendFileDiffAction(card, resultText, t) {
     const path = getWrittenFilePath(resultText);
     if (!path) return;
-
-    if (card.querySelector('.btn-file-diff')) return;
-    const actions = card.querySelector('.tool-card-header-actions');
-    if (!actions) return;
-
-    const btn = card.ownerDocument.createElement('button');
-    btn.type = 'button';
-    btn.className = 'btn-file-diff';
-    btn.title = t('tool_diff_file_title');
-    Utils.setTrustedHtml(btn, `${Icons.get('git-branch', { size: 12 })} <span>${escapeHtml(t('tool_diff_file_btn'))}</span>`);
-    btn.addEventListener('click', async (e) => {
-      e.stopPropagation();
-      const manager = getMcp().manager;
-      if (!manager.isConnected()) {
-        await getDialogs().alert(t('tool_diff_file_no_backend'));
-        return;
-      }
-      try {
-        await openFileDiff(manager, path, t);
-      } catch (err) {
-        await getDialogs().alert(err?.message || String(err));
+    prependHeaderAction(card, {
+      className: 'btn-file-diff',
+      icon: 'git-branch',
+      title: t('tool_diff_file_title'),
+      label: t('tool_diff_file_btn'),
+      onClick: async () => {
+        const manager = getMcp().manager;
+        if (!manager.isConnected()) {
+          await getDialogs().alert(t('tool_diff_file_no_backend'));
+          return;
+        }
+        try {
+          await openFileDiff(manager, path, t);
+        } catch (err) {
+          await getDialogs().alert(err?.message || String(err));
+        }
       }
     });
-    actions.prepend(btn);
   }
 
   /** Vista de tarjeta de una herramienta MCP; `offersFileDiff` añade el botón Diff a sus resultados. */
@@ -317,6 +373,15 @@
       return card;
     };
 
+    const attachResultExtras = (card, args, resultText, screenshot, ui, allowActions) => {
+      if (allowActions) {
+        appendFilePreviewAction(card, args, ui.t);
+        if (offersFileDiff) appendFileDiffAction(card, resultText, ui.t);
+      }
+      if (screenshot) appendMcpScreenshot(card, screenshot, ui.t);
+      return Boolean(screenshot);
+    };
+
     return {
       createLiveCard: (args, ui) => {
         const running = `${ui.SPINNER_SVG} <span>${ui.t('tool_badge_executing')}</span>`;
@@ -332,23 +397,13 @@
         const mcpResults = getMcpResults();
         const resultText = mcpResults.getResultText(result);
         card.querySelector('.tool-card-result').innerHTML = codeBlock(resultText);
-        if (isSuccess) {
-          appendFilePreviewAction(card, args, ui.t);
-          if (offersFileDiff) appendFileDiffAction(card, resultText, ui.t);
-        }
-        const screenshot = mcpResults.getSafeMcpImageDataUrl(result);
-        if (!screenshot) return false;
-        appendMcpScreenshot(card, screenshot, ui.t);
-        return true;
+        return attachResultExtras(card, args, resultText, mcpResults.getSafeMcpImageDataUrl(result), ui, isSuccess);
       },
       renderHistoricalCard: (args, message, ui) => {
         const out = typeof message?.content === 'string' ? message.content : (message?.content ? JSON.stringify(message.content, null, 2) : '');
         const badge = `<span class="tool-card-badge status-success">${ui.CHECK_SVG} <span>${ui.t('tool_status_success')}</span></span>`;
         const card = renderCard(args, codeBlock(out), badge, ui, true);
-        appendFilePreviewAction(card, args, ui.t);
-        if (offersFileDiff) appendFileDiffAction(card, out, ui.t);
-        const screenshot = getMcpResults().getSafeMcpImageFromMessage(message);
-        if (screenshot) appendMcpScreenshot(card, screenshot, ui.t);
+        attachResultExtras(card, args, out, getMcpResults().getSafeMcpImageFromMessage(message), ui, true);
         return card;
       }
     };
@@ -567,13 +622,35 @@
     }
 
     const ruleOffer = options.ruleOffer;
+    const decisionActions = new Map();
+    const actionButton = (actionKey, { className, icon, label, title = label, attrs = '', resolveDecision }) => {
+      decisionActions.set(actionKey, resolveDecision);
+      return `<button type="button" class="btn-auth-action ${className}" data-auth-action="${actionKey}"${attrs} title="${escapeHtml(title)}">${icon} <span>${escapeHtml(label)}</span></button>`;
+    };
+    const isValidCommandLine = line => Boolean(line)
+      && !/[;&|<>\n\r]/.test(line)
+      && !/^(ask|deny)\s*:/i.test(line)
+      && Boolean(line.replace(/^allow\s*:/i, '').trim());
+    let cmdInput = null;
+    const commandLine = () => cmdInput?.value.trim() || '';
+
     let contextualButtonsHtml = '';
     if (ruleOffer?.type === 'command') {
       // Con "cd <dir> && git status" (o "cd <dir> ; git status") se ofrece autorizar el patrón "git status *", no cd. Cada botón concede la línea
       // de la caja (editable) con su alcance: esta sesión, este proyecto o todos los proyectos.
       const patternLabel = escapeHtml(t('tool_auth_cmd_pattern_label'));
       const inspectLabel = escapeHtml(t('tool_auth_cmd_inspect_title'));
-      const scopeButton = (decision, icon, label, title) => `<button type="button" class="btn-auth-action btn-auth-allow-cmd" data-decision="${decision}" title="${escapeHtml(title)}">${icon} <span>${escapeHtml(label)}</span></button>`;
+      const scopeButton = (decision, icon, label, title) => actionButton(`cmd:${decision}`, {
+        className: 'btn-auth-allow-cmd',
+        icon,
+        label,
+        title,
+        attrs: ` data-decision="${decision}"`,
+        resolveDecision: () => {
+          const line = commandLine();
+          return isValidCommandLine(line) ? { decision, commandPattern: line } : null;
+        }
+      });
       const presetRow = ruleOffer.family ? `
           <div class="tool-auth-cmd-presets" role="group" aria-label="${escapeHtml(t('tool_auth_cmd_presets_label'))}">
             <button type="button" class="btn-auth-cmd-preset" data-pattern="${escapeHtml(ruleOffer.command)}" aria-pressed="true"><code>${escapeHtml(ruleOffer.command)}</code></button>
@@ -596,27 +673,55 @@
       const rule = ruleOffer.directoryRule;
       const folderPath = rule.slice(rule.indexOf(':') + 1).replace(/\/\*\*$/, '');
       const folder = folderPath.split('/').filter(Boolean).pop() || folderPath;
-      contextualButtonsHtml = `
-        <button type="button" class="btn-auth-action btn-auth-allow-path" title="${escapeHtml(t('tool_auth_allow_path_title', { rule }))}">${SHIELD_SVG} <span>${escapeHtml(t('tool_auth_allow_path_btn', { access: ruleOffer.access, folder }))}</span></button>
-      `;
+      contextualButtonsHtml = actionButton('allow_path', {
+        className: 'btn-auth-allow-path',
+        icon: SHIELD_SVG,
+        label: t('tool_auth_allow_path_btn', { access: ruleOffer.access, folder }),
+        title: t('tool_auth_allow_path_title', { rule }),
+        resolveDecision: () => ({ decision: 'allow_always', directoryRule: rule })
+      });
     }
 
-    let serverButtonHtml = '';
     const isToolOffer = ruleOffer?.type === 'tool';
-    if (isToolOffer && ruleOffer.serverId) {
-      const sLabel = ruleOffer.serverId;
-      serverButtonHtml = `
-        <button type="button" class="btn-auth-action btn-auth-allow-server" title="${escapeHtml(t('tool_auth_allow_server_title', { server: sLabel }))}">${SERVER_SVG} <span>${escapeHtml(t('tool_auth_allow_server_btn', { server: sLabel }))}</span></button>
-      `;
-    }
+    const serverButtonHtml = isToolOffer && ruleOffer.serverId
+      ? actionButton('allow_server', {
+        className: 'btn-auth-allow-server',
+        icon: SERVER_SVG,
+        label: t('tool_auth_allow_server_btn', { server: ruleOffer.serverId }),
+        title: t('tool_auth_allow_server_title', { server: ruleOffer.serverId }),
+        resolveDecision: () => ({ decision: 'allow_server_always' })
+      })
+      : '';
 
     const isCommandTool = toolName === 'run_command';
     const sessionLabel = t(isCommandTool ? 'tool_auth_allow_cmd_all_session' : 'tool_auth_allow_session');
-    const sessionTitle = escapeHtml(isCommandTool ? t('tool_auth_allow_cmd_all_session_title') : sessionLabel);
-    const allowSessionButtonHtml = `<button type="button" class="btn-auth-action btn-auth-allow-session" title="${sessionTitle}">${CLOCK_SVG} <span>${escapeHtml(sessionLabel)}</span></button>`;
+    const allowSessionButtonHtml = actionButton('allow_session', {
+      className: 'btn-auth-allow-session',
+      icon: CLOCK_SVG,
+      label: sessionLabel,
+      title: isCommandTool ? t('tool_auth_allow_cmd_all_session_title') : sessionLabel,
+      resolveDecision: () => 'allow_session'
+    });
     const allowAlwaysButtonHtml = isToolOffer
-      ? `<button type="button" class="btn-auth-action btn-auth-allow-always" title="${escapeHtml(t('tool_auth_allow_always'))}">${SHIELD_SVG} <span>${t('tool_auth_allow_always')}</span></button>`
+      ? actionButton('allow_always', {
+        className: 'btn-auth-allow-always',
+        icon: SHIELD_SVG,
+        label: t('tool_auth_allow_always'),
+        resolveDecision: () => 'allow_always'
+      })
       : '';
+    const allowOnceButtonHtml = actionButton('allow_once', {
+      className: 'btn-auth-allow-once',
+      icon: CHECK_SVG,
+      label: t('tool_auth_allow_once'),
+      resolveDecision: () => 'allow_once'
+    });
+    const denyButtonHtml = actionButton('deny', {
+      className: 'btn-auth-deny',
+      icon: ERROR_SVG,
+      label: t('tool_auth_deny'),
+      resolveDecision: () => 'deny'
+    });
 
     const morePermissionsLabel = t('tool_auth_more_permissions');
     const morePermissionsTitle = escapeHtml(t('tool_auth_more_permissions_title'));
@@ -629,7 +734,7 @@
         <p class="tool-auth-desc">${t('tool_auth_desc')}</p>
       </div>
       <div class="tool-auth-actions">
-        <button type="button" class="btn-auth-action btn-auth-allow-once" title="${escapeHtml(t('tool_auth_allow_once'))}">${CHECK_SVG} <span>${t('tool_auth_allow_once')}</span></button>
+        ${allowOnceButtonHtml}
         <div class="tool-auth-more">
           <button type="button" class="btn-auth-action btn-auth-more" title="${morePermissionsTitle}" aria-label="${morePermissionsTitle}" aria-expanded="false">${CHEVRON_SVG} <span class="btn-auth-more-label">${morePermissionsLabel}</span></button>
           <div class="tool-auth-more-menu" role="group" aria-label="${morePermissionsTitle}" hidden>
@@ -639,7 +744,7 @@
             ${serverButtonHtml}
           </div>
         </div>
-        <button type="button" class="btn-auth-action btn-auth-deny" title="${escapeHtml(t('tool_auth_deny'))}">${ERROR_SVG} <span>${t('tool_auth_deny')}</span></button>
+        ${denyButtonHtml}
       </div>
     `;
     keepAuthorizationVisible(cardEl);
@@ -694,14 +799,19 @@
         resolve(decision);
       };
 
-      const btnAllowOnce = authPromptEl.querySelector('.btn-auth-allow-once');
-      const btnAllowSession = authPromptEl.querySelector('.btn-auth-allow-session');
-      const btnAllowAlways = authPromptEl.querySelector('.btn-auth-allow-always');
-      const btnAllowServer = authPromptEl.querySelector('.btn-auth-allow-server');
-      const btnAllowPath = authPromptEl.querySelector('.btn-auth-allow-path');
-      const btnDeny = authPromptEl.querySelector('.btn-auth-deny');
       const btnMore = authPromptEl.querySelector('.btn-auth-more');
       const moreMenu = authPromptEl.querySelector('.tool-auth-more-menu');
+
+      // Captura antes del stopPropagation de moreMenu: un único punto de despacho para todos los botones de decisión.
+      authPromptEl.addEventListener('click', (e) => {
+        const btn = e.target.closest?.('button[data-auth-action]');
+        if (!btn || !authPromptEl.contains(btn) || btn.disabled) return;
+        const resolver = decisionActions.get(btn.dataset.authAction);
+        if (!resolver) return;
+        e.stopPropagation();
+        const decision = resolver();
+        if (decision != null) handleDecision(decision);
+      }, true);
 
       btnMore?.addEventListener('click', (e) => {
         e.stopPropagation();
@@ -715,38 +825,10 @@
       });
       moreMenu?.addEventListener('click', (e) => e.stopPropagation());
 
-      btnAllowOnce?.addEventListener('click', (e) => {
-        e.stopPropagation();
-        handleDecision('allow_once');
-      });
-
-      btnAllowSession?.addEventListener('click', (e) => {
-        e.stopPropagation();
-        handleDecision('allow_session');
-      });
-
-      btnAllowAlways?.addEventListener('click', (e) => {
-        e.stopPropagation();
-        handleDecision('allow_always');
-      });
-
-      btnAllowServer?.addEventListener('click', (e) => {
-        e.stopPropagation();
-        handleDecision({
-          decision: 'allow_server_always'
-        });
-      });
-
-      const cmdInput = authPromptEl.querySelector('.tool-auth-cmd-input');
+      cmdInput = authPromptEl.querySelector('.tool-auth-cmd-input');
       const inspectBtn = authPromptEl.querySelector('.btn-auth-cmd-inspect');
       const cmdButtons = [...authPromptEl.querySelectorAll('.btn-auth-allow-cmd')];
       const presetButtons = [...authPromptEl.querySelectorAll('.btn-auth-cmd-preset')];
-      // Admite expresiones glob con '*' en cualquier posición (incluido '*'); el backend valida el resto.
-      const commandLine = () => cmdInput?.value.trim() || '';
-      const isValidCommandLine = line => Boolean(line)
-        && !/[;&|<>\n\r]/.test(line)
-        && !/^(ask|deny)\s*:/i.test(line)
-        && Boolean(line.replace(/^allow\s*:/i, '').trim());
       const syncInspectVisibility = () => {
         if (!cmdInput || !inspectBtn) return;
         inspectBtn.hidden = cmdInput.scrollWidth <= cmdInput.clientWidth + 1;
@@ -779,22 +861,6 @@
         if (e.key === 'Enter') e.preventDefault();
       });
       syncCommandLine();
-      cmdButtons.forEach(button => button.addEventListener('click', (e) => {
-        e.stopPropagation();
-        const line = commandLine();
-        if (!isValidCommandLine(line)) return;
-        handleDecision({ decision: button.dataset.decision, commandPattern: line });
-      }));
-
-      btnAllowPath?.addEventListener('click', (e) => {
-        e.stopPropagation();
-        handleDecision({ decision: 'allow_always', directoryRule: ruleOffer.directoryRule });
-      });
-
-      btnDeny?.addEventListener('click', (e) => {
-        e.stopPropagation();
-        handleDecision('deny');
-      });
 
       let abortHandler = null;
       if (signal) {
@@ -850,6 +916,7 @@
     getUrlArg,
     createWebRequestView,
     createTextResultView,
+    createImageResultView,
     createMcpToolView,
     createLiveToolCard,
     updateLiveToolCard,
