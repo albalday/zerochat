@@ -46,6 +46,21 @@ class StorageEngineTest(unittest.TestCase):
             self.assertNotEqual(zerochat.get_server_id(), first_id)
         self.assertEqual(zerochat.get_server_id(), first_id)
 
+    def test_reemplazar_sqlite_invalida_la_identidad_y_las_instantaneas(self):
+        first_id = zerochat.get_server_id()
+        before = zerochat.list_conversation_changes("")
+        replacement = self.storage_dir / "replacement.db"
+        replacement.touch(mode=0o644)
+        replacement.replace(self.db_path)
+
+        self.assertNotEqual(zerochat.get_server_id(), first_id)
+        after = zerochat.list_conversation_changes(before["snapshot"])
+        self.assertNotEqual(after["snapshot"], before["snapshot"])
+        self.assertEqual(after["conversations"], [])
+        self.assertNotIn("deletedIds", after)
+        if os.name != "nt":
+            self.assertEqual(stat.S_IMODE(self.db_path.stat().st_mode), 0o600)
+
     def test_guardar_listar_recuperar_actualizar_y_borrar_perfil_general(self):
         sample = {
             "name": "OpenAI GPT-4o",

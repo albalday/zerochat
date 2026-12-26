@@ -26,7 +26,7 @@ from storage.obfuscation import obfuscate_secret, reveal_secret
 
 # Persistencia local de zerochat.py con SQLite embebido para perfiles de conexión generales y conversaciones.
 _STORAGE_LOCK = threading.RLock()
-_INITIALIZED_DB: Path | None = None
+_INITIALIZED_DB: tuple[Path, int, int] | None = None
 _CACHED_SERVER_ID: str | None = None
 _CONVERSATION_SNAPSHOTS: dict[str, dict[str, dict]] = {}
 _MAX_CONVERSATION_SNAPSHOTS = 4
@@ -184,6 +184,14 @@ def get_storage_db_path() -> Path:
     return get_storage_dir() / "zerochat.db"
 
 
+def _storage_identity(db_path: Path) -> tuple[Path, int, int] | None:
+    try:
+        info = db_path.stat()
+    except FileNotFoundError:
+        return None
+    return db_path, info.st_dev, info.st_ino
+
+
 def _secure_db_files(db_path: Path):
     """Garantiza permisos 0600 en el archivo SQLite y sus auxiliares de journaling en POSIX."""
     if os.name == "nt":
@@ -223,16 +231,22 @@ def open_storage():
     global _INITIALIZED_DB, _CACHED_SERVER_ID
     with _STORAGE_LOCK:
         db_path = get_storage_db_path()
-        needs_init = _INITIALIZED_DB != db_path or not db_path.exists()
+        identity = _storage_identity(db_path)
+        needs_init = identity is None or identity != _INITIALIZED_DB
         if needs_init:
+            _INITIALIZED_DB = None
             _CACHED_SERVER_ID = None
             _CONVERSATION_SNAPSHOTS.clear()
             db_path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
             if os.name != "nt":
                 db_path.parent.chmod(0o700)
             _secure_db_files(db_path)
+            identity = _storage_identity(db_path)
         conn = sqlite3.connect(str(db_path), timeout=5.0)
         try:
+            if identity is None:
+                # En Windows SQLite crea el fichero al conectar.
+                identity = _storage_identity(db_path)
             conn.row_factory = sqlite3.Row
             conn.execute("PRAGMA foreign_keys=ON;")
             conn.execute("PRAGMA busy_timeout=5000;")
@@ -240,7 +254,10 @@ def open_storage():
                 conn.execute("PRAGMA journal_mode=WAL;")
                 _secure_db_files(db_path)
                 _apply_migrations(conn)
-                _INITIALIZED_DB = db_path
+            if identity is None or identity != _storage_identity(db_path):
+                raise sqlite3.OperationalError("La base SQLite cambió durante la apertura")
+            if needs_init:
+                _INITIALIZED_DB = identity
             yield conn
         finally:
             conn.close()
@@ -1342,7 +1359,7 @@ def get_server_id() -> str:
     global _CACHED_SERVER_ID
     with _STORAGE_LOCK:
         db_path = get_storage_db_path()
-        if _CACHED_SERVER_ID is not None and _INITIALIZED_DB == db_path and db_path.exists():
+        if _CACHED_SERVER_ID is not None and _INITIALIZED_DB == _storage_identity(db_path):
             return _CACHED_SERVER_ID
         with open_storage() as conn, _immediate_transaction(conn):
             row = conn.execute("SELECT value FROM secrets WHERE name = ?;", (SERVER_ID_KEY,)).fetchone()
