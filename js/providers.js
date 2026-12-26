@@ -253,6 +253,18 @@
       }
     }
 
+    /** Crea el objeto base de la petición antes de streaming, razonamiento, herramientas y caché. */
+    createPayloadBase(model, formattedMessages, capabilities, { temperature = 0.7 } = {}) {
+      const payload = {
+        model: (model || '').trim(),
+        messages: formattedMessages
+      };
+      if (capabilities.temperature !== false) {
+        payload.temperature = profileTemperature(temperature);
+      }
+      return payload;
+    }
+
     /**
      * Construye el payload completo para la petición HTTP de Chat Completion.
      */
@@ -260,7 +272,6 @@
       const {
         model = '',
         messages = [],
-        temperature = 0.7,
         reasoningEffort = 'medium',
         toolsList = [],
         toolChoice = 'auto',
@@ -273,13 +284,7 @@
         ? TextToolCalls.prepareMessages(this.formatMessages(messages, capabilities), toolsList)
         : this.formatMessages(messages, capabilities);
 
-      const payload = {
-        model: (model || '').trim(),
-        messages: formattedMessages
-      };
-      if (capabilities.temperature !== false) {
-        payload.temperature = profileTemperature(temperature);
-      }
+      const payload = this.createPayloadBase(model, formattedMessages, capabilities, params);
 
       if (capabilities.streaming && stream !== false) {
         payload.stream = true;
@@ -295,7 +300,7 @@
       }
 
       if (capabilities.promptCaching) {
-        this.applyContextCache(payload, { messages: formattedMessages });
+        this.applyContextCache(payload, { messages: payload.messages });
       }
 
       return payload;
@@ -592,40 +597,24 @@
       return { role: 'assistant', content: blocks };
     }
 
-    buildPayload(params) {
-      const {
-        model = '',
-        messages = [],
-        temperature = 0.7,
-        reasoningEffort = 'medium',
-        toolsList = [],
-        toolChoice = 'auto',
-        stream = true
-      } = params;
-
-      const capabilities = this.getCapabilities();
-      const formattedMessages = this.formatMessages(messages, capabilities);
-
+    createPayloadBase(model, formattedMessages, capabilities, params = {}) {
       // Separar system prompt (requerido a nivel raíz en Claude Messages API)
       const systemMessages = formattedMessages.filter(m => m.role === 'system');
       const nonSystemMessages = formattedMessages.filter(m => m.role !== 'system');
-
-      let systemContent = '';
-      if (systemMessages.length > 0) {
-        systemContent = systemMessages.map(m => typeof m.content === 'string' ? m.content : JSON.stringify(m.content)).join('\n\n');
-      }
+      const systemContent = systemMessages
+        .map(m => (typeof m.content === 'string' ? m.content : JSON.stringify(m.content)))
+        .join('\n\n');
 
       // max_tokens es obligatorio y limita razonamiento y respuesta juntos; un modelo con menos
       // salida máxima lo rechaza indicando su límite y handleHttpError reintenta con él.
       const endpointKey = (params.endpoint || this.connection?.endpoint || '').trim();
       const modelKey = (model || '').trim();
       const cacheKey = `${endpointKey}::${modelKey}`;
-      const effectiveMaxTokens = this.effectiveMaxTokens.get(cacheKey) || CLAUDE_MAX_TOKENS;
       const payload = {
         model: modelKey,
         messages: nonSystemMessages,
-        temperature: profileTemperature(temperature),
-        max_tokens: effectiveMaxTokens
+        temperature: profileTemperature(params.temperature ?? 0.7),
+        max_tokens: this.effectiveMaxTokens.get(cacheKey) || CLAUDE_MAX_TOKENS
       };
       Object.defineProperty(payload, '_endpoint', {
         value: endpointKey,
@@ -633,41 +622,24 @@
         writable: true,
         configurable: true
       });
-
       if (systemContent) {
-        if (capabilities.promptCaching) {
-          payload.system = [{ type: 'text', text: systemContent, cache_control: { type: 'ephemeral' } }];
-        } else {
-          payload.system = systemContent;
-        }
+        payload.system = capabilities.promptCaching
+          ? [{ type: 'text', text: systemContent, cache_control: { type: 'ephemeral' } }]
+          : systemContent;
       }
-
-      if (capabilities.streaming && stream !== false) {
-        payload.stream = true;
-      }
-
-      this.applyReasoningEffort(payload, capabilities, reasoningEffort);
-
-      if (capabilities.tools && toolsList && toolsList.length > 0) {
-        payload.tools = toolsList.map(t => {
-          if (t.type === 'function' && t.function) {
-            return {
-              name: t.function.name,
-              description: t.function.description || '',
-              input_schema: t.function.parameters || { type: 'object', properties: {} }
-            };
-          }
-          return { ...t };
-        });
-        const choice = toClaudeToolChoice(toolChoice);
-        if (choice) payload.tool_choice = choice;
-      }
-
-      if (capabilities.promptCaching) {
-        this.applyContextCache(payload, { messages: nonSystemMessages });
-      }
-
       return payload;
+    }
+
+    applyTools(payload, toolsList, toolChoice = 'auto') {
+      payload.tools = toolsList.map(t => (t.type === 'function' && t.function
+        ? {
+          name: t.function.name,
+          description: t.function.description || '',
+          input_schema: t.function.parameters || { type: 'object', properties: {} }
+        }
+        : { ...t }));
+      const choice = toClaudeToolChoice(toolChoice);
+      if (choice) payload.tool_choice = choice;
     }
 
     /** El razonamiento se activa con un presupuesto y "none" lo desactiva de forma explícita. */
