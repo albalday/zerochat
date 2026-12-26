@@ -1280,7 +1280,8 @@ class ServerRunsInfrastructureTest(unittest.TestCase):
                     self.assertEqual((stored["status"], focus["result_text"]), ("completed", "respuesta"))
                 else:
                     self.assertEqual((stored["run_id"], focus["status"]), ("nueva", "running"))
-                    self.assertEqual(runs, [{"conversation_id": conv_id, "run_id": "nueva", "status": "running"}])
+                    self.assertEqual([(run["conversation_id"], run["run_id"], run["status"]) for run in runs],
+                                     [(conv_id, "nueva", "running")])
                 if change != "running":
                     self.assertEqual(runs, [])
 
@@ -1633,9 +1634,11 @@ class ServerRunsInfrastructureTest(unittest.TestCase):
 
         runs, focus = zerochat.list_server_runs(focus_conversation_id="conv_1")
         self.assertEqual(len(runs), 3)
-        self.assertEqual(runs[0], {"conversation_id": "conv_2", "run_id": "run_2", "status": "needs_input"})
-        self.assertEqual(runs[1], {"conversation_id": "conv_1", "run_id": "run_1", "status": "running"})
-        self.assertEqual(runs[2], {"conversation_id": "conv_dead", "run_id": "run_dead", "status": "error"})
+        self.assertEqual([(run["conversation_id"], run["run_id"], run["status"]) for run in runs], [
+            ("conv_2", "run_2", "needs_input"), ("conv_1", "run_1", "running"), ("conv_dead", "run_dead", "error"),
+        ])
+        self.assertEqual(runs[1]["step_text"], "step 1")
+        self.assertEqual(runs[2]["usage"], state_dead["usage"])
         self.assertIsNotNone(focus)
         self.assertEqual(focus["conversation_id"], "conv_1")
         self.assertEqual(focus["step_text"], "step 1")
@@ -1676,7 +1679,7 @@ class ServerRunsInfrastructureTest(unittest.TestCase):
         running = {"conversation_id": conv_id, "run_id": "run_concurrente", "status": "running", "pid": os.getpid()}
         upsert_run(running)
 
-        def finish_during_cleanup():
+        def finish_during_cleanup(_conn):
             upsert_run({**running, "status": "completed", "result_text": "Hecho."})
             return []
 
@@ -1684,7 +1687,8 @@ class ServerRunsInfrastructureTest(unittest.TestCase):
                 mock.patch.object(zerochat, "watch_run_exit"):
             runs, focus = zerochat.list_server_runs(conv_id)
         self.assertEqual(focus["status"], "running")
-        self.assertEqual(runs, [{"conversation_id": conv_id, "run_id": running["run_id"], "status": focus["status"]}])
+        self.assertEqual([(run["conversation_id"], run["run_id"], run["status"]) for run in runs],
+                         [(conv_id, running["run_id"], focus["status"])])
         runs, focus = zerochat.list_server_runs(conv_id)
         self.assertEqual(runs, [])
         self.assertEqual((focus["status"], focus["result_text"]), ("completed", "Hecho."))

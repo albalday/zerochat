@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import secrets
@@ -32,6 +33,7 @@ from storage.db import (
     list_run_states,
     mark_conversation_server_run,
     mark_run_interrupted,
+    open_storage,
     read_run_snapshot,
     upsert_run_state,
 )
@@ -106,7 +108,7 @@ def watch_run_exit(pid: int, pid_start: str | None, proc: subprocess.Popen | Non
     threading.Thread(target=wait, name=f"run-exit-{pid}", daemon=True).start()
 
 
-def list_server_runs(focus_conversation_id: str | None = None) -> tuple[list[dict], dict | None]:
+def list_server_runs(focus_conversation_id: str | None = None, connection: sqlite3.Connection | None = None) -> tuple[list[dict], dict | None]:
     """
     Lee las ejecuciones en la tabla `runs` de SQLite. Si un proceso 'running' ya murió,
     lo marca como 'error'. Devuelve (runs, focus_run), donde runs es una lista ligera de las que no han
@@ -121,43 +123,48 @@ def list_server_runs(focus_conversation_id: str | None = None) -> tuple[list[dic
         clean_focus_id = _validate_conversation_id(focus_conversation_id)
     except ValueError:
         clean_focus_id = None
-    summaries, focus_run = read_run_snapshot(clean_focus_id)
-    reconcile = False
-    unresolved = {}
-    for data in summaries:
-        if data["status"] != "running" or run_process_alive(data):
-            continue
-        reconcile = True
-        conv_id, run_id = data["conversation_id"], data["run_id"]
-        now = int(time.time() * 1000)
-        error = "El proceso de ejecución terminó inesperadamente."
-        try:
-            mark_run_interrupted(conv_id, run_id, error, now)
-        except (sqlite3.Error, OSError) as err:
-            log_event(f"[zerochat] No se pudo reconciliar la ejecución de '{conv_id}': {err}", level="warning")
-            unresolved[conv_id, run_id] = {"status": "error", "error": error, "updated_at": now, "finished_at": now}
+    with (open_storage() if connection is None else contextlib.nullcontext(connection)) as conn:
+        summaries, focus_run = read_run_snapshot(conn, clean_focus_id)
+        reconcile = False
+        unresolved = {}
+        for data in summaries:
+            if data["status"] != "running" or run_process_alive(data):
+                continue
+            reconcile = True
+            conv_id, run_id = data["conversation_id"], data["run_id"]
+            now = int(time.time() * 1000)
+            error = "El proceso de ejecución terminó inesperadamente."
+            try:
+                mark_run_interrupted(conn, conv_id, run_id, error, now)
+            except (sqlite3.Error, OSError) as err:
+                log_event(f"[zerochat] No se pudo reconciliar la ejecución de '{conv_id}': {err}", level="warning")
+                unresolved[conv_id, run_id] = {"status": "error", "error": error, "updated_at": now, "finished_at": now}
 
-    # Las ejecuciones que fallaron antes de guardar su conversación se pueden eliminar.
-    try:
-        orphans = delete_orphan_run_states()
-    except (sqlite3.Error, OSError) as err:
-        log_event(f"[zerochat] No se pudieron limpiar las ejecuciones sin conversación: {err}", level="warning")
-        orphans = []
-    if reconcile or orphans:
-        summaries, focus_run = read_run_snapshot(clean_focus_id)
+        # Las ejecuciones que fallaron antes de guardar su conversación se pueden eliminar.
+        try:
+            orphans = delete_orphan_run_states(conn)
+        except (sqlite3.Error, OSError) as err:
+            log_event(f"[zerochat] No se pudieron limpiar las ejecuciones sin conversación: {err}", level="warning")
+            orphans = []
+        if reconcile or orphans:
+            summaries, focus_run = read_run_snapshot(conn, clean_focus_id)
 
     runs = []
     for data in summaries:
         conv_id, run_id, status = data["conversation_id"], data["run_id"], data["status"]
+        failure = unresolved.get((conv_id, run_id)) if status == "running" else None
         if status == "running":
-            failure = unresolved.get((conv_id, run_id))
             if failure:
                 status = failure["status"]
                 if focus_run is not None and focus_run["conversation_id"] == conv_id:
                     focus_run.update(failure)
             else:
                 watch_run_exit(data["pid"], data.get("pid_start"))
-        runs.append({"conversation_id": conv_id, "run_id": run_id, "status": status})
+        runs.append({
+            "conversation_id": conv_id, "run_id": run_id, "status": status,
+            "step_text": data["step_text"], "error": failure["error"] if failure else data["error"],
+            "usage": data["usage"], "conversation_updated_at": data["conversation_updated_at"],
+        })
     return runs, focus_run
 
 

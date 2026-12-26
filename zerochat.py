@@ -4709,7 +4709,6 @@ def reveal_secret(stored: str) -> str:
 # Persistencia local de zerochat.py con SQLite embebido para perfiles de conexión generales y conversaciones.
 _STORAGE_LOCK = threading.RLock()
 _INITIALIZED_DB: tuple[Path, int, int] | None = None
-_CACHED_SERVER_ID: str | None = None
 _CONVERSATION_SNAPSHOTS: dict[str, dict[str, dict]] = {}
 _MAX_CONVERSATION_SNAPSHOTS = 4
 # Perfiles de agentes CLI con su propio bucle (M103): cada CLI tiene su tipo de conexión, dirección fija, ejecutable y
@@ -4929,22 +4928,22 @@ def _apply_migrations(conn: sqlite3.Connection):
 @contextlib.contextmanager
 def open_storage():
     """Abre una conexión SQLite segura con migraciones aplicadas y la cierra al salir."""
-    global _INITIALIZED_DB, _CACHED_SERVER_ID
-    with _STORAGE_LOCK:
-        db_path = get_storage_db_path()
-        identity = _storage_identity(db_path)
-        needs_init = identity is None or identity != _INITIALIZED_DB
-        if needs_init:
-            _INITIALIZED_DB = None
-            _CACHED_SERVER_ID = None
-            _CONVERSATION_SNAPSHOTS.clear()
-            db_path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-            if os.name != "nt":
-                db_path.parent.chmod(0o700)
-            _secure_db_files(db_path)
+    global _INITIALIZED_DB
+    conn = None
+    try:
+        with _STORAGE_LOCK:
+            db_path = get_storage_db_path()
             identity = _storage_identity(db_path)
-        conn = sqlite3.connect(str(db_path), timeout=5.0)
-        try:
+            needs_init = identity is None or identity != _INITIALIZED_DB
+            if needs_init:
+                _INITIALIZED_DB = None
+                _CONVERSATION_SNAPSHOTS.clear()
+                db_path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+                if os.name != "nt":
+                    db_path.parent.chmod(0o700)
+                _secure_db_files(db_path)
+                identity = _storage_identity(db_path)
+            conn = sqlite3.connect(str(db_path), timeout=5.0)
             if identity is None:
                 # En Windows SQLite crea el fichero al conectar.
                 identity = _storage_identity(db_path)
@@ -4959,8 +4958,9 @@ def open_storage():
                 raise sqlite3.OperationalError("La base SQLite cambió durante la apertura")
             if needs_init:
                 _INITIALIZED_DB = identity
-            yield conn
-        finally:
+        yield conn
+    finally:
+        if conn is not None:
             conn.close()
 
 
@@ -5222,8 +5222,8 @@ def list_conversations() -> list[dict]:
 
 def list_conversation_changes(since_snapshot: str) -> dict:
     """Devuelve las cabeceras cambiadas y los IDs borrados desde una instantánea de este servidor."""
+    current = {header["id"]: header for header in list_conversations()}
     with _STORAGE_LOCK:
-        current = {header["id"]: header for header in list_conversations()}
         previous = _CONVERSATION_SNAPSHOTS.get(since_snapshot)
         latest = next(reversed(_CONVERSATION_SNAPSHOTS), "")
         latest_headers = _CONVERSATION_SNAPSHOTS.get(latest)
@@ -5805,10 +5805,10 @@ def _upsert_security_policy_row(conn: sqlite3.Connection, row_id: str, data: dic
     """, (row_id, json.dumps(data, ensure_ascii=False), now))
 
 
-def get_security_policy_data(project_key: str) -> tuple[dict | None, dict | None]:
+def get_security_policy_data(project_key: str, connection: sqlite3.Connection | None = None) -> tuple[dict | None, dict | None]:
     """Recupera de SQLite las políticas globales y las del proyecto (None si aún no existen)."""
     proj_id = project_security_policy_id(project_key)
-    with open_storage() as conn:
+    with (open_storage() if connection is None else contextlib.nullcontext(connection)) as conn:
         global_row = conn.execute("SELECT data_json FROM security_policies WHERE id = ?;", (GLOBAL_SECURITY_POLICY_ID,)).fetchone()
         proj_row = conn.execute("SELECT data_json FROM security_policies WHERE id = ?;", (proj_id,)).fetchone()
         return _parse_security_policy_row(global_row), _parse_security_policy_row(proj_row)
@@ -5962,30 +5962,28 @@ def upsert_run_state(payload: dict) -> None:
     notify_live_change()
 
 
-def mark_run_interrupted(conversation_id: str, run_id: str, error: str, now: int) -> None:
+def mark_run_interrupted(conn: sqlite3.Connection, conversation_id: str, run_id: str, error: str, now: int) -> None:
     """Solo interrumpe la ejecución observada si sigue en marcha. Conserva su último progreso."""
-    with open_storage() as conn:
-        cursor = conn.execute(
-            "UPDATE runs SET status = 'error', error = ?, updated_at = ?, finished_at = ? "
-            "WHERE conversation_id = ? AND run_id = ? AND status = 'running';",
-            (error, now, now, conversation_id, run_id))
-        conn.commit()
+    cursor = conn.execute(
+        "UPDATE runs SET status = 'error', error = ?, updated_at = ?, finished_at = ? "
+        "WHERE conversation_id = ? AND run_id = ? AND status = 'running';",
+        (error, now, now, conversation_id, run_id))
+    conn.commit()
     if cursor.rowcount:
         notify_live_change()
 
 
-def delete_orphan_run_states() -> list[str]:
+def delete_orphan_run_states(conn: sqlite3.Connection) -> list[str]:
     """Borra las filas de runs que ya no están en marcha y cuya conversación no existe (una ejecución que falló antes
     de guardarla); devuelve sus conversation_id. Las que siguen en marcha se conservan: su agente aún no la ha guardado."""
     select_orphans = ("SELECT conversation_id FROM runs WHERE status != 'running' "
                       "AND conversation_id NOT IN (SELECT id FROM conversations);")
-    with open_storage() as conn:
-        with contextlib.closing(conn.execute(select_orphans)) as cursor:
-            if cursor.fetchone() is None:
-                return []
-        with _immediate_transaction(conn):
-            ids = [row["conversation_id"] for row in conn.execute(select_orphans)]
-            conn.executemany("DELETE FROM runs WHERE conversation_id = ?;", [(conv_id,) for conv_id in ids])
+    with contextlib.closing(conn.execute(select_orphans)) as cursor:
+        if cursor.fetchone() is None:
+            return []
+    with _immediate_transaction(conn):
+        ids = [row["conversation_id"] for row in conn.execute(select_orphans)]
+        conn.executemany("DELETE FROM runs WHERE conversation_id = ?;", [(conv_id,) for conv_id in ids])
     if ids:
         notify_live_change()
     return ids
@@ -6006,23 +6004,27 @@ def list_run_states() -> list[dict]:
         return [_row_to_run_state(row) for row in rows]
 
 
-def read_run_snapshot(focus_conversation_id: str | None) -> tuple[list[dict], dict | None]:
-    """Lee los resúmenes y el detalle enfocado en una misma instantánea de SQLite."""
-    with open_storage() as conn:
+def read_run_snapshot(conn: sqlite3.Connection, focus_conversation_id: str | None) -> tuple[list[dict], dict | None]:
+    """Lee el progreso global y el detalle enfocado en una misma instantánea."""
+    with conn:
         conn.execute("BEGIN;")
-        summaries = [dict(row) for row in conn.execute(
-            "SELECT conversation_id, run_id, status, pid, pid_start, started_at FROM runs "
-            "WHERE status != 'completed' ORDER BY started_at ASC, conversation_id ASC;")]
-        if focus_conversation_id is None:
-            return summaries, None
+        rows = conn.execute("""
+            SELECT runs.conversation_id, run_id, pid, pid_start, started_at, status, step_text,
+                   error, usage_json, conversations.updated_at AS conversation_updated_at
+            FROM runs LEFT JOIN conversations ON conversations.id = runs.conversation_id
+            WHERE status != 'completed'
+            ORDER BY started_at ASC, runs.conversation_id ASC;
+        """)
+        runs = [{**dict(row), "usage": _json_column(row["usage_json"])} for row in rows]
+        for run in runs:
+            del run["usage_json"]
         row = conn.execute("""
             SELECT runs.*, conversations.updated_at AS conversation_updated_at
             FROM runs LEFT JOIN conversations ON conversations.id = runs.conversation_id
             WHERE runs.conversation_id = ?;
-        """, (focus_conversation_id,)).fetchone()
-        if row is None:
-            return summaries, None
-        return summaries, {**_row_to_run_state(row), "conversation_updated_at": row["conversation_updated_at"]}
+        """, (focus_conversation_id,)).fetchone() if focus_conversation_id is not None else None
+        focus = {**_row_to_run_state(row), "conversation_updated_at": row["conversation_updated_at"]} if row else None
+    return runs, focus
 
 
 def delete_run_state(conversation_id: str, run_id: str | None = None) -> bool:
@@ -6056,29 +6058,27 @@ def secret_names(prefix: str) -> set[str]:
 SERVER_ID_KEY = "system:server_id"
 
 
-def conversations_revision() -> str:
+def conversations_revision(connection: sqlite3.Connection | None = None) -> str:
     """Revisión persistente que cambia en la misma transacción que el historial."""
-    with open_storage() as conn:
+    with (open_storage() if connection is None else contextlib.nullcontext(connection)) as conn:
         row = conn.execute("SELECT value_json FROM settings WHERE key = ?;",
                            (_CONVERSATIONS_REVISION_KEY,)).fetchone()
         return row["value_json"]
 
 
-def get_server_id() -> str:
-    """Identificador único y persistente de este servidor en SQLite: si dos procesos lo crean a la vez, ambos
-    devuelven el mismo (la transacción de escritura serializa la lectura y la creación)."""
-    global _CACHED_SERVER_ID
-    with _STORAGE_LOCK:
-        db_path = get_storage_db_path()
-        if _CACHED_SERVER_ID is not None and _INITIALIZED_DB == _storage_identity(db_path):
-            return _CACHED_SERVER_ID
-        with open_storage() as conn, _immediate_transaction(conn):
-            row = conn.execute("SELECT value FROM secrets WHERE name = ?;", (SERVER_ID_KEY,)).fetchone()
+def get_server_id(connection: sqlite3.Connection | None = None) -> str:
+    """Lee el UUID persistente. Si falta, serializa su creación con otros procesos."""
+    with (open_storage() if connection is None else contextlib.nullcontext(connection)) as conn:
+        query = "SELECT value FROM secrets WHERE name = ?;"
+        row = conn.execute(query, (SERVER_ID_KEY,)).fetchone()
+        if row and (server_id := reveal_secret(row["value"])):
+            return server_id
+        with _immediate_transaction(conn):
+            row = conn.execute(query, (SERVER_ID_KEY,)).fetchone()
             server_id = reveal_secret(row["value"]) if row else None
             if not server_id:
                 server_id = str(uuid.uuid4())
                 _write_secret_on_conn(conn, SERVER_ID_KEY, server_id, int(time.time() * 1000))
-        _CACHED_SERVER_ID = server_id
         return server_id
 
 
@@ -10914,9 +10914,9 @@ class AccessController:
             stored["commandPatterns"] = list(project_state["commandPatterns"])
         return stored or None
 
-    def _read_permanent_state(self, context: SecurityContext) -> tuple[dict, dict]:
+    def _read_permanent_state(self, context: SecurityContext, connection: sqlite3.Connection | None = None) -> tuple[dict, dict]:
         """Lee el estado permanente global y del proyecto en SQLite; un fallo se propaga."""
-        raw_global, raw_project = get_security_policy_data(context.key)
+        raw_global, raw_project = get_security_policy_data(context.key, connection)
         return self._normalize_global(raw_global), self._normalize_project(raw_project)
 
     def _update_permanent(self, context: SecurityContext, mutator: typing.Callable[[dict, dict], None]) -> tuple[dict, dict | None]:
@@ -10935,9 +10935,9 @@ class AccessController:
             return global_state, self._compact_project(project_state)
         return update_security_policy_data(context.key, apply)
 
-    def _effective_state(self, context: SecurityContext) -> dict:
+    def _effective_state(self, context: SecurityContext, connection: sqlite3.Connection | None = None) -> dict:
         """Una sola lectura del estado permanente combinada con la capa de sesión del proyecto."""
-        global_state, project_state = self._read_permanent_state(context)
+        global_state, project_state = self._read_permanent_state(context, connection)
         default_rules = self.get_default_directory_rules(context)
         with self._lock:
             session = self._session(context)
@@ -10965,8 +10965,8 @@ class AccessController:
         patterns = view["commandPatterns"]
         return [*patterns["global"], *patterns["project"], *patterns["session"]]
 
-    def export_state(self, context: SecurityContext) -> dict:
-        return self._effective_state(context)
+    def export_state(self, context: SecurityContext, connection: sqlite3.Connection | None = None) -> dict:
+        return self._effective_state(context, connection)
 
     @staticmethod
     def _validate_directory_rules(raw_rules: list | tuple, project_key: str = "") -> list[str]:
@@ -14356,7 +14356,7 @@ def watch_run_exit(pid: int, pid_start: str | None, proc: subprocess.Popen | Non
     threading.Thread(target=wait, name=f"run-exit-{pid}", daemon=True).start()
 
 
-def list_server_runs(focus_conversation_id: str | None = None) -> tuple[list[dict], dict | None]:
+def list_server_runs(focus_conversation_id: str | None = None, connection: sqlite3.Connection | None = None) -> tuple[list[dict], dict | None]:
     """
     Lee las ejecuciones en la tabla `runs` de SQLite. Si un proceso 'running' ya murió,
     lo marca como 'error'. Devuelve (runs, focus_run), donde runs es una lista ligera de las que no han
@@ -14371,43 +14371,48 @@ def list_server_runs(focus_conversation_id: str | None = None) -> tuple[list[dic
         clean_focus_id = _validate_conversation_id(focus_conversation_id)
     except ValueError:
         clean_focus_id = None
-    summaries, focus_run = read_run_snapshot(clean_focus_id)
-    reconcile = False
-    unresolved = {}
-    for data in summaries:
-        if data["status"] != "running" or run_process_alive(data):
-            continue
-        reconcile = True
-        conv_id, run_id = data["conversation_id"], data["run_id"]
-        now = int(time.time() * 1000)
-        error = "El proceso de ejecución terminó inesperadamente."
-        try:
-            mark_run_interrupted(conv_id, run_id, error, now)
-        except (sqlite3.Error, OSError) as err:
-            log_event(f"[zerochat] No se pudo reconciliar la ejecución de '{conv_id}': {err}", level="warning")
-            unresolved[conv_id, run_id] = {"status": "error", "error": error, "updated_at": now, "finished_at": now}
+    with (open_storage() if connection is None else contextlib.nullcontext(connection)) as conn:
+        summaries, focus_run = read_run_snapshot(conn, clean_focus_id)
+        reconcile = False
+        unresolved = {}
+        for data in summaries:
+            if data["status"] != "running" or run_process_alive(data):
+                continue
+            reconcile = True
+            conv_id, run_id = data["conversation_id"], data["run_id"]
+            now = int(time.time() * 1000)
+            error = "El proceso de ejecución terminó inesperadamente."
+            try:
+                mark_run_interrupted(conn, conv_id, run_id, error, now)
+            except (sqlite3.Error, OSError) as err:
+                log_event(f"[zerochat] No se pudo reconciliar la ejecución de '{conv_id}': {err}", level="warning")
+                unresolved[conv_id, run_id] = {"status": "error", "error": error, "updated_at": now, "finished_at": now}
 
-    # Las ejecuciones que fallaron antes de guardar su conversación se pueden eliminar.
-    try:
-        orphans = delete_orphan_run_states()
-    except (sqlite3.Error, OSError) as err:
-        log_event(f"[zerochat] No se pudieron limpiar las ejecuciones sin conversación: {err}", level="warning")
-        orphans = []
-    if reconcile or orphans:
-        summaries, focus_run = read_run_snapshot(clean_focus_id)
+        # Las ejecuciones que fallaron antes de guardar su conversación se pueden eliminar.
+        try:
+            orphans = delete_orphan_run_states(conn)
+        except (sqlite3.Error, OSError) as err:
+            log_event(f"[zerochat] No se pudieron limpiar las ejecuciones sin conversación: {err}", level="warning")
+            orphans = []
+        if reconcile or orphans:
+            summaries, focus_run = read_run_snapshot(conn, clean_focus_id)
 
     runs = []
     for data in summaries:
         conv_id, run_id, status = data["conversation_id"], data["run_id"], data["status"]
+        failure = unresolved.get((conv_id, run_id)) if status == "running" else None
         if status == "running":
-            failure = unresolved.get((conv_id, run_id))
             if failure:
                 status = failure["status"]
                 if focus_run is not None and focus_run["conversation_id"] == conv_id:
                     focus_run.update(failure)
             else:
                 watch_run_exit(data["pid"], data.get("pid_start"))
-        runs.append({"conversation_id": conv_id, "run_id": run_id, "status": status})
+        runs.append({
+            "conversation_id": conv_id, "run_id": run_id, "status": status,
+            "step_text": data["step_text"], "error": failure["error"] if failure else data["error"],
+            "usage": data["usage"], "conversation_updated_at": data["conversation_updated_at"],
+        })
     return runs, focus_run
 
 
@@ -15016,10 +15021,14 @@ def live_state(ctx: SecurityContext, focus_conversation_id: str | None = None, l
     proyecto, también los que aprueba una ejecución en servidor en su propio proceso; y server_logs
     (avisos y errores nuevos del servidor cuando se indica log_seq).
     """
-    runs, focus_run = list_server_runs(focus_conversation_id)
+    with open_storage() as conn:
+        server_id = get_server_id(conn)
+        history_rev = conversations_revision(conn)
+        policies = ACCESS_CONTROLLER.export_state(ctx, conn)
+        runs, focus_run = list_server_runs(focus_conversation_id, conn)
     external_tools = GLOBAL_MCP_MANAGER.tools()
     state: dict = {
-        "serverId": get_server_id(),
+        "serverId": server_id,
         "cwd": str(ctx.workspace_dir),
         "jobs": JOBS.running_summaries(ctx.key),
         "exit_on_close": EXIT_ON_CLOSE,
@@ -15029,9 +15038,9 @@ def live_state(ctx: SecurityContext, focus_conversation_id: str | None = None, l
         "externalToolsRev": _external_tools_rev(external_tools),
         "runs": runs,
         "focus_run": focus_run,
-        "conversations_rev": conversations_revision(),
+        "conversations_rev": history_rev,
         "server_log_seq": latest_server_log_seq(),
-        "policies": ACCESS_CONTROLLER.export_state(ctx),
+        "policies": policies,
     }
     state["rev"] = _live_state_rev(state)
     if log_seq is not None:

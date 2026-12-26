@@ -7,6 +7,7 @@ import os
 import re
 import secrets
 import tempfile
+import sqlite3
 import threading
 import time
 import typing
@@ -156,9 +157,9 @@ class AccessController:
             stored["commandPatterns"] = list(project_state["commandPatterns"])
         return stored or None
 
-    def _read_permanent_state(self, context: SecurityContext) -> tuple[dict, dict]:
+    def _read_permanent_state(self, context: SecurityContext, connection: sqlite3.Connection | None = None) -> tuple[dict, dict]:
         """Lee el estado permanente global y del proyecto en SQLite; un fallo se propaga."""
-        raw_global, raw_project = get_security_policy_data(context.key)
+        raw_global, raw_project = get_security_policy_data(context.key, connection)
         return self._normalize_global(raw_global), self._normalize_project(raw_project)
 
     def _update_permanent(self, context: SecurityContext, mutator: typing.Callable[[dict, dict], None]) -> tuple[dict, dict | None]:
@@ -177,9 +178,9 @@ class AccessController:
             return global_state, self._compact_project(project_state)
         return update_security_policy_data(context.key, apply)
 
-    def _effective_state(self, context: SecurityContext) -> dict:
+    def _effective_state(self, context: SecurityContext, connection: sqlite3.Connection | None = None) -> dict:
         """Una sola lectura del estado permanente combinada con la capa de sesión del proyecto."""
-        global_state, project_state = self._read_permanent_state(context)
+        global_state, project_state = self._read_permanent_state(context, connection)
         default_rules = self.get_default_directory_rules(context)
         with self._lock:
             session = self._session(context)
@@ -207,8 +208,8 @@ class AccessController:
         patterns = view["commandPatterns"]
         return [*patterns["global"], *patterns["project"], *patterns["session"]]
 
-    def export_state(self, context: SecurityContext) -> dict:
-        return self._effective_state(context)
+    def export_state(self, context: SecurityContext, connection: sqlite3.Connection | None = None) -> dict:
+        return self._effective_state(context, connection)
 
     @staticmethod
     def _validate_directory_rules(raw_rules: list | tuple, project_key: str = "") -> list[str]:

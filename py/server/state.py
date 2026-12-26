@@ -18,7 +18,7 @@ from mcp.manager import GLOBAL_MCP_MANAGER
 from run_mode.launcher import list_server_runs
 from security.context import SecurityContext
 from security.controller import ACCESS_CONTROLLER
-from storage.db import conversations_revision, get_server_id
+from storage.db import conversations_revision, get_server_id, open_storage
 from tools.jobs import JOBS
 
 DEFAULT_HEARTBEAT_TIMEOUT = 60.0
@@ -161,10 +161,14 @@ def live_state(ctx: SecurityContext, focus_conversation_id: str | None = None, l
     proyecto, también los que aprueba una ejecución en servidor en su propio proceso; y server_logs
     (avisos y errores nuevos del servidor cuando se indica log_seq).
     """
-    runs, focus_run = list_server_runs(focus_conversation_id)
+    with open_storage() as conn:
+        server_id = get_server_id(conn)
+        history_rev = conversations_revision(conn)
+        policies = ACCESS_CONTROLLER.export_state(ctx, conn)
+        runs, focus_run = list_server_runs(focus_conversation_id, conn)
     external_tools = GLOBAL_MCP_MANAGER.tools()
     state: dict = {
-        "serverId": get_server_id(),
+        "serverId": server_id,
         "cwd": str(ctx.workspace_dir),
         "jobs": JOBS.running_summaries(ctx.key),
         "exit_on_close": EXIT_ON_CLOSE,
@@ -174,9 +178,9 @@ def live_state(ctx: SecurityContext, focus_conversation_id: str | None = None, l
         "externalToolsRev": _external_tools_rev(external_tools),
         "runs": runs,
         "focus_run": focus_run,
-        "conversations_rev": conversations_revision(),
+        "conversations_rev": history_rev,
         "server_log_seq": latest_server_log_seq(),
-        "policies": ACCESS_CONTROLLER.export_state(ctx),
+        "policies": policies,
     }
     state["rev"] = _live_state_rev(state)
     if log_seq is not None:
