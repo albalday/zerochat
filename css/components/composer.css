@@ -38,7 +38,6 @@
   color: var(--text-secondary);
   box-shadow: var(--shadow-lg);
   cursor: pointer;
-  transition: color var(--transition-fast), background-color var(--transition-fast), border-color var(--transition-fast);
 }
 
 .btn-scroll-bottom[hidden] {
@@ -180,7 +179,6 @@
   margin-left: auto;
   flex-shrink: 0;
   color: var(--text-muted);
-  transition: transform var(--transition-fast);
 }
 
 .composer-card-plan.is-collapsed .composer-card-chevron {
@@ -306,7 +304,6 @@
   border-radius: var(--radius-full);
   font-size: 0.8rem;
   box-shadow: var(--shadow-xs);
-  animation: fadeIn 0.15s ease-out;
 }
 
 .file-chip-icon {
@@ -340,7 +337,6 @@
   border-radius: var(--radius-full);
   width: 16px;
   height: 16px;
-  transition: all 0.15s ease;
 }
 
 .file-chip-remove:hover {
@@ -359,7 +355,6 @@
   border-radius: 1.25rem;
   padding: 0.35rem 0.75rem 0.55rem 0.75rem;
   box-shadow: var(--shadow-composer);
-  transition: border-color 0.2s, box-shadow 0.2s, background-color 0.2s;
   max-width: var(--max-content-width);
   width: 100%;
   margin-left: auto;
@@ -427,7 +422,6 @@
   border-radius: 9px;
   color: var(--text-secondary);
   cursor: pointer;
-  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease, transform 0.15s ease;
   height: 36px;
   user-select: none;
 }
@@ -487,7 +481,6 @@
   border-radius: 9px;
   color: var(--text-secondary);
   cursor: pointer;
-  transition: all 0.15s ease;
 }
 
 .btn-composer-icon-btn:hover {
@@ -522,7 +515,6 @@
   border-radius: 9px;
   color: var(--text-secondary);
   cursor: pointer;
-  transition: all 0.15s ease;
   height: 36px;
   width: 36px;
   justify-content: center;
@@ -685,7 +677,6 @@
 .chat-textarea:focus-visible {
   width: 100%;
   flex: 1 1 100%;
-  box-sizing: border-box;
   border: none !important;
   outline: none !important;
   box-shadow: none !important;
@@ -741,11 +732,9 @@
   pointer-events: none;
 }
 
-
-.generation-status-icon { flex: 0 0 auto; animation: generationStatusSpin 1s linear infinite; }
+.generation-status-icon { flex: 0 0 auto; }
 .generation-status-text { overflow: hidden; text-overflow: ellipsis; }
 .generation-status-progress { width: 46px; height: 3px; accent-color: var(--primary); }
-@keyframes generationStatusSpin { to { transform: rotate(360deg); } }
 
 @media (max-width: 640px) {
   .generation-status { max-width: 120px; }
@@ -788,7 +777,6 @@
   background-color: var(--primary);
   color: var(--text-on-primary);
   border: none;
-  transition: all 0.15s cubic-bezier(0.4, 0, 0.2, 1);
   box-shadow: var(--shadow-xs);
 }
 
@@ -818,19 +806,12 @@
   color: var(--text-on-primary);
   border: none;
   padding: 0;
-  transition: all 0.15s ease;
-  animation: pulseStop 1.5s infinite;
   box-shadow: 0 0 0 3px var(--danger-border);
 }
 
 .btn-stop-stream:hover {
   background-color: var(--danger-hover);
   transform: scale(1.05);
-}
-
-@keyframes pulseStop {
-  0%, 100% { box-shadow: 0 0 0 2px var(--danger-border); }
-  50% { box-shadow: 0 0 0 5px var(--danger-border); }
 }
 
 /* Metamorfosis: cuando stop está activo, oculta el botón de send */
@@ -861,7 +842,6 @@
   align-items: center;
   gap: 0.25rem;
   border-radius: var(--radius-sm);
-  transition: color 0.15s ease;
   line-height: 1.2;
   user-select: none;
   box-shadow: none;
@@ -943,7 +923,6 @@
   display: flex;
   flex-direction: column;
   gap: 0.55rem;
-  animation: contextPopoverFadeUp 0.15s ease-out;
   text-align: left;
 }
 
@@ -966,11 +945,6 @@
   .input-actions .context-hub-popover > * {
     flex-shrink: 0;
   }
-}
-
-@keyframes contextPopoverFadeUp {
-  from { opacity: 0; transform: translateY(6px); }
-  to { opacity: 1; transform: translateY(0); }
 }
 
 .context-popover-header {
@@ -1000,7 +974,6 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  transition: color var(--transition-fast);
 }
 
 .btn-close-popover:hover {
@@ -1053,7 +1026,6 @@
   height: 100%;
   background-color: var(--primary);
   border-radius: var(--radius-full);
-  transition: width 0.3s ease, background-color 0.3s ease;
 }
 
 .context-progress-bar.warning {
@@ -1154,7 +1126,6 @@
   width: 100%;
   height: 32px;
   min-width: 0;
-  box-sizing: border-box;
   padding: 0 0.65rem;
   border: 1px solid transparent;
   border-radius: var(--radius-full);
@@ -1164,7 +1135,6 @@
   font-size: 0.875rem;
   font-weight: 600;
   cursor: pointer;
-  transition: background-color var(--transition-fast), border-color var(--transition-fast), color var(--transition-fast);
 }
 
 .header-profile-trigger .profile-chevron .ui-icon {
@@ -1246,7 +1216,6 @@
   justify-content: center;
   color: var(--text-muted);
   flex-shrink: 0;
-  transition: color var(--transition-fast);
 }
 
 .header-profile-trigger:hover .profile-chevron,
@@ -1269,7 +1238,6 @@
   border: 1px solid transparent;
   border-radius: var(--radius-md);
   background: transparent;
-  transition: background-color var(--transition-fast), border-color var(--transition-fast);
 }
 
 .header-profile-item:hover {
@@ -1352,7 +1320,6 @@
   background: transparent;
   color: var(--text-muted);
   cursor: pointer;
-  transition: background-color var(--transition-fast), border-color var(--transition-fast), color var(--transition-fast);
 }
 
 .btn-profile-item-action:hover,

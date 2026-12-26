@@ -23,7 +23,6 @@
   border-bottom: 1px solid var(--border-color);
   font-family: var(--font-sans);
   max-width: 100%;
-  box-sizing: border-box;
 }
 
 .table-title {
@@ -59,7 +58,6 @@
   padding: 0.2rem 0.55rem;
   border-radius: var(--radius-sm);
   cursor: pointer;
-  transition: all 0.15s ease;
 }
 
 .btn-copy-table-csv:hover,
@@ -124,8 +122,6 @@
   background-color: var(--accent-soft);
 }
 
-
-
 /* ==========================================================================
    Imágenes Integradas en el Chat y RAG (Markdown Images)
    ========================================================================== */
@@ -141,7 +137,6 @@
   overflow: hidden;
   max-width: 100%;
   width: 100%;
-  box-sizing: border-box;
 }
 
 .chat-embedded-image {
@@ -158,7 +153,6 @@
   margin: 0 auto;
   cursor: pointer;
   background-color: var(--bg-surface-subtle);
-  box-sizing: border-box;
 }
 
 .chat-embedded-image:hover {
@@ -174,7 +168,6 @@
   height: auto;
   margin: 0.25rem;
   background-color: var(--bg-surface-subtle);
-  box-sizing: border-box;
 }
 
 .chat-image-caption {
@@ -198,7 +191,6 @@
   width: 100%;
   max-width: 100%;
   min-width: 0;
-  box-sizing: border-box;
 }
 
 .code-block-header {
@@ -213,7 +205,6 @@
   font-family: var(--font-mono);
   max-width: 100%;
   min-width: 0;
-  box-sizing: border-box;
 }
 
 .code-lang {
@@ -240,7 +231,6 @@
   padding: 0.25rem 0.6rem;
   border-radius: var(--radius-sm);
   cursor: pointer;
-  transition: all 0.15s ease;
 }
 
 @media (max-width: 640px) {
@@ -278,7 +268,6 @@
   padding: 0.15rem 0.5rem;
   border-radius: var(--radius-sm);
   cursor: pointer;
-  transition: all 0.15s ease;
   font-weight: 500;
 }
 
@@ -295,7 +284,6 @@
   tab-size: 2;
   max-width: 100%;
   min-width: 0;
-  box-sizing: border-box;
 }
 
 .code-block-container code {
@@ -310,7 +298,6 @@
 /* Tarjeta Agentica de Ejecución de Herramienta */
 .tool-card-wrapper {
   width: 100%;
-  box-sizing: border-box;
   margin: var(--space-block) 0;
   text-align: left;
 }
@@ -318,7 +305,6 @@
 /* Un bloque condensa llamadas consecutivas sin separar su contexto textual. */
 .tool-call-group {
   width: 100%;
-  box-sizing: border-box;
   margin: var(--space-block) 0;
   border: 1px solid var(--border-color);
   border-radius: var(--radius-md);
@@ -354,18 +340,16 @@
   border-right: 1.5px solid currentColor;
   border-bottom: 1.5px solid currentColor;
   transform: rotate(45deg) translateY(-2px);
-  transition: transform 0.15s ease;
 }
 .tool-call-group-history[open] > .tool-call-group-summary::after { transform: rotate(225deg) translate(-2px, -2px); }
 .tool-call-group-label { flex-shrink: 0; }
 /* Una sola línea: el nombre de la herramienta en curso no debe cambiar la altura del grupo. */
 .tool-call-group-status { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-muted); font-weight: 500; }
 .tool-call-group.is-running { border-color: var(--primary); }
-.tool-call-group.is-running .tool-call-group-summary > .ui-icon { color: var(--primary); animation: pulse-tool-badge 1.4s infinite ease-in-out; }
+.tool-call-group.is-running .tool-call-group-summary > .ui-icon { color: var(--primary); }
 .tool-call-group.has-error .tool-call-group-summary > .ui-icon { color: var(--danger); }
 .tool-call-group-cards,
 .tool-call-group-active-cards { padding: 0 var(--space-block); }
-
 
 .tool-execution-card {
   margin: 0;
@@ -375,9 +359,7 @@
   overflow: hidden;
   box-shadow: var(--shadow-xs);
   width: 100%;
-  box-sizing: border-box;
   text-align: left;
-  transition: border-color 0.15s ease, box-shadow 0.15s ease;
 }
 
 .tool-execution-card:hover {
@@ -406,7 +388,6 @@
   align-items: center;
   gap: 0.4rem;
   border-bottom: 1px solid var(--border-subtle);
-  transition: background-color 0.15s ease;
 }
 
 .tool-card-header:hover {
@@ -446,7 +427,6 @@
   background-color: var(--primary-soft);
   color: var(--primary-text);
   border-color: var(--primary-border);
-  animation: pulse-tool-badge 1.4s infinite ease-in-out;
 }
 
 .tool-card-badge.status-error {
@@ -469,7 +449,6 @@
   font-size: 0.75rem;
   padding: 0;
   line-height: 1;
-  transition: all 0.15s ease;
   flex-shrink: 0;
 }
 
@@ -479,27 +458,14 @@
   border-color: var(--border-focus);
 }
 
-.btn-tool-collapse svg {
-  transition: transform 0.15s ease;
-}
-
 .tool-execution-card.collapsed .btn-tool-collapse svg,
 .chat-chart-card.collapsed .btn-tool-collapse svg {
   transform: rotate(-90deg);
 }
 
-.tool-card-collapsible-body {
-  transition: opacity 0.2s ease;
-}
-
 .tool-execution-card.collapsed .tool-card-collapsible-body,
 .chat-chart-card.collapsed .tool-card-collapsible-body {
   display: none;
-}
-
-@keyframes pulse-tool-badge {
-  0%, 100% { opacity: 1; transform: scale(1); }
-  50% { opacity: 0.65; transform: scale(0.98); }
 }
 
 .tool-loading-placeholder {
@@ -673,7 +639,6 @@ hr {
   font-size: 0.825rem;
   border-top: 1px solid var(--teal-border);
   width: 100%;
-  box-sizing: border-box;
   text-align: left;
 }
 
@@ -699,7 +664,6 @@ hr {
   gap: 0.35rem;
   margin-top: 0.25rem;
   width: 100%;
-  box-sizing: border-box;
   text-align: left;
 }
 
@@ -710,7 +674,6 @@ hr {
   padding: 0.4rem 0.6rem;
   font-size: 0.8rem;
   width: 100%;
-  box-sizing: border-box;
   text-align: left;
 }
 

@@ -20,7 +20,6 @@ svg.ui-icon {
   stroke-linecap: round;
   stroke-linejoin: round;
   pointer-events: none;
-  transition: transform 0.15s ease, stroke 0.15s ease;
 }
 
 .ui-icon-spin,

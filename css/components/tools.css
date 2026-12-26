@@ -3,7 +3,6 @@
    ========================================================================== */
 .chat-chart-card {
   overflow: hidden;
-  animation: fadeIn 0.2s ease-out;
 }
 
 .chat-chart-header {
@@ -71,7 +70,6 @@
   width: 100%;
   height: auto;
   max-height: 360px;
-  transition: all 0.2s ease;
 }
 
 .chat-chart-svg-pie {
@@ -85,7 +83,6 @@
 }
 
 .chart-bar-group rect {
-  transition: opacity 0.15s ease, transform 0.15s ease;
   cursor: pointer;
 }
 
@@ -157,7 +154,6 @@
   padding: 0.7rem 0.85rem;
   border: 1px solid var(--border-color);
   border-radius: var(--radius-md);
-  transition: border-color var(--transition-fast);
 }
 
 .settings-collapsible-card[open] {
@@ -186,7 +182,6 @@
   margin-left: auto;
   color: var(--text-muted);
   flex-shrink: 0;
-  transition: transform 0.15s ease;
 }
 
 .settings-collapsible-card[open] > .settings-collapsible-summary .settings-collapsible-chevron {
@@ -229,7 +224,6 @@
   padding: 0.25rem 0.65rem;
   border-radius: var(--radius-full);
   border: 1px solid transparent;
-  transition: all 0.2s ease;
 }
 
 .mcp-status-dot {
@@ -533,12 +527,6 @@
   background: var(--warning-soft-hover);
   color: var(--warning-text);
   border: 1px solid var(--warning-border);
-  animation: pulseAuth 2s infinite ease-in-out;
-}
-
-@keyframes pulseAuth {
-  0%, 100% { opacity: 1; }
-  50% { opacity: 0.7; }
 }
 
 .tool-card-auth-prompt {
@@ -594,7 +582,6 @@
   font-weight: 500;
   border-radius: var(--radius-sm);
   cursor: pointer;
-  transition: background 0.15s ease, border-color 0.15s ease, transform 0.1s ease;
   border: 1px solid transparent;
 }
 
@@ -655,7 +642,6 @@
   min-width: min(28rem, 85vw);
   max-width: min(38rem, 90vw);
 }
-
 
 .tool-auth-more-menu .btn-auth-action {
   width: 100%;
@@ -767,7 +753,6 @@
   background-position: right 0.3rem center;
   background-size: 0.6rem;
   border: 1px solid transparent;
-  transition: all 0.15s ease;
   line-height: 1.2;
 }
 
@@ -863,7 +848,6 @@
   border: 1px solid var(--danger-border);
   border-radius: var(--radius-sm);
   cursor: pointer;
-  transition: all 0.15s ease;
 }
 
 .btn-revoke-auth:hover,
@@ -895,7 +879,6 @@
   background: var(--bg-surface);
   color: var(--text-muted);
   border: 1px solid var(--border-color);
-  transition: all 0.15s ease;
 }
 
 .btn-mcp-server-trust:hover {
@@ -949,7 +932,6 @@
   border: 1px solid var(--border-color);
   border-radius: var(--radius-md);
   overflow: hidden;
-  transition: border-color var(--transition-fast);
 }
 
 .mcp-server-item[open] {
@@ -1484,9 +1466,7 @@
   border: 1px solid var(--border-color);
   border-radius: var(--radius-sm);
   cursor: pointer;
-  transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
 }
-
 
 .btn-command-action:hover {
   background: var(--bg-hover);
@@ -1519,7 +1499,6 @@
   max-width: var(--max-content-width);
   margin: 0.75rem auto;
   padding: 0.6rem 0.85rem;
-  box-sizing: border-box;
   font-size: 0.82rem;
   color: var(--text-secondary);
   background: var(--bg-surface);
@@ -1552,7 +1531,6 @@
   border-right: 2px solid var(--text-muted);
   border-bottom: 2px solid var(--text-muted);
   transform: rotate(45deg);
-  transition: transform 0.15s ease;
 }
 
 .command-jobs-card[open] .command-jobs-card-title::after {

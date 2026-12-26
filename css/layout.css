@@ -48,7 +48,6 @@
   max-width: var(--max-content-width);
   width: 100%;
   align-self: center;
-  animation: fadeIn 0.3s ease-out;
 }
 
 .welcome-icon {
@@ -105,7 +104,6 @@
   cursor: pointer;
   text-decoration: none;
   color: var(--text-muted);
-  transition: all 0.2s ease;
 }
 
 .welcome-help-link:hover {

@@ -422,12 +422,8 @@
     };
   }
 
-  function insertMessage(container, wrapper, isNew, scrollOptions) {
+  function insertMessage(container, wrapper, scrollOptions) {
     container.appendChild(wrapper);
-    if (isNew) {
-      wrapper.classList.add('is-new-message');
-      wrapper.addEventListener('animationend', () => wrapper.classList.remove('is-new-message'), { once: true });
-    }
     scrollToBottom(container, scrollOptions);
   }
 
@@ -491,7 +487,7 @@
       dismissStoredServerRun(getState().get('sessions')?.activeId);
       container.querySelector('.server-run-live-wrapper')?.remove();
     }
-    insertMessage(container, wrapper, !existingMsgId, { force: true });
+    insertMessage(container, wrapper, { force: true });
     syncLastTurnDeleteButtons(container);
     return msgId;
   }
@@ -517,7 +513,7 @@
       createActionButton(doc, { className: 'btn-delete', icon: 'trash', titleKey: 'btn_undo_last_turn_title', onClick: () => onDelete() })
     );
 
-    insertMessage(container, wrapper, !existingMsgId);
+    insertMessage(container, wrapper);
     syncLastTurnDeleteButtons(container);
     return { wrapper, content, footerRow, actions, btnCopy, statsContainer, msgId: wrapper.getAttribute('data-msg-id') };
   }

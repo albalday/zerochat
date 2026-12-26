@@ -18,9 +18,6 @@
   box-shadow: var(--shadow-sm);
   user-select: none;
   /* Transición bidireccional CSS — controlada por .sidebar-hidden */
-  transition: translate 0.22s cubic-bezier(0.16, 1, 0.3, 1),
-              opacity 0.2s ease,
-              visibility 0.22s ease;
   translate: 0 0;
   opacity: 1;
   visibility: visible;
@@ -42,7 +39,6 @@
   min-height: 0;
   flex: 1 1 auto;
 }
-
 
 /* Cabecera en modo Configuración */
 .sidebar-settings-header .sidebar-settings-header-actions {
@@ -66,7 +62,6 @@
   border-radius: var(--radius-sm);
   min-height: 38px;
   user-select: none;
-  transition: background-color 0.15s ease, color 0.15s ease;
 }
 
 .btn-sidebar-back:hover {
@@ -113,26 +108,27 @@
   padding-top: 0.2rem;
 }
 
-
-.sidebar-settings-item {
+.sidebar-settings-item,
+.sidebar-settings-choice {
   display: flex;
   align-items: center;
   gap: 0.75rem;
   width: 100%;
   min-height: 44px;
-  padding: 0.6rem 0.85rem;
   background: transparent;
-  border: 1px solid transparent;
   border-radius: var(--radius-md);
   color: var(--text-main);
   font-size: 0.875rem;
   font-weight: 500;
+}
+
+.sidebar-settings-item {
+  padding: 0.6rem 0.85rem;
+  border: 1px solid transparent;
   text-align: left;
   cursor: pointer;
   user-select: none;
   white-space: nowrap;
-  box-sizing: border-box;
-  transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
   text-decoration: none;
 }
 
@@ -146,7 +142,8 @@
   transform: scale(0.99);
 }
 
-.sidebar-settings-item .settings-item-icon {
+.sidebar-settings-item .settings-item-icon,
+.sidebar-settings-choice .settings-item-icon {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -166,10 +163,15 @@
   color: var(--primary);
 }
 
-.sidebar-settings-item .settings-item-label {
+.sidebar-settings-item .settings-item-label,
+.sidebar-settings-choice .settings-item-label {
   flex: 1;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.sidebar-settings-choice .settings-item-label {
+  white-space: nowrap;
 }
 
 .sidebar-settings-item .settings-item-chevron {
@@ -182,35 +184,7 @@
 }
 
 .sidebar-settings-choice {
-  display: flex;
-  align-items: center;
-  gap: 0.75rem;
-  width: 100%;
-  min-height: 44px;
   padding: 0.5rem 0.85rem;
-  background: transparent;
-  border-radius: var(--radius-md);
-  color: var(--text-main);
-  font-size: 0.875rem;
-  font-weight: 500;
-  box-sizing: border-box;
-}
-
-.sidebar-settings-choice .settings-item-icon {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 28px;
-  height: 28px;
-  color: var(--text-muted);
-  flex-shrink: 0;
-}
-
-.sidebar-settings-choice .settings-item-label {
-  flex: 1;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .sidebar-choice-toggle-group {
@@ -229,6 +203,7 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  gap: 0.4rem;
   min-width: 32px;
   height: 28px;
   padding: 0 0.45rem;
@@ -240,18 +215,19 @@
   font-weight: 600;
   cursor: pointer;
   user-select: none;
-  transition: background-color 0.15s ease, color 0.15s ease, box-shadow 0.15s ease;
 }
 
 .sidebar-choice-toggle-group .btn-lang-toggle:hover,
 .sidebar-choice-toggle-group .btn-theme-toggle:hover {
   color: var(--text-main);
+  background-color: var(--overlay-hover);
 }
 
 .sidebar-choice-toggle-group .btn-lang-toggle.active,
 .sidebar-choice-toggle-group .btn-theme-toggle.active {
   background: var(--bg-surface);
   color: var(--primary);
+  border-color: var(--border-color);
   box-shadow: var(--shadow-sm);
 }
 
@@ -264,9 +240,9 @@
 [data-theme="dark"] .sidebar-choice-toggle-group .btn-theme-toggle.active {
   background: var(--bg-surface-elevated);
   color: var(--primary-text);
+  border-color: var(--border-hover);
   box-shadow: var(--shadow-xs);
 }
-
 
 /* Cabecera de Barra Lateral */
 .sidebar-header {
@@ -276,7 +252,6 @@
   flex-direction: column;
   justify-content: center;
   min-height: 48px;
-  box-sizing: border-box;
 }
 
 .sidebar-header-top {
@@ -315,7 +290,6 @@
   font-size: 0.825rem;
   font-weight: 600;
   cursor: pointer;
-  transition: all 0.15s ease;
   box-shadow: var(--shadow-xs);
   user-select: none;
 }
@@ -346,7 +320,6 @@
   cursor: pointer;
   font-size: 0.85rem;
   text-decoration: none;
-  transition: all 0.15s ease;
 }
 
 /* Icono de conexión: un punto en su esquina indica el estado del servidor local. */
@@ -415,7 +388,6 @@
   font-family: inherit;
   font-size: 0.8rem;
   outline: none;
-  transition: border-color var(--transition-fast), box-shadow var(--transition-fast), background-color var(--transition-fast);
 }
 
 .sidebar-search-input:hover {
@@ -541,7 +513,6 @@
   text-transform: none;
   letter-spacing: normal;
   color: var(--text-secondary);
-  transition: background-color var(--transition-fast), border-color var(--transition-fast), color var(--transition-fast);
 }
 
 .sidebar-project-header .sidebar-group-label {
@@ -583,7 +554,6 @@
 .sidebar-project-header .sidebar-group-chevron {
   flex-shrink: 0;
   color: var(--text-muted);
-  transition: transform var(--transition-fast);
 }
 
 .sidebar-group-toggle[aria-expanded="true"] .sidebar-group-chevron {
@@ -631,7 +601,6 @@
   padding: 0.55rem 0.75rem;
   border-radius: var(--radius-md);
   cursor: pointer;
-  transition: all 0.15s;
   border: 1px solid transparent;
   color: var(--text-main);
   position: relative;
@@ -709,7 +678,6 @@
   background: transparent;
   color: var(--text-muted);
   cursor: pointer;
-  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
 }
 
 .btn-chat-menu:hover,
@@ -736,7 +704,6 @@
   box-shadow: var(--shadow-md);
 }
 
-
 .btn-chat-action {
   display: flex;
   align-items: center;
@@ -752,7 +719,6 @@
   font-size: 0.8rem;
   text-align: left;
   border-radius: var(--radius-sm);
-  transition: all 0.15s ease;
 }
 
 .btn-chat-action:hover {
@@ -810,7 +776,6 @@
   background-color: transparent;
   color: var(--text-secondary);
   cursor: pointer;
-  transition: all 0.15s ease;
 }
 
 .btn-sidebar-footer:hover:not(:disabled) {
@@ -857,9 +822,7 @@
   font-size: 0.8125rem;
   font-weight: 500;
   cursor: pointer;
-  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
   user-select: none;
-  box-sizing: border-box;
 }
 
 .btn-sidebar-settings-clear:hover {

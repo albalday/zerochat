@@ -84,7 +84,6 @@
   text-decoration: none;
   cursor: pointer;
   /* box-shadow va aparte: es el destello de pulsación y se desvanece despacio al soltar */
-  transition: all 0.15s ease, box-shadow 0.5s ease-out;
 }
 
 .btn-header-icon .ui-icon {
@@ -102,7 +101,6 @@
 .btn-header-icon:active {
   transform: scale(0.96);
   box-shadow: inset 0 0 0 44px var(--primary-soft-hover);
-  transition: transform 0.15s ease;
 }
 
 /* Proyecto: icono y nombre de la carpeta; en pantallas estrechas solo el icono. */
