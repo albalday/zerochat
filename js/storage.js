@@ -14,7 +14,7 @@
   'use strict';
 
   const { createId, normalizeBackendUrl, resolveDep, canonicalJson, dataUrlByteSize, dataUrlToBytes } = Utils;
-  const { STORES, requestResult, transactionDone, deleteByIndex, getAllByIndex } = Database;
+  const { STORES, requestResult, transactionDone, deleteAndVisitByIndex, getAllByIndex } = Database;
 
   const STORAGE_PREFIX = 'zerochat_';
   const BACKEND_SESSION_COOKIE_PREFIX = 'zerochat_backend_session_v2_';
@@ -392,16 +392,24 @@
     return conversation;
   }
 
+  /** Borra todos los mensajes de una conversación en un solo barrido, entregando cada blobId referenciado. */
+  function deleteConversationMessages(messageStore, sessionId, onBlobId) {
+    return deleteAndVisitByIndex(messageStore, 'by_conversation', conversationRange(sessionId), record => {
+      for (const blobId of blobIdsOf([record])) onBlobId(blobId);
+    });
+  }
+
   function writeLocalConversation(sessionMeta, messages = [], { synced = false } = {}) {
     const sessionId = sessionMeta.id;
     return attempt('save the conversation', async db => {
       const tx = db.transaction([STORES.conversations, STORES.messages, STORES.blobs], 'readwrite');
       tx.objectStore(STORES.conversations).put(toConversationRecord(sessionMeta, messages.length, Date.now(), synced));
       const messageStore = tx.objectStore(STORES.messages);
-      const existingMessages = await getAllByIndex(messageStore, 'by_conversation', conversationRange(sessionId));
       const newBlobIds = new Set(blobIdsOf(messages));
-      const candidates = new Set(blobIdsOf(existingMessages).filter(blobId => !newBlobIds.has(blobId)));
-      await deleteByIndex(messageStore, 'by_conversation', conversationRange(sessionId));
+      const candidates = new Set();
+      await deleteConversationMessages(messageStore, sessionId, blobId => {
+        if (!newBlobIds.has(blobId)) candidates.add(blobId);
+      });
       const seenIds = new Set();
       messages.forEach((message, position) => {
         const messageId = message.id && !seenIds.has(message.id) ? message.id : createId(`msg_${sessionId}`);
@@ -464,59 +472,81 @@
     return refsByBlobId;
   }
 
-  /**
-   * Sube al servidor las imágenes que aún llevan su dataUrl (las capturas de una ejecución sin IndexedDB) y las
-   * sustituye por su `blobId`: incrustadas, la conversación guardada cargaría con todas ellas en cada guardado.
-   */
-  async function externalizeInlineImages(backend, messages) {
-    ensureBlobSyncCache(blobCacheKeyFor(backend));
+  /** Transforma las imágenes de cada mensaje que cumpla `shouldTransform`, preservando el resto intactos. */
+  async function mapMessageImages(messages, { shouldTransform = imgs => imgs.length > 0, mapImage }) {
+    if (!Array.isArray(messages)) return [];
     const out = [];
     for (const msg of messages) {
-      if (!Array.isArray(msg?.images) || !msg.images.some(img => img?.dataUrl)) {
+      if (!Array.isArray(msg?.images) || !shouldTransform(msg.images)) {
         out.push(msg);
         continue;
       }
       const images = [];
       for (const img of msg.images) {
-        if (!img?.dataUrl) {
-          images.push(img);
-          continue;
-        }
-        // Una imagen hidratada desde el servidor ya lleva su blobId confirmado: no se decodifica ni se re-sube.
-        if (img.blobId && syncedBlobIds.has(img.blobId)) {
-          images.push(toLightweightImage(img, img.blobId));
-          continue;
-        }
-        const blobId = img.blobId || (await computeBlobId(dataUrlToBytes(img.dataUrl)));
-        if (!syncedBlobIds.has(blobId)) {
-          await backend('zerochat/blobs/put', { id: blobId, mimeType: img.mimeType || 'image/jpeg', data: img.dataUrl });
-          syncedBlobIds.add(blobId);
-        }
-        images.push(toLightweightImage(img, blobId));
+        const mapped = await mapImage(img);
+        if (mapped !== undefined) images.push(mapped);
       }
       out.push({ ...msg, images });
     }
     return out;
   }
 
-  /** Repone el dataUrl de las imágenes de una conversación del servidor, que la guarda como blobs (para quien no usa IndexedDB). */
-  async function hydrateRemoteImages(backend, messages) {
+  /** Hidrata en paralelo (con deduplicación por `blobId`) las imágenes pendientes usando `resolveDataUrl`. */
+  async function hydrateImagesWith(messages, resolveDataUrl) {
     const refsByBlobId = collectUnhydratedImageRefs(messages);
     if (refsByBlobId.size === 0) return messages;
-    ensureBlobSyncCache(blobCacheKeyFor(backend));
     await runBounded(Array.from(refsByBlobId.entries()), BLOB_TRANSFER_CONCURRENCY, async ([blobId, refs]) => {
-      try {
-        const blob = (await backend('zerochat/blobs/get', { id: blobId }))?.blob;
-        if (blob?.data) {
-          syncedBlobIds.add(blobId);
-          const dataUrl = `data:${blob.mimeType};base64,${blob.data}`;
-          for (const img of refs) img.dataUrl = dataUrl;
-        }
-      } catch (error) {
-        console.warn('[ChatStorage] Could not fetch remote blob:', error);
+      const dataUrl = await resolveDataUrl(blobId);
+      if (dataUrl) {
+        for (const img of refs) img.dataUrl = dataUrl;
       }
     });
     return messages;
+  }
+
+  /**
+   * Sube al servidor las imágenes que aún llevan su dataUrl (las capturas de una ejecución sin IndexedDB) y las
+   * sustituye por su `blobId`: incrustadas, la conversación guardada cargaría con todas ellas en cada guardado.
+   */
+  async function externalizeInlineImages(backend, messages) {
+    ensureBlobSyncCache(blobCacheKeyFor(backend));
+    return mapMessageImages(messages, {
+      shouldTransform: images => images.some(img => img?.dataUrl),
+      mapImage: async img => {
+        if (!img?.dataUrl) return img;
+        // Una imagen hidratada desde el servidor ya lleva su blobId confirmado: no se decodifica ni se re-sube.
+        if (img.blobId && syncedBlobIds.has(img.blobId)) return toLightweightImage(img, img.blobId);
+        const blobId = img.blobId || (await computeBlobId(dataUrlToBytes(img.dataUrl)));
+        if (!syncedBlobIds.has(blobId)) {
+          await backend('zerochat/blobs/put', { id: blobId, mimeType: img.mimeType || 'image/jpeg', data: img.dataUrl });
+          syncedBlobIds.add(blobId);
+        }
+        return toLightweightImage(img, blobId);
+      }
+    });
+  }
+
+  /** Repone el dataUrl de las imágenes de una conversación del servidor, que la guarda como blobs (para quien no usa IndexedDB). */
+  function hydrateRemoteImages(backend, messages) {
+    ensureBlobSyncCache(blobCacheKeyFor(backend));
+    return hydrateImagesWith(messages, async blobId => {
+      try {
+        const blob = (await backend('zerochat/blobs/get', { id: blobId }))?.blob;
+        if (!blob?.data) return null;
+        syncedBlobIds.add(blobId);
+        return `data:${blob.mimeType};base64,${blob.data}`;
+      } catch (error) {
+        console.warn('[ChatStorage] Could not fetch remote blob:', error);
+        return null;
+      }
+    });
+  }
+
+  function recordSyncedPrefix(sessionId, messages, { clearIfInvalid = false } = {}) {
+    ensureBlobSyncCache();
+    const prefix = buildSyncedPrefix(messages || []);
+    if (prefix) syncedPrefixByConv.set(sessionId, prefix);
+    else if (clearIfInvalid) syncedPrefixByConv.delete(sessionId);
   }
 
   /** Guarda en el servidor una conversación con sus imágenes ya subidas como blobs. */
@@ -555,9 +585,7 @@
       saved = await saveRemoteConversation(requestBackend, sessionMeta, preparedMessages);
     }
     ackConversationsRev(saved);
-    const nextPrefix = buildSyncedPrefix(preparedMessages);
-    if (nextPrefix) syncedPrefixByConv.set(sessionMeta.id, nextPrefix);
-    else syncedPrefixByConv.delete(sessionMeta.id);
+    recordSyncedPrefix(sessionMeta.id, preparedMessages, { clearIfInvalid: true });
     return saved?.conversation || null;
   }
 
@@ -626,6 +654,30 @@
     return conversation;
   }
 
+  async function buildRemoteGetParams(sessionId, local) {
+    const canSkipUnchanged = Boolean(local && local.synced && !local.messagesPending && Number.isFinite(local.updatedAt));
+    let localHistory = null;
+    const params = { id: sessionId };
+    if (canSkipUnchanged) {
+      params.knownUpdatedAt = local.updatedAt;
+    } else if (local && local.messageCount > 0) {
+      try {
+        const localConv = await readLocalConversation(sessionId);
+        if (localConv?.history?.length > 0) {
+          const lastId = localConv.history[localConv.history.length - 1]?.id;
+          if (typeof lastId === 'string' && lastId) {
+            localHistory = localConv.history;
+            params.afterPosition = localHistory.length;
+            params.expectedPrevId = lastId;
+          }
+        }
+      } catch (_) {
+        // Sin mensajes locales descargados (CONVERSATION_NOT_DOWNLOADED): se pide completa.
+      }
+    }
+    return { params, canSkipUnchanged, localHistory };
+  }
+
   /**
    * Gana la copia más reciente: la local si tiene cambios sin subir (hechos sin conexión) y no es más
    * antigua que la del servidor; si no, la del servidor, que se guarda aquí si aquí faltaba o era otra.
@@ -633,34 +685,11 @@
   async function readConversation(sessionId) {
     const local = await readLocalConversationRecord(sessionId);
     if (isBackendConnected()) {
-      const canSkipUnchanged = Boolean(local && local.synced && !local.messagesPending && Number.isFinite(local.updatedAt));
-      let localHistory = null;
-      const params = { id: sessionId };
-      if (canSkipUnchanged) {
-        params.knownUpdatedAt = local.updatedAt;
-      } else if (local && local.messageCount > 0) {
-        try {
-          const localConv = await readLocalConversation(sessionId);
-          if (localConv?.history?.length > 0) {
-            const lastId = localConv.history[localConv.history.length - 1]?.id;
-            if (typeof lastId === 'string' && lastId) {
-              localHistory = localConv.history;
-              params.afterPosition = localHistory.length;
-              params.expectedPrevId = lastId;
-            }
-          }
-        } catch (_) {
-          // Sin mensajes locales descargados (CONVERSATION_NOT_DOWNLOADED): se pide completa.
-        }
-      }
+      const { params, canSkipUnchanged, localHistory } = await buildRemoteGetParams(sessionId, local);
       const res = await requestBackend('zerochat/conversations/get', params);
       if (res?.unchanged === true && canSkipUnchanged) {
         const loaded = await readLocalConversation(sessionId);
-        if (loaded) {
-          ensureBlobSyncCache();
-          const prefix = buildSyncedPrefix(loaded.history || []);
-          if (prefix) syncedPrefixByConv.set(sessionId, prefix);
-        }
+        if (loaded) recordSyncedPrefix(sessionId, loaded.history);
         return loaded;
       }
       let remote = res?.conversation;
@@ -674,9 +703,7 @@
         if (!latestLocal || latestLocal.messagesPending || latestLocal.updatedAt !== remote.updatedAt) {
           await writeLocalConversation(remote, remote.history || [], { synced: true });
         }
-        ensureBlobSyncCache();
-        const prefix = buildSyncedPrefix(remote.history || []);
-        if (prefix) syncedPrefixByConv.set(sessionId, prefix);
+        recordSyncedPrefix(sessionId, remote.history);
         return remote;
       }
     }
@@ -698,39 +725,24 @@
   /**
    * Extrae los blobs de imágenes para guardarlos en el store blobs y deja solo referencias ligeras en messages.
    */
-  async function prepareMessagesForStorage(messages) {
-    if (!Array.isArray(messages)) return [];
-    const prepared = [];
-    for (const msg of messages) {
-      if (Array.isArray(msg?.images) && msg.images.length > 0) {
-        const lightweightImages = [];
-        for (const img of msg.images) {
-          if (!img || typeof img !== 'object') continue;
-          let blobId = img.blobId;
-          if (!blobId && img.dataUrl) {
-            const blobRecord = await saveBlob({
-              dataUrl: img.dataUrl,
-              mimeType: img.mimeType,
-              size: img.size
-            });
-            blobId = blobRecord.id;
-          }
-          lightweightImages.push(toLightweightImage(img, blobId));
+  function prepareMessagesForStorage(messages) {
+    return mapMessageImages(messages, {
+      mapImage: async img => {
+        if (!img || typeof img !== 'object') return undefined;
+        let blobId = img.blobId;
+        if (!blobId && img.dataUrl) {
+          const blobRecord = await saveBlob({ dataUrl: img.dataUrl, mimeType: img.mimeType, size: img.size });
+          blobId = blobRecord.id;
         }
-        prepared.push({ ...msg, images: lightweightImages });
-      } else {
-        prepared.push(msg);
+        return toLightweightImage(img, blobId);
       }
-    }
-    return prepared;
+    });
   }
 
   /** Hidrata las imágenes de los mensajes recuperando su dataUrl desde IndexedDB o el backend (deduplicado y en paralelo). */
-  async function hydrateMessageImages(messages) {
-    const refsByBlobId = collectUnhydratedImageRefs(messages);
-    if (refsByBlobId.size === 0) return messages;
+  function hydrateMessageImages(messages) {
     const connected = isBackendConnected();
-    await runBounded(Array.from(refsByBlobId.entries()), BLOB_TRANSFER_CONCURRENCY, async ([blobId, refs]) => {
+    return hydrateImagesWith(messages, async blobId => {
       let blob = await getBlob(blobId);
       if (!blob && connected) {
         try {
@@ -750,23 +762,13 @@
           console.warn('[ChatStorage] Could not fetch remote blob:', error);
         }
       }
-      if (blob?.dataUrl) {
-        for (const img of refs) img.dataUrl = blob.dataUrl;
-      }
+      return blob?.dataUrl || null;
     });
-    return messages;
   }
 
   /** Sube al backend los blobs pendientes antes de guardar la conversación. */
   async function syncPendingBlobs(messages) {
-    const blobIds = [];
-    for (const msg of messages) {
-      if (Array.isArray(msg?.images)) {
-        for (const img of msg.images) {
-          if (img?.blobId) blobIds.push(img.blobId);
-        }
-      }
-    }
+    const blobIds = blobIdsOf(messages);
     if (blobIds.length === 0) return;
     ensureBlobSyncCache();
     const uniqueIds = Array.from(new Set(blobIds)).filter(id => !syncedBlobIds.has(id));
@@ -844,9 +846,8 @@
               || current.messagesPending !== previous.messagesPending) continue;
         }
         deleted.push(id);
-        blobIdsOf(await getAllByIndex(messages, 'by_conversation', conversationRange(id))).forEach(blobId => candidates.add(blobId));
         conversations.delete(id);
-        await deleteByIndex(messages, 'by_conversation', conversationRange(id));
+        await deleteConversationMessages(messages, id, blobId => candidates.add(blobId));
       }
       await deleteOrphanBlobs(tx, candidates);
       await transactionDone(tx);

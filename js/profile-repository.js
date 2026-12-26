@@ -355,6 +355,7 @@
   async function buildRemoteUploadPayload(local) {
     const settings = { ...local.settings };
     const apiKey = local.settings.apiKey ? await readableApiKey(local.settings.apiKey) : '';
+    const unreadable = Boolean(local.settings.apiKey) && !apiKey;
     if (apiKey) {
       settings.apiKey = apiKey;
     } else if (local.hasApiKey) {
@@ -364,11 +365,14 @@
       settings.apiKey = '';
     }
     return {
-      id: local.id,
-      name: local.name,
-      description: local.description,
-      updatedAt: local.updatedAt,
-      settings
+      payload: {
+        id: local.id,
+        name: local.name,
+        description: local.description,
+        updatedAt: local.updatedAt,
+        settings
+      },
+      unreadable
     };
   }
 
@@ -406,10 +410,10 @@
     let deletedLocal = 0;
 
     const pushLocal = async local => {
-      const saved = await saveRemote(await buildRemoteUploadPayload(local));
+      const { payload, unreadable } = await buildRemoteUploadPayload(local);
+      const saved = await saveRemote(payload);
       // Una clave guardada que no se abre es un fallo del almacenamiento del navegador: se olvida (sin subirla vacía, el
       // servidor conserva la suya) y manda lo que dice el servidor. Si tiene clave, la siguiente sincronización la trae.
-      const unreadable = Boolean(local.settings.apiKey) && !(await readableApiKey(local.settings.apiKey));
       const kept = unreadable
         ? { ...local, hasApiKey: Boolean(saved?.hasApiKey), settings: { ...local.settings, apiKey: null } }
         : local;
@@ -419,6 +423,11 @@
         synced: true
       }, false));
       uploaded += 1;
+    };
+
+    const pullRemote = async (remote, { existing = null, countDownload = false } = {}) => {
+      nextProfiles.push(await remoteToLocalRecord(remote, { existing, revealRemote }));
+      if (countDownload) downloaded += 1;
     };
 
     for (const local of editableLocal) {
@@ -435,19 +444,15 @@
       remoteMap.delete(local.id);
       const localTime = validTimestamp(local.updatedAt, 0);
       const remoteTime = validTimestamp(remote.updatedAt, 0);
-      if (remoteTime > localTime) {
-        nextProfiles.push(await remoteToLocalRecord(remote, { existing: local, revealRemote }));
-        downloaded += 1;
-      } else if (localTime > remoteTime) {
+      if (localTime > remoteTime) {
         await pushLocal(local);
       } else {
-        nextProfiles.push(await remoteToLocalRecord(remote, { existing: local, revealRemote }));
+        await pullRemote(remote, { existing: local, countDownload: remoteTime > localTime });
       }
     }
 
     for (const remote of remoteMap.values()) {
-      nextProfiles.push(await remoteToLocalRecord(remote, { revealRemote }));
-      downloaded += 1;
+      await pullRemote(remote, { countDownload: true });
     }
 
     writeDocument({

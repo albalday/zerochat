@@ -86,17 +86,33 @@
     });
   }
 
-  /** Borra los registros de un índice que coinciden con la consulta. */
-  function deleteByIndex(store, indexName, query) {
-    const request = store.index(indexName).openKeyCursor(query);
+  /** Recorre un cursor de IndexedDB aplicando `onCursor` de forma síncrona hasta agotarlo. */
+  function iterateCursor(request, onCursor) {
     return new Promise((resolve, reject) => {
       request.onsuccess = () => {
         const cursor = request.result;
         if (!cursor) { resolve(); return; }
-        store.delete(cursor.primaryKey);
-        cursor.continue();
+        try {
+          onCursor(cursor);
+          cursor.continue();
+        } catch (err) {
+          reject(err);
+        }
       };
       request.onerror = () => reject(request.error);
+    });
+  }
+
+  /** Borra los registros de un índice que coinciden con la consulta. */
+  function deleteByIndex(store, indexName, query) {
+    return iterateCursor(store.index(indexName).openKeyCursor(query), cursor => store.delete(cursor.primaryKey));
+  }
+
+  /** Visita cada valor que coincide con la consulta del índice y lo borra en el mismo recorrido. */
+  function deleteAndVisitByIndex(store, indexName, query, onValue) {
+    return iterateCursor(store.index(indexName).openCursor(query), cursor => {
+      onValue(cursor.value);
+      store.delete(cursor.primaryKey);
     });
   }
 
@@ -104,18 +120,10 @@
    * Lee con un cursor los registros de un índice, o de todo el almacén sin `indexName`. Evita el límite de IPC de
    * Chromium con getAll() ("The serialized value is too large") en bases con cientos de documentos.
    */
-  function getAllByIndex(store, indexName, query) {
-    const request = (indexName ? store.index(indexName) : store).openCursor(query);
+  async function getAllByIndex(store, indexName, query) {
     const results = [];
-    return new Promise((resolve, reject) => {
-      request.onsuccess = () => {
-        const cursor = request.result;
-        if (!cursor) { resolve(results); return; }
-        results.push(cursor.value);
-        cursor.continue();
-      };
-      request.onerror = () => reject(request.error);
-    });
+    await iterateCursor((indexName ? store.index(indexName) : store).openCursor(query), cursor => results.push(cursor.value));
+    return results;
   }
 
   async function deleteOriginDatabases() {
@@ -136,6 +144,6 @@
   return {
     DB_VERSION, STORES,
     openDatabase, closeDatabase, deleteOriginDatabases,
-    requestResult, transactionDone, deleteByIndex, getAllByIndex
+    requestResult, transactionDone, deleteByIndex, deleteAndVisitByIndex, getAllByIndex
   };
 });
