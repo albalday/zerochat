@@ -67,7 +67,7 @@ from dataclasses import dataclass, field
 from email.header import Header
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from typing import Callable, IO
+from typing import Any, Callable, IO
 from urllib.parse import urlencode
 
 # --- browser.options ---
@@ -16197,92 +16197,110 @@ def _launch(request: dict, prompt: str | None, target: SecurityContext, own_id: 
 
 
 
-LOCAL_TOOLS_DEFINITIONS = [
-    {
-        "name": "list_directory",
-        "description": "List files and directories in a local directory with safe bounded recursive traversal.",
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "path": {"type": "string", "maxLength": MAX_PATH_LENGTH, "description": "Relative or absolute directory path (defaults to '.')"},
-                "recursive": {"type": "boolean", "description": "If true, traverses subdirectories up to depth 3", "default": False}
-            }
-        }
-    },
-    {
-        "name": "read_file",
-        "description": "Read a text file (whole, by line range, or last lines with tail_lines) or a raster image (PNG, JPEG, WebP, GIF up to 6 MB, delivered as visual evidence).",
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "path": {"type": "string", "maxLength": MAX_PATH_LENGTH, "description": "File path"},
-                "start_line": {"type": "integer", "description": "First line (1-based)", "default": 1},
-                "end_line": {"type": "integer", "description": "Last line (inclusive)"},
-                "max_lines": {"type": "integer", "description": "Line cap if no end_line", "default": 500},
-                "max_bytes": {"type": "integer", "description": "Byte cap", "default": READ_FILE_DEFAULT_MAX_BYTES},
-                "tail_lines": {
-                    "type": "integer",
-                    "description": "Return only the last N lines (max 2000), without terminal color codes and keeping the last state of progress bars; start_line and end_line are ignored"
-                }
+
+def _tool_entry(
+    name: str,
+    handler: Callable[..., Any],
+    description: str,
+    properties: dict[str, dict[str, Any]],
+    required: list[str] | None = None,
+) -> tuple[dict[str, Any], Callable[..., Any]]:
+    schema: dict[str, Any] = {"type": "object", "properties": properties}
+    if required is not None:
+        schema["required"] = required
+    return {"name": name, "description": description, "inputSchema": schema}, handler
+
+
+def _build_local_tool_handlers(
+    *groups: tuple[tuple[dict[str, Any], Callable[..., Any]], ...],
+) -> dict[str, Callable[..., Any]]:
+    handlers: dict[str, Callable[..., Any]] = {}
+    for group in groups:
+        for definition, handler in group:
+            name = definition["name"]
+            if name in handlers:
+                raise ValueError(f"Herramienta local duplicada: {name}")
+            handlers[name] = handler
+    return handlers
+
+
+_LOCAL_TOOL_ENTRIES = (
+    _tool_entry(
+        "list_directory",
+        list_directory,
+        "List files and directories in a local directory with safe bounded recursive traversal.",
+        {
+            "path": {"type": "string", "maxLength": MAX_PATH_LENGTH, "description": "Relative or absolute directory path (defaults to '.')"},
+            "recursive": {"type": "boolean", "description": "If true, traverses subdirectories up to depth 3", "default": False},
+        },
+    ),
+    _tool_entry(
+        "read_file",
+        read_file,
+        "Read a text file (whole, by line range, or last lines with tail_lines) or a raster image (PNG, JPEG, WebP, GIF up to 6 MB, delivered as visual evidence).",
+        {
+            "path": {"type": "string", "maxLength": MAX_PATH_LENGTH, "description": "File path"},
+            "start_line": {"type": "integer", "description": "First line (1-based)", "default": 1},
+            "end_line": {"type": "integer", "description": "Last line (inclusive)"},
+            "max_lines": {"type": "integer", "description": "Line cap if no end_line", "default": 500},
+            "max_bytes": {"type": "integer", "description": "Byte cap", "default": READ_FILE_DEFAULT_MAX_BYTES},
+            "tail_lines": {
+                "type": "integer",
+                "description": "Return only the last N lines (max 2000), without terminal color codes and keeping the last state of progress bars; start_line and end_line are ignored",
             },
-            "required": ["path"]
-        }
-    },
-    {
-        "name": "write_file",
-        "description": "Create or overwrite a file completely and atomically, or with append add content to the end of it (append is not atomic). A file longer than the content limit is written in parts: the first part, then each following one with append.",
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "path": {"type": "string", "maxLength": MAX_PATH_LENGTH, "description": "Path to the file to write"},
-                "content": {"type": "string", "maxLength": MAX_TOOL_TEXT_ARG_LENGTH, "description": "Full content of the file"},
-                "append": {"type": "boolean", "description": "Add content to the end of the file (created if missing) instead of replacing it", "default": False}
-            },
-            "required": ["path", "content"]
-        }
-    },
-    {
-        "name": "edit_file",
-        "description": (
+        },
+        ["path"],
+    ),
+    _tool_entry(
+        "write_file",
+        write_file,
+        "Create or overwrite a file completely and atomically, or with append add content to the end of it (append is not atomic). A file longer than the content limit is written in parts: the first part, then each following one with append.",
+        {
+            "path": {"type": "string", "maxLength": MAX_PATH_LENGTH, "description": "Path to the file to write"},
+            "content": {"type": "string", "maxLength": MAX_TOOL_TEXT_ARG_LENGTH, "description": "Full content of the file"},
+            "append": {"type": "boolean", "description": "Add content to the end of the file (created if missing) instead of replacing it", "default": False},
+        },
+        ["path", "content"],
+    ),
+    _tool_entry(
+        "edit_file",
+        edit_file,
+        (
             "Replace old_str with new_str in an existing file. "
             "For several changes, in this file or in others, emit several edit_file calls in the same response; "
             "they are applied in order, each one on the result of the previous one."
         ),
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "path": {"type": "string", "maxLength": MAX_PATH_LENGTH, "description": "File path"},
-                "old_str": {"type": "string", "maxLength": MAX_TOOL_TEXT_ARG_LENGTH, "description": "Exact text to replace; must occur once unless replace_all is true"},
-                "new_str": {"type": "string", "maxLength": MAX_TOOL_TEXT_ARG_LENGTH, "description": "Replacement text"},
-                "replace_all": {"type": "boolean", "description": "Replace every occurrence of old_str (e.g. to rename an identifier)", "default": False}
-            },
-            "required": ["path", "old_str", "new_str"]
-        }
-    },
-    {
-        "name": "search_files",
-        "description": (
+        {
+            "path": {"type": "string", "maxLength": MAX_PATH_LENGTH, "description": "File path"},
+            "old_str": {"type": "string", "maxLength": MAX_TOOL_TEXT_ARG_LENGTH, "description": "Exact text to replace; must occur once unless replace_all is true"},
+            "new_str": {"type": "string", "maxLength": MAX_TOOL_TEXT_ARG_LENGTH, "description": "Replacement text"},
+            "replace_all": {"type": "boolean", "description": "Replace every occurrence of old_str (e.g. to rename an identifier)", "default": False},
+        },
+        ["path", "old_str", "new_str"],
+    ),
+    _tool_entry(
+        "search_files",
+        search_files,
+        (
             "Search project files for plain text, case-insensitively, and return each matching line with its file and line number. "
             "Searches a directory recursively or a single file. Example: search_files(query='validate_token|check_token', path='src')."
         ),
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "query": {
-                    "type": "string",
-                    "maxLength": 4096,
-                    "description": "One or more texts separated by |, searched as plain text (not a regular expression); a line matches if it contains any of them"
-                },
-                "path": {"type": "string", "maxLength": MAX_PATH_LENGTH, "description": "Directory to search recursively, or a single file (defaults to '.')", "default": "."},
-                "file_pattern": {"type": "string", "maxLength": 256, "description": "Optional glob filter (e.g. *.js, *.py)"},
-                "max_results": {"type": "integer", "description": "Maximum number of matching lines to return (default 100, max 500)", "default": 100}
+        {
+            "query": {
+                "type": "string",
+                "maxLength": 4096,
+                "description": "One or more texts separated by |, searched as plain text (not a regular expression); a line matches if it contains any of them",
             },
-            "required": ["query"]
-        }
-    },
-    {
-        "name": "run_command",
-        "description": (
+            "path": {"type": "string", "maxLength": MAX_PATH_LENGTH, "description": "Directory to search recursively, or a single file (defaults to '.')", "default": "."},
+            "file_pattern": {"type": "string", "maxLength": 256, "description": "Optional glob filter (e.g. *.js, *.py)"},
+            "max_results": {"type": "integer", "description": "Maximum number of matching lines to return (default 100, max 500)", "default": 100},
+        },
+        ["query"],
+    ),
+    _tool_entry(
+        "run_command",
+        run_command,
+        (
             "Run a PowerShell command in the project directory and return its exit code and output (stdout and stderr combined). "
             "Each call starts a fresh PowerShell in the project directory: Set-Location and $env: changes do not carry over to later calls, "
             "so chain them with ; in the same command. "
@@ -16298,27 +16316,25 @@ LOCAL_TOOLS_DEFINITIONS = [
             "and for servers or watchers that do not finish on its own; then follow it with check_command. "
             f"Never run a command again while it is still running. Host OS: {DETECTED_OS}."
         ),
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "command": {
-                    "type": "string",
-                    "maxLength": MAX_COMMAND_LENGTH,
-                    "description": (
-                        "PowerShell command to run (e.g. git status; npm test)"
-                        if DETECTED_OS == "windows"
-                        else "Shell command to run (e.g. git status, npm test)"
-                    )
-                },
-                "timeout_seconds": {"type": "integer", "description": f"Seconds to wait for the command before moving it to the background (default {COMMAND_DEFAULT_TIMEOUT}, max {COMMAND_MAX_TIMEOUT}). Ignored with background=true.", "default": COMMAND_DEFAULT_TIMEOUT},
-                "background": {"type": "boolean", "description": "Return after a few seconds and keep the command running; returns a job_id for check_command.", "default": False}
+        {
+            "command": {
+                "type": "string",
+                "maxLength": MAX_COMMAND_LENGTH,
+                "description": (
+                    "PowerShell command to run (e.g. git status; npm test)"
+                    if DETECTED_OS == "windows"
+                    else "Shell command to run (e.g. git status, npm test)"
+                ),
             },
-            "required": ["command"]
-        }
-    },
-    {
-        "name": "check_command",
-        "description": (
+            "timeout_seconds": {"type": "integer", "description": f"Seconds to wait for the command before moving it to the background (default {COMMAND_DEFAULT_TIMEOUT}, max {COMMAND_MAX_TIMEOUT}). Ignored with background=true.", "default": COMMAND_DEFAULT_TIMEOUT},
+            "background": {"type": "boolean", "description": "Return after a few seconds and keep the command running; returns a job_id for check_command.", "default": False},
+        },
+        ["command"],
+    ),
+    _tool_entry(
+        "check_command",
+        check_command,
+        (
             "Check a command started by run_command: returns its status and the output produced since the last check. "
             "Use wait_seconds to wait for it to finish (a maximum: it returns as soon as the command ends), add pattern to "
             "return as soon as a new output line matches it, "
@@ -16326,191 +16342,143 @@ LOCAL_TOOLS_DEFINITIONS = [
             f"returns when the command finishes, prints an error, or after {COMMAND_MAX_WAIT} s. To follow a long command until it finishes "
             f"(also when the user asks to be told when it ends), call it again with wait_seconds={COMMAND_MAX_WAIT} each time it returns still running."
         ),
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "job_id": {"type": "integer", "description": "job_id returned by run_command"},
-                "wait_seconds": {"type": "integer", "description": f"Maximum seconds to wait for the command to finish; returns earlier when it does (default 0, max {COMMAND_MAX_WAIT})", "default": 0},
-                "stop": {"type": "boolean", "description": "Terminate the command and its child processes", "default": False},
-                "pattern": {
-                    "type": "string",
-                    "maxLength": CHECK_PATTERN_MAX_CHARS,
-                    "description": "One or more texts separated by |, searched case-insensitively as plain text (not a regular expression) in each new output line; with wait_seconds, returns as soon as a line contains one"
-                }
+        {
+            "job_id": {"type": "integer", "description": "job_id returned by run_command"},
+            "wait_seconds": {"type": "integer", "description": f"Maximum seconds to wait for the command to finish; returns earlier when it does (default 0, max {COMMAND_MAX_WAIT})", "default": 0},
+            "stop": {"type": "boolean", "description": "Terminate the command and its child processes", "default": False},
+            "pattern": {
+                "type": "string",
+                "maxLength": CHECK_PATTERN_MAX_CHARS,
+                "description": "One or more texts separated by |, searched case-insensitively as plain text (not a regular expression) in each new output line; with wait_seconds, returns as soon as a line contains one",
             },
-            "required": ["job_id"]
-        }
-    },
-    {
-        "name": "browser_fill_secret",
-        "description": (
+        },
+        ["job_id"],
+    ),
+    _tool_entry(
+        "browser_fill_secret",
+        browser_fill_secret,
+        (
             "Fill a saved project secret into a text/password input in Playwright MCP via browser_type "
             "using its snapshot element ref, without exposing the secret value to the model or chat history."
         ),
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "secret": {"type": "string", "maxLength": 64, "description": "Name of the saved project secret"},
-                "ref": {"type": "string", "maxLength": 128, "description": "Playwright snapshot element ref for the input field"},
-                "element": {"type": "string", "maxLength": 256, "description": "Human-readable description of the input element"},
-                "submit": {"type": "boolean", "description": "Press Enter after typing", "default": False},
-            },
-            "required": ["secret", "ref"]
-        }
-    },
-    {
-        "name": "browser_session",
-        "description": (
+        {
+            "secret": {"type": "string", "maxLength": 64, "description": "Name of the saved project secret"},
+            "ref": {"type": "string", "maxLength": 128, "description": "Playwright snapshot element ref for the input field"},
+            "element": {"type": "string", "maxLength": 256, "description": "Human-readable description of the input element"},
+            "submit": {"type": "boolean", "description": "Press Enter after typing", "default": False},
+        },
+        ["secret", "ref"],
+    ),
+    _tool_entry(
+        "browser_session",
+        browser_session,
+        (
             "Select a named persistent Playwright browser session (--user-data-dir scoped to this project and browser engine) "
             "so cookies, localStorage, IndexedDB and WebCrypto keys persist automatically across runs without repeating login or 2FA. "
             "Call it before navigating; Playwright is immediately ready for the next tool call in the same turn. "
             "Omit name (or pass empty string) to switch back to an ephemeral isolated browser."
         ),
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "name": {"type": "string", "maxLength": 64, "description": "Named session (letters, digits, '-' or '_'), or omit/empty for ephemeral isolated mode"}
-            }
-        }
-    },
-    {
-        "name": "knowledge_search",
-        "description": (
+        {
+            "name": {"type": "string", "maxLength": 64, "description": "Named session (letters, digits, '-' or '_'), or omit/empty for ephemeral isolated mode"},
+        },
+    ),
+    _tool_entry(
+        "knowledge_search",
+        knowledge_search,
+        (
             "Search the active knowledge branches (documents the user indexed) by key words, ranked by relevance (BM25). "
             "Check this first before web search when the question may relate to the user's indexed documents. "
             "Use short key terms in the documents' language; returns snippets with chunk_id for knowledge_read. "
             "Pass document (a document_id or part of its title) to search a single source."
         ),
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "query": {"type": "string", "maxLength": KNOWLEDGE_MAX_QUERY_CHARS, "description": "Key words to search (no quotes or operators)"},
-                "document": {"type": "string", "maxLength": 256, "description": "Optional document_id or part of a document title to restrict the search"},
-                "limit": {"type": "integer", "description": f"Number of results (default {KNOWLEDGE_DEFAULT_RESULTS}, max {KNOWLEDGE_MAX_RESULTS})", "default": KNOWLEDGE_DEFAULT_RESULTS}
-            },
-            "required": ["query"]
-        }
-    },
-    {
-        "name": "knowledge_documents",
-        "description": "List the documents in the active knowledge branches with their document_id, chunks, images, branch and language.",
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "filter": {"type": "string", "maxLength": 256, "description": "Optional text that the title or path must contain"}
-            }
-        }
-    },
-    {
-        "name": "knowledge_read",
-        "description": (
+        {
+            "query": {"type": "string", "maxLength": KNOWLEDGE_MAX_QUERY_CHARS, "description": "Key words to search (no quotes or operators)"},
+            "document": {"type": "string", "maxLength": 256, "description": "Optional document_id or part of a document title to restrict the search"},
+            "limit": {"type": "integer", "description": f"Number of results (default {KNOWLEDGE_DEFAULT_RESULTS}, max {KNOWLEDGE_MAX_RESULTS})", "default": KNOWLEDGE_DEFAULT_RESULTS},
+        },
+        ["query"],
+    ),
+    _tool_entry(
+        "knowledge_documents",
+        knowledge_documents,
+        "List the documents in the active knowledge branches with their document_id, chunks, images, branch and language.",
+        {
+            "filter": {"type": "string", "maxLength": 256, "description": "Optional text that the title or path must contain"},
+        },
+    ),
+    _tool_entry(
+        "knowledge_read",
+        knowledge_read,
+        (
             "Read the full text of a knowledge chunk by chunk_id (<document_id>:chunk:<n>), or pass a document_id directly to read from chunk 0 without searching first, "
             f"optionally with up to {KNOWLEDGE_READ_MAX_NEIGHBORS} neighboring chunks before and after. "
             "Images appear as ![label](rag-image://...) references for knowledge_image."
         ),
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "chunk_id": {"type": "string", "maxLength": 200, "description": "chunk_id from knowledge_search or a document_id"},
-                "before": {"type": "integer", "description": f"Chunks to include before it (0-{KNOWLEDGE_READ_MAX_NEIGHBORS})", "default": 0},
-                "after": {"type": "integer", "description": f"Chunks to include after it (0-{KNOWLEDGE_READ_MAX_NEIGHBORS})", "default": 0}
-            },
-            "required": ["chunk_id"]
-        }
-    },
-    {
-        "name": "knowledge_image",
-        "description": (
+        {
+            "chunk_id": {"type": "string", "maxLength": 200, "description": "chunk_id from knowledge_search or a document_id"},
+            "before": {"type": "integer", "description": f"Chunks to include before it (0-{KNOWLEDGE_READ_MAX_NEIGHBORS})", "default": 0},
+            "after": {"type": "integer", "description": f"Chunks to include after it (0-{KNOWLEDGE_READ_MAX_NEIGHBORS})", "default": 0},
+        },
+        ["chunk_id"],
+    ),
+    _tool_entry(
+        "knowledge_image",
+        knowledge_image,
+        (
             "View an image of a knowledge document referenced as rag-image://<document_id>:<image_id> (needs vision). "
             "To show the image to the user in chat, embed ![description](rag-image://<document_id>:<image_id>) directly in Markdown; never use local file paths."
         ),
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "ref": {"type": "string", "maxLength": 200, "description": "Image reference rag-image://<document_id>:<image_id>"}
-            },
-            "required": ["ref"]
-        }
-    }
-]
+        {
+            "ref": {"type": "string", "maxLength": 200, "description": "Image reference rag-image://<document_id>:<image_id>"},
+        },
+        ["ref"],
+    ),
+)
+
 # Se publican en el servidor de la interfaz y en una ejecución controladora (server/rpc.py), que además las autoriza;
 # en otra ejecución sus manejadores se niegan a responder.
-CHECK_AGENTS_DEFINITION = {
-    "name": AGENTS_TOOL,
-    "description": (
-        "Status of the agents of this project, which you control, or, with project, of another one. Without arguments, one entry for each "
-        "conversation you launched (several of the same agent if it split the work) and for the latest conversation "
-        "of every other agent: status (running, needs_input, completed, error, limit), step, pending input, "
-        f"error, warnings, token usage of the run and its final answer when it fits ({AGENT_LIST_RESULT_MAX_CHARS} characters each, "
-        f"{AGENT_LIST_TOTAL_CHARS} in all; otherwise only result_chars). An agent cut off by limit or error has no final "
-        "answer: it then brings its last text with partial=true, which tells where it stopped. An answer already delivered "
-        "in full is not repeated in the listing (result_seen, with result_chars). The listing also gives "
-        "runs: how many runs are going on the machine and the most allowed at a time. With agent or conversation_id, the final answer in blocks of "
-        f"{AGENT_RESULT_PAGE_CHARS} characters (pass next_offset as offset for the next one) and, with include_turn=true, the messages of its last turn. "
-        "To wait for the agents instead of calling it repeatedly, give wait_seconds: it keeps waiting while any of the "
-        "agents asked about is running and returns at once when none is (returned_because: not_running), as soon as one "
-        "of them turns needs_input or error (needs_attention) or when the time is up (wait_elapsed); call it again with "
-        "wait_seconds while they are still running. Agents started with launch_agent are listed from the start."
-    ),
-    "inputSchema": {
-        "type": "object",
-        "properties": {
+_CONTROLLER_TOOL_ENTRIES = (
+    _tool_entry(
+        AGENTS_TOOL,
+        check_agents,
+        (
+            "Status of the agents of this project, which you control, or, with project, of another one. Without arguments, one entry for each "
+            "conversation you launched (several of the same agent if it split the work) and for the latest conversation "
+            "of every other agent: status (running, needs_input, completed, error, limit), step, pending input, "
+            f"error, warnings, token usage of the run and its final answer when it fits ({AGENT_LIST_RESULT_MAX_CHARS} characters each, "
+            f"{AGENT_LIST_TOTAL_CHARS} in all; otherwise only result_chars). An agent cut off by limit or error has no final "
+            "answer: it then brings its last text with partial=true, which tells where it stopped. An answer already delivered "
+            "in full is not repeated in the listing (result_seen, with result_chars). The listing also gives "
+            "runs: how many runs are going on the machine and the most allowed at a time. With agent or conversation_id, the final answer in blocks of "
+            f"{AGENT_RESULT_PAGE_CHARS} characters (pass next_offset as offset for the next one) and, with include_turn=true, the messages of its last turn. "
+            "To wait for the agents instead of calling it repeatedly, give wait_seconds: it keeps waiting while any of the "
+            "agents asked about is running and returns at once when none is (returned_because: not_running), as soon as one "
+            "of them turns needs_input or error (needs_attention) or when the time is up (wait_elapsed); call it again with "
+            "wait_seconds while they are still running. Agents started with launch_agent are listed from the start."
+        ),
+        {
             "agent": {"type": "string", "maxLength": MAX_AGENT_ID_LENGTH, "description": "Agent id (<name> or <set>.<name>): details of its latest conversation"},
             "conversation_id": {"type": "string", "maxLength": MAX_CONVERSATION_ID_LENGTH, "description": "Details of this agent conversation"},
             "wait_seconds": {"type": "integer", "description": f"Maximum seconds to wait for a change of the agents asked about before answering (default 0, max {AGENT_MAX_WAIT})", "default": 0},
             "project": {"type": "string", "maxLength": MAX_PATH_LENGTH, "description": "Folder of another project whose agents to check (default: this project); its directory rules must give R"},
             "offset": {"type": "integer", "description": "With agent or conversation_id: character offset of the final answer to read from (the next_offset of the previous call)", "default": 0},
             "include_turn": {"type": "boolean", "description": "With agent or conversation_id: also return the messages of its last turn, including tool results", "default": False},
-        }
-    }
-}
-STOP_AGENT_DEFINITION = {
-    "name": STOP_AGENT_TOOL,
-    "description": (
-        "Stop a running agent conversation you launched, when it is stuck or no longer "
-        "needed. Kills its run process and keeps what it finished as error so check_agents shows its partial progress."
-    ),
-    "inputSchema": {
-        "type": "object",
-        "properties": {
-            "conversation_id": {"type": "string", "maxLength": MAX_CONVERSATION_ID_LENGTH, "description": "Conversation id of the running agent launched by this controller"},
-            "project": {"type": "string", "maxLength": MAX_PATH_LENGTH, "description": "Folder of another project where the agent runs (default: this project); its directory rules must give R"}
         },
-        "required": ["conversation_id"]
-    }
-}
-PRUNE_AGENTS_DEFINITION = {
-    "name": PRUNE_AGENTS_TOOL,
-    "description": (
-        "Clean up old conversations of the project's agents (for example, one per scheduled run), keeping the N most "
-        "recent per agent (or of agent alone). Never deletes conversations that are running or waiting for the user, "
-        "and returns what was deleted and skipped."
     ),
-    "inputSchema": {
-        "type": "object",
-        "properties": {
-            "keep": {"type": "integer", "description": f"How many most recent conversations to keep per agent (0 to {AGENT_PRUNE_KEEP_MAX})"},
-            "agent": {"type": "string", "maxLength": MAX_AGENT_ID_LENGTH, "description": "Agent id (<name> or <set>.<name>): prune only this agent's conversations (default: all agents)"},
-            "project": {"type": "string", "maxLength": MAX_PATH_LENGTH, "description": "Folder of another project whose agents to prune (default: this project); its directory rules must give RW"}
-        },
-        "required": ["keep"]
-    }
-}
-LAUNCH_AGENT_DEFINITION = {
-    "name": LAUNCH_AGENT_TOOL,
-    "description": (
-        "Start an agent as a separate run that keeps going on its own after your turn ends, and return its conversation_id and "
-        "run_id: either from its run-file (run_file, for example agents/report.md, which must set an agent) or given "
-        "inline without a file (agent, system_prompt with its manual, prompt, and optionally profile, fallback_profile, reasoning, "
-        "max_steps, max_tokens, timeout, conversation_id, browser_session, semaphore and semaphore_timeout). It runs with the tools and permissions of its project and "
-        "is never a controller; the answer also gives runs (running and max at a time on the machine). In the task, ask the agent to "
-        "end with its result or the exact path of the output file you assign it (its own, never one another agent writes). "
-        "With run_file, prompt replaces the run-file's task; give project to launch an agent of "
-        "another project. Then follow it with check_agents, which can wait for it."
-    ),
-    "inputSchema": {
-        "type": "object",
-        "properties": {
+    _tool_entry(
+        LAUNCH_AGENT_TOOL,
+        launch_agent,
+        (
+            "Start an agent as a separate run that keeps going on its own after your turn ends, and return its conversation_id and "
+            "run_id: either from its run-file (run_file, for example agents/report.md, which must set an agent) or given "
+            "inline without a file (agent, system_prompt with its manual, prompt, and optionally profile, fallback_profile, reasoning, "
+            "max_steps, max_tokens, timeout, conversation_id, browser_session, semaphore and semaphore_timeout). It runs with the tools and permissions of its project and "
+            "is never a controller; the answer also gives runs (running and max at a time on the machine). In the task, ask the agent to "
+            "end with its result or the exact path of the output file you assign it (its own, never one another agent writes). "
+            "With run_file, prompt replaces the run-file's task; give project to launch an agent of "
+            "another project. Then follow it with check_agents, which can wait for it."
+        ),
+        {
             "run_file": {"type": "string", "maxLength": MAX_PATH_LENGTH, "description": "Path of the agent's run-file (.md) inside the project; leave it out to give the agent inline"},
             "prompt": {"type": "string", "maxLength": MAX_LAUNCH_PROMPT_LENGTH, "description": "Task for this run (optional when continuing an existing conversation_id; with run_file, instead of the run-file's task)"},
             "project": {"type": "string", "maxLength": MAX_PATH_LENGTH, "description": "Folder of another project to launch the agent in (default: this project); its directory rules must grant R on the folder and any run_file"},
@@ -16526,32 +16494,42 @@ LAUNCH_AGENT_DEFINITION = {
             "browser_session": {"type": "string", "maxLength": 64, "description": "Inline: named persistent Playwright browser session for this project (letters, digits, '-' or '_')"},
             "semaphore": {"type": "string", "maxLength": MAX_SEMAPHORE_SPEC_LENGTH, "description": "Inline: named semaphore (<name> or <name>:<1..8>, default concurrency 1) shared across runs in ~/zerochat/locks"},
             "semaphore_timeout": {"type": "integer", "description": f"Inline: max seconds to wait for semaphore (1 to {SEMAPHORE_TIMEOUT_MAX}; default: wait up to the run's total timeout)"},
-            "notify": {"type": "string", "enum": list(NOTIFY_MODES), "description": "Inline: ntfy alert mode on finish (never, attention, always; default never)"}
-        }
-    }
-}
-# Las de un controlador: en el servidor de la interfaz y en una ejecución controladora.
-CONTROLLER_TOOL_DEFINITIONS = (CHECK_AGENTS_DEFINITION, LAUNCH_AGENT_DEFINITION, STOP_AGENT_DEFINITION, PRUNE_AGENTS_DEFINITION)
+            "notify": {"type": "string", "enum": list(NOTIFY_MODES), "description": "Inline: ntfy alert mode on finish (never, attention, always; default never)"},
+        },
+    ),
+    _tool_entry(
+        STOP_AGENT_TOOL,
+        stop_agent,
+        (
+            "Stop a running agent conversation you launched, when it is stuck or no longer "
+            "needed. Kills its run process and keeps what it finished as error so check_agents shows its partial progress."
+        ),
+        {
+            "conversation_id": {"type": "string", "maxLength": MAX_CONVERSATION_ID_LENGTH, "description": "Conversation id of the running agent launched by this controller"},
+            "project": {"type": "string", "maxLength": MAX_PATH_LENGTH, "description": "Folder of another project where the agent runs (default: this project); its directory rules must give R"},
+        },
+        ["conversation_id"],
+    ),
+    _tool_entry(
+        PRUNE_AGENTS_TOOL,
+        prune_agents,
+        (
+            "Clean up old conversations of the project's agents (for example, one per scheduled run), keeping the N most "
+            "recent per agent (or of agent alone). Never deletes conversations that are running or waiting for the user, "
+            "and returns what was deleted and skipped."
+        ),
+        {
+            "keep": {"type": "integer", "description": f"How many most recent conversations to keep per agent (0 to {AGENT_PRUNE_KEEP_MAX})"},
+            "agent": {"type": "string", "maxLength": MAX_AGENT_ID_LENGTH, "description": "Agent id (<name> or <set>.<name>): prune only this agent's conversations (default: all agents)"},
+            "project": {"type": "string", "maxLength": MAX_PATH_LENGTH, "description": "Folder of another project whose agents to prune (default: this project); its directory rules must give RW"},
+        },
+        ["keep"],
+    ),
+)
 
-LOCAL_TOOL_HANDLERS = {
-    "list_directory": list_directory,
-    "read_file": read_file,
-    "write_file": write_file,
-    "edit_file": edit_file,
-    "run_command": run_command,
-    "check_command": check_command,
-    "search_files": search_files,
-    "browser_fill_secret": browser_fill_secret,
-    "browser_session": browser_session,
-    "knowledge_search": knowledge_search,
-    "knowledge_documents": knowledge_documents,
-    "knowledge_read": knowledge_read,
-    "knowledge_image": knowledge_image,
-    AGENTS_TOOL: check_agents,
-    LAUNCH_AGENT_TOOL: launch_agent,
-    STOP_AGENT_TOOL: stop_agent,
-    PRUNE_AGENTS_TOOL: prune_agents,
-}
+LOCAL_TOOLS_DEFINITIONS = [definition for definition, _ in _LOCAL_TOOL_ENTRIES]
+CONTROLLER_TOOL_DEFINITIONS = tuple(definition for definition, _ in _CONTROLLER_TOOL_ENTRIES)
+LOCAL_TOOL_HANDLERS = _build_local_tool_handlers(_LOCAL_TOOL_ENTRIES, _CONTROLLER_TOOL_ENTRIES)
 
 
 ARGUMENT_TYPES = {"string": str, "integer": int, "boolean": bool, "object": dict}
@@ -19051,40 +19029,23 @@ def _set_project_environment(params: dict, ctx: SecurityContext) -> RpcOutcome:
         return rpc_error(INVALID_PARAMS, str(exc))
 
 
-def _browse_directories(params: dict, ctx: SecurityContext) -> RpcOutcome:
-    # Como set_directory, lo invoca la interfaz para que la persona elija la carpeta de trabajo.
-    try:
-        return rpc_result(browse_directories(params, ctx))
-    except (ValueError, OSError) as exc:
-        return rpc_error(INVALID_PARAMS, str(exc))
+def _rpc_handler(
+    fn: Callable[[dict, SecurityContext], Any],
+    invalid_errors: tuple[type[BaseException], ...],
+    *,
+    internal_prefix: str | None = None,
+) -> Callable[[dict, SecurityContext], RpcOutcome]:
+    def _call(params: dict, ctx: SecurityContext) -> RpcOutcome:
+        try:
+            return rpc_result(fn(params, ctx))
+        except invalid_errors as exc:
+            return rpc_error(INVALID_PARAMS, str(exc))
+        except Exception as exc:
+            if internal_prefix is None:
+                raise
+            return rpc_error(INTERNAL_ERROR, f"{internal_prefix}: {exc}", str(exc))
 
-
-def _create_directory(params: dict, ctx: SecurityContext) -> RpcOutcome:
-    try:
-        return rpc_result(create_project_directory(params, ctx))
-    except (ValueError, OSError) as exc:
-        return rpc_error(INVALID_PARAMS, str(exc))
-
-
-def _list_project_secrets(_params: dict, ctx: SecurityContext) -> RpcOutcome:
-    try:
-        return rpc_result({"secrets": list_project_secret_names(ctx.key)})
-    except ValueError as exc:
-        return rpc_error(INVALID_PARAMS, str(exc))
-
-
-def _set_project_secret(params: dict, ctx: SecurityContext) -> RpcOutcome:
-    try:
-        return rpc_result({"secrets": save_project_secret(ctx.key, params.get("name"), params.get("value"))})
-    except ValueError as exc:
-        return rpc_error(INVALID_PARAMS, str(exc))
-
-
-def _delete_project_secret(params: dict, ctx: SecurityContext) -> RpcOutcome:
-    try:
-        return rpc_result({"secrets": delete_project_secret(ctx.key, params.get("name"))})
-    except ValueError as exc:
-        return rpc_error(INVALID_PARAMS, str(exc))
+    return _call
 
 
 def _resolve_delete_project_context(raw_path, ctx: SecurityContext) -> SecurityContext:
@@ -19176,33 +19137,6 @@ def _relocate_project(params: dict, ctx: SecurityContext) -> RpcOutcome:
         return rpc_error(INVALID_PARAMS, str(exc))
 
 
-def _open_diff(params: dict, ctx: SecurityContext) -> RpcOutcome:
-    try:
-        return rpc_result(generate_file_diff(params.get("path"), ctx, bool(params.get("commit_fallback"))))
-    except (ValueError, RuntimeError) as exc:
-        return rpc_error(INVALID_PARAMS, str(exc))
-    except Exception as exc:
-        return rpc_error(INTERNAL_ERROR, f"Error al abrir el visor de diffs: {exc}", str(exc))
-
-
-def _web_fetch(params: dict, _ctx: SecurityContext) -> RpcOutcome:
-    try:
-        return rpc_result(fetch_web_resource(params))
-    except (ValueError, PermissionError) as exc:
-        return rpc_error(INVALID_PARAMS, str(exc))
-    except Exception as exc:
-        return rpc_error(INTERNAL_ERROR, f"Error en transporte web: {exc}", str(exc))
-
-
-def _sandbox_execute(params: dict, _ctx: SecurityContext) -> RpcOutcome:
-    try:
-        return rpc_result(execute_js_sandbox(params.get("code"), timeout_ms=params.get("timeout_ms")))
-    except ValueError as exc:
-        return rpc_error(INVALID_PARAMS, str(exc))
-    except Exception as exc:
-        return rpc_error(INTERNAL_ERROR, f"Error en sandbox JS: {exc}", str(exc))
-
-
 def _get_notify_settings(_params: dict, _ctx: SecurityContext) -> RpcOutcome:
     try:
         return rpc_result(get_notify_settings())
@@ -19240,20 +19174,38 @@ LOCAL_METHODS = {
     "zerochat/skills/list": lambda _params, ctx: rpc_result(discover_skills(ctx)),
     "zerochat/project/environment/set": _set_project_environment,
     "zerochat/project/set_directory": _set_project_directory,
-    "zerochat/project/browse": _browse_directories,
-    "zerochat/project/create_directory": _create_directory,
+    "zerochat/project/browse": _rpc_handler(browse_directories, (ValueError, OSError)),
+    "zerochat/project/create_directory": _rpc_handler(create_project_directory, (ValueError, OSError)),
     "zerochat/project/delete": _delete_project,
     "zerochat/project/relocate": _relocate_project,
-    "zerochat/project/secrets/list": _list_project_secrets,
-    "zerochat/project/secrets/set": _set_project_secret,
-    "zerochat/project/secrets/delete": _delete_project_secret,
+    "zerochat/project/secrets/list": _rpc_handler(lambda _p, ctx: {"secrets": list_project_secret_names(ctx.key)}, (ValueError,)),
+    "zerochat/project/secrets/set": _rpc_handler(
+        lambda p, ctx: {"secrets": save_project_secret(ctx.key, p.get("name"), p.get("value"))},
+        (ValueError,),
+    ),
+    "zerochat/project/secrets/delete": _rpc_handler(
+        lambda p, ctx: {"secrets": delete_project_secret(ctx.key, p.get("name"))},
+        (ValueError,),
+    ),
     "zerochat/notify/get": _get_notify_settings,
     "zerochat/notify/set": _set_notify_settings,
     "zerochat/notify/test": _test_notify,
-    "zerochat/diff/open": _open_diff,
-    "zerochat/web/fetch": _web_fetch,
+    "zerochat/diff/open": _rpc_handler(
+        lambda p, ctx: generate_file_diff(p.get("path"), ctx, bool(p.get("commit_fallback"))),
+        (ValueError, RuntimeError),
+        internal_prefix="Error al abrir el visor de diffs",
+    ),
+    "zerochat/web/fetch": _rpc_handler(
+        lambda p, _ctx: fetch_web_resource(p),
+        (ValueError, PermissionError),
+        internal_prefix="Error en transporte web",
+    ),
     "zerochat/cli/models": _cli_models,
-    "zerochat/sandbox/execute": _sandbox_execute,
+    "zerochat/sandbox/execute": _rpc_handler(
+        lambda p, _ctx: execute_js_sandbox(p.get("code"), timeout_ms=p.get("timeout_ms")),
+        (ValueError,),
+        internal_prefix="Error en sandbox JS",
+    ),
 }
 
 

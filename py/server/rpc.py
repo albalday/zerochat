@@ -6,8 +6,10 @@ decide quién atiende cada uno.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from pathlib import Path
 import shutil
+from typing import Any
 
 from auth.login import LoginError, login
 from browser.config import (
@@ -179,40 +181,23 @@ def _set_project_environment(params: dict, ctx: SecurityContext) -> RpcOutcome:
         return rpc_error(INVALID_PARAMS, str(exc))
 
 
-def _browse_directories(params: dict, ctx: SecurityContext) -> RpcOutcome:
-    # Como set_directory, lo invoca la interfaz para que la persona elija la carpeta de trabajo.
-    try:
-        return rpc_result(browse_directories(params, ctx))
-    except (ValueError, OSError) as exc:
-        return rpc_error(INVALID_PARAMS, str(exc))
+def _rpc_handler(
+    fn: Callable[[dict, SecurityContext], Any],
+    invalid_errors: tuple[type[BaseException], ...],
+    *,
+    internal_prefix: str | None = None,
+) -> Callable[[dict, SecurityContext], RpcOutcome]:
+    def _call(params: dict, ctx: SecurityContext) -> RpcOutcome:
+        try:
+            return rpc_result(fn(params, ctx))
+        except invalid_errors as exc:
+            return rpc_error(INVALID_PARAMS, str(exc))
+        except Exception as exc:
+            if internal_prefix is None:
+                raise
+            return rpc_error(INTERNAL_ERROR, f"{internal_prefix}: {exc}", str(exc))
 
-
-def _create_directory(params: dict, ctx: SecurityContext) -> RpcOutcome:
-    try:
-        return rpc_result(create_project_directory(params, ctx))
-    except (ValueError, OSError) as exc:
-        return rpc_error(INVALID_PARAMS, str(exc))
-
-
-def _list_project_secrets(_params: dict, ctx: SecurityContext) -> RpcOutcome:
-    try:
-        return rpc_result({"secrets": list_project_secret_names(ctx.key)})
-    except ValueError as exc:
-        return rpc_error(INVALID_PARAMS, str(exc))
-
-
-def _set_project_secret(params: dict, ctx: SecurityContext) -> RpcOutcome:
-    try:
-        return rpc_result({"secrets": save_project_secret(ctx.key, params.get("name"), params.get("value"))})
-    except ValueError as exc:
-        return rpc_error(INVALID_PARAMS, str(exc))
-
-
-def _delete_project_secret(params: dict, ctx: SecurityContext) -> RpcOutcome:
-    try:
-        return rpc_result({"secrets": delete_project_secret(ctx.key, params.get("name"))})
-    except ValueError as exc:
-        return rpc_error(INVALID_PARAMS, str(exc))
+    return _call
 
 
 def _resolve_delete_project_context(raw_path, ctx: SecurityContext) -> SecurityContext:
@@ -304,33 +289,6 @@ def _relocate_project(params: dict, ctx: SecurityContext) -> RpcOutcome:
         return rpc_error(INVALID_PARAMS, str(exc))
 
 
-def _open_diff(params: dict, ctx: SecurityContext) -> RpcOutcome:
-    try:
-        return rpc_result(generate_file_diff(params.get("path"), ctx, bool(params.get("commit_fallback"))))
-    except (ValueError, RuntimeError) as exc:
-        return rpc_error(INVALID_PARAMS, str(exc))
-    except Exception as exc:
-        return rpc_error(INTERNAL_ERROR, f"Error al abrir el visor de diffs: {exc}", str(exc))
-
-
-def _web_fetch(params: dict, _ctx: SecurityContext) -> RpcOutcome:
-    try:
-        return rpc_result(fetch_web_resource(params))
-    except (ValueError, PermissionError) as exc:
-        return rpc_error(INVALID_PARAMS, str(exc))
-    except Exception as exc:
-        return rpc_error(INTERNAL_ERROR, f"Error en transporte web: {exc}", str(exc))
-
-
-def _sandbox_execute(params: dict, _ctx: SecurityContext) -> RpcOutcome:
-    try:
-        return rpc_result(execute_js_sandbox(params.get("code"), timeout_ms=params.get("timeout_ms")))
-    except ValueError as exc:
-        return rpc_error(INVALID_PARAMS, str(exc))
-    except Exception as exc:
-        return rpc_error(INTERNAL_ERROR, f"Error en sandbox JS: {exc}", str(exc))
-
-
 def _get_notify_settings(_params: dict, _ctx: SecurityContext) -> RpcOutcome:
     try:
         return rpc_result(get_notify_settings())
@@ -368,20 +326,38 @@ LOCAL_METHODS = {
     "zerochat/skills/list": lambda _params, ctx: rpc_result(discover_skills(ctx)),
     "zerochat/project/environment/set": _set_project_environment,
     "zerochat/project/set_directory": _set_project_directory,
-    "zerochat/project/browse": _browse_directories,
-    "zerochat/project/create_directory": _create_directory,
+    "zerochat/project/browse": _rpc_handler(browse_directories, (ValueError, OSError)),
+    "zerochat/project/create_directory": _rpc_handler(create_project_directory, (ValueError, OSError)),
     "zerochat/project/delete": _delete_project,
     "zerochat/project/relocate": _relocate_project,
-    "zerochat/project/secrets/list": _list_project_secrets,
-    "zerochat/project/secrets/set": _set_project_secret,
-    "zerochat/project/secrets/delete": _delete_project_secret,
+    "zerochat/project/secrets/list": _rpc_handler(lambda _p, ctx: {"secrets": list_project_secret_names(ctx.key)}, (ValueError,)),
+    "zerochat/project/secrets/set": _rpc_handler(
+        lambda p, ctx: {"secrets": save_project_secret(ctx.key, p.get("name"), p.get("value"))},
+        (ValueError,),
+    ),
+    "zerochat/project/secrets/delete": _rpc_handler(
+        lambda p, ctx: {"secrets": delete_project_secret(ctx.key, p.get("name"))},
+        (ValueError,),
+    ),
     "zerochat/notify/get": _get_notify_settings,
     "zerochat/notify/set": _set_notify_settings,
     "zerochat/notify/test": _test_notify,
-    "zerochat/diff/open": _open_diff,
-    "zerochat/web/fetch": _web_fetch,
+    "zerochat/diff/open": _rpc_handler(
+        lambda p, ctx: generate_file_diff(p.get("path"), ctx, bool(p.get("commit_fallback"))),
+        (ValueError, RuntimeError),
+        internal_prefix="Error al abrir el visor de diffs",
+    ),
+    "zerochat/web/fetch": _rpc_handler(
+        lambda p, _ctx: fetch_web_resource(p),
+        (ValueError, PermissionError),
+        internal_prefix="Error en transporte web",
+    ),
     "zerochat/cli/models": _cli_models,
-    "zerochat/sandbox/execute": _sandbox_execute,
+    "zerochat/sandbox/execute": _rpc_handler(
+        lambda p, _ctx: execute_js_sandbox(p.get("code"), timeout_ms=p.get("timeout_ms")),
+        (ValueError,),
+        internal_prefix="Error en sandbox JS",
+    ),
 }
 
 

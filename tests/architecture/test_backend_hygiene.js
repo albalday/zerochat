@@ -56,20 +56,19 @@ test('Backend Higiene - ningún archivo en py/ usa capturas genéricas silencios
 });
 
 test('Backend Higiene - paridad entre LOCAL_TOOLS_DEFINITIONS y LOCAL_TOOL_HANDLERS', () => {
-  const toolsSource = fs.readFileSync(path.join(PY_DIR, 'tools', 'registry.py'), 'utf8');
-  const defMatch = toolsSource.match(/LOCAL_TOOLS_DEFINITIONS\s*=\s*\[([\s\S]*?)\n\]/);
-  assert.ok(defMatch, 'LOCAL_TOOLS_DEFINITIONS debe existir en tools/registry.py');
-
-  const names = [...defMatch[1].matchAll(/"name":\s*"([^"]+)"/g)].map(m => m[1]);
-  assert.ok(names.length >= 8, 'Deben existir herramientas locales definidas');
-
-  const handlerMatch = toolsSource.match(/LOCAL_TOOL_HANDLERS\s*=\s*\{([\s\S]*?)\n\}/);
-  assert.ok(handlerMatch, 'LOCAL_TOOL_HANDLERS debe existir en tools/registry.py');
-
-  const handlers = [...handlerMatch[1].matchAll(/"([^"]+)":/g)].map(m => m[1]);
-  for (const name of names) {
-    assert.ok(handlers.includes(name), `La herramienta '${name}' debe tener un manejador en LOCAL_TOOL_HANDLERS`);
-  }
+  const code = [
+    'import json',
+    'import zerochat',
+    'local_names = [item["name"] for item in zerochat.LOCAL_TOOLS_DEFINITIONS]',
+    'controller_names = [item["name"] for item in zerochat.CONTROLLER_TOOL_DEFINITIONS]',
+    'handlers = sorted(zerochat.LOCAL_TOOL_HANDLERS.keys())',
+    'print(json.dumps({"local": local_names, "controller": controller_names, "handlers": handlers}))'
+  ].join('\n');
+  const data = JSON.parse(execFileSync(PYTHON_BIN, ['-c', code], { cwd: ROOT, encoding: 'utf8' }));
+  assert.ok(data.local.length >= 8, 'Deben existir herramientas locales definidas');
+  const expected = [...data.local, ...data.controller];
+  assert.equal(new Set(expected).size, expected.length, 'No debe haber nombres de herramientas duplicados');
+  assert.deepEqual(data.handlers, [...expected].sort(), 'LOCAL_TOOL_HANDLERS debe coincidir exactamente con las definiciones');
 });
 
 test('Backend Higiene - el proceso no cambia de directorio ni lee el suyo fuera del arranque', () => {
