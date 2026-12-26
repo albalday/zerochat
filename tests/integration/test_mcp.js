@@ -548,7 +548,7 @@ test('MCP - una lectura del latido colgada se corta al cumplirse su intervalo pa
   let settled = false;
   const read = manager.readLiveState().finally(() => { settled = true; });
   await new Promise(resolve => setImmediate(resolve));
-  t.mock.timers.tick(29999);
+  t.mock.timers.tick(4499);
   await Promise.resolve();
   assert.equal(settled, false);
   t.mock.timers.tick(1);

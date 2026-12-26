@@ -8,6 +8,7 @@ import json
 import os
 import re
 import shutil
+import sqlite3
 import subprocess
 import sys
 import threading
@@ -250,14 +251,14 @@ class McpServiceManager:
             signature.append((directory.name, info.st_mtime_ns, info.st_size))
         return tuple(signature)
 
-    def list_servers(self) -> list[dict]:
+    def list_servers(self, connection: sqlite3.Connection | None = None) -> list[dict]:
         # Lo pide cada latido: las definiciones solo se vuelven a leer si cambió algún service.json. Sin _lock, que
         # start() mantiene durante instalaciones de minutos; _load_services crea otro dict y lo asigna de una vez.
         signature = self._service_files_signature()
         if signature != self._services_signature or self._services is None:
             self.services = self._load_services()
             self._services_signature = signature
-        saved_secrets = secret_names("mcp:")
+        saved_secrets = secret_names("mcp:", connection)
         result = []
         for server_id, server in self.services.items():
             record = self.records.get(server_id) or McpServiceRecord()

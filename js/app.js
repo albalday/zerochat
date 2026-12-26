@@ -763,7 +763,7 @@
     }
     // Al volver a la pestaña se relee enseguida el estado vivo del servidor local (o se reconecta).
     document.addEventListener('visibilitychange', () => {
-      if (document.visibilityState === 'visible') MCP.manager.onPageVisible();
+      MCP.manager.onPageVisibilityChange();
     });
     ProfileCheck.start();
     updateNewTabLink();

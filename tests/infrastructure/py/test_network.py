@@ -373,25 +373,25 @@ class HttpTransportOptimizationTest(unittest.TestCase):
         res_bomb.read()
         self.assertEqual(res_bomb.status, 413)
 
-    def test_wait_live_state_devuelve_unchanged_y_omite_external_tools_sin_cambios(self):
+    def test_heartbeat_devuelve_unchanged_y_omite_external_tools_sin_cambios(self):
         use_data_dir(self)
         with tempfile.TemporaryDirectory() as tmp:
             ctx = zerochat.SecurityContext(workspace_dir=Path(tmp).resolve())
-            full = zerochat.wait_live_state(ctx)
+            full = zerochat._heartbeat({}, ctx)[0]
             self.assertIn("externalTools", full)
             self.assertIn("externalToolsRev", full)
             self.assertNotIn("unchanged", full)
 
-            # Con since_rev coincidente al vencer wait_ms=0 devuelve respuesta mínima unchanged.
-            same = zerochat.wait_live_state(ctx, since_rev=full["rev"], wait_ms=0, since_tools_rev=full["externalToolsRev"])
-            self.assertEqual(same, {"rev": full["rev"], "unchanged": True})
+            # Con since_rev coincidente devuelve la respuesta mínima.
+            same = zerochat._heartbeat({"since_rev": full["rev"], "since_tools_rev": full["externalToolsRev"]}, ctx)[0]
+            self.assertEqual(same, {"rev": full["rev"], "unchanged": True, "busy": False})
 
             # Con since_rev distinto pero since_tools_rev igual, omite externalTools.
-            delta = zerochat.wait_live_state(ctx, since_rev="otro-rev", wait_ms=0, since_tools_rev=full["externalToolsRev"])
+            delta = zerochat._heartbeat({"since_rev": "otro-rev", "since_tools_rev": full["externalToolsRev"]}, ctx)[0]
             self.assertNotIn("unchanged", delta)
             self.assertNotIn("externalTools", delta)
             self.assertEqual(delta["externalToolsRev"], full["externalToolsRev"])
 
             # Con since_tools_rev distinto, vuelve a incluir externalTools.
-            refreshed = zerochat.wait_live_state(ctx, since_rev="otro-rev", wait_ms=0, since_tools_rev="otro-tools-rev")
+            refreshed = zerochat._heartbeat({"since_rev": "otro-rev", "since_tools_rev": "otro-tools-rev"}, ctx)[0]
             self.assertIn("externalTools", refreshed)

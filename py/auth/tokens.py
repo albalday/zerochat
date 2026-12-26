@@ -69,6 +69,8 @@ class TokenGrant:
             return True
         if self.kind != "runner":
             return False
+        if method == "zerochat/heartbeat" and (params or {}).get("projects"):
+            return False
         if method in RUNNER_ALLOWED_METHODS:
             return True
         if self.conversation_id and isinstance(params, dict):

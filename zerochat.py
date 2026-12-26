@@ -68,7 +68,7 @@ from email.header import Header
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, Callable, IO
-from urllib.parse import urlencode
+from urllib.parse import quote, urlencode
 
 # --- browser.options ---
 """Configuración del navegador de Playwright MCP de un proyecto: valores admitidos y validación, sin SQLite, para
@@ -697,6 +697,8 @@ class TokenGrant:
         if self.kind in ("local", "remote"):
             return True
         if self.kind != "runner":
+            return False
+        if method == "zerochat/heartbeat" and (params or {}).get("projects"):
             return False
         if method in RUNNER_ALLOWED_METHODS:
             return True
@@ -6041,9 +6043,9 @@ def get_secret(name: str) -> str | None:
         return reveal_secret(row["value"]) if row else None
 
 
-def secret_names(prefix: str) -> set[str]:
+def secret_names(prefix: str, connection: sqlite3.Connection | None = None) -> set[str]:
     """Nombres de los secretos guardados que empiezan por `prefix`, sin leer sus valores."""
-    with open_storage() as conn:
+    with (open_storage() if connection is None else contextlib.nullcontext(connection)) as conn:
         rows = conn.execute("SELECT name FROM secrets WHERE substr(name, 1, ?) = ?;", (len(prefix), prefix)).fetchall()
         return {row["name"] for row in rows}
 
@@ -7226,14 +7228,14 @@ class McpServiceManager:
             signature.append((directory.name, info.st_mtime_ns, info.st_size))
         return tuple(signature)
 
-    def list_servers(self) -> list[dict]:
+    def list_servers(self, connection: sqlite3.Connection | None = None) -> list[dict]:
         # Lo pide cada latido: las definiciones solo se vuelven a leer si cambió algún service.json. Sin _lock, que
         # start() mantiene durante instalaciones de minutos; _load_services crea otro dict y lo asigna de una vez.
         signature = self._service_files_signature()
         if signature != self._services_signature or self._services is None:
             self.services = self._load_services()
             self._services_signature = signature
-        saved_secrets = secret_names("mcp:")
+        saved_secrets = secret_names("mcp:", connection)
         result = []
         for server_id, server in self.services.items():
             record = self.records.get(server_id) or McpServiceRecord()
@@ -14854,20 +14856,13 @@ def dispatch_run(method: str, params: dict, ctx: SecurityContext) -> RpcOutcome:
 
 DEFAULT_HEARTBEAT_TIMEOUT = 60.0
 DEFAULT_HEARTBEAT_GRACE = 45.0
-# Las ejecuciones --conversation corren en otro proceso y solo se ven en SQLite. Su final llega sin sondeo (se
-# espera su PID, watch_run_exit), pero no su progreso (step_text): el latido en espera relee cada tanto mientras
-# la interfaz muestra la conversación de una en marcha. Donde no se puede esperar un PID, el latido y el
-# vigilante releen así con cualquiera en marcha.
-_EXTERNAL_RUN_POLL_SECONDS = 1.0
 _WATCHDOG_RUN_RECHECK_SECONDS = 1.0
-# Campos de cada comando que cambian sin parar mientras corre: no cuentan en la firma `rev` (si no, cada
-# línea de salida despertaría a todos los latidos) y se refrescan al vencer cada espera.
+# Los campos volátiles viajan en cada pulso con comandos activos, incluso si la revisión coincide.
 _VOLATILE_JOB_FIELDS = frozenset({"elapsed_s", "output_bytes", "last_line"})
 HEARTBEAT_LAST_SEEN = 0.0
 HEARTBEAT_INITIALIZED = False
 HEARTBEAT_WATCHDOG_STOP = threading.Event()
-_LIVE_STATE_COND = threading.Condition()
-_LIVE_STATE_SEQ = 0
+_WATCHDOG_SEQ = 0
 _WATCHDOG_COND = threading.Condition()
 _SERVER_SHUTTING_DOWN = threading.Event()
 _SHUTDOWN_LOCK = threading.Lock()
@@ -14945,12 +14940,10 @@ BROWSER_LEASES = BrowserLease()
 
 
 def notify_live_state_changed() -> None:
-    """Despierta a los latidos en espera y al watchdog ante cambios del estado vivo."""
-    global _LIVE_STATE_SEQ
-    with _LIVE_STATE_COND:
-        _LIVE_STATE_SEQ += 1
-        _LIVE_STATE_COND.notify_all()
+    """Despierta al watchdog si cambia el trabajo que puede aplazar el apagado."""
+    global _WATCHDOG_SEQ
     with _WATCHDOG_COND:
+        _WATCHDOG_SEQ += 1
         _WATCHDOG_COND.notify_all()
 
 
@@ -14960,10 +14953,11 @@ on_live_change(notify_live_state_changed)
 def mark_browser_active():
     """Registra la presencia del navegador ante cualquier petición de un origen permitido, aunque su
     token haya caducado: el auto-cierre no detiene el servidor ni sus comandos al cambiar el día."""
-    global HEARTBEAT_LAST_SEEN, HEARTBEAT_INITIALIZED
+    global HEARTBEAT_LAST_SEEN, HEARTBEAT_INITIALIZED, _WATCHDOG_SEQ
     with _WATCHDOG_COND:
         HEARTBEAT_LAST_SEEN = time.monotonic()
         HEARTBEAT_INITIALIZED = True
+        _WATCHDOG_SEQ += 1
         _WATCHDOG_COND.notify_all()
 
 
@@ -14973,15 +14967,20 @@ def _external_tools_rev(tools: list[dict]) -> str:
 
 
 def _live_state_rev(state: dict) -> str:
-    stable = {
-        **state,
-        "jobs": [{k: v for k, v in job.items() if k not in _VOLATILE_JOB_FIELDS} for job in state["jobs"]],
-    }
+    def stable_jobs(jobs: list[dict]) -> list[dict]:
+        return [{k: v for k, v in job.items() if k not in _VOLATILE_JOB_FIELDS} for job in jobs]
+
+    stable = {**state, "jobs": stable_jobs(state["jobs"])}
+    if "project_states" in state:
+        stable["project_states"] = [
+            {**project, "jobs": stable_jobs(project.get("jobs", []))}
+            for project in state["project_states"]
+        ]
     encoded = json.dumps(stable, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
     return hashlib.sha256(encoded).hexdigest()[:16]
 
 
-def live_state(ctx: SecurityContext, log_seq: int | None = None) -> dict:
+def live_state(ctx: SecurityContext, log_seq: int | None = None, projects: dict[str, SecurityContext | None] | None = None) -> dict:
     """
     Estado del servidor que la interfaz sigue en vivo, en initialize y en cada zerochat/heartbeat:
     cwd, el proyecto de la pestaña que pregunta (su cabecera X-ZeroChat-Project); jobs, los comandos en
@@ -14997,6 +14996,12 @@ def live_state(ctx: SecurityContext, log_seq: int | None = None) -> dict:
         history_rev = conversations_revision(conn)
         policies = ACCESS_CONTROLLER.export_state(ctx, conn)
         runs = list_server_runs(conn)
+        servers = GLOBAL_MCP_MANAGER.list_servers(conn)
+        project_states = [
+            {"cwd": path, "jobs": JOBS.running_summaries(project.key), "policies": ACCESS_CONTROLLER.export_state(project, conn)}
+            if project else {"cwd": path, "gone": True}
+            for path, project in (projects or {}).items()
+        ]
     external_tools = GLOBAL_MCP_MANAGER.tools()
     state: dict = {
         "serverId": server_id,
@@ -15004,7 +15009,7 @@ def live_state(ctx: SecurityContext, log_seq: int | None = None) -> dict:
         "jobs": JOBS.running_summaries(ctx.key),
         "exit_on_close": EXIT_ON_CLOSE,
         "playwright": playwright_status(),
-        "servers": GLOBAL_MCP_MANAGER.list_servers(),
+        "servers": servers,
         "externalTools": external_tools,
         "externalToolsRev": _external_tools_rev(external_tools),
         "runs": runs,
@@ -15012,6 +15017,11 @@ def live_state(ctx: SecurityContext, log_seq: int | None = None) -> dict:
         "server_log_seq": latest_server_log_seq(),
         "policies": policies,
     }
+    if project_states:
+        state["project_states"] = project_states
+    state["busy"] = bool(state["jobs"]) or any(project.get("jobs") for project in project_states) or any(
+        run["status"] == "running" for run in runs
+    ) or any(server["status"] in ("starting", "installing") for server in state["servers"])
     state["rev"] = _live_state_rev(state)
     if log_seq is not None:
         entries, _ = get_server_logs(log_seq)
@@ -15024,9 +15034,14 @@ def _trim_live_state(state: dict, since_rev: str | None, since_tools_rev: str | 
     """Reduce el payload del latido: si rev no cambió devuelve solo rev/unchanged (+ jobs activos y logs);
     si rev cambió pero externalToolsRev coincide, omite los esquemas pesados de externalTools."""
     if since_rev and state["rev"] == since_rev:
-        slim: dict = {"rev": state["rev"], "unchanged": True}
+        slim: dict = {"rev": state["rev"], "unchanged": True, "busy": state["busy"]}
         if state.get("jobs"):
             slim["jobs"] = state["jobs"]
+        if state.get("project_states"):
+            slim["project_states"] = [
+                {key: value for key, value in project.items() if key != "policies"}
+                for project in state["project_states"]
+            ]
         if state.get("server_logs"):
             slim["server_logs"] = state["server_logs"]
             slim["server_log_seq"] = state["server_log_seq"]
@@ -15034,35 +15049,6 @@ def _trim_live_state(state: dict, since_rev: str | None, since_tools_rev: str | 
     if since_tools_rev and state.get("externalToolsRev") == since_tools_rev:
         state.pop("externalTools", None)
     return state
-
-
-def wait_live_state(
-    ctx: SecurityContext,
-    since_rev: str | None = None,
-    wait_ms: int = 0,
-    log_seq: int | None = None,
-    since_tools_rev: str | None = None,
-) -> dict:
-    """Devuelve el estado vivo; con since_rev y wait_ms espera a que cambie su firma sin sondeo activo."""
-    deadline = time.monotonic() + min(max(0, wait_ms), LONG_POLL_MAX_WAIT_MS) / 1000.0
-    while True:
-        with _LIVE_STATE_COND:
-            seq = _LIVE_STATE_SEQ
-        state = live_state(ctx, log_seq=log_seq)
-        if not since_rev or state["rev"] != since_rev or state.get("server_logs") or _SERVER_SHUTTING_DOWN.is_set():
-            return _trim_live_state(state, since_rev, since_tools_rev)
-        remaining = deadline - time.monotonic()
-        if remaining <= 0:
-            return _trim_live_state(state, since_rev, since_tools_rev)
-        slice_s = min(remaining, _EXTERNAL_RUN_POLL_SECONDS) if _rereads_runs(state) else remaining
-        with _LIVE_STATE_COND:
-            if _LIVE_STATE_SEQ == seq and not _SERVER_SHUTTING_DOWN.is_set():
-                _LIVE_STATE_COND.wait(slice_s)
-
-
-def _rereads_runs(state: dict) -> bool:
-    """Relee el progreso de los procesos en marcha."""
-    return any(run["status"] == "running" for run in state["runs"])
 
 
 def stop_zerochat_server(server: ThreadingHTTPServer):
@@ -15122,16 +15108,21 @@ def heartbeat_watchdog(server: ThreadingHTTPServer, initial_grace_seconds: float
         if reason is None:
             return
         if HEARTBEAT_INITIALIZED:
-            with _LIVE_STATE_COND:
-                seq = _LIVE_STATE_SEQ
+            with _WATCHDOG_COND:
+                seq = _WATCHDOG_SEQ
             runs = list_server_runs()
             if any(r.get("status") == "running" for r in runs):
                 # Hasta que termine alguna (lo avisa watch_run_exit, que list_server_runs pone en marcha) o vuelva el navegador.
                 with _WATCHDOG_COND:
+                    if _WATCHDOG_SEQ != seq or HEARTBEAT_WATCHDOG_STOP.is_set():
+                        continue
                     if not pid_exit_waitable():
                         _WATCHDOG_COND.wait(run_recheck_seconds)
-                    elif _LIVE_STATE_SEQ == seq and not HEARTBEAT_WATCHDOG_STOP.is_set():
+                    else:
                         _WATCHDOG_COND.wait()
+                continue
+        with _WATCHDOG_COND:
+            if HEARTBEAT_INITIALIZED and time.monotonic() - HEARTBEAT_LAST_SEEN < inactivity_timeout_seconds:
                 continue
         log_event(reason)
         stop_zerochat_server(server)
@@ -19019,7 +19010,12 @@ def _initialize(_params: dict, ctx: SecurityContext) -> RpcOutcome:
         "projectEnvironment": env,
         "instructions": get_effective_instructions(is_agent_run=bool(session and session.is_agent_run)),
         "liveState": live_state(ctx),
+        "heartbeatProjectLimit": MAX_HEARTBEAT_PROJECTS,
     })
+
+
+# Máximo de proyectos adicionales en un pulso coordinado, anunciado en initialize.
+MAX_HEARTBEAT_PROJECTS = 32
 
 
 def _heartbeat(params: dict, ctx: SecurityContext) -> RpcOutcome:
@@ -19029,19 +19025,23 @@ def _heartbeat(params: dict, ctx: SecurityContext) -> RpcOutcome:
     since_tools_rev = params.get("since_tools_rev")
     if since_tools_rev is not None and not isinstance(since_tools_rev, str):
         return rpc_error(INVALID_PARAMS, "since_tools_rev debe ser texto")
+    raw_projects = params.get("projects", [])
+    if not isinstance(raw_projects, list) or len(raw_projects) > MAX_HEARTBEAT_PROJECTS:
+        return rpc_error(INVALID_PARAMS, f"projects admite hasta {MAX_HEARTBEAT_PROJECTS} rutas")
+    projects: dict[str, SecurityContext | None] = {}
     try:
-        wait_ms = parse_nonneg_int(params.get("wait_ms"), "wait_ms")
         raw_log_seq = params.get("log_seq")
         log_seq = parse_nonneg_int(raw_log_seq, "log_seq") if raw_log_seq is not None else None
+        for path in raw_projects:
+            if not isinstance(path, str) or not path or len(path) > MAX_PATH_LENGTH:
+                raise ValueError(f"projects debe contener rutas de hasta {MAX_PATH_LENGTH} caracteres")
+            try:
+                projects[path] = request_project_context(quote(path), fallback=False)
+            except ProjectGoneError:
+                projects[path] = None
     except ValueError as exc:
         return rpc_error(INVALID_PARAMS, str(exc))
-    return rpc_result(wait_live_state(
-        ctx,
-        since_rev=since_rev,
-        wait_ms=wait_ms,
-        log_seq=log_seq,
-        since_tools_rev=since_tools_rev,
-    ))
+    return rpc_result(_trim_live_state(live_state(ctx, log_seq, projects), since_rev, since_tools_rev))
 
 
 def _set_project_directory(params: dict, ctx: SecurityContext) -> RpcOutcome:

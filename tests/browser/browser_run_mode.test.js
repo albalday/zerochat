@@ -222,6 +222,7 @@ describe('Browser UI - ejecución en servidor', { concurrency: 2 }, () => {
       status: 'needs_input',
       pending: { kind: 'tool_approval', text: 'write_file' }
     }];
+    await setHidden(false);
     await page.waitForFunction(() => document.querySelector('.tool-card-auth-prompt .btn-auth-allow-once') !== null);
 
     const pausedView = await page.evaluate(id => ({
@@ -230,7 +231,6 @@ describe('Browser UI - ejecución en servidor', { concurrency: 2 }, () => {
       authPrompt: Boolean(document.querySelector('.tool-card-auth-prompt'))
     }), activeConvId);
     assert.deepEqual(pausedView, { liveWrapper: false, needsInputIcon: true, authPrompt: true });
-    await setHidden(false);
 
     // Al pulsar "Permitir una vez", retira el paso pausado y relanza la ejecución en el servidor con esa decisión.
     await page.locator('.tool-card-auth-prompt .btn-auth-allow-once').click();

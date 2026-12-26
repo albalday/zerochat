@@ -64,6 +64,8 @@ class DailyTokenTest(unittest.TestCase):
         self.assertTrue(grant.allows("tools/call", {"name": "read_file"}))
         self.assertTrue(grant.allows("zerochat/run/prompt", {}))
         self.assertTrue(grant.allows("zerochat/external/servers/wait", {}))
+        self.assertTrue(grant.allows("zerochat/heartbeat", {}))
+        self.assertFalse(grant.allows("zerochat/heartbeat", {"projects": ["/other"]}))
         self.assertTrue(grant.allows("zerochat/sandbox/execute", {"code": "1+1"}))
         self.assertTrue(grant.allows("zerochat/conversations/get", {"id": "conv-1"}))
         for method in ("zerochat/conversations/save", "zerochat/conversations/append"):

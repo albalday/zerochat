@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from pathlib import Path
+from urllib.parse import quote
 import shutil
 from typing import Any
 
@@ -22,6 +23,7 @@ from browser.config import (
     set_active_browser_session,
 )
 from browser.rpc import dispatch_browser
+from core.limits import MAX_PATH_LENGTH
 from core.environment import DETECTED_OS, get_no_project_dir
 from core.rpc import INTERNAL_ERROR, INVALID_PARAMS, RpcOutcome, parse_nonneg_int, rpc_error, rpc_not_supported, rpc_result
 from core.version import VERSION
@@ -32,10 +34,10 @@ from run_mode.acp import AcpError
 from run_mode.acp_run import list_cli_models
 from run_mode.rpc import dispatch_run
 from run_mode.state import current_run_session, forget_conversations
-from security.context import SecurityContext, normalize_directory_path
+from security.context import ProjectGoneError, SecurityContext, request_project_context, normalize_directory_path
 from security.controller import ACCESS_CONTROLLER
 from security.rules import relativize_directory_rule
-from server.state import live_state, wait_live_state
+from server.state import _trim_live_state, live_state
 from server.tool_calls import call_tool, dispatch_security
 from storage.db import (
     delete_project_secret,
@@ -131,7 +133,12 @@ def _initialize(_params: dict, ctx: SecurityContext) -> RpcOutcome:
         "projectEnvironment": env,
         "instructions": get_effective_instructions(is_agent_run=bool(session and session.is_agent_run)),
         "liveState": live_state(ctx),
+        "heartbeatProjectLimit": MAX_HEARTBEAT_PROJECTS,
     })
+
+
+# Máximo de proyectos adicionales en un pulso coordinado, anunciado en initialize.
+MAX_HEARTBEAT_PROJECTS = 32
 
 
 def _heartbeat(params: dict, ctx: SecurityContext) -> RpcOutcome:
@@ -141,19 +148,23 @@ def _heartbeat(params: dict, ctx: SecurityContext) -> RpcOutcome:
     since_tools_rev = params.get("since_tools_rev")
     if since_tools_rev is not None and not isinstance(since_tools_rev, str):
         return rpc_error(INVALID_PARAMS, "since_tools_rev debe ser texto")
+    raw_projects = params.get("projects", [])
+    if not isinstance(raw_projects, list) or len(raw_projects) > MAX_HEARTBEAT_PROJECTS:
+        return rpc_error(INVALID_PARAMS, f"projects admite hasta {MAX_HEARTBEAT_PROJECTS} rutas")
+    projects: dict[str, SecurityContext | None] = {}
     try:
-        wait_ms = parse_nonneg_int(params.get("wait_ms"), "wait_ms")
         raw_log_seq = params.get("log_seq")
         log_seq = parse_nonneg_int(raw_log_seq, "log_seq") if raw_log_seq is not None else None
+        for path in raw_projects:
+            if not isinstance(path, str) or not path or len(path) > MAX_PATH_LENGTH:
+                raise ValueError(f"projects debe contener rutas de hasta {MAX_PATH_LENGTH} caracteres")
+            try:
+                projects[path] = request_project_context(quote(path), fallback=False)
+            except ProjectGoneError:
+                projects[path] = None
     except ValueError as exc:
         return rpc_error(INVALID_PARAMS, str(exc))
-    return rpc_result(wait_live_state(
-        ctx,
-        since_rev=since_rev,
-        wait_ms=wait_ms,
-        log_seq=log_seq,
-        since_tools_rev=since_tools_rev,
-    ))
+    return rpc_result(_trim_live_state(live_state(ctx, log_seq, projects), since_rev, since_tools_rev))
 
 
 def _set_project_directory(params: dict, ctx: SecurityContext) -> RpcOutcome:

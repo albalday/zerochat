@@ -1936,23 +1936,6 @@ class ServerRunsInfrastructureTest(unittest.TestCase):
         self.assertIsNotNone(worker.returncode)
         self.assertFalse(zerochat.run_process_alive({"pid": worker.pid, "pid_start": start}))
 
-    def test_el_latido_en_espera_despierta_al_terminar_una_ejecucion(self):
-        ctx = zerochat.SecurityContext(workspace_dir=self.data_dir)
-        waiting = waiting_on(self, zerochat._LIVE_STATE_COND)
-        save_conv("conv_vista")
-        worker = start_worker(self)
-        upsert_run({"run_id": "run_vista", "conversation_id": "conv_vista", "pid": worker.pid, "status": "running"})
-        initial = zerochat.live_state(ctx)["rev"]
-
-        def finish_once_waiting():
-            self.assertTrue(waiting.wait(5))
-            worker.terminate()
-
-        threading.Thread(target=finish_once_waiting, daemon=True).start()
-        updated = zerochat.wait_live_state(ctx, since_rev=initial, wait_ms=20000)
-        self.assertEqual([run["status"] for run in updated["runs"]], ["error"])
-        self.assertLessEqual(waiting.timeouts[0], zerochat._EXTERNAL_RUN_POLL_SECONDS)
-
     def test_la_firma_del_estado_vivo_ignora_la_salida_de_los_comandos(self):
         job = {"id": 1, "status": "running", "elapsed_s": 1, "output_bytes": 10, "last_line": "a"}
         state = {"jobs": [job], "runs": []}
@@ -1961,31 +1944,6 @@ class ServerRunsInfrastructureTest(unittest.TestCase):
         self.assertEqual(zerochat._live_state_rev({**state, "jobs": [chatty]}), rev)
         self.assertNotEqual(zerochat._live_state_rev({**state, "jobs": [{**job, "status": "done"}]}), rev)
 
-    def test_heartbeat_long_poll_despierta_con_cambio(self):
-        ctx = zerochat.SecurityContext(workspace_dir=self.data_dir)
-        save_conv("conv_lp")
-        initial = zerochat.live_state(ctx)
-        self.assertEqual(initial["rev"], zerochat.live_state(ctx)["rev"])
-
-        waiting = waiting_on(self, zerochat._LIVE_STATE_COND)
-
-        def trigger_change():
-            self.assertTrue(waiting.wait(5))
-            upsert_run({
-                "run_id": "run_lp",
-                "conversation_id": "conv_lp",
-                "pid": os.getpid(),
-                "status": "needs_input"
-            })
-
-        started = time.monotonic()
-        threading.Thread(target=trigger_change, daemon=True).start()
-        updated = zerochat.wait_live_state(ctx, since_rev=initial["rev"], wait_ms=5000)
-        self.assertLess(time.monotonic() - started, 2.0)
-        self.assertNotEqual(updated["rev"], initial["rev"])
-        self.assertEqual([r["conversation_id"] for r in updated["runs"]], ["conv_lp"])
-        _, err, _ = zerochat._heartbeat({"wait_ms": -5}, ctx)
-        self.assertEqual(err["code"], -32602)
 
     def test_borrar_conversaciones_limpia_runs(self):
         upsert_run({

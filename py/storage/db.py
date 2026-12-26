@@ -1359,9 +1359,9 @@ def get_secret(name: str) -> str | None:
         return reveal_secret(row["value"]) if row else None
 
 
-def secret_names(prefix: str) -> set[str]:
+def secret_names(prefix: str, connection: sqlite3.Connection | None = None) -> set[str]:
     """Nombres de los secretos guardados que empiezan por `prefix`, sin leer sus valores."""
-    with open_storage() as conn:
+    with (open_storage() if connection is None else contextlib.nullcontext(connection)) as conn:
         rows = conn.execute("SELECT name FROM secrets WHERE substr(name, 1, ?) = ?;", (len(prefix), prefix)).fetchall()
         return {row["name"] for row in rows}
 

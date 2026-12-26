@@ -86,11 +86,11 @@
 
   /** Playwright del servicio instalado según el último latido; null mientras no se sabe. */
   const playwrightInstalled = () => getState().get('mcp').playwright?.installed ?? null;
-  // Lo que el servidor retiene cada latido sin cambios: 25 s en reposo (por debajo del watchdog de 60 s) y 10 s
-  // con comandos en marcha, para refrescar su tiempo y última línea (excluidos de la firma `rev`).
-  const HEARTBEAT_IDLE_WAIT_MS = 25000;
-  const HEARTBEAT_BUSY_WAIT_MS = 10000;
-  const HEARTBEAT_TIMEOUT_MS = HEARTBEAT_IDLE_WAIT_MS + Utils.LONG_POLL_MARGIN_MS;
+  // El pulso en reposo queda por debajo del watchdog de 60 s.
+  const HEARTBEAT_IDLE_MS = 25000;
+  const HEARTBEAT_BUSY_MS = 1000;
+  const HEARTBEAT_TIMEOUT_MS = 4500;
+  const HEARTBEAT_PEER_GRACE_MS = 500;
   const RECONNECT_INTERVAL_MS = 10000;
   // Código con el que el servidor avisa de que la carpeta del proyecto de la pestaña ya no existe.
   const PROJECT_GONE_CODE = -32003;
@@ -154,6 +154,7 @@
           skills: initResult.skills,
           projectEnvironment: initResult.projectEnvironment,
           instructions: initResult.instructions,
+          heartbeatProjectLimit: initResult.heartbeatProjectLimit,
           liveState: initResult.liveState
         };
       }
@@ -293,6 +294,7 @@
         skills: result?.skills || null,
         projectEnvironment: result?.projectEnvironment || null,
         instructions: result?.instructions || null,
+        heartbeatProjectLimit: result?.heartbeatProjectLimit,
         liveState: result?.liveState || null
       };
     }
@@ -517,13 +519,14 @@
       this.projectRecovery = null;
       // Destino de la conexión ({ url, proxyKey }), que se vigila aunque la conexión falle.
       this.target = null;
-      // Seguimiento del servidor: su señal corta el bucle de latidos, y la de la petición en curso
-      // solo esa espera, para releer enseguida (cambio de proyecto o desconexión).
       this.liveWatchAbort = null;
-      this.heartbeatLoop = null;
       this.heartbeatRefresh = null;
-      this.heartbeatRequestAbort = null;
-      this.reconnectTimer = null;
+      this.liveTimer = null;
+      this.liveChannel = null;
+      this.livePeers = new Map();
+      this.liveProjectLimit = 0;
+      this.liveMinSnapshotTime = 0;
+      this.liveBusy = false;
       this.heartbeatCheckInFlight = false;
       this.liveStateSeq = 0;
       this.liveStateRev = '';
@@ -690,6 +693,7 @@
       const State = getState();
       const current = State.get('mcp');
       if (current.status !== 'connected' || !payload) return false;
+      if (typeof payload.busy === 'boolean') this.liveBusy = payload.busy;
       if (typeof payload.rev === 'string') {
         this.liveStateRev = payload.rev;
       }
@@ -794,10 +798,12 @@
           return { success: false, probe };
         }
         this.tabProject = probe.serverInfo?.cwd || '';
+        this.restartLiveWatch();
         if (probe.instructions) getConfig().applyInstructions(probe.instructions);
         this.applyProjectSnapshot(probe.serverInfo?.cwd, probe, { applyEnvironment: false });
         State.set('mcp', { status: 'connected', serverInfo: probe.serverInfo, latencyMs: probe.latencyMs, error: null });
         await this.applyLiveState(probe.liveState);
+        await this.openLiveChannel(probe);
         return { success: true, probe };
       })();
       this.healthCheckPromise = run;
@@ -808,104 +814,156 @@
       }
     }
 
-    /**
-     * Activa o detiene el seguimiento del servidor local: long-poll (`since_rev`, `wait_ms`) mientras
-     * está conectado y reintentos de reconexión cada 10 s mientras está caído.
-     */
+    closeLiveChannel() {
+      if (this.liveChannel) {
+        this.announceLivePeer('leave');
+        this.liveChannel.close();
+        this.liveChannel = null;
+      }
+      this.livePeers.clear();
+    }
+
+    /** Coordina pestañas con el mismo destino y credenciales, sin publicarlas en el canal. */
+    async openLiveChannel(probe) {
+      this.closeLiveChannel();
+      if (typeof document === 'undefined' || !globalThis.navigator?.locks || !globalThis.BroadcastChannel
+          || !globalThis.crypto?.subtle || !probe.liveState?.serverId) return;
+      const client = this.client;
+      const identity = JSON.stringify([this.target?.url, this.target?.proxyKey, this.sessionToken, probe.liveState.serverId]);
+      const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(identity));
+      if (this.client !== client || !this.isConnected()) return;
+      const key = Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('');
+      this.livePeerId = crypto.randomUUID();
+      this.liveProjectLimit = probe.heartbeatProjectLimit || 0;
+      this.liveChannel = new BroadcastChannel(`zerochat-live-${key}`);
+      this.liveChannel.onmessage = ({ data }) => {
+        this.receiveLiveMessage(data).catch(error => console.warn('[MCP] Could not sync live state:', error));
+      };
+      this.announceLivePeer('join');
+    }
+
+    announceLivePeer(kind = 'presence') {
+      this.liveChannel?.postMessage({
+        kind, peer: this.livePeerId, cwd: this.tabProject, rev: this.liveStateRev,
+        toolsRev: this.liveToolsRev, logSeq: this.serverLogSeq
+      });
+    }
+
+    projectLiveState(payload, primary) {
+      if (primary === this.tabProject) return payload;
+      const project = payload.project_states?.find(item => item.cwd === this.tabProject);
+      if (!project) return null;
+      return { ...payload, ...project, jobs: project.jobs, policies: project.policies };
+    }
+
+    async receiveLiveMessage(message) {
+      if (!message?.peer || !this.liveChannel) return;
+      if (message.kind === 'leave') {
+        this.livePeers.delete(message.peer);
+      } else if (message.kind === 'snapshot') {
+        if (message.startedAt < this.liveMinSnapshotTime) return;
+        const payload = this.projectLiveState(message.payload, message.cwd);
+        if (!payload) return;
+        if (payload.gone) {
+          await this.recoverLostProject();
+          return;
+        }
+        // El pulso puede traer solo un delta que esta pestaña todavía no tiene como base.
+        if ((payload.unchanged && payload.rev !== this.liveStateRev)
+            || (payload.externalToolsRev && !payload.externalTools && payload.externalToolsRev !== this.liveToolsRev)) {
+          this.announceLivePeer();
+          return;
+        }
+        await this.applyLiveState(payload);
+        this.announceLivePeer();
+        this.scheduleLiveWatch(this.liveInterval() + HEARTBEAT_PEER_GRACE_MS);
+      } else if (message.kind === 'presence' || message.kind === 'join') {
+        this.livePeers.set(message.peer, { ...message, seenAt: Date.now() });
+        if (message.kind === 'join') this.announceLivePeer();
+      }
+    }
+
+    liveInterval() {
+      const mcp = getState().get('mcp');
+      return this.liveBusy || mcp.serverRuns.some(run => run.status === 'running') || mcp.commandJobs.length
+        || mcp.externalServers.some(server => ['starting', 'installing'].includes(server.status))
+        ? HEARTBEAT_BUSY_MS : HEARTBEAT_IDLE_MS;
+    }
+
     setLiveStateWatch(enabled) {
       if (!enabled) {
         this.liveWatchAbort?.abort();
         this.liveWatchAbort = null;
         this.liveStateRev = '';
         this.liveToolsRev = '';
-        clearTimeout(this.reconnectTimer);
-        this.reconnectTimer = null;
-        return;
-      }
-      if (!this.liveWatchAbort) {
+        this.liveBusy = false;
+        this.liveStateSeq += 1;
+        clearTimeout(this.liveTimer);
+        this.liveTimer = null;
+        this.closeLiveChannel();
+      } else if (!this.liveWatchAbort) {
         this.liveWatchAbort = new AbortController();
         this.scheduleLiveWatch();
       }
     }
 
-    /** Corta la espera del latido en curso para que la siguiente lectura empiece sin `since_rev`. */
-    restartLiveWait() {
+    /** Reprograma un pulso tras una acción sobre el servidor o un cambio de proyecto. */
+    restartLiveWatch() {
+      this.liveStateSeq += 1;
+      this.liveMinSnapshotTime = Date.now();
       this.liveStateRev = '';
-      this.heartbeatRequestAbort?.abort();
-      if (this.liveWatchAbort) {
-        this.liveWatchAbort.abort();
-        this.liveWatchAbort = new AbortController();
-      }
-      this.scheduleLiveWatch();
+      this.announceLivePeer();
+      this.scheduleLiveWatch(0);
     }
 
-    scheduleLiveWatch() {
+    scheduleLiveWatch(delay = this.isConnected() ? this.liveInterval() : RECONNECT_INTERVAL_MS) {
+      clearTimeout(this.liveTimer);
+      this.liveTimer = null;
+      if (!this.liveWatchAbort || this.connectInFlight
+          || (!this.isConnected() && !this.target)
+          || (typeof document !== 'undefined' && document.hidden && !getState().get('mcp').exitOnClose)) return;
+      this.liveTimer = setTimeout(() => {
+        this.liveTimer = null;
+        this.runLivePulse().catch(error => console.warn('[MCP] Could not refresh live state:', error));
+      }, delay);
+    }
+
+    async runLivePulse() {
+      let delay;
       const watch = this.liveWatchAbort;
-      if (!watch || this.heartbeatRefresh) return;
-      if (this.isConnected()) {
-        clearTimeout(this.reconnectTimer);
-        this.reconnectTimer = null;
-        if (!this.heartbeatLoop) {
-          this.heartbeatLoop = this.runHeartbeatLoop(watch.signal).finally(() => {
-            this.heartbeatLoop = null;
-            this.scheduleLiveWatch();
-          });
-        }
-        return;
-      }
-      if (this.target && !this.reconnectTimer && this.connectInFlight === 0) {
-        this.reconnectTimer = setTimeout(() => {
-          this.reconnectTimer = null;
-          this.sendHeartbeat().finally(() => this.scheduleLiveWatch());
-        }, RECONNECT_INTERVAL_MS);
-      }
-    }
-
-    async runHeartbeatLoop(signal) {
-      await Utils.delay(0, signal);
-      await Utils.runLongPoll({
-        signal,
-        idleDelayMs: RECONNECT_INTERVAL_MS,
-        poll: () => this.heartbeatStep(signal),
-        // Un latido fallido comprueba la conexión: si se perdió, toca reconectar.
-        onError: async () => {
-          await this.verifyConnection();
-          return !this.isConnected();
-        }
-      });
-    }
-
-    async heartbeatStep(signal) {
-      if (!this.isConnected()) return { stop: true };
-      const request = new AbortController();
-      this.heartbeatRequestAbort = request;
-      const prevRev = this.liveStateRev;
-      const seq = ++this.liveStateSeq;
-      const waitMs = (getState().get('mcp')?.commandJobs?.length || 0) > 0 ? HEARTBEAT_BUSY_WAIT_MS : HEARTBEAT_IDLE_WAIT_MS;
-      const params = {
-        log_seq: this.serverLogSeq,
-        ...(this.liveToolsRev ? { since_tools_rev: this.liveToolsRev } : {}),
-        ...(prevRev ? { since_rev: prevRev, wait_ms: waitMs } : {})
-      };
+      const channel = this.liveChannel;
       try {
-        const payload = await this.request('zerochat/heartbeat', params, {
-          timeoutMs: waitMs + Utils.LONG_POLL_MARGIN_MS,
-          signal: AbortSignal.any([signal, request.signal])
+        if (!channel || !this.isConnected()) {
+          await this.sendHeartbeat();
+          return;
+        }
+        // El cerrojo solo dura el POST. Si una pestaña se oculta o desaparece, otra continúa al vencer su plazo.
+        await navigator.locks.request(channel.name, { ifAvailable: true }, async lock => {
+          if (channel !== this.liveChannel || watch?.signal.aborted) return;
+          if (!lock) {
+            delay = HEARTBEAT_BUSY_MS;
+            return;
+          }
+          await this.sendHeartbeat({ coordinated: true });
         });
-        if (seq === this.liveStateSeq && !request.signal.aborted && !signal.aborted) await this.applyLiveState(payload);
-        return { changed: !payload?.unchanged && typeof payload?.rev === 'string' && payload.rev !== prevRev };
-      } catch (error) {
-        if (request.signal.aborted && !signal.aborted) return { changed: true };
-        throw error;
       } finally {
-        if (this.heartbeatRequestAbort === request) this.heartbeatRequestAbort = null;
+        if (watch === this.liveWatchAbort && this.liveTimer === null) this.scheduleLiveWatch(delay);
       }
     }
 
-    /** Al volver a la pestaña se relee enseguida el estado vivo o se reconecta, en cualquier modo de servidor. */
     async onPageVisible() {
-      if (this.isConnected() || this.target) await this.sendHeartbeat();
-      this.scheduleLiveWatch();
+      if (this.liveChannel) {
+        this.announceLivePeer('join');
+        this.scheduleLiveWatch(0);
+      } else if (this.isConnected() || this.target) {
+        await this.sendHeartbeat();
+        this.scheduleLiveWatch();
+      }
+    }
+
+    onPageVisibilityChange() {
+      if (document.hidden) this.scheduleLiveWatch();
+      else return this.onPageVisible();
     }
 
     /** Sondea el destino de la conexión con el token de la sesión. */
@@ -934,8 +992,7 @@
         const switchingServer = Boolean(this.target && this.target.url !== url);
         if (switchingServer) this.tabProject = '';
         this.target = { url, proxyKey };
-        clearTimeout(this.reconnectTimer);
-        this.reconnectTimer = null;
+        this.setLiveStateWatch(false);
         const State = getState();
         if (!silentOnFailure) State.set('mcp', { status: 'connecting', endpoint: url, error: null });
 
@@ -1004,8 +1061,9 @@
         this.liveExternalTools = null;
         await this.applyLiveState(probe.liveState);
         if (seq !== this.connectSeq) return { success: false, available: true, superseded: true };
+        await this.openLiveChannel(probe);
+        if (seq !== this.connectSeq) return { success: false, available: true, superseded: true };
         this.setLiveStateWatch(true);
-        this.scheduleLiveWatch();
         if (reconcile) await this.reconcileProjectServers();
         if (this.profileSyncHandler && probe.liveState?.serverId) {
           await this.profileSyncHandler(probe.liveState.serverId);
@@ -1024,14 +1082,16 @@
      * Desconecta el servidor local y sus servicios externos y deja el estado en desconectado.
      */
     async disconnect() {
+      const wasWatching = Boolean(this.liveWatchAbort);
       this.dropClient();
-      this.restartLiveWait();
+      this.setLiveStateWatch(false);
       this.localConversationsRev = '';
       this.serverLogSeq = 0;
       this.projectSnapshot = null;
       this.skillsSnapshot = null;
       getProfiles().clearSessionProfile();
       getState().set('mcp', { status: 'disconnected', latencyMs: null, error: null, ...LIVE_RESET });
+      if (wasWatching && this.target) this.setLiveStateWatch(true);
       return { success: true };
     }
 
@@ -1050,33 +1110,45 @@
      * Lee de inmediato el latido (zerochat/heartbeat) y publica su estado vivo; devuelve lo leído o falla
      * si el servidor no responde.
      */
-    readLiveState() {
-      if (this.heartbeatRefresh && !this.heartbeatRequestAbort?.signal.aborted) return this.heartbeatRefresh;
-      const previous = this.heartbeatRefresh || this.heartbeatLoop;
-      const refresh = Promise.resolve(previous).catch(() => null).then(async () => {
-        const request = new AbortController();
-        const seq = ++this.liveStateSeq;
-        this.heartbeatRequestAbort = request;
-        const params = {
-          log_seq: this.serverLogSeq,
-          ...(this.liveToolsRev ? { since_tools_rev: this.liveToolsRev } : {})
-        };
-        try {
-          const payload = await this.request('zerochat/heartbeat', params, { timeoutMs: HEARTBEAT_TIMEOUT_MS, signal: request.signal });
-          if (seq === this.liveStateSeq && !request.signal.aborted) await this.applyLiveState(payload);
+    readLiveState({ incremental = false, coordinated = false } = {}) {
+      if (this.heartbeatRefresh?.seq === this.liveStateSeq) return this.heartbeatRefresh.promise;
+      const seq = ++this.liveStateSeq;
+      const signal = this.liveWatchAbort?.signal;
+      const channel = coordinated ? this.liveChannel : null;
+      const startedAt = Date.now();
+      const cwd = this.tabProject;
+      const peers = [];
+      if (channel) {
+        for (const [id, peer] of this.livePeers) {
+          if (startedAt - peer.seenAt > 3 * HEARTBEAT_IDLE_MS) this.livePeers.delete(id);
+          else peers.push(peer);
+        }
+      }
+      const projects = [...new Set(peers.map(peer => peer.cwd).filter(path => path && path !== cwd))]
+        .sort().slice(0, this.liveProjectLimit);
+      const recipients = peers.filter(peer => peer.cwd === cwd || projects.includes(peer.cwd));
+      const prevRev = incremental && recipients.every(peer => peer.rev === this.liveStateRev) ? this.liveStateRev : '';
+      const toolsRev = recipients.every(peer => peer.toolsRev === this.liveToolsRev) ? this.liveToolsRev : '';
+      const params = {
+        log_seq: Math.min(this.serverLogSeq, ...recipients.map(peer => peer.logSeq)),
+        ...(prevRev ? { since_rev: prevRev } : {}),
+        ...(toolsRev ? { since_tools_rev: toolsRev } : {}),
+        ...(projects.length ? { projects } : {})
+      };
+      const promise = this.request('zerochat/heartbeat', params, { timeoutMs: HEARTBEAT_TIMEOUT_MS, signal })
+        .then(async payload => {
+          if (seq === this.liveStateSeq && !signal?.aborted) {
+            await this.applyLiveState(payload);
+            if (channel && channel === this.liveChannel) {
+              channel.postMessage({ kind: 'snapshot', peer: this.livePeerId, payload, startedAt, cwd });
+            }
+          }
           return payload;
-        } finally {
-          if (this.heartbeatRequestAbort === request) this.heartbeatRequestAbort = null;
-        }
-      }).finally(() => {
-        if (this.heartbeatRefresh === refresh) {
-          this.heartbeatRefresh = null;
-          this.scheduleLiveWatch();
-        }
-      });
-      this.heartbeatRefresh = refresh;
-      this.restartLiveWait();
-      return refresh;
+        }).finally(() => {
+          if (this.heartbeatRefresh?.seq === seq) this.heartbeatRefresh = null;
+        });
+      this.heartbeatRefresh = { seq, promise };
+      return promise;
     }
 
     /**
@@ -1084,16 +1156,17 @@
      * Conectado, publica su estado vivo (`applyLiveState`) y, si no responde, comprueba la conexión.
      * Sin conexión, sondea el destino y reconecta si responde.
      */
-    async sendHeartbeat() {
+    async sendHeartbeat({ coordinated = false } = {}) {
       if (this.heartbeatCheckInFlight || this.connectInFlight > 0) return;
       this.heartbeatCheckInFlight = true;
       let reconnectProbe = null;
       try {
         if (this.isConnected()) {
+          const watch = this.liveWatchAbort;
           try {
-            await this.readLiveState();
+            await this.readLiveState({ incremental: true, coordinated });
           } catch (_) {
-            await this.verifyConnection();
+            if (!watch?.signal.aborted) await this.verifyConnection();
           }
         } else if (this.target) {
           const probe = await this.probeTarget();
@@ -1125,6 +1198,7 @@
           return false;
         }
         this.tabProject = probe.serverInfo?.cwd || '';
+        this.restartLiveWatch();
         if (probe.instructions) getConfig().applyInstructions(probe.instructions);
         this.applyProjectSnapshot(probe.serverInfo?.cwd, probe);
         getState().set('mcp', { serverInfo: probe.serverInfo });
@@ -1208,13 +1282,13 @@
       this.liveStateSeq += 1;
       const result = await this.request('zerochat/project/set_directory', { path });
       this.liveStateSeq += 1;
-      this.restartLiveWait();
       this.applyProjectSnapshot(result?.cwd, {
         projectContext: result?.projectContext,
         skills: result?.skills,
         projectEnvironment: result?.projectEnvironment
       });
       await this.applyLiveState({ cwd: result?.cwd, policies: result?.policies });
+      this.restartLiveWatch();
       await this.reconcileProjectServers();
       return result;
     }
@@ -1289,7 +1363,7 @@
 
     /**
      * Lanza en segundo plano en el servidor local un turno de continuación (`zerochat --conversation <id>`).
-     * Actualiza el estado vivo de `serverRuns` y mantiene activo el seguimiento por long-poll.
+     * Publica la ejecución en `serverRuns` y adelanta el siguiente pulso.
      */
     async startServerRun({ conversationId, profile, prompt = null, toolSecurity = null, subagents = false, reasoning = null, allowProjectWrite = false }) {
       const params = {
@@ -1315,14 +1389,17 @@
         runEntry
       ];
       State.set('mcp', { serverRuns: nextRuns });
-      this.setLiveStateWatch(Boolean(this.target));
+      if (this.target) {
+        this.setLiveStateWatch(true);
+        this.scheduleLiveWatch(HEARTBEAT_BUSY_MS);
+      }
       return result;
     }
 
     /** Cancela una ejecución de conversación en marcha en el servidor local (`zerochat/run/cancel`). */
     async cancelServerRun(conversationId) {
       const result = await this.request('zerochat/run/cancel', { conversation_id: conversationId });
-      this.restartLiveWait();
+      this.restartLiveWatch();
       return result;
     }
 
