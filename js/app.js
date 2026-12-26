@@ -634,13 +634,6 @@
         syncTurnControls();
         syncLiveServerRun();
 
-        if (finishedIds.length === 0) {
-          if (ServerRun.hasNewerSavedSteps(ServerRun.getActiveRun()) && !isBusy()) {
-            ConversationService.reloadActiveSession(getConversationServiceOptions())
-              .catch(error => console.warn('[App] Could not reload the server conversation:', error));
-          }
-          return;
-        }
         const activeId = getCurrentSessionId();
         if (finishedIds.includes(activeId)) {
           // Esperar al usuario o fallar ya lo avisa el recuento de atención.
@@ -648,8 +641,11 @@
           if (!ServerRun.needsAttention(finishedRun?.status)) TabAlert.notifyDone();
           ConversationService.reloadActiveSession(getConversationServiceOptions(), { force: true })
             .catch(error => console.warn('[App] Could not reload completed server conversation:', error));
+        } else if (ServerRun.hasNewerSavedSteps(ServerRun.getActiveRun()) && !isBusy()) {
+          ConversationService.reloadActiveSession(getConversationServiceOptions())
+            .catch(error => console.warn('[App] Could not reload the server conversation:', error));
         }
-        if (finishedIds.length === 1 && finishedIds[0] === activeId) return;
+        if (!finishedIds.some(id => id !== activeId)) return;
         ConversationService.loadSessionsFromStorage(getConversationServiceOptions())
           .catch(error => console.warn('[App] Could not refresh sessions after server run:', error));
       }

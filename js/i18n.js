@@ -677,7 +677,7 @@
     mcp_external_status_running: ['En ejecución', 'Running'],
     mcp_external_status_stopped: ['Detenido', 'Stopped'],
     mcp_external_status_error: ['Error', 'Error'],
-    mcp_external_start_wait_timeout: ['El servicio puede seguir iniciándose. Si requiere autorización OAuth, complétala; después recarga la página para consultar su estado.', 'The service may still be starting. If it requires OAuth authorization, complete it; then reload the page to check its status.'],
+    mcp_external_start_wait_timeout: ['El servicio puede seguir iniciándose. Si pide autorización OAuth, puedes completarla desde su tarjeta.', 'The service may still be starting. If it asks for OAuth authorization, you can complete it from its card.'],
     mcp_external_action_error: ['No se pudo actualizar el servidor MCP.', 'The MCP server could not be updated.'],
     mcp_external_restore_failed: ['No se pudieron iniciar: {names}. Revisa Configuración → MCP.', 'Could not start: {names}. Check Settings → MCP.'],
     mcp_external_help: ['Consultar ayuda de dependencias MCP', 'Open MCP dependency help'],

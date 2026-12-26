@@ -151,7 +151,13 @@ describe('Browser UI - ejecución en servidor', { concurrency: 2 }, () => {
     const runningRecord = savedConversations.get(activeConvId);
     runningRecord.history.push({ id: 'srv_step_1', role: 'assistant', content: 'Analizando **código**' });
     runningRecord.updatedAt += 1000;
-    currentRuns = [{ ...currentRuns[0], conversation_updated_at: runningRecord.updatedAt }];
+    const otherRun = { conversation_id: 'other_run', run_id: 'other', status: 'running' };
+    currentRuns = [...currentRuns, otherRun];
+    await page.evaluate(() => window.ChatMCP.manager.readLiveState());
+    currentRuns = [
+      { ...currentRuns[0], conversation_updated_at: runningRecord.updatedAt },
+      { ...otherRun, status: 'completed' }
+    ];
     await page.evaluate(() => window.ChatMCP.manager.readLiveState());
     await page.waitForFunction(() => document.querySelector('.message-wrapper.assistant:not(.server-run-live-wrapper) strong')?.textContent === 'código');
     assert.deepEqual(await page.evaluate(() => ({

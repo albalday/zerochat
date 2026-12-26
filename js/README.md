@@ -14,7 +14,7 @@ Todos los módulos de `js/` siguen el patrón de fábrica **UMD** sin bundler pa
 | **Motor, contexto y proveedores** | `agent-core.js`, `chat-engine.js`, `generation-controller.js`, `context-manager.js`, `message-turns.js`, `text-tool-calls.js`, `providers.js`, `providers-webllm.js`, `api.js`, `model-catalog.js`, `profile-check.js` | Bucle agéntico (`AgentRuntime`), orquestación del turno, presupuesto de ventana de contexto y compactación por bloques atómicos, adaptadores de APIs LLM (OpenAI/LM Studio, Claude, Gemini, Ollama, OpenRouter, Mirror sin perfil activo) e inferencia local WebGPU (`WebLLM`). |
 | **Persistencia, perfiles y sesiones** | `storage-db.js`, `storage.js`, `ragStorage.js`, `profile-repository.js`, `conversation-service.js`, `export.js` | Conexión única `IndexedDB` (`ZeroChatDB`), frontera de almacenamiento (`ChatStorage` y `ChatRagStorage`), repositorio, ofuscación local de API keys y sincronización de perfiles, metadatos de conversaciones y exportación. |
 | **Documentos, RAG y transporte web** | `vendor-loader.js`, `file-parser.js`, `office-parser.js`, `html-document.js`, `attachments.js`, `ingestionEngine.js`, `rag-sources.js`, `rag-index.js`, `rag-service.js`, `web-browser.js`, `web-search.js` | Carga bajo demanda de bundles (`js/vendor/`), extracción de PDF/Office/HTML en cliente, ingesta y búsqueda léxica Orama, interfaz común de base de conocimiento para el panel RAG (`rag-sources.js`: `local` en navegador y `server` en servidor), y transporte web unificado anti-SSRF (`ChatWebBrowser.webFetch`). |
-| **Backend, MCP, proyecto y runner** | `backend-session.js`, `mcp.js`, `mcp-external.js`, `mcp-results.js`, `tool-security.js`, `project-context.js`, `server-run.js`, `run-mode.js`, `run-node.js`, `rag-image-describer.js`, `headless-adapters.js`, `sandbox.js` | Sesión y login con `zerochat.py`, cliente JSON-RPC único y long-poll de `heartbeat`, conciliación de servicios MCP por proyecto, caché en memoria de permisos (`ChatToolSecurity`), detección de `.zerochat/` con plantillas bajo demanda (`templates/project/`) y ejecución desatendida en Node.js. |
+| **Backend, MCP, proyecto y runner** | `backend-session.js`, `mcp.js`, `mcp-external.js`, `mcp-results.js`, `tool-security.js`, `project-context.js`, `server-run.js`, `run-mode.js`, `run-node.js`, `rag-image-describer.js`, `headless-adapters.js`, `sandbox.js` | Sesión y login con `zerochat.py`, cliente JSON-RPC y coordinador del pulso `heartbeat`, conciliación de servicios MCP por proyecto, caché en memoria de permisos (`ChatToolSecurity`), detección de `.zerochat/` con plantillas bajo demanda (`templates/project/`) y ejecución desatendida en Node.js. |
 | **Interfaz de usuario (DOM)** | `ui-shell.js`, `ui-sidebar.js`, `ui-conversation.js`, `ui-composer.js`, `ui-reasoning.js`, `ui-project-panel.js`, `ui-settings.js`, `ui-skills.js`, `ui-profiles.js`, `ui-profile-test.js`, `ui-connection.js`, `ui-mcp.js`, `ui-browser.js`, `ui-project.js`, `ui-command-jobs.js`, `ui-models.js`, `ui-telemetry.js`, `ui-transfer.js`, `ui-dialogs.js`, `tool-cards.js`, `diff-view.js`, `text-view.js`, `command-card.js`, `rag-ui.js`, `markdown.js`, `charts.js`, `tab-alert.js` | Vistas y controladores de interfaz delegados en `mount()`, renderizado Markdown/gráficos, tarjetas de herramientas/comandos, visor/editor de texto y diálogo unificado de proyecto (carpetas, recientes, normas y navegador de ficheros). |
 
 ### Reglas de modularidad
@@ -44,11 +44,17 @@ Todos los módulos de `js/` siguen el patrón de fábrica **UMD** sin bundler pa
   * `streaming`: estado en tiempo real de la inferencia en curso.
   * `telemetry`: métricas de tokens y tiempos.
   * `ui`: estado transitorio de la interfaz (solo escrito por `state.js` y `ui-models.js`).
-  * `mcp`: estado de conexión, herramientas locales, servicios MCP activos, trabajos `commandJobs` y ejecuciones `runs`.
+  * `mcp`: estado de conexión, herramientas locales, servicios MCP activos, trabajos `commandJobs` y progreso de ejecuciones `serverRuns`.
   * `project`: contexto y normas del proyecto local (solo escrito mediante `setProjectContext`).
 * **Mutadores atómicos:** prohibido usar variables globales mutables de módulo que provoquen fugas entre conversaciones. Todo cambio del historial o sesión pasa por los mutadores de dominio (`appendMessage`, `replaceMessages`, `removeLastTurn`, `saveSessionMetadata`, `removeSession`, `replaceConversation`, `importConversation`, `setAttachments`, etc.).
 
 ---
+
+### Pulso del servidor local
+
+`McpManager` programa una consulta corta cada segundo con actividad y cada 25 segundos en reposo. Web Locks limita el pulso a una pestaña por destino y credenciales. BroadcastChannel difunde ejecuciones y servicios globales, y entrega a cada pestaña los comandos y permisos de su proyecto. Si falta alguna de estas API, la pestaña consulta directamente con la misma cadencia.
+
+Cambiar de conversación conserva el pulso existente. Durante el arranque optimista de una ejecución en servidor, el envío guarda su propia conversación y el botón «Nueva conversación» puede abrir otra de inmediato. `serverRuns` permite detectar los pasos recién guardados de la conversación visible. Las tarjetas MCP y de comandos y el panel de motores reaccionan a los cambios del estado compartido.
 
 ## 4. Persistencia local y sincronización (`ChatStorage`, `ChatRagStorage`, `ChatProfileRepository`)
 

@@ -1,6 +1,6 @@
 /**
  * Ciclo de vida de los servicios MCP externos gestionados por el servidor local:
- * arranque con long-poll por fases y OAuth, parada y configuración.
+ * arranque en segundo plano, autorización OAuth, parada y configuración.
  */
 (function (root, factory) {
   if (typeof exports === 'object' && typeof module !== 'undefined') {
