@@ -19,4 +19,5 @@ Done when: la interfaz web no mantiene ninguna conexión HTTP retenida (`runLong
 - [x] M125-T5 Actualizar y añadir pruebas en tests/ (concurrencia WAL en open_storage, 0 peticiones al crear conversación vacía con ejecución activa, coordinación BroadcastChannel entre pestañas, tarjetas reactivas por output_bytes e higiene sin código muerto) (2026-12-26)
 - [x] M125-T6 Sincronizar documentación (docs/architecture.md, py/README.md, js/README.md, js/tools/README.md y help/ según decisión de compatibilidad), recompilar zerochat.py y validar todas las suites (2026-12-26)
 - [x] M125-T7 Corregir carreras en instantáneas de conversaciones, arranque MCP y actualización de motores de navegador (2026-12-26)
+- [x] M125-T8 Preparar publicación conjunta de interfaz y backend en PyPI (2026-12-26)
 
