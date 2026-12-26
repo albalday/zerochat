@@ -921,6 +921,8 @@ test('AgentRuntime - persiste stats compactas por paso en el historial sin reenv
   const registry = new ToolRegistry();
   registry.registerTool(makeTool({ name: 'ping', execute: async () => ({ ok: true }) }));
 
+  let now = 1000;
+  t.mock.method(performance, 'now', () => now);
   const sent = [];
   const result = await runAgent(t, registry, {
     api: {
@@ -933,6 +935,7 @@ test('AgentRuntime - persiste stats compactas por paso en el historial sin reenv
             stats: { promptTokens: 300, completionTokens: 90, tokens: 90, reasoningTokens: 65, reasoningEstimated: true, cachedTokens: 120, totalSec: '1.20', isEstimated: false }
           };
         }
+        now += 2500;
         return {
           accumulatedText: 'Listo.',
           toolCalls: [],
@@ -951,7 +954,7 @@ test('AgentRuntime - persiste stats compactas por paso en el historial sin reenv
     promptTokens: 300, completionTokens: 90, tokens: 90, reasoningTokens: 65, reasoningEstimated: true, cachedTokens: 120, totalSec: '1.20'
   });
   assert.deepEqual(assistants[1].stats, {
-    promptTokens: 450, completionTokens: 50, tokens: 50, reasoningTokens: 25, cachedTokens: 200, ttftSec: '0.40', tokensPerSec: '32.5', totalSec: '1.50'
+    promptTokens: 450, completionTokens: 50, tokens: 50, reasoningTokens: 25, cachedTokens: 200, ttftSec: '0.40', tokensPerSec: '32.5', totalSec: '1.50', turnSec: '2.50'
   });
   assert.equal(sent[1].some(m => 'stats' in m), false, 'stats nunca viaja al proveedor');
   assert.equal(result.usage.reasoningTokens, 90);

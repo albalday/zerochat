@@ -44,7 +44,6 @@ Los cambios son pequeños, coherentes con la arquitectura y limitados a lo solic
 | Ruta | Contenido | Normas |
 |---|---|---|
 | `docs/architecture.md` | Visión global de arquitectura, subsistemas, modelo de proyecto y orquestación | [`docs/architecture.md`](./docs/architecture.md) |
-| `docs/audit.md` | Norma y procedimiento de auditoría completa y acotada | [`docs/audit.md`](./docs/audit.md) |
 | `zerochat.html`, `js/`, `css/` | Interfaz web estática (GitHub Pages), sin bundle | [`js/README.md`](./js/README.md) |
 | `js/tools/` | Herramientas agénticas nativas | [`js/tools/README.md`](./js/tools/README.md) |
 | `py/`, `zerochat.py` | Backend local; `zerochat.py` se genera con `npm run build:backend` | [`py/README.md`](./py/README.md) |
