@@ -311,15 +311,14 @@ class BrowserEnginesTest(unittest.TestCase):
     def engine(self, engine_id):
         return next(item for item in self.engines.list()["engines"] if item["id"] == engine_id)
 
-    def settled(self, engine_id, since_rev=None):
+    def settled(self, engine_id):
         deadline = time.monotonic() + 5.0
-        rev = since_rev
         while time.monotonic() < deadline:
-            data = self.engines.list(since_rev=rev, wait_ms=500, engines_only=rev is not None)
+            data = self.engines.list(engines_only=True)
             item = next(item for item in data["engines"] if item["id"] == engine_id)
             if item.get("status") != "installing":
                 return item
-            rev = data["rev"]
+            time.sleep(0.01)
         self.fail("la instalación no terminó")
 
     def test_los_motores_se_listan_instalan_con_progreso_y_quitan_en_su_cache(self):
@@ -327,15 +326,13 @@ class BrowserEnginesTest(unittest.TestCase):
             ("chromium", "Chrome for Testing 1", False), ("firefox", "Firefox 2", False), ("webkit", "WebKit 3", False)])
 
         started = self.engines.install("chromium")
-        rev = started["rev"]
         progress = next(item for item in started["engines"] if item["id"] == "chromium")
-        for _ in range(10):
-            if progress.get("percent"):
-                break
-            update = self.engines.list(since_rev=rev, wait_ms=1000, engines_only=True)
+        deadline = time.monotonic() + 5.0
+        while not progress.get("percent") and time.monotonic() < deadline:
+            time.sleep(0.01)
+            update = self.engines.list(engines_only=True)
             self.assertNotIn("systemBrowsers", update)
             self.assertNotIn("extensions", update)
-            rev = update["rev"]
             progress = next(item for item in update["engines"] if item["id"] == "chromium")
         self.assertEqual(progress, {"id": "chromium", "title": "Chrome for Testing 1", "installed": False,
                                     "status": "installing", "download": "Chrome for Testing 1", "percent": 30})
@@ -343,7 +340,7 @@ class BrowserEnginesTest(unittest.TestCase):
             with self.subTest(engine=engine_id), self.assertRaises(ValueError, msg="instalación repetida o motor desconocido"):
                 self.engines.install(engine_id)
         (self.cache / "go").write_text("")
-        self.assertEqual(self.settled("chromium", since_rev=rev), {"id": "chromium", "title": "Chrome for Testing 1", "installed": True})
+        self.assertEqual(self.settled("chromium"), {"id": "chromium", "title": "Chrome for Testing 1", "installed": True})
         self.engines.install("webkit")
         failed = self.settled("webkit")
         self.assertEqual((failed["status"], failed["installed"]), ("error", False))

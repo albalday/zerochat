@@ -14,7 +14,7 @@
 })(typeof self !== 'undefined' ? self : this, function (Utils, I18n, Icons, Defaults) {
   'use strict';
 
-  const { resolveDep, escapeHtml, runLongPoll, LONG_POLL_WAIT_MS, LONG_POLL_MARGIN_MS } = Utils;
+  const { resolveDep, escapeHtml } = Utils;
   const { t } = I18n;
   const getState = () => resolveDep('ChatState', './state.js');
   const getMCP = () => resolveDep('ChatMCP', './mcp.js');
@@ -31,7 +31,6 @@
   const systemEngineKey = id => (id === 'system-chromium' ? 'chromium' : id);
   const ownEngineName = id => ENGINE_NAMES[id] || systemEngineName(id);
   const { USER_BROWSERS, OWN_SYSTEM_ENGINES, USER_AGENT_MODES } = Defaults;
-  const ENGINE_RETRY_DELAY_MS = 500;
   const CONFIG_KEYS = ['mode', 'engine', 'userBrowser', 'headless', 'userAgentMode', 'userAgent'];
   const USER_AGENT_MAX_LEN = 512;
   // La extensión muestra el token como variable de entorno: se admite pegar la línea entera.
@@ -40,7 +39,8 @@
 
   // Lo que muestra el bloque: la configuración del proyecto en edición, la guardada y los motores.
   let section = { config: null, savedConfig: null, engines: null, notice: null };
-  let waitAbort = null;
+  let readingEngines = false;
+  let enginesSubscribed = false;
   // El contenedor que se pinta: lo crea la tarjeta de Playwright en cada repintado de la lista MCP.
   let container = null;
 
@@ -205,39 +205,22 @@
   // 3. Controlador: acciones y eventos
   // ==========================================================================
 
-  /** Consulta la lista de motores y sigue sus cambios por long-poll mientras alguno se esté instalando. */
-  async function refreshEngines() {
-    waitAbort?.abort();
-    const abortController = new AbortController();
-    waitAbort = abortController;
+  /** Lee el inventario al abrir los ajustes y cuando el pulso anuncia una revisión nueva. */
+  async function refreshEngines(enginesOnly = false) {
+    if (readingEngines) return;
+    readingEngines = true;
     try {
-      section.engines = await request('zerochat/browser/engines/list', {}, { signal: abortController.signal });
-      if (abortController.signal.aborted) return;
+      const inventory = await request('zerochat/browser/engines/list', enginesOnly ? { engines_only: true } : {});
+      section.engines = { ...section.engines, ...inventory };
       render();
-      const { signal } = abortController;
-      await runLongPoll({
-        signal,
-        idleDelayMs: ENGINE_RETRY_DELAY_MS,
-        onError: error => { throw error; },
-        poll: async () => {
-          if (!section.engines?.engines?.some(engine => engine.status === 'installing')) return { stop: true };
-          const prevRev = section.engines.rev;
-          const update = await request(
-            'zerochat/browser/engines/list',
-            { since_rev: prevRev, wait_ms: LONG_POLL_WAIT_MS, engines_only: true },
-            { signal, timeoutMs: LONG_POLL_WAIT_MS + LONG_POLL_MARGIN_MS }
-          );
-          if (signal.aborted) return { stop: true };
-          section.engines = { ...section.engines, ...update };
-          render();
-          return { changed: update?.rev !== prevRev };
-        }
-      });
-    } catch (error) {
-      if (!abortController.signal.aborted) throw error;
     } finally {
-      if (waitAbort === abortController) waitAbort = null;
+      readingEngines = false;
     }
+  }
+
+  function syncEngines(rev) {
+    if (!container?.isConnected || !Number.isInteger(rev) || !section.engines || section.engines.rev === rev) return;
+    refreshEngines(true).catch(showError);
   }
 
   function showError(error) {
@@ -260,7 +243,13 @@
       section.notice = null;
     }
     render();
-    if (!section.engines && !waitAbort && playwrightState() === 'installed') refreshEngines().catch(showError);
+    const State = getState();
+    if (!enginesSubscribed) {
+      enginesSubscribed = true;
+      State.subscribe(state => state.mcp.playwright?.enginesRev, syncEngines);
+    }
+    if (!section.engines && playwrightState() === 'installed') refreshEngines().catch(showError);
+    else syncEngines(State.get('mcp').playwright?.enginesRev);
   }
 
   /** Guarda en el entorno del proyecto la configuración cambiada; Playwright la aplica en su siguiente acción. */
@@ -309,8 +298,9 @@
       if (action === 'token-set' || action === 'token-delete') {
         await updateExtensionToken(action);
       } else if (action === 'install') {
-        await request('zerochat/browser/engines/install', { engine });
-        await refreshEngines();
+        section.engines = await request('zerochat/browser/engines/install', { engine });
+        getMCP().manager.restartLiveWatch();
+        render();
       } else if (action === 'remove') {
         if (!await getDialogs().confirm(t('browser_engine_remove_confirm', { name }), { type: 'warning', acceptText: t('browser_engine_remove') })) return;
         await getMCP().manager.withExternalServerStopped('playwright', async () => {

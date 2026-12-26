@@ -513,29 +513,25 @@ test('Browser UI - el progreso MCP sobrevive al renderizado, transiciona a OAuth
       try {
         ChatI18n.setLanguage('es');
         ChatState.set('mcp', { ...ChatState.get('mcp'), status: 'connected', externalServers: [{ id: 'ejemplo', status: 'stopped' }] });
-        let reportWait, rejectStart;
-        manager.startExternalServer = async (_id, callback) => {
-          reportWait = callback;
+        let rejectStart;
+        manager.startExternalServer = async () => {
           await new Promise((_resolve, reject) => { rejectStart = reject; });
         };
         const originalButton = container.querySelector('.btn-mcp-server-toggle');
         originalButton.click();
         const button = () => container.querySelector('.btn-mcp-server-toggle');
         const initial = { text: button().textContent.trim(), disabled: button().disabled, busy: button().getAttribute('aria-busy'), replaced: button() !== originalButton };
-        reportWait(2, 10);
-        const attempt = button().textContent.trim();
         const error = Object.assign(new Error('Wait expired'), { code: 'EXTERNAL_START_WAIT_TIMEOUT', externalServer: { id: 'ejemplo', status: 'starting' } });
         rejectStart(error);
         await new Promise(resolve => setTimeout(resolve, 0));
         const timedOut = { disabled: button().disabled, error: container.querySelector('.mcp-server-error')?.textContent };
         ChatState.set('mcp', { externalServers: [{ id: 'ejemplo', status: 'running' }] });
-        return { initial, attempt, timedOut, action: button().getAttribute('data-action') };
+        return { initial, timedOut, action: button().getAttribute('data-action') };
       } finally {
         manager.startExternalServer = originalStart;
       }
     });
     assert.deepEqual(progressResult.initial, { text: 'Iniciando', disabled: true, busy: 'true', replaced: true });
-    assert.equal(progressResult.attempt, 'Iniciando (intento 2 de 10)…');
     assert.equal(progressResult.timedOut.disabled, true);
     assert.match(progressResult.timedOut.error, /OAuth/);
     assert.equal(progressResult.action, 'stop');
@@ -549,11 +545,11 @@ test('Browser UI - la tarjeta de run_command sigue al comando, muestra su log al
   const browser = await createTestBrowser();
   try {
     const page = await browser.newPage();
+    page.setDefaultTimeout(5000);
     const errors = [];
     page.on('pageerror', error => errors.push(error.message));
     page.on('console', message => { if (message.type() === 'error') errors.push(message.text()); });
-    // Reloj simulado: la espera del log por long-poll y el reloj de la tarjeta avanzan
-    // con runFor en lugar de esperarse en tiempo real.
+    // El reloj de la tarjeta avanza con runFor.
     await page.clock.install();
     await page.goto(getIndexUrl(), { waitUntil: 'load' });
     await waitForAppReady(page);
@@ -569,25 +565,12 @@ test('Browser UI - la tarjeta de run_command sigue al comando, muestra su log al
       window.__job = job;
       const line = n => `linea ${n}\n`;
       for (let i = 1; i <= 6; i++) job.log += line(i);
-      const waitWithSignal = (ms, signal) => new Promise((resolve, reject) => {
-        if (signal?.aborted) return reject(Object.assign(new Error('Aborted'), { name: 'AbortError' }));
-        const timer = setTimeout(resolve, ms);
-        signal?.addEventListener('abort', () => {
-          clearTimeout(timer);
-          reject(Object.assign(new Error('Aborted'), { name: 'AbortError' }));
-        }, { once: true });
-      });
-      window.ChatMCP.manager.request = async (method, params, options) => {
+      window.ChatMCP.manager.request = async (method, params) => {
         window.__jobCalls.push({ method, params });
         const matches = params.id === job.id || params.key === job.key;
         if (!matches) throw new Error('Comando no encontrado');
         if (method === 'zerochat/jobs/stop') { job.status = 'stopped'; job.exit_code = -15; job.stop_reason = 'user'; }
         if (method === 'zerochat/jobs/log') {
-          if (params.wait_ms && params.offset >= job.log.length && job.status === 'running') {
-            await waitWithSignal(1000, options?.signal);
-            if (job.status === 'running') job.log += line(job.log.split('\n').length);
-            job.output_bytes = job.log.length;
-          }
           const details = { id: job.id, key: job.key, status: job.status, exit_code: job.exit_code, started_at: job.started_at, elapsed_s: job.elapsed_s, output_bytes: job.output_bytes, tail: job.log.slice(-200) };
           const start = Number.isInteger(params.tail) ? Math.max(0, job.log.length - params.tail) : params.offset;
           return { text: job.log.slice(start, start + params.limit), offset: start, next: Math.min(job.log.length, start + params.limit), total: job.log.length, done: job.status !== 'running', details };
@@ -598,7 +581,7 @@ test('Browser UI - la tarjeta de run_command sigue al comando, muestra su log al
       };
       const container = document.createElement('div');
       container.id = 'command-card-test';
-      document.getElementById('chat-messages')?.appendChild(container) || document.body.appendChild(container);
+      document.getElementById('messages-list').appendChild(container);
       const args = { command: 'npm run dev', background: true };
       const card = window.ChatToolCards.createLiveToolCard('run_command', args);
       card.dataset.invocationId = job.key;
@@ -612,9 +595,15 @@ test('Browser UI - la tarjeta de run_command sigue al comando, muestra su log al
 
     const card = page.locator('#command-card-test .command-card-wrapper');
     await page.waitForFunction(() => window.__commandCard.parentElement?.classList.contains('tool-call-group-active-cards'));
-    // Desplegada, la tarjeta muestra el log y lo va completando.
+    // Desplegada, la tarjeta lee la salida según crece el contador del pulso.
+    await page.evaluate(async () => {
+      const job = window.__job;
+      window.ChatState.set('mcp', { status: 'connected', serverInfo: { cwd: '/tmp' } });
+      job.log += 'linea 7\nlinea 8\n';
+      await window.ChatMCP.manager.applyLiveState({ jobs: [{ ...job, output_bytes: job.log.length, background: true }] });
+    });
     await page.clock.runFor(3000);
-    await page.waitForFunction(() => /linea 1\n[\s\S]*linea 8\n/.test(window.__commandCard.querySelector('.command-card-log').textContent));
+    await page.waitForFunction(() => /linea 1\n[\s\S]*linea 8(?:\n|$)/.test(window.__commandCard.querySelector('.command-card-log').textContent));
     const running = await card.evaluate(el => ({
       badge: el.querySelector('.tool-card-badge').textContent.trim(),
       expanded: !el.querySelector('.tool-execution-card').classList.contains('collapsed'),
@@ -711,8 +700,7 @@ test('Browser UI - la tarjeta de run_command sigue al comando, muestra su log al
     await page.waitForFunction(() => window.__commandCard.querySelector('.tool-card-badge').textContent.trim() === 'Terminado · 42 s');
     assert.equal(await page.evaluate(() => window.__commandCard.querySelector('.command-card-last-line').hidden), true, 'Un comando terminado no muestra última línea');
     const viaHeartbeat = await page.evaluate(before => window.__jobCalls.slice(before).map(call => [call.method, call.params.id]), before);
-    // Después vuelve a leer la lista de comandos en marcha, ya sin este.
-    assert.deepEqual(viaHeartbeat, [['zerochat/jobs/get', 11], ['zerochat/jobs/list', undefined]]);
+    assert.deepEqual(viaHeartbeat, [['zerochat/jobs/get', 11]]);
 
     assert.deepEqual(errors, []);
   } finally {
@@ -724,6 +712,7 @@ test('Browser UI - la tarjeta de check_command muestra la salida nueva mientras 
   const browser = await createTestBrowser();
   try {
     const page = await browser.newPage();
+    page.setDefaultTimeout(5000);
     const errors = [];
     page.on('pageerror', error => errors.push(error.message));
     page.on('console', message => { if (message.type() === 'error') errors.push(message.text()); });
@@ -737,16 +726,9 @@ test('Browser UI - la tarjeta de check_command muestra la salida nueva mientras 
       window.ChatAgentCore.registry.registerProvider(provider);
       // Servidor simulado: el comando 7 lleva escritas dos líneas y escribe una más en cada consulta del log.
       const job = { id: 7, log: 'antes 1\nantes 2\n' };
+      window.__waitJob = job;
       window.__waitCalls = [];
-      const waitWithSignal = (ms, signal) => new Promise((resolve, reject) => {
-        if (signal?.aborted) return reject(Object.assign(new Error('Aborted'), { name: 'AbortError' }));
-        const timer = setTimeout(resolve, ms);
-        signal?.addEventListener('abort', () => {
-          clearTimeout(timer);
-          reject(Object.assign(new Error('Aborted'), { name: 'AbortError' }));
-        }, { once: true });
-      });
-      window.ChatMCP.manager.request = async (method, params, options) => {
+      window.ChatMCP.manager.request = async (method, params) => {
         window.__waitCalls.push({ method, params });
         if (method === 'zerochat/jobs/end_wait') return { ended: true };
         if (method === 'zerochat/jobs/log') {
@@ -754,17 +736,13 @@ test('Browser UI - la tarjeta de check_command muestra la salida nueva mientras 
             const start = Math.max(0, job.log.length - params.tail);
             return { text: job.log.slice(start), offset: start, next: job.log.length, total: job.log.length, done: false };
           }
-          if (params.wait_ms && params.offset >= job.log.length) {
-            await waitWithSignal(1000, options?.signal);
-          }
-          job.log += `nueva ${job.log.split('\n').length - 2}\n`;
           return { text: job.log.slice(params.offset), offset: params.offset, next: job.log.length, total: job.log.length, done: false };
         }
         throw new Error(`Método inesperado ${method}`);
       };
       const container = document.createElement('div');
       container.id = 'wait-card-test';
-      document.getElementById('chat-messages')?.appendChild(container) || document.body.appendChild(container);
+      document.getElementById('messages-list').appendChild(container);
       const args = { job_id: 7, wait_seconds: 300, pattern: 'listening' };
       const card = window.ChatToolCards.createLiveToolCard('check_command', args);
       card.dataset.invocationId = 'inv-espera-1';
@@ -773,8 +751,15 @@ test('Browser UI - la tarjeta de check_command muestra la salida nueva mientras 
       window.__waitArgs = args;
     });
 
+    await page.waitForFunction(() => window.__waitCalls.some(call => call.params.tail === 0));
+    await page.evaluate(async () => {
+      const job = window.__waitJob;
+      job.log += 'nueva 1\n';
+      window.ChatState.set('mcp', { status: 'connected' });
+      await window.ChatMCP.manager.applyLiveState({ jobs: [{ id: job.id, status: 'running', output_bytes: job.log.length }] });
+    });
     await page.clock.runFor(3000);
-    await page.waitForFunction(() => /nueva 1\n/.test(window.__waitCard.querySelector('.command-card-log').textContent));
+    await page.waitForFunction(() => /nueva 1(?:\n|$)/.test(window.__waitCard.querySelector('.command-card-log').textContent));
     const waiting = await page.evaluate(() => {
       const card = window.__waitCard;
       return {
@@ -791,7 +776,7 @@ test('Browser UI - la tarjeta de check_command muestra la salida nueva mientras 
     assert.deepEqual([waiting.title, waiting.pattern, waiting.endButton, waiting.endVisible, waiting.inView], [true, 'listening', 'Dejar de esperar', true, true]);
     assert.match(waiting.badge, /^Esperando · \d\.\d s de 5:00$/);
     // Solo la salida nueva: lo escrito antes de empezar a esperar no aparece.
-    assert.ok(waiting.log.startsWith('nueva 1\n') && !waiting.log.includes('antes'), waiting.log);
+    assert.equal(waiting.log, 'nueva 1');
 
     await page.locator('#wait-card-test [data-command-action="stop"]').click();
     await page.waitForFunction(() => window.__waitCalls.some(call => call.method === 'zerochat/jobs/end_wait'));

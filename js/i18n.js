@@ -674,7 +674,6 @@
     mcp_external_status_available: ['Disponible', 'Available'],
     mcp_external_status_installing: ['Instalando', 'Installing'],
     mcp_external_status_starting: ['Iniciando', 'Starting'],
-    mcp_external_start_wait_attempt: ['Iniciando (intento {attempt} de {total})…', 'Starting (attempt {attempt} of {total})…'],
     mcp_external_status_running: ['En ejecución', 'Running'],
     mcp_external_status_stopped: ['Detenido', 'Stopped'],
     mcp_external_status_error: ['Error', 'Error'],

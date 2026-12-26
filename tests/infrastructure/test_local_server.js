@@ -2,6 +2,7 @@ const { describe, test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
 const http = require('node:http');
 const { spawn } = require('node:child_process');
+const { setTimeout: delay } = require('node:timers/promises');
 const path = require('node:path');
 const fs = require('node:fs');
 const os = require('node:os');
@@ -46,6 +47,15 @@ describe('Servidor local zerochat.py', () => {
     return { json, parsed: JSON.parse(json.result?.content?.[0]?.text) };
   }
   const heartbeat = async () => (await rpc('zerochat/heartbeat')).result;
+  async function heartbeatUntil(predicate) {
+    const deadline = Date.now() + 5000;
+    do {
+      const state = await heartbeat();
+      if (predicate(state)) return state;
+      await delay(20);
+    } while (Date.now() < deadline);
+    assert.fail('El latido no publicó el estado esperado');
+  }
 
   before(async () => {
     // El latido informa del Playwright del servicio: se enlaza el de las pruebas en su lugar.
@@ -215,7 +225,7 @@ describe('Servidor local zerochat.py', () => {
       fs.mkdirSync(path.join(projects[0], 'sub'));
       assert.deepEqual((await rpc('zerochat/project/browse', { path: projects[0] })).result?.directories, ['sub']);
       assert.equal((await rpc('zerochat/project/create_directory', { parent: projects[0], name: '../x' })).error?.code, -32602);
-      assert.deepEqual((await heartbeat()).playwright, { installed: true });
+      assert.equal((await heartbeat()).playwright.installed, true);
 
       for (const dir of projects) {
         assert.equal((await callTool('run_command', { command: 'pwd' }, null, header(dir))).parsed.output, `${dir}\n`);
@@ -246,8 +256,8 @@ describe('Servidor local zerochat.py', () => {
   test('un comando en marcha se publica en el latido y se sigue y se detiene con zerochat/jobs/*', async () => {
     // En primer plano y con la clave de su tarjeta, el comando figura en marcha mientras se espera su respuesta.
     const pending = callTool('run_command', { command: 'echo listo; exec sleep 100' }, { zerochatJobKey: 'tarjeta-prueba-1' });
-    // Como la tarjeta: por la clave, el log espera a que se lance el comando y a su primera salida.
-    const first = (await rpc('zerochat/jobs/log', { key: 'tarjeta-prueba-1', offset: 0, wait_ms: 5000 })).result;
+    await heartbeatUntil(state => state.jobs.some(job => job.key === 'tarjeta-prueba-1' && job.output_bytes > 0));
+    const first = (await rpc('zerochat/jobs/log', { key: 'tarjeta-prueba-1', offset: 0 })).result;
     assert.equal(first?.text, 'listo\n');
     const details = first.details;
     assert.ok((await heartbeat()).jobs.some(job => job.id === details.id && job.status === 'running'), 'El latido publica los comandos en marcha');
@@ -282,7 +292,8 @@ describe('Servidor local zerochat.py', () => {
     });
 
     const start = params => rpc('zerochat/external/servers/start', { serverId: 'ejemplo', ...params });
-    const started = (await start({})).result;
+    assert.ok((await start({})).result);
+    const started = await heartbeatUntil(state => state.servers.some(server => server.id === 'ejemplo' && server.status === 'running'));
     const runningExample = (started?.servers || []).find(server => server.id === 'ejemplo');
     assert.equal(runningExample?.status, 'running');
     assert.equal(runningExample?.toolCount, 1);

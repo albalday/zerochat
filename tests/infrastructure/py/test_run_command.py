@@ -260,14 +260,17 @@ class BackgroundCommandTest(unittest.TestCase):
         os.write(fd, b"go\n")
 
     def _follow_log(self, job_id: int, size: int, offset: int = 0) -> tuple[str, int]:
-        """Sigue el log por long-poll, como la tarjeta, hasta tener size bytes; devuelve el texto y el siguiente offset."""
+        """Lee el log hasta tener size bytes; devuelve el texto y el siguiente offset."""
         text = ""
-        while len(text) < size:
-            page, err, _ = zerochat.dispatch_jobs("zerochat/jobs/log", {"id": job_id, "offset": offset, "wait_ms": 5000},
+        deadline = time.monotonic() + 5
+        while len(text) < size and time.monotonic() < deadline:
+            page, err, _ = zerochat.dispatch_jobs("zerochat/jobs/log", {"id": job_id, "offset": offset},
                                                   zerochat.project_context())
             self.assertIsNone(err)
-            self.assertTrue(page["text"], f"El log no avanzó en 5 s: {text!r}")
+            if not page["text"]:
+                time.sleep(0.01)
             text, offset = text + page["text"], page["next"]
+        self.assertGreaterEqual(len(text), size)
         return text, offset
 
     def test_skill_semaphore_entre_herramientas(self):
@@ -464,82 +467,15 @@ class BackgroundCommandTest(unittest.TestCase):
         self.assertEqual(check(server["job_id"])["status"], "running")
         check(server["job_id"], stop=True)
 
-    def test_jobs_log_long_poll_despierta_al_llegar_salida_nueva(self):
-        ctx = zerochat.project_context()
+    def test_jobs_log_lee_salida_nueva_desde_su_offset(self):
         gate = self._gate("log-gate")
-        job = run(f"printf 'uno\\n'; read _ < '{gate}'; printf 'dos\\n'; exec sleep 100", background=True)
+        job = run(f"printf 'uno\n'; read _ < '{gate}'; printf 'dos\n'; exec sleep 100", background=True)
         first, offset = self._follow_log(job["job_id"], len("uno\n"))
         self.assertEqual(first, "uno\n")
-        # La puerta se abre cuando la petición ya espera salida nueva: es la salida la que la despierta.
-        command_job = zerochat.JOBS.get(str(self.project), job_id=job["job_id"])
-        real_wait = command_job.wait_change
-
-        def open_then_wait(*args):
-            self._open_gate(gate)
-            return real_wait(*args)
-
-        started = time.monotonic()
-        with patch.object(command_job, "wait_change", side_effect=open_then_wait) as waited:
-            second, err, _ = zerochat.dispatch_jobs("zerochat/jobs/log", {"id": job["job_id"], "offset": offset, "wait_ms": 5000}, ctx)
-        self.assertEqual(waited.call_count, 1)
-        self.assertIsNone(err)
-        self.assertLess(time.monotonic() - started, 3)
-        self.assertIn("dos", second["text"])
+        self._open_gate(gate)
+        second, _ = self._follow_log(job["job_id"], len("dos\n"), offset)
+        self.assertEqual(second, "dos\n")
         check(job["job_id"], stop=True)
-
-    def test_jobs_log_por_clave_espera_a_que_se_lance_el_comando(self):
-        # La tarjeta pide el log por la clave de su invocación antes de que tools/call lance el comando.
-        ctx = zerochat.project_context()
-        log = lambda key, wait_ms: zerochat.dispatch_jobs("zerochat/jobs/log", {"key": key, "tail": 1024, "wait_ms": wait_ms}, ctx)
-
-        def wait_in_background(key, wait_ms):
-            entered, results = threading.Event(), []
-            real = zerochat.JOBS.wait_registered
-
-            def tracked(*args):
-                entered.set()
-                return real(*args)
-
-            use_patch(self, patch.object(zerochat.JOBS, "wait_registered", side_effect=tracked))
-            waiter = threading.Thread(target=lambda: results.append(log(key, wait_ms)))
-            waiter.start()
-            self.assertTrue(entered.wait(5))
-            return waiter, results
-
-        waiter, results = wait_in_background("tarjeta-antes-de-lanzar", 10000)
-        started = time.monotonic()
-        job = run("exec sleep 100", background=True, job_key="tarjeta-antes-de-lanzar")
-        waiter.join(5)
-        self.assertLess(time.monotonic() - started, 5)
-        page, err, _ = results[0]
-        self.assertIsNone(err)
-        self.assertEqual(page["details"]["id"], job["job_id"])
-
-        # Una clave que nadie lanza vuelve al vencer la espera, y sin espera enseguida.
-        for wait_ms in (0, 200):
-            with self.subTest(wait_ms=wait_ms):
-                started = time.monotonic()
-                _, err, _ = log("nunca-lanzada", wait_ms)
-                elapsed = time.monotonic() - started
-                self.assertIn("Comando no encontrado", err["message"])
-                self.assertGreaterEqual(elapsed, wait_ms / 1000)
-                self.assertLess(elapsed, wait_ms / 1000 + 2)
-
-        # Solo se espera por una clave sin id: una clave vacía o un id que no existe fallan enseguida.
-        for params in ({"key": ""}, {"id": 9999, "key": "tarjeta-antes-de-lanzar"}, {"id": 9999, "key": "nunca-lanzada"}):
-            with self.subTest(params=params):
-                started = time.monotonic()
-                _, err, _ = zerochat.dispatch_jobs("zerochat/jobs/log", {**params, "tail": 0, "wait_ms": 5000}, ctx)
-                self.assertIn("Comando no encontrado", err["message"])
-                self.assertLess(time.monotonic() - started, 1)
-
-        # Al apagar se cortan las esperas pendientes.
-        waiter, results = wait_in_background("nunca-lanzada", 30000)
-        started = time.monotonic()
-        zerochat.JOBS.stop_all()
-        waiter.join(5)
-        self.assertLess(time.monotonic() - started, 5)
-        self.assertIn("Comando no encontrado", results[0][1]["message"])
 
     def test_el_latido_publica_la_ultima_linea_de_cada_comando_en_marcha_recortada_en_el_borde(self):
         limit = zerochat.LAST_LINE_MAX_CHARS

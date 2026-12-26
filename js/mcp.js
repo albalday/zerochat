@@ -723,12 +723,15 @@
       if (Array.isArray(payload.jobs)) {
         const prevJobsById = new Map((current.commandJobs || []).map(job => [job.id, job]));
         const jobs = payload.jobs
-          .filter(job => job && Number.isInteger(job.id) && job.status === 'running' && job.background === true)
+          .filter(job => job && Number.isInteger(job.id) && job.status === 'running')
           .map(job => ({
             id: job.id,
             command: typeof job.command === 'string' ? job.command : '',
             startedAt: Number.isFinite(job.started_at) ? job.started_at : (prevJobsById.get(job.id)?.startedAt ?? Date.now()),
-            lastLine: typeof job.last_line === 'string' ? job.last_line : ''
+            lastLine: typeof job.last_line === 'string' ? job.last_line : '',
+            background: job.background === true,
+            key: job.key || '',
+            outputBytes: Number.isFinite(job.output_bytes) ? job.output_bytes : 0
           }));
         if (JSON.stringify(jobs) !== JSON.stringify(current.commandJobs)) next.commandJobs = jobs;
       }
@@ -756,7 +759,7 @@
       }
       if (typeof payload.exit_on_close === 'boolean' && payload.exit_on_close !== current.exitOnClose) next.exitOnClose = payload.exit_on_close;
       if (typeof payload.playwright?.installed === 'boolean') {
-        const playwright = { installed: payload.playwright.installed };
+        const playwright = { ...payload.playwright };
         if (JSON.stringify(playwright) !== JSON.stringify(current.playwright)) next.playwright = playwright;
       }
       let running = this.liveRunning;
@@ -884,8 +887,9 @@
     }
 
     liveInterval() {
-      const mcp = getState().get('mcp');
-      return this.liveBusy || mcp.serverRuns.some(run => run.status === 'running') || mcp.commandJobs.length
+      const State = getState();
+      const mcp = State.get('mcp');
+      return State.get('streaming').isGenerating || this.liveBusy || mcp.serverRuns.some(run => run.status === 'running') || mcp.commandJobs.length
         || mcp.externalServers.some(server => ['starting', 'installing'].includes(server.status))
         ? HEARTBEAT_BUSY_MS : HEARTBEAT_IDLE_MS;
     }
@@ -919,7 +923,7 @@
     scheduleLiveWatch(delay = this.isConnected() ? this.liveInterval() : RECONNECT_INTERVAL_MS) {
       clearTimeout(this.liveTimer);
       this.liveTimer = null;
-      if (!this.liveWatchAbort || this.connectInFlight
+      if (!this.liveWatchAbort || (this.connectInFlight && !this.isConnected())
           || (!this.isConnected() && !this.target)
           || (typeof document !== 'undefined' && document.hidden && !getState().get('mcp').exitOnClose)) return;
       this.liveTimer = setTimeout(() => {
@@ -1157,7 +1161,7 @@
      * Sin conexión, sondea el destino y reconecta si responde.
      */
     async sendHeartbeat({ coordinated = false } = {}) {
-      if (this.heartbeatCheckInFlight || this.connectInFlight > 0) return;
+      if (this.heartbeatCheckInFlight || (this.connectInFlight > 0 && !this.isConnected())) return;
       this.heartbeatCheckInFlight = true;
       let reconnectProbe = null;
       try {
@@ -1464,8 +1468,8 @@
       return this.request('zerochat/diff/open', { path, commit_fallback: commitFallback });
     }
 
-    startExternalServer(serverId, onWait) {
-      return getMcpExternal().startExternalServer(this, serverId, onWait);
+    startExternalServer(serverId, onProgress) {
+      return getMcpExternal().startExternalServer(this, serverId, onProgress);
     }
 
     stopExternalServer(serverId) {

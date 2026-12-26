@@ -16,16 +16,14 @@
 }(typeof self !== 'undefined' ? self : this, function (Utils, I18n, Icons) {
   'use strict';
 
-  const { resolveDep, escapeHtml, delay, runLongPoll, formatDuration, LONG_POLL_WAIT_MS, LONG_POLL_MARGIN_MS } = Utils;
+  const { resolveDep, escapeHtml, formatDuration } = Utils;
 
-  // Solo una tarjeta desplegada sigue su log, con long-poll (wait_ms); si una lectura falla o vuelve
-  // enseguida sin nada nuevo, esta pausa evita repetirla en vacío.
-  const LOG_RETRY_DELAY_MS = 500;
   // La tarjeta enseña el final del log, como una terminal pequeña; el log entero se abre aparte.
   const CARD_LOG_LINES = 40;
   // Al desplegarla basta con el final del log para llenar esas líneas.
   const FIRST_LOG_BYTES = 16 * 1024;
   const LOG_PAGE_BYTES = 256 * 1024;
+  const LOG_REQUEST_TIMEOUT_MS = 4500;
   // Lo que la tarjeta retiene del log para pintar sus últimas líneas.
   const MAX_LOG_CHARS = 64 * 1024;
   // Tope de páginas al abrir el log completo (el servidor guarda unos 5 MB por comando).
@@ -118,11 +116,6 @@
   /** Solo se puede detener un comando en marcha que el servidor sepa localizar. */
   function canStop(state, invocationId) {
     return state.status === 'running' && jobRef(state, invocationId) !== null;
-  }
-
-  /** Un comando en segundo plano que ya no figura entre los que siguen en marcha ha terminado. */
-  function hasLeftRunning(state, runningIds) {
-    return state.toolReturned && Number.isInteger(state.id) && !runningIds.has(state.id);
   }
 
   /** Log retenido tras añadirle una página: sus últimos MAX_LOG_CHARS caracteres, y si se ha recortado. */
@@ -263,57 +256,46 @@
   // Tarjetas de comandos en marcha: un único reloj para todas y una única suscripción al latido.
   const tracked = new Set();
   let clockTimer = null;
+  let detachObserver = null;
   let jobsSubscribed = false;
+
+  function pruneDetached() {
+    for (const item of tracked) {
+      if (!item.card.isConnected) untrack(item);
+    }
+  }
 
   function track(controller) {
     tracked.add(controller);
+    if (!detachObserver) {
+      detachObserver = new MutationObserver(pruneDetached);
+      detachObserver.observe(document.getElementById('messages-list'), { subtree: true, childList: true });
+    }
     if (clockTimer === null) {
       clockTimer = setInterval(() => {
         for (const item of tracked) {
-          if (!item.card.isConnected) untrack(item);
-          else if (item.state.confirmed) item.renderBadge();
+          if (item.state.confirmed !== false) item.renderBadge();
         }
       }, 1000);
     }
     if (!jobsSubscribed) {
       jobsSubscribed = true;
-      // Un comando que deja de figurar entre los que siguen en marcha ha terminado: su tarjeta
-      // pregunta una vez cómo acabó.
-      getState().subscribe(state => ({ ids: JSON.stringify(state.mcp.commandJobs.map(job => job.id)) }), ({ ids }) => {
-        const running = new Set(JSON.parse(ids));
-        for (const item of tracked) {
-          if (hasLeftRunning(item.state, running)) item.refreshStatus();
-        }
-      });
-      // Plegada, la tarjeta de un comando en marcha muestra su última línea de salida.
-      getState().subscribe(state => ({ lines: JSON.stringify(state.mcp.commandJobs.map(job => [job.id, job.lastLine])) }), () => {
-        for (const item of tracked) item.renderLastLine();
+      getState().subscribe(state => state.mcp.commandJobs, jobs => {
+        pruneDetached();
+        for (const item of tracked) item.syncJobs(jobs);
       });
     }
   }
 
   function untrack(controller) {
     tracked.delete(controller);
-    controller.stopLogStream();
-    if (!tracked.size && clockTimer !== null) {
+    controller.stopLogRead();
+    if (!tracked.size) {
       clearInterval(clockTimer);
       clockTimer = null;
+      detachObserver?.disconnect();
+      detachObserver = null;
     }
-  }
-
-  /** Resuelve cuando la pestaña está visible, o antes si se aborta `signal`: oculta, no se pide el log. */
-  function whenVisible(signal) {
-    if (!document.hidden || signal.aborted) return Promise.resolve();
-    return new Promise(resolve => {
-      const done = () => {
-        if (document.hidden && !signal.aborted) return;
-        document.removeEventListener('visibilitychange', done);
-        signal.removeEventListener('abort', done);
-        resolve();
-      };
-      document.addEventListener('visibilitychange', done);
-      signal.addEventListener('abort', done);
-    });
   }
 
   class CommandCardController {
@@ -321,15 +303,16 @@
       this.card = card;
       this.state = initialState();
       this.logAbort = null;
-      this.log = { loaded: false, next: 0, loading: false, text: '', earlier: false };
+      this.log = { loaded: false, next: 0, text: '', earlier: false };
+      this.liveJob = null;
       controllers.set(card, this);
       // El log se pide al desplegar la tarjeta, la despliegue quien la despliegue.
       new MutationObserver(() => {
         if (!this.isExpanded()) {
-          this.stopLogStream();
+          this.stopLogRead();
           return;
         }
-        this.startLogStream();
+        this.loadLog();
       }).observe(card.querySelector('.tool-execution-card'), { attributes: true, attributeFilter: ['class'] });
     }
 
@@ -379,7 +362,7 @@
     applyResult(data, fallbackError = '') {
       this.state = withResult(this.state, data, fallbackError);
       // Sin id, la herramienta volvió sin lanzar el comando: nadie registrará ya su clave.
-      if (!Number.isInteger(this.state.id)) this.stopLogStream();
+      if (!Number.isInteger(this.state.id)) this.stopLogRead();
       if (!data) {
         untrack(this);
         this.render();
@@ -388,58 +371,35 @@
       }
       if (this.state.status === 'running') {
         track(this);
-        this.startLogStream();
+        this.loadLog();
         // El aviso de fin de turno y el latido lo cuentan sin esperar al siguiente latido.
-        getMcp().refreshCommandJobs();
+        getMcp().restartLiveWatch();
       } else {
         untrack(this);
-        // El log se recargará entero si se vuelve a desplegar.
-        this.log.loaded = false;
+        if (this.isExpanded()) this.loadLog();
       }
       this.render();
     }
 
-    /** Sigue el log por long-poll mientras la tarjeta esté desplegada y el comando en marcha. */
-    startLogStream() {
-      if (this.logAbort || this.isFinal()) return;
-      const controller = new AbortController();
-      this.logAbort = controller;
-      const { signal } = controller;
-      (async () => {
-        // La tarjeta en vivo se crea antes de añadirse al chat, en el mismo turno: se sigue cuando ya está.
-        await delay(0, signal);
-        await runLongPoll({ signal, idleDelayMs: LOG_RETRY_DELAY_MS, poll: () => this.followLogStep(signal) });
-      })().finally(() => {
-        if (this.logAbort === controller) this.logAbort = null;
-      });
-    }
-
-    stopLogStream() {
+    stopLogRead() {
       this.logAbort?.abort();
       this.logAbort = null;
-      this.log.loading = false;
     }
 
-    async followLogStep(signal) {
-      if (!this.card.isConnected) {
-        untrack(this);
-        return { stop: true };
+    syncJobs(jobs) {
+      if (this.isFinal()) return;
+      const previous = this.liveJob;
+      const invocation = this.card.dataset.invocationId;
+      this.liveJob = jobs.find(job => job.id === this.state.id || (job.key && job.key === invocation)) || null;
+      if (this.liveJob) {
+        this.applyDetails({ ...this.liveJob, status: 'running', started_at: this.liveJob.startedAt });
+        this.render();
+        if (!this.log.loaded || this.liveJob.outputBytes > this.log.next) this.loadLog();
+      } else if (previous && !this.isFinal()) {
+        this.refreshStatus();
+      } else {
+        this.renderLastLine();
       }
-      if (!this.isExpanded() || this.isFinal()) return { stop: true };
-      await whenVisible(signal);
-      if (signal.aborted) return { stop: true };
-      const initial = !this.log.loaded;
-      const result = await this.loadLog({ waitMs: LONG_POLL_WAIT_MS, signal });
-      if (signal.aborted) return { stop: true };
-      if (result.done && this.state.toolReturned) {
-        untrack(this);
-        this.finish();
-        return { stop: true };
-      }
-      // La clave de la invocación llega después de crear la tarjeta: el botón de detener
-      // aparece cuando el servidor ya conoce el comando.
-      if (this.state.confirmed) this.render();
-      return { changed: result.ok && (initial || result.changed) };
     }
 
     /** Pregunta una vez al servidor cómo está el comando. */
@@ -453,8 +413,8 @@
         this.state.status = 'unavailable';
       }
       if (this.isFinal()) {
-        untrack(this);
         if (this.isExpanded() && this.state.status !== 'unavailable') await this.loadLog();
+        untrack(this);
         this.finish();
       }
       this.render();
@@ -470,8 +430,7 @@
       if (messagesList) getConversation().scrollToBottom(messagesList);
     }
 
-    finish(jobsUpdated = false) {
-      if (this.state.toolReturned && !jobsUpdated) getMcp().refreshCommandJobs();
+    finish() {
       if (this.state.reactivated) {
         this.state.reactivated = false;
         getToolCards().completeToolCard(this.card, { success: !isFailure(this.state) });
@@ -492,7 +451,7 @@
         this.render();
         if (this.isFinal() && this.state.toolReturned) {
           untrack(this);
-          this.finish(true);
+          this.finish();
         }
       } catch (error) {
         await getDialogs().alert(t('command_stop_error', { error: error?.message || String(error) }), { type: 'error' });
@@ -513,40 +472,39 @@
       if (text !== null) this.showText(text);
     }
 
-    /**
-     * La primera vez carga el final del log; después, solo lo nuevo. Devuelve si el comando ya
-     * ha terminado, según el servidor.
-     */
-    async loadLog({ waitMs = 0, signal = null } = {}) {
-      if (this.log.loading) return { ok: false, done: false, changed: false };
+    /** La primera vez carga el final del log. Después sigue desde el último byte leído. */
+    async loadLog() {
+      if (this.logAbort || !this.card.isConnected || !this.isExpanded()) return;
       if (this.state.status === 'error') {
         this.showText(this.state.output);
-        return { ok: true, done: true, changed: false };
+        return;
       }
       const ref = this.ref();
       const mcp = getMcp();
       const logEl = this.card.querySelector('.command-card-log');
-      if (!ref) {
+      if (!ref || (ref.key && !this.liveJob)) {
         this.showFallback();
-        return { ok: false, done: false, changed: false };
+        return;
       }
-      this.log.loading = true;
+      track(this);
+      const controller = new AbortController();
+      this.logAbort = controller;
+      const { signal } = controller;
       const initial = !this.log.loaded;
+      let page;
       try {
         const atBottom = logEl.hidden || logEl.scrollHeight - logEl.scrollTop - logEl.clientHeight < 24;
-        // Por la clave, el servidor espera a que se lance el comando; el final del log se lee sin esperar salida.
         const query = initial
-          ? { ...ref, tail: FIRST_LOG_BYTES, limit: LOG_PAGE_BYTES, ...(waitMs > 0 && ref.key ? { wait_ms: waitMs } : {}) }
-          : { ...ref, offset: this.log.next, limit: LOG_PAGE_BYTES, ...(waitMs > 0 ? { wait_ms: waitMs } : {}) };
-        const options = { ...(signal ? { signal } : {}), ...(waitMs > 0 ? { timeoutMs: waitMs + LONG_POLL_MARGIN_MS } : {}) };
-        const page = await mcp.request('zerochat/jobs/log', query, options);
+          ? { ...ref, tail: FIRST_LOG_BYTES, limit: LOG_PAGE_BYTES }
+          : { ...ref, offset: this.log.next, limit: LOG_PAGE_BYTES };
+        page = await mcp.request('zerochat/jobs/log', query, { signal, timeoutMs: LOG_REQUEST_TIMEOUT_MS });
+        if (signal.aborted) return;
         if (page?.details) this.applyDetails(page.details);
         if (initial) {
           this.log.text = '';
           this.log.earlier = Number(page?.offset) > 0;
         }
         this.state.confirmed = true;
-        const prevNext = this.log.next;
         this.log.next = Number(page?.next) || this.log.next;
         this.log.loaded = true;
         const text = String(page?.text || '');
@@ -556,13 +514,18 @@
         this.showText(this.log.text, this.log.earlier);
         this.render();
         if (atBottom) logEl.scrollTop = logEl.scrollHeight;
-        return { ok: true, done: page?.done === true, changed: text.length > 0 || this.log.next !== prevNext };
+        if (page?.done && this.state.toolReturned) this.finish();
       } catch (_) {
-        // Si aún no se ha lanzado el comando se vuelve a esperar; si ya no existe, queda la salida guardada.
-        if (initial) this.showFallback();
-        return { ok: false, done: false, changed: false };
+        if (!signal.aborted && initial) this.showFallback();
       } finally {
-        if (!signal || !signal.aborted) this.log.loading = false;
+        if (this.logAbort === controller) {
+          this.logAbort = null;
+          if (page?.next > page?.offset && this.log.next < Math.max(page.total, this.liveJob?.outputBytes || 0)) {
+            this.loadLog();
+          } else if (this.isFinal() && this.state.toolReturned) {
+            untrack(this);
+          }
+        }
       }
     }
   }
@@ -574,7 +537,7 @@
         const controller = new CommandCardController(card);
         controller.render();
         track(controller);
-        controller.startLogStream();
+        getMcp().restartLiveWatch();
         return card;
       },
       updateLiveCard: (card, args, result) => {
@@ -672,8 +635,8 @@
     constructor(card, args) {
       this.card = card;
       this.state = { request: waitRequest(args), startedAt: Date.now(), elapsed: 0, returned: false, result: null };
-      this.clockTimer = null;
       this.logAbort = null;
+      this.liveJob = null;
       this.logNext = null;
       this.logText = '';
       this.logEarlier = false;
@@ -687,21 +650,24 @@
       setTimeout(() => {
         if (!this.card.isConnected || this.state.returned) return;
         getToolCards().reactivateToolCard(this.card);
+        this.render();
         const messagesList = this.card.closest('#messages-list');
         if (messagesList) getConversation().scrollToBottom(messagesList);
       }, 0);
-      this.clockTimer = setInterval(() => {
-        if (!this.card.isConnected) this.stopTimers();
-        else this.render();
-      }, 1000);
-      if (this.state.request.jobId !== null) this.followLog();
+      track(this);
+      queueMicrotask(() => this.loadLog());
+      getMcp().restartLiveWatch();
     }
 
-    stopTimers() {
-      if (this.clockTimer !== null) clearInterval(this.clockTimer);
-      this.clockTimer = null;
+    stopLogRead() {
       this.logAbort?.abort();
       this.logAbort = null;
+    }
+
+    syncJobs(jobs) {
+      const previous = this.liveJob;
+      this.liveJob = jobs.find(job => job.id === this.state.request.jobId) || null;
+      if ((previous && !this.liveJob) || this.liveJob?.outputBytes > this.logNext) this.loadLog();
     }
 
     renderBadge() {
@@ -721,35 +687,33 @@
       logEl.hidden = !shown;
     }
 
-    /** La salida nueva del comando que se espera: desde donde iba al empezar la espera (long-poll). */
-    async followLog() {
+    /** Lee solo los bytes nuevos del comando que se está esperando. */
+    async loadLog() {
+      const id = this.state.request.jobId;
+      if (!this.card.isConnected || this.state.returned || this.logAbort || id === null) return;
       const controller = new AbortController();
       this.logAbort = controller;
       const { signal } = controller;
-      // Como la de run_command, se crea antes de añadirse al chat.
-      await delay(0, signal);
-      await runLongPoll({ signal, idleDelayMs: LOG_RETRY_DELAY_MS, poll: () => this.followLogStep(signal) });
-    }
-
-    async followLogStep(signal) {
-      if (this.state.returned || !this.card.isConnected) return { stop: true };
-      await whenVisible(signal);
-      if (signal.aborted || this.state.returned) return { stop: true };
-      const ref = { id: this.state.request.jobId };
-      const query = this.logNext === null
-        ? { ...ref, tail: 0, limit: LOG_PAGE_BYTES }
-        : { ...ref, offset: this.logNext, limit: LOG_PAGE_BYTES, wait_ms: LONG_POLL_WAIT_MS };
-      const options = { signal, ...(this.logNext !== null ? { timeoutMs: LONG_POLL_WAIT_MS + LONG_POLL_MARGIN_MS } : {}) };
-      // Si el comando ya no existe, la petición falla y queda lo que devuelva la herramienta.
-      const page = await getMcp().request('zerochat/jobs/log', query, options);
-      if (Number.isInteger(page?.next)) this.logNext = page.next;
-      if (page?.text) {
-        const kept = appendLog(this.logText, String(page.text));
-        this.logText = kept.text;
-        this.logEarlier = this.logEarlier || kept.trimmed;
-        if (!this.state.returned) this.showText(this.logText, this.logEarlier);
+      const query = this.logNext === null ? { id, tail: 0 } : { id, offset: this.logNext };
+      let page;
+      try {
+        page = await getMcp().request('zerochat/jobs/log', { ...query, limit: LOG_PAGE_BYTES }, { signal, timeoutMs: LOG_REQUEST_TIMEOUT_MS });
+        if (signal.aborted) return;
+        this.logNext = page.next;
+        if (page.text) {
+          const kept = appendLog(this.logText, String(page.text));
+          this.logText = kept.text;
+          this.logEarlier = this.logEarlier || kept.trimmed;
+          this.showText(this.logText, this.logEarlier);
+        }
+      } catch (_) {
+        // Si el servidor ya no conserva el comando, queda la salida que devuelva la herramienta.
+      } finally {
+        if (this.logAbort === controller) {
+          this.logAbort = null;
+          if (page?.next > page?.offset && page.next < Math.max(page.total, this.liveJob?.outputBytes || 0)) this.loadLog();
+        }
       }
-      return { stop: page?.done === true, changed: Boolean(page?.text) };
     }
 
     /** Corta la espera: la herramienta vuelve enseguida con lo que haya. */
@@ -767,7 +731,7 @@
     }
 
     applyResult(data, fallbackError = '') {
-      this.stopTimers();
+      untrack(this);
       this.state = { ...this.state, returned: true, result: data, elapsed: (Date.now() - this.state.startedAt) / 1000 };
       const output = data ? [data.new_output || '', data.error ? `\n${data.error}` : ''].join('').trim() : String(fallbackError || '');
       if (output) this.showText(output);
@@ -852,7 +816,6 @@
     withResult,
     jobRef,
     canStop,
-    hasLeftRunning,
     getBadgeView,
     terminalTail,
     appendLog,

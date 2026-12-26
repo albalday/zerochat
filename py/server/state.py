@@ -9,7 +9,7 @@ import time
 import typing
 from http.server import ThreadingHTTPServer
 
-from browser.engines import BROWSER_ENGINES, playwright_status
+from browser.engines import playwright_status
 from core.live_events import on_live_change
 from core.process import pid_exit_waitable
 from core.logging import console_log, get_server_logs, latest_server_log_seq, log_event, timestamp_message
@@ -187,7 +187,7 @@ def live_state(ctx: SecurityContext, log_seq: int | None = None, projects: dict[
         state["project_states"] = project_states
     state["busy"] = bool(state["jobs"]) or any(project.get("jobs") for project in project_states) or any(
         run["status"] == "running" for run in runs
-    ) or any(server["status"] in ("starting", "installing") for server in state["servers"])
+    ) or any(server["status"] in ("starting", "installing") for server in state["servers"]) or state["playwright"]["installing"]
     state["rev"] = _live_state_rev(state)
     if log_seq is not None:
         entries, _ = get_server_logs(log_seq)
@@ -232,7 +232,6 @@ def stop_zerochat_server(server: ThreadingHTTPServer):
         console_log(timestamp_message(f"Deteniendo {len(running)} comando(s) en marcha: " + ", ".join(job.command[:60] for job in running)))
     JOBS.stop_all("shutdown")
     GLOBAL_MCP_MANAGER.close()
-    BROWSER_ENGINES.close()
     threading.Thread(target=server.shutdown, daemon=True).start()
 
 

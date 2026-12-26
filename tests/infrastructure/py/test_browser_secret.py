@@ -191,14 +191,12 @@ class BrowserFillSecretTest(unittest.TestCase):
                 self.tools = list(prev_tools)
 
         manager.records["playwright"] = zerochat.McpServiceRecord(phase="running", client=FakeClient(alive=True, tools=prev_tools))
-        rev_before = manager._state_rev
 
         def inspect_mid_restart():
             servers = {s["id"]: s for s in manager.list_servers()}
             observed_during_start["status"] = servers["playwright"]["status"]
             observed_during_start["toolCount"] = servers["playwright"]["toolCount"]
             observed_during_start["tools"] = [t["name"] for t in manager.tools()]
-            observed_during_start["rev"] = manager._state_rev
 
         own_cfg = {**zerochat.BROWSER_CONFIG_DEFAULTS, "mode": "own", "engine": "chromium"}
         with patch.object(zerochat, "load_browser_config", return_value=own_cfg), \
@@ -211,7 +209,6 @@ class BrowserFillSecretTest(unittest.TestCase):
         self.assertEqual(observed_during_start["status"], "running")
         self.assertEqual(observed_during_start["toolCount"], 1)
         self.assertEqual(observed_during_start["tools"], ["playwright_browser_click"])
-        self.assertEqual(observed_during_start["rev"], rev_before)
         self.assertIsNone(manager.records["playwright"].restarting_tools)
         # Tanto en restart como en close se llama a browser_close antes de stop en modo propio
         self.assertEqual(lifecycle_events, [("tools/call", "browser_close"), ("stop",), ("tools/call", "browser_close"), ("stop",)])

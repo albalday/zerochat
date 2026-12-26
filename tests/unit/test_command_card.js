@@ -60,7 +60,7 @@ test('CommandCard - el resultado final fija estado, código e insignia de cada f
   }
 });
 
-test('CommandCard - localiza el comando por clave/id para parar y detecta fin en segundo plano', t => {
+test('CommandCard - localiza el comando por clave/id para parar', t => {
   useClock(t);
   const pending = CommandCard.initialState();
   assert.equal(CommandCard.jobRef(pending, undefined), null);
@@ -70,12 +70,6 @@ test('CommandCard - localiza el comando por clave/id para parar y detecta fin en
   assert.equal(CommandCard.canStop(pending, undefined), false);
   assert.equal(CommandCard.canStop(pending, 'inv-1'), true);
   assert.equal(CommandCard.canStop(CommandCard.withDetails(known, { status: 'stopped' }), 'inv-1'), false);
-
-  const background = CommandCard.withResult(CommandCard.initialState(), { status: 'running', job_id: 11 });
-  assert.equal(CommandCard.hasLeftRunning(background, new Set([11])), false);
-  assert.equal(CommandCard.hasLeftRunning(background, new Set([12])), true);
-  assert.equal(CommandCard.hasLeftRunning(CommandCard.withDetails(CommandCard.initialState(), { id: 11 }), new Set()), false);
-  assert.equal(CommandCard.hasLeftRunning(CommandCard.withResult(CommandCard.initialState(), { status: 'running' }), new Set()), false);
 });
 
 test('CommandCard - retiene 64 Ki caracteres, muestra últimas 40 líneas de terminal y recurre al fallback', t => {

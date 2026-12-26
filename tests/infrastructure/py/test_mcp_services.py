@@ -558,10 +558,10 @@ class LocalToolArgumentsTest(unittest.TestCase):
 class StdioClientTest(unittest.TestCase):
     def test_la_url_oauth_llega_entera_aunque_la_traza_la_redacte(self):
         url = "https://auth.example.com/authorize?client_id=zc&state=abc123&code_challenge=" + "x" * 1200
-        traces, found = Traces(), []
-        client = zerochat.StdioMcpClient("node", [], ".", {}, trace=traces.append, on_oauth_url=found.append)
+        traces = Traces()
+        client = zerochat.StdioMcpClient("node", [], ".", {}, trace=traces.append)
         client._drain_stderr(Mock(stderr=io.StringIO(f"Please authorize this client by visiting:\n{url}\n")))
-        self.assertEqual((client.oauth_url, found), (url, [url]))
+        self.assertEqual(client.oauth_url, url)
         self.assertNotIn("state=abc123", "".join(traces))
 
     def test_un_mensaje_de_max_mcp_message_chars_cabe_y_uno_mas_se_descarta(self):
@@ -647,7 +647,7 @@ class StdioClientTest(unittest.TestCase):
         manager.stop("limits")
         self.assertTrue(zerochat.wait_pid_exit(child_pid, 5), "stop() debe terminar los procesos hijos del MCP")
 
-    def test_start_async_y_wait_server_despiertan_con_oauth_y_fin(self):
+    def test_start_async_publica_oauth_antes_del_fin(self):
         root = use_data_dir(self) / "services"
         gate = socket.create_server(("127.0.0.1", 0))
         gate.settimeout(5.0)
@@ -668,24 +668,18 @@ class StdioClientTest(unittest.TestCase):
         write_service(root, "wait_srv", wait_script)
         manager = zerochat.McpServiceManager(root)
         self.addCleanup(manager.close)
-        rev0 = manager.start_async("wait_srv")
-        started = time.monotonic()
-        saw_oauth = False
-        rev = rev0
-        while True:
-            waited = manager.wait_server("wait_srv", since_rev=rev, wait_ms=5000)
-            rev = waited["rev"]
-            srv = next(item for item in waited["servers"] if item["id"] == "wait_srv")
-            if srv.get("oauthUrl") and not saw_oauth:
-                saw_oauth = True
-                conn, _ = gate.accept()
-                conn.close()
-            if srv["status"] == "running":
-                break
-        self.assertLess(time.monotonic() - started, 3.0)
-        self.assertTrue(saw_oauth)
-        _, error, _ = zerochat.dispatch_server_control("zerochat/external/servers/wait", {"serverId": "wait_srv", "wait_ms": -1})
-        self.assertEqual(error["code"], -32602)
+        manager.start_async("wait_srv")
+        conn, _ = gate.accept()
+        with conn:
+            deadline = time.monotonic() + 5
+            while not status_of(manager, "wait_srv")["oauthUrl"] and time.monotonic() < deadline:
+                time.sleep(0.01)
+            self.assertEqual(status_of(manager, "wait_srv")["status"], "starting")
+            self.assertEqual(status_of(manager, "wait_srv")["oauthUrl"], "https://example.com/oauth/authorize?code=123")
+        deadline = time.monotonic() + 5
+        while status_of(manager, "wait_srv")["status"] == "starting" and time.monotonic() < deadline:
+            time.sleep(0.01)
+        self.assertEqual(status_of(manager, "wait_srv")["status"], "running")
 
     def test_lazy_start_usa_cache_de_herramientas_y_arranca_al_llamar(self):
         root = use_data_dir(self) / "services"

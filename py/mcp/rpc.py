@@ -2,12 +2,11 @@
 
 from __future__ import annotations
 
-from core.rpc import INVALID_PARAMS, RpcOutcome, parse_nonneg_int, parse_optional_nonneg_int, rpc_error, rpc_result
+from core.rpc import INVALID_PARAMS, RpcOutcome, rpc_error, rpc_result
 from mcp.manager import GLOBAL_MCP_MANAGER
 
 SERVER_CONTROL_METHODS = frozenset({
     "zerochat/external/servers/start",
-    "zerochat/external/servers/wait",
     "zerochat/external/servers/stop",
     "zerochat/external/servers/configure",
     "zerochat/external/servers/secret",
@@ -25,17 +24,8 @@ def dispatch_server_control(method: str, params: dict) -> RpcOutcome:
         return _set_secret(server_id, params)
     try:
         if method == "zerochat/external/servers/start":
-            wait_ms = parse_nonneg_int(params.get("wait_ms"), "wait_ms")
-            if wait_ms > 0:
-                GLOBAL_MCP_MANAGER.start_async(server_id)
-                return rpc_result(GLOBAL_MCP_MANAGER.wait_server(server_id, wait_ms))
-            servers = GLOBAL_MCP_MANAGER.start(server_id)
-        elif method == "zerochat/external/servers/wait":
-            return rpc_result(GLOBAL_MCP_MANAGER.wait_server(
-                server_id,
-                parse_nonneg_int(params.get("wait_ms"), "wait_ms"),
-                since_rev=parse_optional_nonneg_int(params.get("since_rev"), "since_rev"),
-            ))
+            GLOBAL_MCP_MANAGER.start_async(server_id)
+            servers = GLOBAL_MCP_MANAGER.list_servers()
         elif method == "zerochat/external/servers/stop":
             servers = GLOBAL_MCP_MANAGER.stop(server_id)
         else:

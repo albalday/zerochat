@@ -555,135 +555,28 @@ test('MCP - una lectura del latido colgada se corta al cumplirse su intervalo pa
   await assert.rejects(read, { name: 'AbortError' });
 });
 
-function makeAbortError() {
-  const error = new Error('Aborted');
-  error.name = 'AbortError';
-  return error;
-}
-
-async function flushMicrotasks() {
-  await new Promise(resolve => setImmediate(resolve));
-}
-
-test('ChatMCP - start: resuelve timeouts con wait, propaga errores inmediatos y rechaza estados terminales', async t => {
-  const manager = MCP.manager;
-
-  for (const errFactory of [() => makeAbortError(), () => Object.assign(new Error('HTTP response timed out'), { code: 'MCP_REQUEST_TIMEOUT' })]) {
-    let calls = 0;
-    const req = t.mock.method(manager, 'request', async method => {
-      calls += 1;
-      if (method === 'zerochat/external/servers/start') throw errFactory();
-      if (method === 'zerochat/external/servers/wait') return { servers: [{ id: 'ejemplo', status: 'running' }], rev: 'r1' };
-      throw new Error(`Unexpected method ${method}`);
-    });
-    const waits = [];
-    const res = await manager.startExternalServer('ejemplo', (a, tot) => waits.push([a, tot]));
-    assert.equal(res.servers[0].status, 'running');
-    assert.deepEqual(waits, []);
-    assert.equal(calls, 2);
-    req.mock.restore();
+test('MCP - el runner sigue el arranque MCP con pulsos cortos y recoge la autorización OAuth', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const manager = new MCP.McpManager();
+  let pulses = 0;
+  const api = t.mock.method(manager, 'request', async method => {
+    if (method === 'zerochat/external/servers/start') return { servers: [{ id: 'ejemplo', status: 'installing' }] };
+    const server = ++pulses === 1
+      ? { id: 'ejemplo', status: 'starting', oauthUrl: 'https://example.com/oauth' }
+      : { id: 'ejemplo', status: 'running' };
+    return { servers: [server] };
+  });
+  const progress = [];
+  const started = manager.startExternalServer('ejemplo', server => progress.push(server));
+  for (let i = 0; i < 2; i++) {
+    await new Promise(resolve => setImmediate(resolve));
+    t.mock.timers.tick(1000);
   }
-
-  // Estados terminales o fallo al consultar wait rechazan sin esperar.
-  let waits = 0;
-  for (const status of ['error', 'available', 'stopped', undefined]) {
-    const req = t.mock.method(manager, 'request', async method => {
-      if (method === 'zerochat/external/servers/start') throw makeAbortError();
-      return { servers: status ? [{ id: 'ejemplo', status }] : [], rev: 'r1' };
-    });
-    await assert.rejects(manager.startExternalServer('ejemplo', () => { waits += 1; }), error => error.code === 'EXTERNAL_START_STATUS_UNAVAILABLE');
-    assert.equal(req.mock.callCount(), 2);
-    req.mock.restore();
-  }
-  assert.equal(waits, 0);
-
-  const reqFail = t.mock.method(manager, 'request', async method => {
-    if (method === 'zerochat/external/servers/start') throw makeAbortError();
-    throw new Error('Status unavailable');
-  });
-  await assert.rejects(manager.startExternalServer('ejemplo', null),
-    error => error.code === 'EXTERNAL_START_STATUS_UNAVAILABLE' && error.cause.message === 'Status unavailable');
-  reqFail.mock.restore();
-
-  // Error distinto de timeout en start se propaga sin consultar wait.
-  const callsDirect = [];
-  t.mock.method(manager, 'request', async method => {
-    callsDirect.push(method);
-    throw new Error('Sin conexión');
-  });
-  await assert.rejects(() => manager.startExternalServer('ejemplo', null), /Sin conexión/);
-  assert.deepEqual(callsDirect, ['zerochat/external/servers/start']);
-});
-
-test('ChatMCP - start: sigue fases por long-poll con oauthUrl y respeta su presupuesto', async t => {
-  const manager = MCP.manager;
-
-  // 1. Límite de 6 waits de 25 s (150 s) cuando permanece en starting sin oauthUrl
-  let waitCalls1 = 0;
-  const seenSinceRev = [];
-  const req1 = t.mock.method(manager, 'request', async (method, params) => {
-    if (method === 'zerochat/external/servers/start') {
-      assert.equal(params.wait_ms, 25000);
-      return { servers: [{ id: 'ejemplo', status: 'starting' }], rev: 'r0' };
-    }
-    seenSinceRev.push(params.since_rev);
-    waitCalls1 += 1;
-    return { servers: [{ id: 'ejemplo', status: 'starting' }], rev: `r${waitCalls1}` };
-  });
-  const waits1 = [];
-  await assert.rejects(
-    manager.startExternalServer('ejemplo', (attempt, total) => waits1.push([attempt, total])),
-    error => error.code === 'EXTERNAL_START_WAIT_TIMEOUT' && error.externalServer.status === 'starting'
-  );
-  assert.equal(waitCalls1, 6);
-  assert.deepEqual(seenSinceRev, ['r0', 'r1', 'r2', 'r3', 'r4', 'r5']);
-  assert.deepEqual([waits1[0], waits1[5]], [[1, 6], [6, 6]]);
-  req1.mock.restore();
-
-  // 2. OAuth y transición installing -> starting despiertan sin reenviar arranque y propagan oauthUrl
-  let checks = 0;
-  const methods2 = [];
-  const req2 = t.mock.method(manager, 'request', async (method, params) => {
-    methods2.push({ method, params });
-    checks += 1;
-    if (checks === 1) return { servers: [{ id: 'composio', status: 'installing', oauthUrl: null }], rev: 's1' };
-    if (checks === 2) return { servers: [{ id: 'composio', status: 'starting', oauthUrl: 'https://example.com/oauth' }], rev: 's2' };
-    return { servers: [{ id: 'composio', status: 'running', oauthUrl: null }], rev: 's3' };
-  });
-  const waits2 = [];
-  const receivedServers = [];
-  const res2 = await manager.startExternalServer('composio', (a, tot, st, srv) => {
-    waits2.push([a, tot, st]);
-    receivedServers.push(srv);
-  });
-  assert.equal(res2.servers[0].status, 'running');
-  assert.deepEqual(waits2, [[1, 48, 'installing'], [1, 48, 'starting']]);
-  assert.equal(receivedServers[1].oauthUrl, 'https://example.com/oauth');
-  assert.deepEqual(methods2.map(c => c.method), [
-    'zerochat/external/servers/start',
-    'zerochat/external/servers/wait',
-    'zerochat/external/servers/wait'
+  assert.equal((await started).servers[0].status, 'running');
+  assert.equal(progress[1].oauthUrl, 'https://example.com/oauth');
+  assert.deepEqual(api.mock.calls.map(call => call.arguments[0]), [
+    'zerochat/external/servers/start', 'zerochat/heartbeat', 'zerochat/heartbeat'
   ]);
-  assert.equal(methods2[1].params.since_rev, 's1');
-  assert.equal(methods2[2].params.since_rev, 's2');
-  req2.mock.restore();
-});
-
-test('ChatMCP - runExternalServerAction: guarda oauthUrl sin ventana (Node) y el plazo agotado deja starting con aviso', async t => {
-  const previousMcp = ChatState.get('mcp');
-  ChatState.set('mcp', { ...previousMcp, externalServers: [{ id: 'ejemplo', status: 'stopped' }] });
-  t.after(() => ChatState.set('mcp', previousMcp));
-  const manager = MCP.manager;
-  t.mock.method(manager, 'startExternalServer', async (id, onWait) => {
-    onWait(3, 10, 'starting', { oauthUrl: 'https://example.com/oauth' });
-    assert.deepEqual(ChatState.get('mcp').externalServers[0].startWait, { attempt: 3, total: 10 });
-    assert.equal(ChatState.get('mcp').externalServers[0].oauthUrl, 'https://example.com/oauth');
-    throw Object.assign(new Error('Wait expired'), { code: 'EXTERNAL_START_WAIT_TIMEOUT', externalServer: { id: 'ejemplo', status: 'starting' } });
-  });
-  assert.equal(await manager.runExternalServerAction('ejemplo', 'start'), false);
-  const [server] = ChatState.get('mcp').externalServers;
-  assert.deepEqual({ status: server.status, startWait: server.startWait }, { status: 'starting', startWait: null });
-  assert.match(server.error, /OAuth/);
 });
 
 test('MCP - cabecera de proyecto, disponibilidad por carpeta, caída de carpeta y carrera con setProjectDirectory', async () => {
@@ -781,19 +674,21 @@ test('MCP - applyLiveState publica el estado vivo del servidor y solo escribe lo
       policies: { directoryRules: ['RWX:/otro/**'] },
       jobs,
       exit_on_close: true,
-      playwright: { installed: true, extra: 1 }
+      playwright: { installed: true, enginesRev: 4, installing: true }
     };
     assert.equal(await manager.applyLiveState(heartbeat), true);
     assert.equal(writes.length, 1, 'Un latido es una sola escritura');
     const mcp = ChatState.get('mcp');
-    // Solo los de segundo plano: un comando esperado ya se ve en su tarjeta.
-    assert.deepEqual(mcp.commandJobs, [{ id: 1, command: 'npm run dev', startedAt: 1000, lastLine: 'ready in 300 ms' }]);
+    assert.deepEqual(mcp.commandJobs, [
+      { id: 1, command: 'npm run dev', startedAt: 1000, lastLine: 'ready in 300 ms', background: true, key: 'inv-a', outputBytes: 0 },
+      { id: 4, command: 'npm run build', startedAt: 3000, lastLine: '', background: false, key: '', outputBytes: 0 }
+    ]);
     assert.equal(mcp.exitOnClose, true);
     assert.equal(mcp.serverInfo.cwd, '/otro');
     assert.deepEqual(Security.manager.getDirectoryRules(), ['RWX:/otro/**']);
-    assert.deepEqual(mcp.playwright, { installed: true });
+    assert.deepEqual(mcp.playwright, { installed: true, enginesRev: 4, installing: true });
     // El mismo estado con otro tiempo transcurrido no vuelve a escribir.
-    assert.equal(await manager.applyLiveState({ ...heartbeat, jobs: [{ ...jobs[0], elapsed_s: 13 }] }), false);
+    assert.equal(await manager.applyLiveState({ ...heartbeat, jobs: [{ ...jobs[0], elapsed_s: 13 }, ...jobs.slice(1)] }), false);
     assert.equal(writes.length, 1);
 
     // Un control solo trae su campo y deja el resto como estaba.
@@ -821,7 +716,7 @@ test('MCP - applyLiveState publica el estado vivo del servidor y solo escribe lo
     assert.deepEqual(ChatState.get('mcp').externalServers, servers);
     assert.deepEqual(refresh.mock.calls.map(call => call.arguments[0]), [true]);
     // Lo que muestra la interfaz de una acción en curso sigue mientras el servidor no cambie.
-    ChatState.set('mcp', { externalServers: [servers[0], { ...servers[1], status: 'starting', startWait: { attempt: 1, total: 10 } }] });
+    ChatState.set('mcp', { externalServers: [servers[0], { ...servers[1], status: 'starting' }] });
     assert.equal(await manager.applyLiveState({ servers }), false);
     assert.equal(ChatState.get('mcp').externalServers[1].status, 'starting');
     // Uno empieza a arrancar: cambia la lista pero no las herramientas.

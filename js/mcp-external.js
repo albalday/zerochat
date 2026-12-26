@@ -23,14 +23,9 @@
   const canStart = status => status === 'stopped' || status === 'error';
   const McpStatus = Object.freeze({ isBusy, isRunning, isActive, canStart });
 
-  const { resolveDep, LONG_POLL_WAIT_MS, LONG_POLL_MARGIN_MS } = Utils;
-
-  const EXTERNAL_START_WAIT_MS = LONG_POLL_WAIT_MS;
-  const EXTERNAL_START_TIMEOUT_MS = LONG_POLL_WAIT_MS + LONG_POLL_MARGIN_MS;
-  const EXTERNAL_START_MAX_MS = 150000;
-  // Cubre los límites del backend (npm install y descarga del navegador, 600 s cada uno)
-  // y la espera de la autorización OAuth.
-  const EXTERNAL_LONG_START_MAX_MS = 1200000;
+  const { resolveDep, delay } = Utils;
+  const START_POLL_MS = 1000;
+  const START_DEADLINE_MS = 1200000;
 
   const getConfig = () => resolveDep('ChatConfig', './config-store.js');
   const getState = () => resolveDep('ChatState', './state.js');
@@ -43,83 +38,58 @@
     }));
   }
 
-  /** Arranca un servicio externo y sigue su progreso con long-poll hasta estar en marcha. */
-  async function startExternalServer(manager, serverId, onWait) {
-    const checkStatus = async status => {
-      await manager.applyLiveState(status);
-      const server = (status?.servers || []).find(item => item?.id === serverId);
-      if (McpStatus.isRunning(server?.status)) return { done: true, server };
-      if (!McpStatus.isBusy(server?.status)) {
-        const error = new Error(`MCP server '${serverId}' did not start: ${server?.status || 'unknown'}`);
-        error.code = 'EXTERNAL_START_STATUS_UNAVAILABLE';
-        error.externalServer = server;
-        throw error;
-      }
-      return { done: false, server };
-    };
+  /** Pide el arranque y espera su resultado en el estado que publica el pulso central. */
+  async function startExternalServer(manager, serverId, onProgress) {
+    const started = await manager.request('zerochat/external/servers/start', { serverId });
+    manager.restartLiveWatch();
+    await manager.applyLiveState(started);
 
-    let currentServer = null;
-    let sinceRev = null;
-    try {
-      const started = await manager.request(
-        'zerochat/external/servers/start',
-        { serverId, wait_ms: EXTERNAL_START_WAIT_MS },
-        { timeoutMs: EXTERNAL_START_TIMEOUT_MS }
-      );
-      if (started) {
-        const checked = await checkStatus(started);
-        if (checked.done) return started;
-        currentServer = checked.server;
-        sinceRev = started.rev ?? null;
+    const State = getState();
+    const startingError = (server, timeout = false) => Object.assign(
+      new Error(timeout ? `MCP server '${serverId}' is still starting.` : `MCP server '${serverId}' did not start: ${server?.status || 'unknown'}`),
+      { code: timeout ? 'EXTERNAL_START_WAIT_TIMEOUT' : 'EXTERNAL_START_STATUS_UNAVAILABLE', externalServer: server }
+    );
+    const inspect = (snapshot, resolve, reject) => {
+      const server = snapshot.servers?.find(item => item.id === serverId);
+      onProgress?.(server);
+      if (McpStatus.isRunning(server?.status)) resolve(snapshot);
+      else if (!McpStatus.isBusy(server?.status)) reject(startingError(server));
+    };
+    if (typeof document === 'undefined') {
+      // El runner espera la disponibilidad de las herramientas antes de arrancar el turno.
+      const deadline = Date.now() + START_DEADLINE_MS;
+      let snapshot = started;
+      while (true) {
+        const server = snapshot.servers?.find(item => item.id === serverId);
+        if (!server && snapshot.unchanged) {
+          snapshot = { ...snapshot, servers: State.get('mcp').externalServers };
+          continue;
+        }
+        onProgress?.(server);
+        if (McpStatus.isRunning(server?.status)) return snapshot;
+        if (!McpStatus.isBusy(server?.status)) throw startingError(server);
+        if (Date.now() >= deadline) throw startingError(server, true);
+        await delay(START_POLL_MS);
+        snapshot = await manager.readLiveState();
       }
-    } catch (error) {
-      // El timeout inicial no implica fallo: el backend puede seguir instalando o esperando OAuth.
-      if (error.name !== 'AbortError' && error.code !== 'MCP_REQUEST_TIMEOUT') throw error;
     }
 
-    // Cada fase (installing, starting) dispone de su propio presupuesto de espera.
-    let phase = currentServer?.status ?? null;
-    let phaseStartedAt = Date.now();
-    let attempt = 0;
-    for (;;) {
-      if (currentServer) {
-        if (currentServer.status !== phase) {
-          phase = currentServer.status;
-          phaseStartedAt = Date.now();
-          attempt = 0;
-        }
-        const maxMs = currentServer.oauthUrl || currentServer.status === 'installing'
-          ? EXTERNAL_LONG_START_MAX_MS
-          : EXTERNAL_START_MAX_MS;
-        const maxAttempts = Math.ceil(maxMs / EXTERNAL_START_WAIT_MS);
-        if (attempt >= maxAttempts || Date.now() - phaseStartedAt >= maxMs) {
-          const error = new Error(`MCP server '${serverId}' is still starting after ${maxAttempts} waits.`);
-          error.code = 'EXTERNAL_START_WAIT_TIMEOUT';
-          error.externalServer = currentServer;
-          throw error;
-        }
-        attempt += 1;
-        onWait?.(attempt, maxAttempts, currentServer.status, currentServer);
-      }
-      let status;
-      try {
-        const params = sinceRev === null
-          ? { serverId, wait_ms: EXTERNAL_START_WAIT_MS }
-          : { serverId, since_rev: sinceRev, wait_ms: EXTERNAL_START_WAIT_MS };
-        status = await manager.request(
-          'zerochat/external/servers/wait',
-          params,
-          { timeoutMs: EXTERNAL_START_TIMEOUT_MS }
-        );
-      } catch (cause) {
-        const error = new Error('Unable to check MCP startup status.', { cause });
-        error.code = 'EXTERNAL_START_STATUS_UNAVAILABLE';
-        throw error;
-      }
-      sinceRev = status?.rev ?? sinceRev;
-      const checked = await checkStatus(status);
-      if (checked.done) return status;
-      currentServer = checked.server;
+    let unsubscribe;
+    let timer;
+    try {
+      return await new Promise((resolve, reject) => {
+        unsubscribe = State.subscribe('mcp', snapshot => {
+          if (snapshot.status !== 'connected') reject(startingError());
+          else inspect({ servers: snapshot.externalServers }, resolve, reject);
+        });
+        timer = setTimeout(() => {
+          reject(startingError(State.get('mcp').externalServers.find(item => item.id === serverId), true));
+        }, START_DEADLINE_MS);
+        inspect(started, resolve, reject);
+      });
+    } finally {
+      clearTimeout(timer);
+      unsubscribe?.();
     }
   }
 
@@ -147,19 +117,17 @@
    * pida el arranque se abre una vez en otra pestaña. Devuelve true si la acción terminó correctamente.
    */
   async function runExternalServerAction(manager, serverId, action) {
-    updateExternalServerState(serverId, { status: action === 'start' ? 'starting' : 'stopped', error: null, startWait: null, oauthUrl: null });
+    updateExternalServerState(serverId, { status: action === 'start' ? 'starting' : 'stopped', error: null, oauthUrl: null });
     let didAutoOpenOAuth = false;
-    const reportStartWait = (attempt, total, status = 'starting', serverData = null) => {
-      const oauthUrl = serverData?.oauthUrl || null;
-      // El runner de Node también arranca servicios: allí no hay ventana que abrir.
-      if (oauthUrl && !didAutoOpenOAuth && typeof window !== 'undefined' && /^https?:\/\//i.test(oauthUrl)) {
+    const reportProgress = server => {
+      const url = server?.oauthUrl;
+      if (url && !didAutoOpenOAuth && typeof window !== 'undefined' && /^https?:\/\//i.test(url)) {
         didAutoOpenOAuth = true;
-        window.open(oauthUrl, '_blank', 'noopener,noreferrer');
+        window.open(url, '_blank', 'noopener,noreferrer');
       }
-      updateExternalServerState(serverId, { status, ...(oauthUrl ? { oauthUrl } : {}), error: null, startWait: { attempt, total } });
     };
     try {
-      if (action === 'start') await manager.startExternalServer(serverId, reportStartWait);
+      if (action === 'start') await manager.startExternalServer(serverId, reportProgress);
       else await manager.stopExternalServer(serverId);
       return true;
     } catch (error) {
@@ -168,7 +136,6 @@
       if (!error.code?.startsWith('EXTERNAL_START_')) console.error(`[MCP] Error trying to ${action} external server:`, error);
       updateExternalServerState(serverId, {
         status: error.externalServer?.status || (stillPending ? 'starting' : (action === 'start' ? 'stopped' : 'running')),
-        startWait: null,
         error: I18n.t(stillPending ? 'mcp_external_start_wait_timeout' : 'mcp_external_action_error'),
         ...(error.externalServer?.oauthUrl ? { oauthUrl: error.externalServer.oauthUrl } : {})
       });

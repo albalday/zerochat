@@ -126,7 +126,7 @@
   async function appendSummary(messagesList) {
     await getMcp().refreshCommandJobs();
     messagesList.querySelectorAll(`.${CARD_CLASS}`).forEach(card => card.remove());
-    const jobs = getState().get('mcp').commandJobs;
+    const jobs = getState().get('mcp').commandJobs.filter(job => job.background);
     if (!jobs.length) return;
     messagesList.appendChild(createSummaryCard(jobs, messagesList));
     getConversation().scrollToBottom(messagesList);
@@ -143,7 +143,7 @@
     window.addEventListener('beforeunload', event => {
       const mcp = State.get('mcp');
       // Cerrar la última pestaña detiene el servidor, y con él los comandos.
-      if (mcp.exitOnClose === true && mcp.commandJobs.length > 0) {
+      if (mcp.exitOnClose === true && mcp.commandJobs.some(job => job.background)) {
         event.preventDefault();
         event.returnValue = '';
       }

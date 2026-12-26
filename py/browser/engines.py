@@ -13,7 +13,6 @@ from pathlib import Path
 from browser.config import PLAYWRIGHT_EXTENSION_ID, chromium_install, extension_token_configured, has_graphical_display
 from browser.options import USER_BROWSERS
 from core.environment import DETECTED_OS, get_data_dir
-from core.limits import LONG_POLL_MAX_WAIT_MS
 from core.live_events import notify_live_change
 from core.logging import format_log_error, log_event
 from core.process import _kill_process_tree
@@ -53,7 +52,7 @@ def playwright_service_cli() -> Path:
 
 def playwright_status() -> dict:
     """Si el Playwright del servicio está instalado ahora, para el latido del cliente."""
-    return {"installed": playwright_service_cli().is_file()}
+    return {"installed": playwright_service_cli().is_file(), **BROWSER_ENGINES.progress()}
 
 
 def system_browsers() -> dict[str, bool]:
@@ -112,17 +111,9 @@ class BrowserEngines:
 
     def __init__(self):
         self._lock = threading.Lock()
-        self._changed = threading.Condition(self._lock)
-        self._rev = 0
-        self._stopping = False
+        self._progress = (0, False)
         self._jobs: dict[str, dict] = {}
         self._locations_cache: tuple[tuple[str, int], dict[str, tuple[str, Path]]] | None = None
-
-    def close(self):
-        """Despierta cualquier long-poll pendiente en list() al detener el servidor."""
-        with self._changed:
-            self._stopping = True
-            self._changed.notify_all()
 
     @staticmethod
     def _run_cli(cli: Path, *args: str, timeout: float) -> subprocess.CompletedProcess:
@@ -144,20 +135,18 @@ class BrowserEngines:
         return locations
 
     def _notify_locked(self):
-        self._rev += 1
-        self._changed.notify_all()
+        self._progress = (self._progress[0] + 1, any(job["status"] == "installing" for job in self._jobs.values()))
 
-    def list(self, *, since_rev: int | None = None, wait_ms: int = 0, engines_only: bool = False) -> dict:
-        """Navegadores del sistema y motores de Playwright; con since_rev/wait_ms espera cambios sin re-escanear navegadores del sistema."""
-        if since_rev is not None and wait_ms > 0:
-            with self._changed:
-                self._changed.wait_for(
-                    lambda: self._stopping or self._rev != since_rev or not any(j.get("status") == "installing" for j in self._jobs.values()),
-                    min(wait_ms, LONG_POLL_MAX_WAIT_MS) / 1000.0,
-                )
+    def progress(self) -> dict:
+        """Revisión del inventario y si hay algún motor instalándose."""
+        rev, installing = self._progress
+        return {"enginesRev": rev, "installing": installing}
+
+    def list(self, *, engines_only: bool = False) -> dict:
+        """Lee el inventario de motores y navegadores del sistema."""
         cli = playwright_service_cli()
         with self._lock:
-            rev = self._rev
+            rev = self._progress[0]
             jobs = {engine: dict(job) for engine, job in self._jobs.items()}
         result: dict = {
             "rev": rev,

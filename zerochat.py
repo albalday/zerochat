@@ -145,7 +145,6 @@ MAX_TOOL_TEXT_ARG_LENGTH = 64 * 1024
 MAX_COMMAND_LENGTH = 16384
 MAX_RPC_METHOD_LENGTH = 128
 MAX_TOOL_NAME_LENGTH = 128
-LONG_POLL_MAX_WAIT_MS = 30000
 # Lo más que una petición HTTP de herramienta retiene su respuesta (run_command y cada tramo de check_command y
 # check_agents), en la interfaz y en el runner: el fetch de Node corta a los 300 s sin recibir cabeceras
 # (headersTimeout de undici) y los navegadores tienen plazos parecidos, así que un tope único por debajo vale para los dos.
@@ -665,7 +664,6 @@ RUNNER_ALLOWED_METHODS = frozenset({
     "zerochat/jobs/stop",
     "zerochat/heartbeat",
     "zerochat/external/servers/start",
-    "zerochat/external/servers/wait",
     "zerochat/external/servers/stop",
     "zerochat/sandbox/execute",
     "zerochat/skills/list",
@@ -1826,7 +1824,7 @@ class StdioMcpClient:
     max_message_chars = MAX_MCP_MESSAGE_CHARS
 
     def __init__(self, command: str, args: list[str], cwd: str, env: dict[str, str], trace=None,
-                 call_timeout: float = DEFAULT_MCP_CALL_TIMEOUT_SECONDS, on_oauth_url=None):
+                 call_timeout: float = DEFAULT_MCP_CALL_TIMEOUT_SECONDS):
         self.command = command
         self.args = args
         self.cwd = cwd
@@ -1843,7 +1841,6 @@ class StdioMcpClient:
         self.tools: list[dict] = []
         self.oauth_url: str | None = None
         self._trace = trace or (lambda _message: None)
-        self._on_oauth_url = on_oauth_url
 
     def running(self) -> bool:
         # Una sola lectura de self.process: stop() puede ponerlo a None desde otro hilo entre dos.
@@ -1918,8 +1915,6 @@ class StdioMcpClient:
                     url = m.group(0).rstrip('.,;)')
                     self.oauth_url = url
                     self._trace(f"oauth_url detected for frontend: {_mcp_trace_text(url)}")
-                    if self._on_oauth_url:
-                        self._on_oauth_url(url)
                     pending_oauth = False
 
 
@@ -6778,7 +6773,7 @@ def playwright_service_cli() -> Path:
 
 def playwright_status() -> dict:
     """Si el Playwright del servicio está instalado ahora, para el latido del cliente."""
-    return {"installed": playwright_service_cli().is_file()}
+    return {"installed": playwright_service_cli().is_file(), **BROWSER_ENGINES.progress()}
 
 
 def system_browsers() -> dict[str, bool]:
@@ -6837,17 +6832,9 @@ class BrowserEngines:
 
     def __init__(self):
         self._lock = threading.Lock()
-        self._changed = threading.Condition(self._lock)
-        self._rev = 0
-        self._stopping = False
+        self._progress = (0, False)
         self._jobs: dict[str, dict] = {}
         self._locations_cache: tuple[tuple[str, int], dict[str, tuple[str, Path]]] | None = None
-
-    def close(self):
-        """Despierta cualquier long-poll pendiente en list() al detener el servidor."""
-        with self._changed:
-            self._stopping = True
-            self._changed.notify_all()
 
     @staticmethod
     def _run_cli(cli: Path, *args: str, timeout: float) -> subprocess.CompletedProcess:
@@ -6869,20 +6856,18 @@ class BrowserEngines:
         return locations
 
     def _notify_locked(self):
-        self._rev += 1
-        self._changed.notify_all()
+        self._progress = (self._progress[0] + 1, any(job["status"] == "installing" for job in self._jobs.values()))
 
-    def list(self, *, since_rev: int | None = None, wait_ms: int = 0, engines_only: bool = False) -> dict:
-        """Navegadores del sistema y motores de Playwright; con since_rev/wait_ms espera cambios sin re-escanear navegadores del sistema."""
-        if since_rev is not None and wait_ms > 0:
-            with self._changed:
-                self._changed.wait_for(
-                    lambda: self._stopping or self._rev != since_rev or not any(j.get("status") == "installing" for j in self._jobs.values()),
-                    min(wait_ms, LONG_POLL_MAX_WAIT_MS) / 1000.0,
-                )
+    def progress(self) -> dict:
+        """Revisión del inventario y si hay algún motor instalándose."""
+        rev, installing = self._progress
+        return {"enginesRev": rev, "installing": installing}
+
+    def list(self, *, engines_only: bool = False) -> dict:
+        """Lee el inventario de motores y navegadores del sistema."""
         cli = playwright_service_cli()
         with self._lock:
-            rev = self._rev
+            rev = self._progress[0]
             jobs = {engine: dict(job) for engine, job in self._jobs.items()}
         result: dict = {
             "rev": rev,
@@ -6990,12 +6975,10 @@ BROWSER_ENGINES = BrowserEngines()
 
 
 def _engines_list(params: dict) -> RpcOutcome:
-    since_rev = parse_optional_nonneg_int(params.get("since_rev"), "since_rev")
-    wait_ms = parse_nonneg_int(params.get("wait_ms"), "wait_ms")
     engines_only = params.get("engines_only", False)
     if not isinstance(engines_only, bool):
         raise ValueError("engines_only debe ser un booleano")
-    return rpc_result(BROWSER_ENGINES.list(since_rev=since_rev, wait_ms=wait_ms, engines_only=engines_only))
+    return rpc_result(BROWSER_ENGINES.list(engines_only=engines_only))
 
 
 BROWSER_METHODS = {
@@ -7136,12 +7119,11 @@ class McpServiceManager:
         self.services_root = Path(services_root) if services_root else get_data_dir() / "services"
         self.records: dict[str, McpServiceRecord] = {}
         # _lock serializa arrancar, parar y configurar (un arranque puede durar minutos instalando).
-        # _state_changed guarda _state_rev y _starting, y es el único que toma start_async para marcar
+        # _start_lock guarda _starting, y es el único que toma start_async para marcar
         # en "starting" el registro antes de que su hilo de arranque llegue a _lock: por eso tools() y
         # list_servers() leen records sin tomar _lock.
         self._lock = threading.Lock()
-        self._state_changed = threading.Condition()
-        self._state_rev = 0
+        self._start_lock = threading.Lock()
         # Arranques pedidos con start_async y aún sin terminar, con la marca de cada uno: stop, configure y
         # set_secret la retiran, y el hilo que aún esperaba _lock ya no arranca el servicio.
         self._starting: dict[str, object] = {}
@@ -7154,12 +7136,6 @@ class McpServiceManager:
         self._preferences: dict | None = None
         # Servicios MCP con definiciones cacheadas que arrancan bajo demanda en call() (solo run-mode y agy).
         self._lazy_servers: set[str] = set()
-
-    def _notify_state_changed(self):
-        with self._state_changed:
-            self._state_rev += 1
-            self._state_changed.notify_all()
-        notify_live_change()
 
     @property
     def services(self) -> dict[str, dict]:
@@ -7315,7 +7291,7 @@ class McpServiceManager:
             self._trace(server_id, f"npm package already installed: {package}@{version}")
             return
         self.records[server_id].phase = "installing"
-        self._notify_state_changed()
+        notify_live_change()
         self._trace(server_id, f"installing npm package: {package}@{version}")
         manifest = service_dir / "package.json"
         manifest.write_text(json.dumps({"private": True, "dependencies": {package: version}}, indent=2), encoding="utf-8")
@@ -7336,7 +7312,7 @@ class McpServiceManager:
         su grupo, también los node que lanza npm) en vez de esperar hasta MCP_INSTALL_TIMEOUT_SECONDS."""
         proc = subprocess.Popen(cmd, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
                                 start_new_session=DETECTED_OS != "windows")
-        with self._state_changed:
+        with self._start_lock:
             self._installs.add(proc)
         try:
             stdout, stderr = proc.communicate(timeout=MCP_INSTALL_TIMEOUT_SECONDS)
@@ -7345,7 +7321,7 @@ class McpServiceManager:
             proc.communicate()
             raise
         finally:
-            with self._state_changed:
+            with self._start_lock:
                 self._installs.discard(proc)
         return subprocess.CompletedProcess(cmd, proc.returncode, stdout, stderr)
 
@@ -7374,7 +7350,7 @@ class McpServiceManager:
         try:
             with self._lock:
                 if _start_mark is not None:
-                    with self._state_changed:
+                    with self._start_lock:
                         cancelled = self._starting.get(server_id) is not _start_mark
                     if cancelled:
                         return self.list_servers()
@@ -7382,65 +7358,33 @@ class McpServiceManager:
                 self._start_locked(server_id)
                 return self.list_servers()
         finally:
-            with self._state_changed:
+            with self._start_lock:
                 if _start_mark is None or self._starting.get(server_id) is _start_mark:
                     self._starting.pop(server_id, None)
-                self._state_changed.notify_all()
 
     def _cancel_pending_start(self, server_id: str) -> None:
         """Retira el arranque encolado del servicio, si lo hay: quien lo detiene o lo cambia ya no lo quiere en marcha."""
-        with self._state_changed:
-            if self._starting.pop(server_id, None) is not None:
-                self._state_changed.notify_all()
+        with self._start_lock:
+            self._starting.pop(server_id, None)
 
-    def start_async(self, server_id: str) -> int:
-        """Lanza en segundo plano el arranque de un servicio MCP y devuelve la revisión inicial."""
+    def start_async(self, server_id: str) -> None:
+        """Lanza en segundo plano el arranque de un servicio MCP y publica su estado inicial."""
         if server_id not in self.services:
             self.services = self._load_services()
         if server_id not in self.services:
             raise KeyError(f"Servidor MCP desconocido: {server_id}")
-        with self._state_changed:
+        with self._start_lock:
             record = self.records.setdefault(server_id, McpServiceRecord())
             if record.client and record.client.running():
-                return self._state_rev
+                return
             should_launch = server_id not in self._starting
             start_mark = object()
             if should_launch:
                 self._starting[server_id] = start_mark
                 record.phase, record.error = "starting", None
-                self._state_rev += 1
-                self._state_changed.notify_all()
-            rev = self._state_rev
         if should_launch:
             notify_live_change()
             threading.Thread(target=self.start, args=(server_id, start_mark), name=f"mcp-start-{server_id}", daemon=True).start()
-        return rev
-
-    def wait_server(self, server_id: str, wait_ms: int, since_rev: int | None = None) -> dict:
-        """Espera cambios de fase, aparición de oauthUrl o fin del arranque de un servicio MCP."""
-        if server_id not in self.services:
-            self.services = self._load_services()
-        if server_id not in self.services:
-            raise KeyError(f"Servidor MCP desconocido: {server_id}")
-        deadline = time.monotonic() + min(max(0, wait_ms), LONG_POLL_MAX_WAIT_MS) / 1000.0
-        with self._state_changed:
-            while True:
-                record = self.records.get(server_id)
-                phase = record.phase if record else "stopped"
-                oauth_url = record.client.oauth_url if record and record.client else None
-                terminal = phase not in ("installing", "starting")
-                if since_rev is None:
-                    changed = bool(oauth_url) or phase == "installing"
-                else:
-                    changed = self._state_rev != since_rev
-                if terminal or changed:
-                    break
-                remaining = deadline - time.monotonic()
-                if remaining <= 0:
-                    break
-                self._state_changed.wait(remaining)
-            rev = self._state_rev
-        return {"servers": self.list_servers(), "externalTools": self.tools(), "rev": rev}
 
     def _resolve_launch_options(self, server_id: str, server: dict, values: dict[str, str]) -> list[str]:
         """Aplica las opciones de usuario de un servicio en `values` y devuelve los argumentos extra."""
@@ -7471,7 +7415,7 @@ class McpServiceManager:
             return
         record.phase, record.error = "starting", None
         if record.restarting_tools is None:
-            self._notify_state_changed()
+            notify_live_change()
         client = None
         self._trace(server_id, "start requested")
         try:
@@ -7496,20 +7440,19 @@ class McpServiceManager:
                 command, args, str(service_dir), env,
                 trace=lambda message: self._trace(server_id, message),
                 call_timeout=_positive_seconds(launch.get("callTimeoutSeconds"), DEFAULT_MCP_CALL_TIMEOUT_SECONDS),
-                on_oauth_url=lambda _url: self._notify_state_changed(),
             )
             # _prepare_service puede haber dejado el estado en "installing".
             record.phase, record.client = "starting", client
             if record.restarting_tools is None:
-                self._notify_state_changed()
+                notify_live_change()
             client.start(int(launch.get("handshakeTimeoutSeconds", 15)))
             self._save_cached_tools(server_id, list(client.tools))
             record.phase = "running"
-            self._notify_state_changed()
+            notify_live_change()
             self._trace(server_id, "started successfully")
         except Exception as exc:
             record.phase, record.error = "error", str(exc)
-            self._notify_state_changed()
+            notify_live_change()
             self._trace(server_id, f"start failed: {exc}")
             stale, record.client = record.client or client, None
             if stale:
@@ -7546,7 +7489,7 @@ class McpServiceManager:
             record = self.records.pop(server_id, None)
             if record and record.client:
                 record.client.stop()
-            self._notify_state_changed()
+            notify_live_change()
             return self.list_servers()
 
     def _close_playwright_browser(self, server_id: str, client: StdioMcpClient | None) -> None:
@@ -7572,7 +7515,7 @@ class McpServiceManager:
             self._start_locked(server_id)
         finally:
             record.restarting_tools = None
-            self._notify_state_changed()
+            notify_live_change()
 
     def restart_if_running(self, server_id: str) -> tuple[bool, str | None]:
         """Reinicia un servicio solo si estaba en marcha (p. ej. al cambiar la sesión nombrada de Playwright)."""
@@ -7596,7 +7539,7 @@ class McpServiceManager:
             if record.client:
                 self._close_playwright_browser(server_id, record.client)
                 record.client.stop()
-            self._notify_state_changed()
+            notify_live_change()
             return self.list_servers()
 
     @staticmethod
@@ -7640,7 +7583,7 @@ class McpServiceManager:
                 record = self.records.pop(server_id, None)
                 if record and record.client:
                     record.client.stop()
-            self._notify_state_changed()
+            notify_live_change()
             return self.list_servers()
 
     def _tool_cache_signature(self, server_id: str) -> str:
@@ -7836,14 +7779,14 @@ class McpServiceManager:
                 self._trace(server_id, "restarting with the updated version")
                 self._restart_locked(server_id)
         if downloads:
-            self._notify_state_changed()
+            notify_live_change()
 
     def close(self):
         self._catalog_stop.set()
         # Antes de esperar a _lock, que un arranque retiene mientras instala (hasta MCP_INSTALL_TIMEOUT_SECONDS por
         # paso) o espera un OAuth: se terminan las instalaciones y los clientes que arrancan, ese arranque falla
         # enseguida y suelta _lock.
-        with self._state_changed:
+        with self._start_lock:
             installs = list(self._installs)
             self._starting.clear()
         for proc in installs:
@@ -7858,7 +7801,7 @@ class McpServiceManager:
                     self._close_playwright_browser(server_id, record.client)
                     record.client.stop()
                 record.phase, record.client, record.error = "stopped", None, None
-        self._notify_state_changed()
+        notify_live_change()
 
 
 GLOBAL_MCP_MANAGER = McpServiceManager()
@@ -7876,7 +7819,6 @@ def _playwright_service_running() -> bool:
 
 SERVER_CONTROL_METHODS = frozenset({
     "zerochat/external/servers/start",
-    "zerochat/external/servers/wait",
     "zerochat/external/servers/stop",
     "zerochat/external/servers/configure",
     "zerochat/external/servers/secret",
@@ -7894,17 +7836,8 @@ def dispatch_server_control(method: str, params: dict) -> RpcOutcome:
         return _set_secret(server_id, params)
     try:
         if method == "zerochat/external/servers/start":
-            wait_ms = parse_nonneg_int(params.get("wait_ms"), "wait_ms")
-            if wait_ms > 0:
-                GLOBAL_MCP_MANAGER.start_async(server_id)
-                return rpc_result(GLOBAL_MCP_MANAGER.wait_server(server_id, wait_ms))
-            servers = GLOBAL_MCP_MANAGER.start(server_id)
-        elif method == "zerochat/external/servers/wait":
-            return rpc_result(GLOBAL_MCP_MANAGER.wait_server(
-                server_id,
-                parse_nonneg_int(params.get("wait_ms"), "wait_ms"),
-                since_rev=parse_optional_nonneg_int(params.get("since_rev"), "since_rev"),
-            ))
+            GLOBAL_MCP_MANAGER.start_async(server_id)
+            servers = GLOBAL_MCP_MANAGER.list_servers()
         elif method == "zerochat/external/servers/stop":
             servers = GLOBAL_MCP_MANAGER.stop(server_id)
         else:
@@ -10442,8 +10375,6 @@ class JobManager:
         self._jobs: dict[int, CommandJob] = {}
         self._next_id = 1
         self._lock = threading.Lock()
-        # Avisa de cada comando lanzado a quien espera uno por la clave de su invocación (wait_registered).
-        self._registered = threading.Condition(self._lock)
         self._closing = False
         self._dir: Path | None = None
         self._windows_job: _WindowsKillOnCloseJob | None = None
@@ -10516,8 +10447,6 @@ class JobManager:
             job._log.close()
             job.log_path.unlink(missing_ok=True)
             raise
-        with self._registered:
-            self._registered.notify_all()
         notify_live_change()
         return job
 
@@ -10610,13 +10539,6 @@ class JobManager:
             return next((job for job in jobs if job.key == key), None)
         return None
 
-    def wait_registered(self, project: str, key: str, timeout: float) -> CommandJob | None:
-        """Espera como mucho timeout segundos a que se lance el comando de esa invocación (la tarjeta de la
-        interfaz se crea antes de que llegue tools/call, que además puede esperar la autorización del usuario)."""
-        with self._registered:
-            self._registered.wait_for(lambda: self._closing or self._find(project, None, key) is not None, timeout)
-            return self._find(project, None, key)
-
     def list(self, project: str | None) -> list[CommandJob]:
         """Comandos del proyecto con esa clave (SecurityContext.key); None, los de todos."""
         with self._lock:
@@ -10670,9 +10592,8 @@ class JobManager:
         return [{**job.summary(), "last_line": job.last_line()} for job in self.running(project)]
 
     def stop_all(self, reason: str = "shutdown"):
-        with self._registered:
+        with self._lock:
             self._closing = True
-            self._registered.notify_all()
         threads = [threading.Thread(target=self.stop, args=(job, reason), daemon=True) for job in self.running(None)]
         for thread in threads:
             thread.start()
@@ -12314,7 +12235,6 @@ def search_files(query: str, path: str = ".", file_pattern: str = None, max_resu
 
 
 
-
 def _report(params: dict, project: str) -> RpcOutcome:
     ids = params.get("ids")
     if not isinstance(ids, list) or len(ids) > 100 or any(isinstance(i, bool) or not isinstance(i, int) for i in ids):
@@ -12327,7 +12247,6 @@ def _log(params: dict, job) -> RpcOutcome:
     offset = params.get("offset", 0)
     limit = params.get("limit", JOB_LOG_PAGE_BYTES)
     try:
-        wait_ms = parse_nonneg_int(params.get("wait_ms"), "wait_ms")
         if tail is not None:
             start = max(0, job.total - parse_nonneg_int(tail, "tail"))
         else:
@@ -12336,8 +12255,6 @@ def _log(params: dict, job) -> RpcOutcome:
         return rpc_error(INVALID_PARAMS, str(exc))
     if isinstance(limit, bool) or not isinstance(limit, int) or limit <= 0:
         return rpc_error(INVALID_PARAMS, "limit debe ser un entero positivo.")
-    if wait_ms > 0 and tail is None and not job.done.is_set() and start >= job.total:
-        job.wait_change(start, min(wait_ms, LONG_POLL_MAX_WAIT_MS) / 1000.0)
     text, next_offset = job.read_range(start, min(limit, JOB_LOG_PAGE_BYTES))
     return rpc_result({
         "text": text,
@@ -12375,17 +12292,6 @@ def dispatch_jobs(method: str, params: dict, ctx: SecurityContext) -> RpcOutcome
         return rpc_not_supported(method)
     key = params.get("key")
     job = JOBS.get(ctx.key, job_id=params.get("id"), key=key)
-    if job is None and method == "zerochat/jobs/log" and params.get("id") is None and isinstance(key, str) and key:
-        # La tarjeta pide el log por la clave antes de que se lance el comando: con wait_ms espera a que se lance.
-        # Por id no se espera: un id que no existe ya no existirá.
-        try:
-            wait_ms = min(parse_nonneg_int(params.get("wait_ms"), "wait_ms"), LONG_POLL_MAX_WAIT_MS)
-        except ValueError as exc:
-            return rpc_error(INVALID_PARAMS, str(exc))
-        started = time.monotonic()
-        job = JOBS.wait_registered(ctx.key, key, wait_ms / 1000.0) if wait_ms > 0 else None
-        # Lo que queda de la espera es para la salida nueva.
-        params = {**params, "wait_ms": max(0, wait_ms - int((time.monotonic() - started) * 1000))}
     if job is None:
         return rpc_error(INVALID_PARAMS, "Comando no encontrado: puede pertenecer a una sesión anterior de ZeroChat.")
     return dispatch_table(SINGLE_JOB_METHODS, method, params, job)
@@ -15021,7 +14927,7 @@ def live_state(ctx: SecurityContext, log_seq: int | None = None, projects: dict[
         state["project_states"] = project_states
     state["busy"] = bool(state["jobs"]) or any(project.get("jobs") for project in project_states) or any(
         run["status"] == "running" for run in runs
-    ) or any(server["status"] in ("starting", "installing") for server in state["servers"])
+    ) or any(server["status"] in ("starting", "installing") for server in state["servers"]) or state["playwright"]["installing"]
     state["rev"] = _live_state_rev(state)
     if log_seq is not None:
         entries, _ = get_server_logs(log_seq)
@@ -15066,7 +14972,6 @@ def stop_zerochat_server(server: ThreadingHTTPServer):
         console_log(timestamp_message(f"Deteniendo {len(running)} comando(s) en marcha: " + ", ".join(job.command[:60] for job in running)))
     JOBS.stop_all("shutdown")
     GLOBAL_MCP_MANAGER.close()
-    BROWSER_ENGINES.close()
     threading.Thread(target=server.shutdown, daemon=True).start()
 
 

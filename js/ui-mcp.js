@@ -271,10 +271,7 @@
     const isBusy = McpStatus.isBusy(status);
     const statusClass = `status-${isBusy ? 'starting' : status}`;
     const statusLabel = t(`mcp_external_status_${status}`);
-    // Durante la instalación no se cuentan intentos.
-    const startLabel = status === 'starting' && server.startWait
-      ? t('mcp_external_start_wait_attempt', server.startWait)
-      : (isBusy ? statusLabel : t('mcp_btn_start_server'));
+    const startLabel = isBusy ? statusLabel : t('mcp_btn_start_server');
     const description = localized(server.description, language) || '';
     const help = getServiceHelp(server.help, language);
     const remote = server.remote?.type === 'mcp-remote' ? server.remote : null;
