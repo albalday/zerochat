@@ -219,13 +219,13 @@
       </div>
       <div class="modal-header-actions">
         <div class="debug-modal-send-actions">
-          <button type="button" id="btn-debug-send-disable" class="btn-debug-header-action btn-debug-header-stop" data-i18n="btn_send_and_stop_debug"><svg class="ui-icon" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor"><use href="#icon-stop"></use></svg><span>Enviar y parar debug</span></button>
-          <button type="button" id="btn-debug-send" class="btn-debug-header-action btn-debug-header-send" data-i18n="btn_send"><svg class="ui-icon" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor"><use href="#icon-send"></use></svg><span>Enviar</span></button>
+          <button type="button" id="btn-debug-send-disable" data-ref class="btn-debug-header-action btn-debug-header-stop" data-i18n="btn_send_and_stop_debug"><svg class="ui-icon" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor"><use href="#icon-stop"></use></svg><span>Enviar y parar debug</span></button>
+          <button type="button" id="btn-debug-send" data-ref class="btn-debug-header-action btn-debug-header-send" data-i18n="btn_send"><svg class="ui-icon" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor"><use href="#icon-send"></use></svg><span>Enviar</span></button>
         </div>
-        <button type="button" id="btn-maximize-debug-modal" class="modal-btn-action" data-i18n-title="btn_maximize_title" title="Maximizar / Restaurar">
+        <button type="button" id="btn-maximize-debug-modal" data-ref class="modal-btn-action" data-i18n-title="btn_maximize_title" title="Maximizar / Restaurar">
           <svg class="ui-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor"><use href="#icon-shuffle"></use></svg>
         </button>
-        <button type="button" id="btn-close-debug-modal" class="modal-btn-close" data-i18n-title="btn_cancel" title="Cancelar envío"><svg class="ui-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor"><use href="#icon-close"></use></svg></button>
+        <button type="button" id="btn-close-debug-modal" data-ref class="modal-btn-close" data-i18n-title="btn_cancel" title="Cancelar envío"><svg class="ui-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor"><use href="#icon-close"></use></svg></button>
       </div>
     </div>
     
@@ -238,20 +238,20 @@
 
       <div class="debug-editor-wrapper">
         <div class="debug-editor-header">
-          <span id="debug-modal-endpoint-badge" class="debug-endpoint-badge">POST /v1/chat/completions</span>
+          <span id="debug-modal-endpoint-badge" data-ref class="debug-endpoint-badge">POST /v1/chat/completions</span>
           <div class="debug-editor-actions">
-            <button type="button" id="btn-format-debug-json" class="btn-secondary btn-debug-editor-action" title="Formatear JSON">
+            <button type="button" id="btn-format-debug-json" data-ref class="btn-secondary btn-debug-editor-action" title="Formatear JSON">
               <svg class="ui-icon" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor"><use href="#icon-sparkles"></use></svg>
               <span data-i18n="btn_format_json">Formatear</span>
             </button>
-            <button type="button" id="btn-copy-debug-json" class="btn-secondary btn-debug-editor-action" title="Copiar todo al portapapeles">
+            <button type="button" id="btn-copy-debug-json" data-ref class="btn-secondary btn-debug-editor-action" title="Copiar todo al portapapeles">
               <svg class="ui-icon" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor"><use href="#icon-copy"></use></svg>
               <span data-i18n="btn_copy_all">Copiar todo</span>
             </button>
           </div>
         </div>
-        <textarea id="txt-debug-payload" class="debug-payload-textarea" spellcheck="false" wrap="off"></textarea>
-        <div id="debug-json-error" class="debug-json-error" hidden></div>
+        <textarea id="txt-debug-payload" data-ref class="debug-payload-textarea" spellcheck="false" wrap="off"></textarea>
+        <div id="debug-json-error" data-ref class="debug-json-error" hidden></div>
       </div>
 
     </div>`;

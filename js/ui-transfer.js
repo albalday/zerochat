@@ -136,14 +136,14 @@
           </span>
           <h3 data-i18n="export_modal_title">Exportar Conversación</h3>
         </div>
-        <button type="button" id="btn-close-export" class="btn-close-modal" data-i18n-title="btn_close_export_title" title="Cerrar modal">
+        <button type="button" id="btn-close-export" data-ref class="btn-close-modal" data-i18n-title="btn_close_export_title" title="Cerrar modal">
           <svg class="ui-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor"><use href="#icon-close"></use></svg>
         </button>
       </div>
 
       <div class="modal-body-scrollable">
         <div class="export-options-grid">
-          <button type="button" id="btn-export-markdown" class="export-card-btn">
+          <button type="button" id="btn-export-markdown" data-ref class="export-card-btn">
             <span class="export-card-icon">
               <svg class="ui-icon" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor"><use href="#icon-file-text"></use></svg>
             </span>
@@ -153,7 +153,7 @@
             </div>
           </button>
 
-          <button type="button" id="btn-export-json" class="export-card-btn">
+          <button type="button" id="btn-export-json" data-ref class="export-card-btn">
             <span class="export-card-icon">
               <svg class="ui-icon" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor"><use href="#icon-code"></use></svg>
             </span>
@@ -163,7 +163,7 @@
             </div>
           </button>
 
-          <button type="button" id="btn-export-html" class="export-card-btn">
+          <button type="button" id="btn-export-html" data-ref class="export-card-btn">
             <span class="export-card-icon">
               <svg class="ui-icon" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor"><use href="#icon-globe"></use></svg>
             </span>
@@ -173,7 +173,7 @@
             </div>
           </button>
 
-          <button type="button" id="btn-export-print" class="export-card-btn">
+          <button type="button" id="btn-export-print" data-ref class="export-card-btn">
             <span class="export-card-icon">
               <svg class="ui-icon" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor"><use href="#icon-printer"></use></svg>
             </span>
@@ -186,7 +186,7 @@
       </div>
 
       <div class="modal-footer">
-        <button type="button" id="btn-cancel-export" class="btn-secondary" data-i18n="btn_close">Cerrar</button>
+        <button type="button" id="btn-cancel-export" data-ref class="btn-secondary" data-i18n="btn_close">Cerrar</button>
       </div>
     </div>`;
   }

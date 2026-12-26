@@ -321,55 +321,58 @@
     }
   }
 
+  function getNotifyRefs(pane) {
+    return {
+      offline: pane.querySelector('#notify-offline-hint'),
+      fields: pane.querySelector('#notify-fields'),
+      status: pane.querySelector('#notify-status-text'),
+      urlInput: pane.querySelector('#setting-ntfy-url'),
+      tokenInput: pane.querySelector('#setting-ntfy-token'),
+      publicInput: pane.querySelector('#setting-notify-public-url'),
+      clearUrlBtn: pane.querySelector('#btn-notify-clear-url'),
+      clearTokenBtn: pane.querySelector('#btn-notify-clear-token'),
+      testBtn: pane.querySelector('#btn-notify-test'),
+      feedback: pane.querySelector('#notify-feedback')
+    };
+  }
+
   async function refreshNotifySettings(elements) {
     const pane = elements.settingsDialog.querySelector('#settings-notifications');
     if (!pane) return;
-    const offline = pane.querySelector('#notify-offline-hint');
-    const fields = pane.querySelector('#notify-fields');
-    const status = pane.querySelector('#notify-status-text');
-    const urlInput = pane.querySelector('#setting-ntfy-url');
-    const tokenInput = pane.querySelector('#setting-ntfy-token');
-    const publicInput = pane.querySelector('#setting-notify-public-url');
-    const clearUrlBtn = pane.querySelector('#btn-notify-clear-url');
-    const clearTokenBtn = pane.querySelector('#btn-notify-clear-token');
-    const testBtn = pane.querySelector('#btn-notify-test');
-    const feedback = pane.querySelector('#notify-feedback');
+    const refs = getNotifyRefs(pane);
     const connected = getState().get('mcp').status === 'connected';
-    offline.hidden = connected;
-    fields.hidden = !connected;
-    feedback.textContent = '';
+    refs.offline.hidden = connected;
+    refs.fields.hidden = !connected;
+    refs.feedback.textContent = '';
     if (!connected) return;
     try {
       const data = await getMCP().manager.getNotifySettings();
-      applyNotifySettingsUI(pane, data);
+      applyNotifySettingsUI(refs, data);
     } catch (error) {
-      status.textContent = t('notify_status_unconfigured');
-      urlInput.value = '';
-      tokenInput.value = '';
-      publicInput.value = '';
-      clearUrlBtn.hidden = true;
-      clearTokenBtn.hidden = true;
-      testBtn.disabled = true;
-      feedback.textContent = t('notify_error', { error: error?.message || String(error) });
+      refs.status.textContent = t('notify_status_unconfigured');
+      refs.urlInput.value = '';
+      refs.tokenInput.value = '';
+      refs.publicInput.value = '';
+      refs.clearUrlBtn.hidden = true;
+      refs.clearTokenBtn.hidden = true;
+      refs.testBtn.disabled = true;
+      refs.feedback.textContent = t('notify_error', { error: error?.message || String(error) });
     }
   }
 
-  function applyNotifySettingsUI(pane, data) {
+  function applyNotifySettingsUI(refs, data) {
     const configured = Boolean(data?.configured);
     const hasToken = Boolean(data?.hasToken);
-    const urlInput = pane.querySelector('#setting-ntfy-url');
-    const tokenInput = pane.querySelector('#setting-ntfy-token');
-    const publicInput = pane.querySelector('#setting-notify-public-url');
-    pane.querySelector('#notify-status-text').textContent = t(configured ? 'notify_status_configured' : 'notify_status_unconfigured');
-    urlInput.value = '';
-    urlInput.placeholder = configured ? t('notify_ntfy_url_saved_placeholder') : 'https://ntfy.sh/your-topic';
-    tokenInput.value = '';
-    tokenInput.placeholder = hasToken ? t('notify_ntfy_token_saved_placeholder') : '';
-    publicInput.value = data?.publicUrl || '';
-    publicInput.placeholder = data?.defaultPublicUrl || '';
-    pane.querySelector('#btn-notify-clear-url').hidden = !configured;
-    pane.querySelector('#btn-notify-clear-token').hidden = !hasToken;
-    pane.querySelector('#btn-notify-test').disabled = !configured;
+    refs.status.textContent = t(configured ? 'notify_status_configured' : 'notify_status_unconfigured');
+    refs.urlInput.value = '';
+    refs.urlInput.placeholder = configured ? t('notify_ntfy_url_saved_placeholder') : 'https://ntfy.sh/your-topic';
+    refs.tokenInput.value = '';
+    refs.tokenInput.placeholder = hasToken ? t('notify_ntfy_token_saved_placeholder') : '';
+    refs.publicInput.value = data?.publicUrl || '';
+    refs.publicInput.placeholder = data?.defaultPublicUrl || '';
+    refs.clearUrlBtn.hidden = !configured;
+    refs.clearTokenBtn.hidden = !hasToken;
+    refs.testBtn.disabled = !configured;
   }
 
   const setSettingsFormDirty = (elements, dirty) => { elements.settingsDialog.dataset.settingsDirty = String(Boolean(dirty)); };
@@ -533,74 +536,61 @@
     });
     const notifyPane = dialog.querySelector('#settings-notifications');
     if (notifyPane) {
+      const notifyRefs = getNotifyRefs(notifyPane);
       listen(notifyPane, 'click', async event => {
-        const saveBtn = event.target.closest('#btn-notify-save');
-        const testBtn = event.target.closest('#btn-notify-test');
-        const clearUrlBtn = event.target.closest('#btn-notify-clear-url');
-        const clearTokenBtn = event.target.closest('#btn-notify-clear-token');
-        if (!saveBtn && !testBtn && !clearUrlBtn && !clearTokenBtn) return;
-        const feedback = notifyPane.querySelector('#notify-feedback');
-        feedback.textContent = '';
+        const btn = event.target.closest('#btn-notify-save, #btn-notify-test, #btn-notify-clear-url, #btn-notify-clear-token');
+        if (!btn) return;
+        notifyRefs.feedback.textContent = '';
         try {
-          if (saveBtn) {
-            const payload = { publicUrl: notifyPane.querySelector('#setting-notify-public-url').value.trim() };
-            const ntfyUrl = notifyPane.querySelector('#setting-ntfy-url').value.trim();
-            const token = notifyPane.querySelector('#setting-ntfy-token').value.trim();
-            if (ntfyUrl) payload.ntfyUrl = ntfyUrl;
-            if (token) payload.token = token;
-            const res = await getMCP().manager.saveNotifySettings(payload);
-            applyNotifySettingsUI(notifyPane, res);
-            feedback.textContent = t('notify_saved');
-          } else if (clearUrlBtn) {
-            const res = await getMCP().manager.saveNotifySettings({ ntfyUrl: '' });
-            applyNotifySettingsUI(notifyPane, res);
-            feedback.textContent = t('notify_saved');
-          } else if (clearTokenBtn) {
-            const res = await getMCP().manager.saveNotifySettings({ token: '' });
-            applyNotifySettingsUI(notifyPane, res);
-            feedback.textContent = t('notify_saved');
-          } else if (testBtn) {
-            testBtn.disabled = true;
+          if (btn.id === 'btn-notify-test') {
+            btn.disabled = true;
             try {
               await getMCP().manager.testNotify();
-              feedback.textContent = t('notify_test_sent');
+              notifyRefs.feedback.textContent = t('notify_test_sent');
             } finally {
-              testBtn.disabled = false;
+              btn.disabled = false;
             }
+            return;
           }
+          let payload;
+          if (btn.id === 'btn-notify-save') {
+            payload = { publicUrl: notifyRefs.publicInput.value.trim() };
+            const ntfyUrl = notifyRefs.urlInput.value.trim();
+            const token = notifyRefs.tokenInput.value.trim();
+            if (ntfyUrl) payload.ntfyUrl = ntfyUrl;
+            if (token) payload.token = token;
+          } else {
+            payload = btn.id === 'btn-notify-clear-url' ? { ntfyUrl: '' } : { token: '' };
+          }
+          const res = await getMCP().manager.saveNotifySettings(payload);
+          applyNotifySettingsUI(notifyRefs, res);
+          notifyRefs.feedback.textContent = t('notify_saved');
         } catch (error) {
-          feedback.textContent = t('notify_error', { error: error?.message || String(error) });
+          notifyRefs.feedback.textContent = t('notify_error', { error: error?.message || String(error) });
         }
       });
     }
     const secretsCard = dialog.querySelector('#project-secrets-card');
     if (secretsCard) {
       listen(secretsCard, 'click', async event => {
-        const addBtn = event.target.closest('#btn-project-secret-add');
-        const setBtn = event.target.closest('[data-project-secret-set]');
-        const delBtn = event.target.closest('[data-project-secret-delete]');
-        if (!addBtn && !setBtn && !delBtn) return;
+        const btn = event.target.closest('#btn-project-secret-add, [data-project-secret-set], [data-project-secret-delete]');
+        if (!btn) return;
         const Dialogs = getDialogs();
         try {
-          if (addBtn) {
-            const name = await Dialogs.prompt(t('project_secret_name_prompt'), '', { type: 'info' });
-            if (!name || !name.trim()) return;
-            const value = await Dialogs.prompt(t('project_secret_value_prompt', { name: name.trim() }), '', { type: 'info', inputType: 'password' });
-            if (!value) return;
-            const res = await getMCP().manager.setProjectSecret(name.trim(), value);
-            renderProjectSecretsList(elements, res?.secrets || []);
-          } else if (setBtn) {
-            const name = setBtn.dataset.projectSecretSet;
+          let res;
+          if (btn.dataset.projectSecretDelete) {
+            const name = btn.dataset.projectSecretDelete;
+            if (!await Dialogs.confirm(t('project_secret_delete_confirm', { name }), { type: 'warning' })) return;
+            res = await getMCP().manager.deleteProjectSecret(name);
+          } else {
+            const name = btn.dataset.projectSecretSet
+              || (await Dialogs.prompt(t('project_secret_name_prompt'), '', { type: 'info' }))?.trim();
+            if (!name) return;
             const value = await Dialogs.prompt(t('project_secret_value_prompt', { name }), '', { type: 'info', inputType: 'password' });
             if (!value) return;
-            const res = await getMCP().manager.setProjectSecret(name, value);
-            renderProjectSecretsList(elements, res?.secrets || []);
-          } else if (delBtn) {
-            const name = delBtn.dataset.projectSecretDelete;
-            if (!await Dialogs.confirm(t('project_secret_delete_confirm', { name }), { type: 'warning' })) return;
-            const res = await getMCP().manager.deleteProjectSecret(name);
-            renderProjectSecretsList(elements, res?.secrets || []);
+            res = await getMCP().manager.setProjectSecret(name, value);
           }
+          renderProjectSecretsList(elements, res?.secrets || []);
         } catch (error) {
           await Dialogs.alert(error?.message || String(error), { type: 'error' });
         }
@@ -611,21 +601,21 @@
   function getSettingsDialogHTML() {
     return `<div class="modal-header settings-section-header">
       <div class="modal-title">
-        <h3 id="settings-section-title" data-i18n="settings_instructions">Instrucciones</h3>
-        <span id="settings-project-badge" class="settings-project-badge" hidden></span>
+        <h3 id="settings-section-title" data-ref data-ref data-i18n="settings_instructions">Instrucciones</h3>
+        <span id="settings-project-badge" data-ref data-ref class="settings-project-badge" hidden></span>
       </div>
       <div class="settings-header-actions">
-        <button type="submit" form="settings-form" id="btn-save-settings" class="btn-primary btn-save-header" data-i18n-title="btn_save" title="Guardar configuración" aria-label="Guardar">
+        <button type="submit" form="settings-form" id="btn-save-settings" data-ref data-ref class="btn-primary btn-save-header" data-i18n-title="btn_save" title="Guardar configuración" aria-label="Guardar">
           <svg class="ui-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor"><use href="#icon-save"></use></svg>
           <span data-i18n="btn_save_short">Guardar</span>
         </button>
-        <button type="button" id="btn-close-settings" class="btn-close" data-i18n-aria="modal_close_aria" aria-label="Cerrar modal">
+        <button type="button" id="btn-close-settings" data-ref data-ref class="btn-close" data-i18n-aria="modal_close_aria" aria-label="Cerrar modal">
           <svg class="ui-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor"><use href="#icon-close"></use></svg>
         </button>
       </div>
     </div>
 
-    <form id="settings-form" class="settings-form-wrapper">
+    <form id="settings-form" data-ref data-ref class="settings-form-wrapper">
       <div class="modal-body">
         <!-- Sección: Instrucciones globales -->
         <div id="settings-instructions" class="settings-section-pane active">
@@ -677,7 +667,7 @@
           </div>
 
           <!-- Contenedor dinámico de herramientas agénticas registradas -->
-          <div id="agent-tools-container" class="agent-tools-container"></div>
+          <div id="agent-tools-container" data-ref data-ref class="agent-tools-container"></div>
         </div>
 
         <!-- Sección: Catálogos de skills -->
@@ -713,12 +703,12 @@
 
         <!-- Sección: Conexión con el servidor local (la gestiona ChatUIConnection) -->
         <div id="settings-connection" class="settings-section-pane">
-          <div id="backend-connection-header" class="connection-status-header" data-status="disconnected" role="status" aria-live="polite">
+          <div id="backend-connection-header" data-ref data-ref class="connection-status-header" data-status="disconnected" role="status" aria-live="polite">
             <span class="connection-status-heading">
               <span class="connection-status-heading-dot" aria-hidden="true"></span>
-              <strong id="backend-connection-title">Desconectado</strong>
+              <strong id="backend-connection-title" data-ref data-ref>Desconectado</strong>
             </span>
-            <span id="backend-connection-status" class="label-hint"></span>
+            <span id="backend-connection-status" data-ref data-ref class="label-hint"></span>
           </div>
           <div class="settings-section-intro">
             <p data-i18n="connection_intro">Servidor local de ZeroChat al que se conecta esta página. Si falta el token o ha caducado, se pide el usuario y la contraseña de la cuenta que ejecuta zerochat.</p>
@@ -729,14 +719,14 @@
               <p class="toggle-card-desc" data-i18n="connection_local_hint">El servidor local de este equipo en su puerto por defecto. Desactívala para conectar con otro equipo por túnel SSH o proxy inverso.</p>
             </div>
             <label class="switch">
-              <input type="checkbox" id="setting-local-backend" data-i18n-aria="connection_local" aria-label="Conexión local (127.0.0.1:6388)">
+              <input type="checkbox" id="setting-local-backend" data-ref data-ref data-i18n-aria="connection_local" aria-label="Conexión local (127.0.0.1:6388)">
               <span class="slider"></span>
             </label>
           </div>
-          <div id="connection-remote-fields" class="settings-pane-group" hidden>
+          <div id="connection-remote-fields" data-ref data-ref class="settings-pane-group" hidden>
           <div class="form-field">
             <label for="setting-backend-url"><strong data-i18n="connection_backend_url">URL del servidor local</strong><span class="label-hint" data-i18n="connection_backend_url_hint">La dirección del túnel SSH o la del proxy inverso, por ejemplo http://127.0.0.1:6883 o https://mi-servidor:12345.</span></label>
-            <input type="url" id="setting-backend-url" placeholder="https://mi-servidor:12345" autocomplete="off" spellcheck="false">
+            <input type="url" id="setting-backend-url" data-ref data-ref placeholder="https://mi-servidor:12345" autocomplete="off" spellcheck="false">
           </div>
           <div class="setting-toggle-card">
             <div class="toggle-card-info">
@@ -744,21 +734,21 @@
               <p class="toggle-card-desc" data-i18n="connection_use_proxy_hint">El servidor está detrás de un proxy inverso (por ejemplo, Caddy) que exige su propia clave.</p>
             </div>
             <label class="switch">
-              <input type="checkbox" id="setting-use-proxy" data-i18n-aria="connection_use_proxy" aria-label="Usar proxy">
+              <input type="checkbox" id="setting-use-proxy" data-ref data-ref data-i18n-aria="connection_use_proxy" aria-label="Usar proxy">
               <span class="slider"></span>
             </label>
           </div>
-          <div id="setting-proxy-key-field" class="form-field" hidden>
+          <div id="setting-proxy-key-field" data-ref data-ref class="form-field" hidden>
             <label for="setting-proxy-key"><strong data-i18n="connection_proxy_key">Clave del proxy</strong></label>
-            <div class="input-password-wrapper"><input type="password" id="setting-proxy-key" autocomplete="new-password" spellcheck="false"><button type="button" class="btn-toggle-visibility" aria-pressed="false" data-i18n-title="btn_toggle_key_title" title="Mostrar/Ocultar clave"><svg class="ui-icon icon-reveal" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true"><use href="#icon-eye"></use></svg><svg class="ui-icon icon-conceal" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true"><use href="#icon-eye-off"></use></svg></button></div>
+            <div class="input-password-wrapper"><input type="password" id="setting-proxy-key" data-ref data-ref autocomplete="new-password" spellcheck="false"><button type="button" class="btn-toggle-visibility" aria-pressed="false" data-i18n-title="btn_toggle_key_title" title="Mostrar/Ocultar clave"><svg class="ui-icon icon-reveal" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true"><use href="#icon-eye"></use></svg><svg class="ui-icon icon-conceal" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true"><use href="#icon-eye-off"></use></svg></button></div>
           </div>
           </div>
           <div class="form-field">
             <div class="connection-actions">
-              <button type="button" id="btn-backend-connect" class="btn-secondary" data-i18n="connection_btn_connect">Conectar</button>
-              <button type="button" id="btn-backend-disconnect" class="btn-secondary" data-i18n="connection_btn_disconnect" hidden>Desconectar</button>
+              <button type="button" id="btn-backend-connect" data-ref data-ref class="btn-secondary" data-i18n="connection_btn_connect">Conectar</button>
+              <button type="button" id="btn-backend-disconnect" data-ref data-ref class="btn-secondary" data-i18n="connection_btn_disconnect" hidden>Desconectar</button>
             </div>
-            <p id="backend-connection-error" class="label-hint" role="alert"></p>
+            <p id="backend-connection-error" data-ref data-ref class="label-hint" role="alert"></p>
           </div>
         </div>
 
@@ -804,29 +794,29 @@
                   <svg class="ui-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor"><use href="#icon-server"></use></svg>
                 </span>
                 <strong data-i18n="mcp_connection_title">Servidor Local</strong>
-                <span id="mcp-server-details" class="mcp-server-details" hidden></span>
+                <span id="mcp-server-details" data-ref data-ref class="mcp-server-details" hidden></span>
               </div>
 
               <!-- Indicador de Estado -->
               <div class="mcp-status-actions">
-                <span id="mcp-status-badge" class="mcp-status-badge mcp-status-disconnected">
+                <span id="mcp-status-badge" data-ref data-ref class="mcp-status-badge mcp-status-disconnected">
                   <span class="mcp-status-dot"></span>
-                  <span id="mcp-status-text">Desconectado</span>
+                  <span id="mcp-status-text" data-ref data-ref>Desconectado</span>
                 </span>
               </div>
             </div>
           </div>
 
-          <div id="mcp-bootstrap-card" class="mcp-bootstrap-card">
+          <div id="mcp-bootstrap-card" data-ref data-ref class="mcp-bootstrap-card">
             <div class="mcp-bootstrap-header">
               <svg class="ui-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor"><use href="#icon-terminal"></use></svg>
               <strong data-i18n="mcp_bootstrap_title">MCP requiere el servidor local</strong>
             </div>
             <p class="label-hint mcp-section-hint" data-i18n="mcp_bootstrap_desc">Instala ZeroChat desde PyPI y ejecútalo en un terminal: abre esta página ya conectada. Para un servidor en otro equipo, usa el panel de Conexión (el icono del enchufe de la barra lateral).</p>
             <div class="mcp-cmd-row">
-              <pre class="mcp-command-box mcp-cmd-box-flex"><code id="mcp-terminal-command">pip install zerochat
+              <pre class="mcp-command-box mcp-cmd-box-flex"><code id="mcp-terminal-command" data-ref data-ref>pip install zerochat
 zerochat</code></pre>
-              <button type="button" id="btn-mcp-copy-cmd" class="btn-secondary btn-copy-mcp-cmd" data-i18n-title="mcp_btn_copy_cmd" title="Copiar comando">
+              <button type="button" id="btn-mcp-copy-cmd" data-ref data-ref class="btn-secondary btn-copy-mcp-cmd" data-i18n-title="mcp_btn_copy_cmd" title="Copiar comando">
                 <svg class="ui-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor"><use href="#icon-copy"></use></svg>
                 <span data-i18n="mcp_btn_copy_cmd">Copiar comando</span>
               </button>
@@ -836,7 +826,7 @@ zerochat</code></pre>
           </div>
 
           <!-- Tarjeta de Servidores MCP Disponibles (plegable) -->
-          <details id="mcp-servers-card" class="mcp-status-card settings-collapsible-card" open hidden>
+          <details id="mcp-servers-card" data-ref data-ref class="mcp-status-card settings-collapsible-card" open hidden>
             <summary class="mcp-status-header settings-collapsible-summary">
               <div class="mcp-title-group">
                 <span class="mcp-header-icon">
@@ -844,7 +834,7 @@ zerochat</code></pre>
                 </span>
                 <strong data-i18n="mcp_servers_section_title">Servidores MCP externos</strong>
               </div>
-              <span id="mcp-servers-counter" class="mcp-tools-counter"></span>
+              <span id="mcp-servers-counter" data-ref data-ref class="mcp-tools-counter"></span>
               ${Icons.get('chevron-right', { size: 16, className: 'settings-collapsible-chevron' })}
             </summary>
             <div class="settings-collapsible-body">
@@ -852,12 +842,12 @@ zerochat</code></pre>
                 <p class="label-hint mcp-section-hint" data-i18n="mcp_servers_section_desc">Servicios MCP externos configurados en el servidor local listos para arrancar de forma individual.</p>
                 <a href="help/mcp.html#crear-mcp-con-agente" target="_blank" rel="noopener noreferrer" class="settings-help-link" data-i18n="mcp_servers_create_help" data-i18n-href="mcp_servers_create_help_href">Añadir un MCP con el agente</a>
               </div>
-              <div id="mcp-servers-list" class="mcp-servers-list"></div>
+              <div id="mcp-servers-list" data-ref data-ref class="mcp-servers-list"></div>
             </div>
           </details>
 
           <!-- Tarjeta de Herramientas Locales del Servidor (plegable) -->
-          <details id="mcp-local-tools-card" class="mcp-status-card settings-collapsible-card" hidden>
+          <details id="mcp-local-tools-card" data-ref data-ref class="mcp-status-card settings-collapsible-card" hidden>
             <summary class="mcp-status-header settings-collapsible-summary">
               <div class="mcp-title-group">
                 <span class="mcp-header-icon">
@@ -865,11 +855,11 @@ zerochat</code></pre>
                 </span>
                 <strong data-i18n="mcp_tools_section_title">Herramientas locales del servidor</strong>
               </div>
-              <span id="mcp-local-tools-counter" class="mcp-tools-counter"></span>
+              <span id="mcp-local-tools-counter" data-ref data-ref class="mcp-tools-counter"></span>
               ${Icons.get('chevron-right', { size: 16, className: 'settings-collapsible-chevron' })}
             </summary>
             <div class="settings-collapsible-body">
-              <div id="mcp-tools-container" class="mcp-tools-container"></div>
+              <div id="mcp-tools-container" data-ref data-ref class="mcp-tools-container"></div>
             </div>
           </details>
         </div>
@@ -912,18 +902,18 @@ zerochat</code></pre>
                 </span>
                 <strong data-i18n="mcp_directory_rules_title">Directorios permitidos</strong>
               </div>
-              <span id="mcp-directory-rules-project" class="mcp-server-details" hidden></span>
+              <span id="mcp-directory-rules-project" data-ref data-ref class="mcp-server-details" hidden></span>
               ${Icons.get('chevron-right', { size: 16, className: 'settings-collapsible-chevron' })}
             </summary>
             <div class="settings-collapsible-body">
               <p class="label-hint mcp-section-hint" data-i18n="mcp_directory_rules_hint">Reglas de este proyecto, una por línea: R: para leer, W: para modificar y X: para ejecutar comandos (p. ej. RWX:./**, R:./docs/**; RWX:/** da acceso completo a disco). Se aplican cuando «Permitir todo» está desactivado, salvo en subcomandos autorizados por regla explícita. Usa * para un segmento y ** para subdirectorios.</p>
               <div class="form-field">
-                <textarea id="mcp-directory-rules" rows="4" spellcheck="false" data-i18n-aria-label="mcp_directory_rules_title" aria-label="Directorios permitidos"></textarea>
+                <textarea id="mcp-directory-rules" data-ref data-ref rows="4" spellcheck="false" data-i18n-aria-label="mcp_directory_rules_title" aria-label="Directorios permitidos"></textarea>
                 <div>
-                  <button type="button" id="btn-reset-directory-rules" class="btn-secondary" data-i18n="mcp_directory_rules_reset" hidden>Restablecer predeterminados</button>
+                  <button type="button" id="btn-reset-directory-rules" data-ref data-ref class="btn-secondary" data-i18n="mcp_directory_rules_reset" hidden>Restablecer predeterminados</button>
                 </div>
               </div>
-              <p id="mcp-directory-rules-error" class="label-hint" role="status" aria-live="polite"></p>
+              <p id="mcp-directory-rules-error" data-ref data-ref class="label-hint" role="status" aria-live="polite"></p>
             </div>
           </details>
 
@@ -941,12 +931,12 @@ zerochat</code></pre>
             <div class="settings-collapsible-body">
               <p class="label-hint mcp-section-hint" data-i18n="mcp_security_saved_auths_desc">Decisiones recordadas en esta sesión o de forma permanente, y servidores MCP de confianza.</p>
               <div class="settings-collapsible-actions">
-                <button type="button" id="btn-mcp-clear-auths" class="btn-danger-outline btn-mcp-clear-auths" hidden data-i18n-title="mcp_security_btn_clear_all" data-i18n-aria="mcp_security_btn_clear_all" title="Restablecer todas" aria-label="Restablecer todas">
+                <button type="button" id="btn-mcp-clear-auths" data-ref data-ref class="btn-danger-outline btn-mcp-clear-auths" hidden data-i18n-title="mcp_security_btn_clear_all" data-i18n-aria="mcp_security_btn_clear_all" title="Restablecer todas" aria-label="Restablecer todas">
                   <svg class="ui-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true"><use href="#icon-trash"></use></svg>
                   <span data-i18n="mcp_security_btn_clear_all">Restablecer todas</span>
                 </button>
               </div>
-              <div id="mcp-saved-auths-list" class="mcp-saved-auths-list"></div>
+              <div id="mcp-saved-auths-list" data-ref data-ref class="mcp-saved-auths-list"></div>
             </div>
           </details>
 

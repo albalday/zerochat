@@ -49,7 +49,7 @@ Done when: las refactorizaciones del hito están aplicadas, las pruebas aplicabl
 - [x] M123-T10 Declarar acciones de autorización en un solo punto, unificar vista de imágenes (web/RAG/MCP) y acciones de cabecera MCP en js/tool-cards.js (3A, 3B, 3C) (2026-12-26)
 - [x] M123-T11 Unificar recorrido e hidratación de imágenes navegador/runner, resolución única de claves en js/profile-repository.js, barrido único al borrar mensajes y prefijo confirmado en js/storage.js (4A, 4D, 4E, 4F) (2026-12-26)
 - [x] M123-T12 Retirar movimiento CSS anulado e is-new-message, mover preferencias laterales a sidebar.css limpiando selectores muertos y retirar box-sizing redundantes (1A, 1B, 1F) (2026-12-26)
-- [ ] M123-T13 Derivar referencias DOM con data-ref en js/app.js, simplificar selector de aviso en js/ui-dialogs.js, refactorizar notificaciones/secretos en js/ui-settings.js y transiciones en js/ui-project-panel.js (2A, 2B, 2D, 2E, 2F)
+- [x] M123-T13 Derivar referencias DOM con data-ref en js/app.js, simplificar selector de aviso en js/ui-dialogs.js, refactorizar notificaciones/secretos en js/ui-settings.js y transiciones en js/ui-project-panel.js (2A, 2B, 2D, 2E, 2F) (2026-12-26)
 - [ ] M123-T14 Declarar capacidades por diferencia, compartir lectura de catálogos y puntos de caché en js/providers.js, y unificar estadísticas de llamada en js/api.js (5B, 5C, 5D)
 - [ ] M123-T15 Unificar secuencia buildPayload en js/providers.js para compartir orden y decisiones comunes con Messages API (5A)
 - [ ] M123-T16 Simplificar ciclo de vida de Chromium con appPage en tests/browser/, respuestas rpcResult en test_mcp.js y limpieza use_patch en tests/infrastructure/py/ (8.1, 8.2, 8.3)

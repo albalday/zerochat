@@ -45,6 +45,16 @@
       }
     }
 
+    function applyButtonLabel(button, customText, defaultKey) {
+      if (customText) {
+        button.removeAttribute('data-i18n');
+        button.textContent = customText;
+      } else {
+        button.setAttribute('data-i18n', defaultKey);
+        button.textContent = translations.t(defaultKey);
+      }
+    }
+
     function render() {
       const notice = (store.get('ui').notices || [])[0];
       if (notice?.id === activeId) return;
@@ -54,10 +64,8 @@
         if (checkbox) checkbox.checked = false;
         if (checkboxContainer) checkboxContainer.hidden = true;
         renderItems(null);
-        accept.setAttribute('data-i18n', 'notice_accept');
-        accept.textContent = translations.t('notice_accept');
-        cancel.setAttribute('data-i18n', 'notice_cancel');
-        cancel.textContent = translations.t('notice_cancel');
+        applyButtonLabel(accept, null, 'notice_accept');
+        applyButtonLabel(cancel, null, 'notice_cancel');
         if (dialog.open) dialog.close();
         if (previousFocus?.isConnected) previousFocus.focus();
         previousFocus = null;
@@ -65,20 +73,8 @@
       }
       title.textContent = notice.title;
       message.textContent = notice.message;
-      if (notice.acceptText) {
-        accept.removeAttribute('data-i18n');
-        accept.textContent = notice.acceptText;
-      } else {
-        accept.setAttribute('data-i18n', 'notice_accept');
-        accept.textContent = translations.t('notice_accept');
-      }
-      if (notice.cancelText) {
-        cancel.removeAttribute('data-i18n');
-        cancel.textContent = notice.cancelText;
-      } else {
-        cancel.setAttribute('data-i18n', 'notice_cancel');
-        cancel.textContent = translations.t('notice_cancel');
-      }
+      applyButtonLabel(accept, notice.acceptText, 'notice_accept');
+      applyButtonLabel(cancel, notice.cancelText, 'notice_cancel');
       cancel.hidden = notice.mode === 'alert';
       input.hidden = notice.mode !== 'prompt';
       input.type = notice.inputType === 'password' ? 'password' : 'text';
@@ -115,7 +111,7 @@
     cancel.addEventListener('click', () => dismiss(false));
     dialog.addEventListener('cancel', event => { event.preventDefault(); dismiss(); });
     dialog.addEventListener('close', () => { if (!dialog.open) dismiss(); });
-    store.subscribe(s => JSON.stringify(s.ui.notices || []), render);
+    store.subscribe(s => s.ui.notices?.[0]?.id ?? null, render);
     render();
 
     function enqueue(message, options, mode, value) {

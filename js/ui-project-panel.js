@@ -696,87 +696,81 @@
         if (input) createBrowseFolder(elements, input.value);
       }
     });
+    const BROWSE_EDITORS = {
+      'project-browse-path-input': 'editPath',
+      'project-browse-new-name': 'newFolder'
+    };
+    const openBrowserView = (relocateFrom = '') => {
+      if (panelState.props?.busy || !panelState.props?.project?.cwd) return;
+      panelState.view = 'browse';
+      panelState.browse.editPath = false;
+      panelState.browse.newFolder = false;
+      panelState.browse.relocateFrom = relocateFrom;
+      panelState.browse.error = '';
+      panelState.browse.path = panelState.props.project.cwd;
+      panelState.browse.dirs = [];
+      panelState.browse.truncated = false;
+      renderCurrentView(elements);
+      loadBrowse(elements, panelState.props.project.cwd);
+    };
+    const toggleBrowseEditor = (field, inputSelector, selectText = false) => {
+      panelState.browse[field] = !panelState.browse[field];
+      renderCurrentView(elements);
+      if (panelState.browse[field]) {
+        const input = elements.projectModePanel.querySelector(inputSelector);
+        input?.focus();
+        if (selectText) input?.select();
+      }
+    };
     elements.projectModePanel.addEventListener('keydown', event => {
       if (event.key !== 'Escape') return;
-      if (event.target.id === 'project-browse-path-input' && panelState.browse.editPath) {
-        event.preventDefault();
-        event.stopPropagation();
-        panelState.browse.editPath = false;
-        renderCurrentView(elements);
-      } else if (event.target.id === 'project-browse-new-name' && panelState.browse.newFolder) {
-        event.preventDefault();
-        event.stopPropagation();
-        panelState.browse.newFolder = false;
-        renderCurrentView(elements);
-      }
+      const field = BROWSE_EDITORS[event.target.id];
+      if (!field || !panelState.browse[field]) return;
+      event.preventDefault();
+      event.stopPropagation();
+      panelState.browse[field] = false;
+      renderCurrentView(elements);
     });
     elements.projectModePanel.addEventListener('click', event => {
-      const relocatePath = event.target.closest('[data-project-relocate]')?.dataset.projectRelocate;
-      if (relocatePath) {
-        if (panelState.props?.busy || !panelState.props?.project?.cwd) return;
-        panelState.view = 'browse';
-        panelState.browse.editPath = false;
-        panelState.browse.newFolder = false;
-        panelState.browse.relocateFrom = relocatePath;
-        panelState.browse.error = '';
-        panelState.browse.path = panelState.props.project.cwd;
-        panelState.browse.dirs = [];
-        panelState.browse.truncated = false;
-        renderCurrentView(elements);
-        loadBrowse(elements, panelState.props.project.cwd);
+      const btn = event.target.closest('button');
+      if (!btn || !elements.projectModePanel.contains(btn)) return;
+      const ds = btn.dataset;
+      if (ds.projectRelocate) {
+        openBrowserView(ds.projectRelocate);
         return;
       }
-      const deletePath = event.target.closest('[data-project-delete]')?.dataset.projectDelete;
-      if (deletePath) {
-        if (panelState.props?.busy) return;
-        handlers.deleteProject?.(deletePath);
+      if (ds.projectDelete) {
+        if (!panelState.props?.busy) handlers.deleteProject?.(ds.projectDelete);
         return;
       }
-      const switchPath = event.target.closest('[data-project-switch]')?.dataset.projectSwitch;
-      if (switchPath) {
-        if (panelState.props?.busy) return;
-        handlers.selectDirectory?.(switchPath);
+      if (ds.projectSwitch) {
+        if (!panelState.props?.busy) handlers.selectDirectory?.(ds.projectSwitch);
         return;
       }
-      const browseTarget = event.target.closest('[data-browse-path], [data-browse-dir]');
-      if (browseTarget) {
-        loadBrowse(elements, browseTarget.dataset.browsePath ?? browseTarget.dataset.browseDir, { closeEdit: true });
+      if (ds.browsePath !== undefined || ds.browseDir !== undefined) {
+        loadBrowse(elements, ds.browsePath ?? ds.browseDir, { closeEdit: true });
         return;
       }
-      const filesTarget = event.target.closest('[data-files-crumb], [data-files-dir]');
-      if (filesTarget) {
-        loadFiles(elements, filesTarget.dataset.filesCrumb ?? filesTarget.dataset.filesDir);
+      if (ds.filesCrumb !== undefined || ds.filesDir !== undefined) {
+        loadFiles(elements, ds.filesCrumb ?? ds.filesDir);
         return;
       }
-      const filesOpen = event.target.closest('[data-files-open]');
-      if (filesOpen) {
-        openFileEntry(elements, filesOpen.dataset.filesOpen);
+      if (ds.filesOpen !== undefined) {
+        openFileEntry(elements, ds.filesOpen);
         return;
       }
-      const filesDownload = event.target.closest('[data-files-download]');
-      if (filesDownload) {
-        downloadFileEntry(elements, filesDownload.dataset.filesDownload);
+      if (ds.filesDownload !== undefined) {
+        downloadFileEntry(elements, ds.filesDownload);
         return;
       }
-      const filesDelete = event.target.closest('[data-files-delete]');
-      if (filesDelete) {
-        deleteFileEntry(elements, filesDelete.dataset.filesDelete, filesDelete.dataset.filesDeleteDir === 'true');
+      if (ds.filesDelete !== undefined) {
+        deleteFileEntry(elements, ds.filesDelete, ds.filesDeleteDir === 'true');
         return;
       }
-      const action = event.target.closest('[data-project-action]')?.dataset.projectAction;
+      const action = ds.projectAction;
       if (!action) return;
       if (action === 'openBrowser') {
-        if (panelState.props?.busy || !panelState.props?.project?.cwd) return;
-        panelState.view = 'browse';
-        panelState.browse.editPath = false;
-        panelState.browse.newFolder = false;
-        panelState.browse.relocateFrom = '';
-        panelState.browse.error = '';
-        panelState.browse.path = panelState.props.project.cwd;
-        panelState.browse.dirs = [];
-        panelState.browse.truncated = false;
-        renderCurrentView(elements);
-        loadBrowse(elements, panelState.props.project.cwd);
+        openBrowserView('');
         return;
       }
       if (action === 'backToOverview') {
@@ -786,38 +780,24 @@
         return;
       }
       if (action === 'toggleBrowsePathEdit') {
-        panelState.browse.editPath = !panelState.browse.editPath;
-        renderCurrentView(elements);
-        if (panelState.browse.editPath) {
-          const input = elements.projectModePanel.querySelector('#project-browse-path-input');
-          input?.focus();
-          input?.select();
-        }
+        toggleBrowseEditor('editPath', '#project-browse-path-input', true);
         return;
       }
       if (action === 'toggleNewFolder') {
-        panelState.browse.newFolder = !panelState.browse.newFolder;
-        renderCurrentView(elements);
-        if (panelState.browse.newFolder) elements.projectModePanel.querySelector('#project-browse-new-name')?.focus();
+        toggleBrowseEditor('newFolder', '#project-browse-new-name');
         return;
       }
       if (action === 'useBrowsedFolder') {
         const chosen = panelState.browse.path;
         const relocateFrom = panelState.browse.relocateFrom;
-        if (relocateFrom) {
-          if (!chosen || chosen === relocateFrom || panelState.props?.busy) return;
-          Promise.resolve(handlers.relocateProject?.(relocateFrom, chosen)).then(result => {
-            if (result?.ok && isOpen(elements) && panelState.view === 'browse') {
-              panelState.browse.relocateFrom = '';
-              panelState.view = 'overview';
-              renderCurrentView(elements);
-            }
-          });
-          return;
-        }
-        if (!chosen || chosen === panelState.props?.project?.cwd || panelState.props?.busy) return;
-        Promise.resolve(handlers.selectDirectory?.(chosen)).then(result => {
+        const current = relocateFrom || panelState.props?.project?.cwd;
+        if (!chosen || chosen === current || panelState.props?.busy) return;
+        const pending = relocateFrom
+          ? handlers.relocateProject?.(relocateFrom, chosen)
+          : handlers.selectDirectory?.(chosen);
+        Promise.resolve(pending).then(result => {
           if (result?.ok && isOpen(elements) && panelState.view === 'browse') {
+            if (relocateFrom) panelState.browse.relocateFrom = '';
             panelState.view = 'overview';
             renderCurrentView(elements);
           }

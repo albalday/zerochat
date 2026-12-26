@@ -96,24 +96,24 @@
   </svg>
 
   <!-- Barra Lateral Izquierda: Chats y Configuración -->
-  <aside id="chat-sidebar" class="chat-sidebar" aria-label="Chats y Configuración" data-i18n-aria="sidebar_title">
-    <div id="sidebar-view-chat" class="sidebar-view sidebar-view-chat">
+  <aside id="chat-sidebar" data-ref data-ref class="chat-sidebar" aria-label="Chats y Configuración" data-i18n-aria="sidebar_title">
+    <div id="sidebar-view-chat" data-ref data-ref class="sidebar-view sidebar-view-chat">
       <div class="sidebar-header">
         <div class="sidebar-header-top">
           <div class="sidebar-header-actions">
-            <button type="button" id="btn-close-sidebar" class="btn-sidebar-icon btn-sidebar-close" data-i18n-title="btn_close_sidebar_title" title="Cerrar barra lateral" aria-label="Cerrar">
+            <button type="button" id="btn-close-sidebar" data-ref data-ref class="btn-sidebar-icon btn-sidebar-close" data-i18n-title="btn_close_sidebar_title" title="Cerrar barra lateral" aria-label="Cerrar">
               <svg class="ui-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor"><use href="#icon-close"></use></svg>
             </button>
-            <button type="button" id="btn-open-settings" class="btn-sidebar-icon" data-i18n-title="btn_settings_title" title="Abrir configuración de API y Modelo" aria-label="Configuración">
+            <button type="button" id="btn-open-settings" data-ref data-ref class="btn-sidebar-icon" data-i18n-title="btn_settings_title" title="Abrir configuración de API y Modelo" aria-label="Configuración">
               <svg class="ui-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor"><use href="#icon-settings"></use></svg>
             </button>
-            <button type="button" id="btn-open-connection" class="btn-sidebar-icon" data-status="disconnected" title="Conexión con el servidor local: Desconectado" aria-label="Conexión con el servidor local: Desconectado">
+            <button type="button" id="btn-open-connection" data-ref data-ref class="btn-sidebar-icon" data-status="disconnected" title="Conexión con el servidor local: Desconectado" aria-label="Conexión con el servidor local: Desconectado">
               <span class="connection-icon">
                 <svg class="ui-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor"><use href="#icon-plug"></use></svg>
                 <span class="connection-status-dot" aria-hidden="true"></span>
               </span>
             </button>
-            <a id="btn-sidebar-new-tab" class="btn-sidebar-icon" href="" target="_blank" rel="noopener" data-i18n-title="btn_open_new_tab_title" data-i18n-aria="btn_open_new_tab_title" title="Abrir ZeroChat en una nueva pestaña" aria-label="Abrir ZeroChat en una nueva pestaña">
+            <a id="btn-sidebar-new-tab" data-ref data-ref class="btn-sidebar-icon" href="" target="_blank" rel="noopener" data-i18n-title="btn_open_new_tab_title" data-i18n-aria="btn_open_new_tab_title" title="Abrir ZeroChat en una nueva pestaña" aria-label="Abrir ZeroChat en una nueva pestaña">
               <svg class="ui-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor"><use href="#icon-external-link"></use></svg>
             </a>
           </div>
@@ -122,14 +122,14 @@
 
       <div class="sidebar-search-box">
         <svg class="ui-icon sidebar-search-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor"><use href="#icon-search"></use></svg>
-        <input type="text" id="sidebar-search-input" class="sidebar-search-input" data-i18n-placeholder="sidebar_search_placeholder" placeholder="Buscar en historial...">
+        <input type="text" id="sidebar-search-input" data-ref data-ref class="sidebar-search-input" data-i18n-placeholder="sidebar_search_placeholder" placeholder="Buscar en historial...">
       </div>
       <div class="sidebar-history-filters">
-        <div id="sidebar-history-switch" class="sidebar-history-switch" role="group" data-i18n-aria="sidebar_history_label" aria-label="Historial a mostrar" hidden>
+        <div id="sidebar-history-switch" data-ref data-ref class="sidebar-history-switch" role="group" data-i18n-aria="sidebar_history_label" aria-label="Historial a mostrar" hidden>
           <button type="button" data-history="user" aria-pressed="true" data-i18n="sidebar_history_user">Chats</button>
           <button type="button" data-history="agents" aria-pressed="false" data-i18n="sidebar_history_agents">Agentes</button>
         </div>
-        <select id="sidebar-project-filter" class="sidebar-project-filter" data-i18n-aria="sidebar_project_filter_label" aria-label="Conversaciones a mostrar">
+        <select id="sidebar-project-filter" data-ref data-ref class="sidebar-project-filter" data-i18n-aria="sidebar_project_filter_label" aria-label="Conversaciones a mostrar">
           <option value="current">Este proyecto</option>
           <option value="none">general</option>
           <option value="all" data-i18n="sidebar_project_all">Todos los proyectos</option>
@@ -137,34 +137,34 @@
         </select>
       </div>
 
-      <div id="sidebar-chats-list" class="sidebar-chats-list">
+      <div id="sidebar-chats-list" data-ref data-ref class="sidebar-chats-list">
         <!-- Lista de chats generada dinámicamente -->
       </div>
-      <div id="sidebar-search-status" class="sidebar-search-status" role="status" aria-live="polite" hidden></div>
+      <div id="sidebar-search-status" data-ref data-ref class="sidebar-search-status" role="status" aria-live="polite" hidden></div>
 
       <div class="sidebar-footer">
-        <button type="button" id="btn-import-chat-file" class="btn-sidebar-footer" data-i18n-title="btn_import_chat_title" data-i18n-aria="btn_import_chat" title="Importar conversación desde archivo JSON" aria-label="Importar">
+        <button type="button" id="btn-import-chat-file" data-ref data-ref class="btn-sidebar-footer" data-i18n-title="btn_import_chat_title" data-i18n-aria="btn_import_chat" title="Importar conversación desde archivo JSON" aria-label="Importar">
           <svg class="ui-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor"><use href="#icon-upload"></use></svg>
         </button>
-        <input type="file" id="import-json-input" accept=".json" hidden>
-        <button type="button" id="btn-sync-chats" class="btn-sidebar-footer" data-i18n-title="btn_sync_chats_title" data-i18n-aria="btn_sync_chats" title="Sincronizar conversaciones con el servidor local" aria-label="Sincronizar" hidden>
+        <input type="file" id="import-json-input" data-ref data-ref accept=".json" hidden>
+        <button type="button" id="btn-sync-chats" data-ref data-ref class="btn-sidebar-footer" data-i18n-title="btn_sync_chats_title" data-i18n-aria="btn_sync_chats" title="Sincronizar conversaciones con el servidor local" aria-label="Sincronizar" hidden>
           <svg class="ui-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor"><use href="#icon-refresh"></use></svg>
         </button>
-        <button type="button" id="btn-delete-all-chats" class="btn-sidebar-footer btn-sidebar-danger" data-i18n-title="btn_delete_all_chats_title" data-i18n-aria="btn_delete_all_chats" title="Eliminar las conversaciones del conjunto seleccionado" aria-label="Borrar conversaciones">
+        <button type="button" id="btn-delete-all-chats" data-ref data-ref class="btn-sidebar-footer btn-sidebar-danger" data-i18n-title="btn_delete_all_chats_title" data-i18n-aria="btn_delete_all_chats" title="Eliminar las conversaciones del conjunto seleccionado" aria-label="Borrar conversaciones">
           <svg class="ui-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor"><use href="#icon-trash"></use></svg>
         </button>
       </div>
     </div>
 
-    <div id="sidebar-view-settings" class="sidebar-view sidebar-view-settings" hidden>
+    <div id="sidebar-view-settings" data-ref data-ref class="sidebar-view sidebar-view-settings" hidden>
       <div class="sidebar-header sidebar-settings-header">
         <div class="sidebar-header-top">
           <div class="sidebar-header-actions sidebar-settings-header-actions">
-            <button type="button" id="btn-sidebar-back-to-chats" class="btn-sidebar-back" data-i18n-title="btn_back_to_chats" data-i18n-aria="btn_back_to_chats" title="Volver al historial" aria-label="Volver al historial">
+            <button type="button" id="btn-sidebar-back-to-chats" data-ref data-ref class="btn-sidebar-back" data-i18n-title="btn_back_to_chats" data-i18n-aria="btn_back_to_chats" title="Volver al historial" aria-label="Volver al historial">
               <svg class="ui-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor"><use href="#icon-arrow-left"></use></svg>
               <span data-i18n="sidebar_settings_title">Configuración</span>
             </button>
-            <button type="button" id="btn-close-sidebar-settings" class="btn-sidebar-icon btn-sidebar-close" data-i18n-title="btn_close_sidebar_title" title="Cerrar barra lateral" aria-label="Cerrar">
+            <button type="button" id="btn-close-sidebar-settings" data-ref data-ref class="btn-sidebar-icon btn-sidebar-close" data-i18n-title="btn_close_sidebar_title" title="Cerrar barra lateral" aria-label="Cerrar">
               <svg class="ui-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor"><use href="#icon-close"></use></svg>
             </button>
           </div>
@@ -223,7 +223,7 @@
 
         <!-- Bloque de entorno del proyecto activo -->
         <div class="sidebar-settings-project-group">
-          <div class="sidebar-settings-group-label sidebar-settings-project-label" id="sidebar-settings-project-label">Proyecto: general</div>
+          <div class="sidebar-settings-group-label sidebar-settings-project-label" id="sidebar-settings-project-label" data-ref data-ref>Proyecto: general</div>
           <button type="button" class="sidebar-settings-item" data-section="tools">
             <span class="settings-item-icon">
               <svg class="ui-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor"><use href="#icon-wrench"></use></svg>
@@ -274,7 +274,7 @@
       </nav>
 
       <div id="sidebar-settings-footer" class="sidebar-footer sidebar-settings-footer">
-        <button type="button" id="btn-clear-all-data" class="btn-sidebar-settings-clear" data-i18n-title="btn_clear_all_data_title" title="Borrar todas las cookies, sesiones y configuraciones locales">
+        <button type="button" id="btn-clear-all-data" data-ref data-ref class="btn-sidebar-settings-clear" data-i18n-title="btn_clear_all_data_title" title="Borrar todas las cookies, sesiones y configuraciones locales">
           <svg class="ui-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor"><use href="#icon-trash"></use></svg>
           <span data-i18n="btn_clear_all_data">Borrar todo</span>
         </button>
@@ -285,14 +285,14 @@
 
 
   <!-- Contenedor Principal del Chat (Usa todo el alto de la página: 100vh) -->
-  <main id="chat-container" class="chat-container">
+  <main id="chat-container" data-ref data-ref class="chat-container">
     <!-- Barra Superior / Header estilo ChatGPT & Gemini -->
     <header class="app-header">
       <div class="header-left">
-        <button type="button" id="btn-toggle-sidebar" class="btn-header-icon" data-i18n-title="btn_sidebar_title" title="Chats y Configuración" aria-label="Chats y Configuración" hidden>
+        <button type="button" id="btn-toggle-sidebar" data-ref data-ref class="btn-header-icon" data-i18n-title="btn_sidebar_title" title="Chats y Configuración" aria-label="Chats y Configuración" hidden>
           <svg class="ui-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor"><use href="#icon-menu"></use></svg>
         </button>
-        <button type="button" id="btn-sidebar-new-chat" class="btn-header-icon" data-i18n-title="btn_new_chat_sidebar_title" data-i18n-aria="btn_new_chat_sidebar_title" title="Crear nueva conversación" aria-label="Crear nueva conversación">
+        <button type="button" id="btn-sidebar-new-chat" data-ref data-ref class="btn-header-icon" data-i18n-title="btn_new_chat_sidebar_title" data-i18n-aria="btn_new_chat_sidebar_title" title="Crear nueva conversación" aria-label="Crear nueva conversación">
           <svg class="ui-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor"><use href="#icon-square-pen"></use></svg>
           <span class="sr-only" data-i18n="chat_untitled">Nueva conversación</span>
         </button>
@@ -300,32 +300,32 @@
 
       <div class="header-center">
         <!-- Selector de Perfil Activo (movido desde el compositor) -->
-        <div id="header-profile-menu" class="header-profile-menu">
-          <button type="button" id="active-profile-trigger" class="header-profile-trigger" aria-haspopup="dialog" aria-expanded="false" aria-controls="active-profile-popover" data-i18n-title="profile_badge_title" title="Perfil activo">
-            <span id="active-profile-name" class="header-profile-name">Sin perfil</span>
+        <div id="header-profile-menu" data-ref data-ref class="header-profile-menu">
+          <button type="button" id="active-profile-trigger" data-ref data-ref class="header-profile-trigger" aria-haspopup="dialog" aria-expanded="false" aria-controls="active-profile-popover" data-i18n-title="profile_badge_title" title="Perfil activo">
+            <span id="active-profile-name" data-ref data-ref class="header-profile-name">Sin perfil</span>
             <span class="profile-chevron"><svg class="ui-icon" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor"><use href="#icon-chevron-up"></use></svg></span>
           </button>
         </div>
-        <span id="header-readonly-badge" class="header-readonly-badge" hidden>
+        <span id="header-readonly-badge" data-ref data-ref class="header-readonly-badge" hidden>
           <svg class="ui-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true"><use href="#icon-bot"></use></svg>
           <span class="header-readonly-label" data-i18n="agent_supervision_placeholder">Solo lectura</span>
         </span>
       </div>
 
       <div class="header-right">
-        <button type="button" id="btn-project" class="btn-header-icon btn-header-project" aria-haspopup="dialog" aria-expanded="false" aria-controls="project-modal" title="Proyecto">
+        <button type="button" id="btn-project" data-ref data-ref class="btn-header-icon btn-header-project" aria-haspopup="dialog" aria-expanded="false" aria-controls="project-modal" title="Proyecto">
           <svg class="ui-icon project-icon-online" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true"><use href="#icon-folder"></use></svg>
           <svg class="ui-icon project-icon-offline" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true"><use href="#icon-folder-off"></use></svg>
-          <span id="project-button-name" class="header-project-name" data-i18n="project_offline_label">Sin conexión</span>
+          <span id="project-button-name" data-ref data-ref class="header-project-name" data-i18n="project_offline_label">Sin conexión</span>
         </button>
-        <button type="button" id="btn-toggle-debug" class="btn-header-icon btn-debug-toggle" data-i18n-title="btn_logs_title" title="Abrir panel lateral de logs y depuración" aria-label="Abrir panel lateral de logs" aria-controls="debug-panel">
+        <button type="button" id="btn-toggle-debug" data-ref data-ref class="btn-header-icon btn-debug-toggle" data-i18n-title="btn_logs_title" title="Abrir panel lateral de logs y depuración" aria-label="Abrir panel lateral de logs" aria-controls="debug-panel">
           <svg class="ui-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor"><use href="#icon-search"></use></svg>
         </button>
       </div>
     </header>
-    <div id="messages-list" class="messages-list">
+    <div id="messages-list" data-ref data-ref class="messages-list">
       <!-- Estado de Bienvenida inicial -->
-      <div id="welcome-banner" class="welcome-banner">
+      <div id="welcome-banner" data-ref data-ref class="welcome-banner">
         <div class="welcome-icon">
           <svg class="ui-icon" width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor"><use href="#icon-terminal"></use></svg>
         </div>
@@ -333,9 +333,9 @@
         <p class="welcome-desc" data-i18n="welcome_desc">
           Entorno conversacional y agente autónomo local.
         </p>
-        <div id="welcome-project" class="welcome-status-badge">
+        <div id="welcome-project" data-ref data-ref class="welcome-status-badge">
           <span class="status-dot"></span>
-          <span id="welcome-project-text">Sin proyecto · Modo proyecto: activado</span>
+          <span id="welcome-project-text" data-ref data-ref>Sin proyecto · Modo proyecto: activado</span>
         </div>
         <a id="welcome-help-link" class="welcome-status-badge welcome-help-link" href="help/index.html" target="_blank" rel="noopener noreferrer" data-i18n-title="welcome_help_title" data-i18n-href="welcome_help_href" title="Abrir centro de ayuda y documentación online">
           <svg class="ui-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor"><use href="#icon-help-circle"></use></svg>
@@ -349,55 +349,55 @@
 
     <!-- Barra de entrada inferior -->
     <div class="chat-input-wrapper">
-      <button type="button" id="btn-scroll-bottom" class="btn-scroll-bottom" hidden data-i18n-title="btn_scroll_bottom_title" data-i18n-aria="btn_scroll_bottom_title" title="Ir al final de la conversación" aria-label="Ir al final de la conversación">
+      <button type="button" id="btn-scroll-bottom" data-ref data-ref class="btn-scroll-bottom" hidden data-i18n-title="btn_scroll_bottom_title" data-i18n-aria="btn_scroll_bottom_title" title="Ir al final de la conversación" aria-label="Ir al final de la conversación">
         <svg class="ui-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor"><use href="#icon-arrow-down"></use></svg>
       </button>
       <div class="composer-stack">
-        <div id="plan-card" class="composer-card composer-card-plan" role="region" data-i18n-aria="plan_card_title" aria-label="Plan" hidden>
-          <button type="button" id="btn-toggle-plan" class="composer-card-toggle" aria-expanded="true" aria-controls="plan-card-list">
+        <div id="plan-card" data-ref data-ref class="composer-card composer-card-plan" role="region" data-i18n-aria="plan_card_title" aria-label="Plan" hidden>
+          <button type="button" id="btn-toggle-plan" data-ref data-ref class="composer-card-toggle" aria-expanded="true" aria-controls="plan-card-list">
             <svg class="ui-icon composer-card-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true"><use href="#icon-check-circle"></use></svg>
-            <span id="plan-card-title" class="composer-card-title" data-i18n="plan_card_title">Plan</span>
-            <span id="plan-card-summary" class="composer-card-summary"></span>
+            <span id="plan-card-title" data-ref data-ref class="composer-card-title" data-i18n="plan_card_title">Plan</span>
+            <span id="plan-card-summary" data-ref data-ref class="composer-card-summary"></span>
             <svg class="ui-icon composer-card-chevron" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true"><use href="#icon-chevron-up"></use></svg>
           </button>
-          <ul id="plan-card-list" class="plan-items-list composer-plan-list"></ul>
+          <ul id="plan-card-list" data-ref data-ref class="plan-items-list composer-plan-list"></ul>
         </div>
-        <div id="agent-supervision-notice" class="composer-card composer-card-info" role="status" hidden>
+        <div id="agent-supervision-notice" data-ref data-ref class="composer-card composer-card-info" role="status" hidden>
           <svg class="ui-icon composer-card-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true"><use href="#icon-bot"></use></svg>
-          <span id="agent-supervision-text"></span>
-          <button type="button" id="btn-stop-agent" class="btn-danger-outline composer-card-stop" hidden data-i18n-title="agent_supervision_stop_title" title="Detener la ejecución del agente">
+          <span id="agent-supervision-text" data-ref data-ref></span>
+          <button type="button" id="btn-stop-agent" data-ref data-ref class="btn-danger-outline composer-card-stop" hidden data-i18n-title="agent_supervision_stop_title" title="Detener la ejecución del agente">
             <svg class="ui-icon" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true"><use href="#icon-stop"></use></svg>
             <span data-i18n="agent_supervision_stop">Detener</span>
           </button>
         </div>
-        <div id="attention-notice" class="composer-card composer-card-warning attention-notice" role="status" hidden>
+        <div id="attention-notice" data-ref data-ref class="composer-card composer-card-warning attention-notice" role="status" hidden>
           <svg class="ui-icon composer-card-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true"><use href="#icon-help-circle"></use></svg>
-          <span id="attention-notice-text"></span>
-          <button type="button" id="btn-dismiss-attention" class="btn-close-popover composer-card-dismiss" data-i18n-title="attention_notice_dismiss" data-i18n-aria="attention_notice_dismiss" title="Ocultar aviso" aria-label="Ocultar aviso">
+          <span id="attention-notice-text" data-ref data-ref></span>
+          <button type="button" id="btn-dismiss-attention" data-ref data-ref class="btn-close-popover composer-card-dismiss" data-i18n-title="attention_notice_dismiss" data-i18n-aria="attention_notice_dismiss" title="Ocultar aviso" aria-label="Ocultar aviso">
             <svg class="ui-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true"><use href="#icon-close"></use></svg>
           </button>
         </div>
       </div>
       <!-- Previsualización de archivos adjuntos -->
-      <div id="attachments-container" class="attachments-container" hidden></div>
+      <div id="attachments-container" data-ref data-ref class="attachments-container" hidden></div>
 
 
 
-      <form id="chat-form" class="chat-input-container">
+      <form id="chat-form" data-ref data-ref class="chat-input-container">
         <!-- Input oculto para selección de archivos -->
-        <input type="file" id="file-input" multiple accept=".pdf,.docx,.docm,.xlsx,.xlsm,.pptx,.pptm,.odt,.ods,.odp,.doc,.xls,.ppt,.txt,.md,.json,.js,.ts,.py,.html,.css,.csv,.tsv,.xml,.yaml,.yml,.c,.cpp,.h,.java,.sql,.sh,.rs,.go,.php,image/*" hidden>
+        <input type="file" id="file-input" data-ref data-ref multiple accept=".pdf,.docx,.docm,.xlsx,.xlsm,.pptx,.pptm,.odt,.ods,.odp,.doc,.xls,.ppt,.txt,.md,.json,.js,.ts,.py,.html,.css,.csv,.tsv,.xml,.yaml,.yml,.c,.cpp,.h,.java,.sql,.sh,.rs,.go,.php,image/*" hidden>
 
         <!-- Zona Superior: Textarea de ancho completo -->
         <div class="composer-top-row">
           <textarea
-            id="user-input"
+            id="user-input" data-ref data-ref
             class="chat-textarea"
             rows="1"
             data-i18n-placeholder="input_placeholder"
             placeholder="Escribe un mensaje..."
             required
           ></textarea>
-          <div id="generation-status" class="generation-status" aria-live="polite" hidden>
+          <div id="generation-status" data-ref data-ref class="generation-status" aria-live="polite" hidden>
             <svg class="ui-icon generation-status-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor"><use href="#icon-spinner"></use></svg>
             <span class="generation-status-text"></span>
             <progress class="generation-status-progress" max="100" value="0" hidden></progress>
@@ -408,18 +408,18 @@
         <div class="composer-bottom-row">
           <div class="composer-controls-left">
             <!-- Botón para adjuntar archivos -->
-            <button type="button" id="btn-attach-file" class="btn-attach btn-composer-icon-btn" data-i18n-title="btn_attach_title" data-i18n-aria="btn_attach_title" title="Adjuntar archivos (PDF, código, texto, imágenes)" aria-label="Adjuntar archivos">
+            <button type="button" id="btn-attach-file" data-ref data-ref class="btn-attach btn-composer-icon-btn" data-i18n-title="btn_attach_title" data-i18n-aria="btn_attach_title" title="Adjuntar archivos (PDF, código, texto, imágenes)" aria-label="Adjuntar archivos">
               <svg class="ui-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor"><use href="#icon-paperclip"></use></svg>
             </button>
 
             <!-- Control de Nivel de Razonamiento (Thinking) -->
             <div class="reasoning-control-wrapper">
-              <button type="button" id="btn-reasoning" class="btn-composer-chip btn-reasoning" aria-haspopup="dialog" aria-expanded="false" aria-controls="reasoning-modal" aria-labelledby="reasoning-button-name reasoning-label reasoning-subagents-label" title="Nivel de esfuerzo de razonamiento (Medio por defecto)">
+              <button type="button" id="btn-reasoning" data-ref data-ref class="btn-composer-chip btn-reasoning" aria-haspopup="dialog" aria-expanded="false" aria-controls="reasoning-modal" aria-labelledby="reasoning-button-name reasoning-label reasoning-subagents-label" title="Nivel de esfuerzo de razonamiento (Medio por defecto)">
                 <svg class="ui-icon reasoning-gauge" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 15a8 8 0 0 1 16 0"></path><path d="M6.5 15h11"></path><g id="reasoning-gauge-needle"><path d="M12 15 12 7"></path><circle cx="12" cy="15" r="1.2" fill="currentColor" stroke="none"></circle></g></svg>
-                <svg id="reasoning-subagents-badge" class="ui-icon reasoning-subagents-badge" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true" hidden><use href="#icon-bot"></use></svg>
+                <svg id="reasoning-subagents-badge" data-ref data-ref class="ui-icon reasoning-subagents-badge" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true" hidden><use href="#icon-bot"></use></svg>
                 <span id="reasoning-button-name" class="composer-visually-hidden" data-i18n="reasoning_menu_title">Nivel de Razonamiento</span>
-                <span id="reasoning-label" class="reasoning-label">None</span>
-                <span id="reasoning-subagents-label" class="composer-visually-hidden"></span>
+                <span id="reasoning-label" data-ref data-ref class="reasoning-label">None</span>
+                <span id="reasoning-subagents-label" data-ref data-ref class="composer-visually-hidden"></span>
               </button>
             </div>
 
@@ -431,19 +431,19 @@
 
           <div class="composer-actions-right input-actions">
             <div class="context-hub-wrapper">
-              <button type="button" id="connection-tokens-badge" class="composer-telemetry-btn" hidden aria-expanded="false" aria-haspopup="dialog" data-i18n-title="context_hub_btn_title" title="Métricas de Contexto y Tokens de la conversación">
-                <span id="connection-tokens-text" class="composer-tokens-text">0 / 128k</span>
-                <span id="context-hub-cache-pill" class="composer-tokens-cache" hidden title="Tokens en caché"><svg class="ui-icon" width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor"><use href="#icon-zap"></use></svg><span id="context-hub-cache-val">0</span></span>
+              <button type="button" id="connection-tokens-badge" data-ref data-ref class="composer-telemetry-btn" hidden aria-expanded="false" aria-haspopup="dialog" data-i18n-title="context_hub_btn_title" title="Métricas de Contexto y Tokens de la conversación">
+                <span id="connection-tokens-text" data-ref data-ref class="composer-tokens-text">0 / 128k</span>
+                <span id="context-hub-cache-pill" data-ref data-ref class="composer-tokens-cache" hidden title="Tokens en caché"><svg class="ui-icon" width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor"><use href="#icon-zap"></use></svg><span id="context-hub-cache-val" data-ref data-ref>0</span></span>
               </button>
 
               <!-- Popover Flotante de Métricas Detalladas -->
-              <div id="context-hub-popover" class="context-hub-popover" hidden role="dialog" aria-modal="false" aria-label="Métricas de Contexto y Tokens">
+              <div id="context-hub-popover" data-ref data-ref class="context-hub-popover" hidden role="dialog" aria-modal="false" aria-label="Métricas de Contexto y Tokens">
                 <div class="context-popover-header">
                   <div class="context-popover-title">
                     <svg class="ui-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor"><use href="#icon-help-circle"></use></svg>
                     <span data-i18n="context_hub_title">Métricas de Contexto y Tokens</span>
                   </div>
-                  <button type="button" id="btn-close-context-popover" class="btn-close-popover" aria-label="Cerrar">
+                  <button type="button" id="btn-close-context-popover" data-ref data-ref class="btn-close-popover" aria-label="Cerrar">
                     <svg class="ui-icon" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor"><use href="#icon-close"></use></svg>
                   </button>
                 </div>
@@ -452,29 +452,29 @@
                 <div class="context-popover-section">
                   <div class="context-section-title" data-i18n="context_section_global">Ventana de Contexto Global</div>
                   <div class="context-progress-bar-container">
-                    <div id="context-progress-bar" class="context-progress-bar"></div>
+                    <div id="context-progress-bar" data-ref data-ref class="context-progress-bar"></div>
                   </div>
                   <div class="context-metrics-grid">
                     <div class="context-metric-item">
                       <span class="context-metric-label" data-i18n="context_metric_used">Usado</span>
-                      <span id="context-metric-used-val" class="context-metric-val">0 tok</span>
+                      <span id="context-metric-used-val" data-ref data-ref class="context-metric-val">0 tok</span>
                     </div>
                     <div class="context-metric-item">
                       <span class="context-metric-label" data-i18n="context_metric_limit">Capacidad</span>
-                      <span id="context-metric-limit-val" class="context-metric-val">128,000</span>
+                      <span id="context-metric-limit-val" data-ref data-ref class="context-metric-val">128,000</span>
                     </div>
                     <div class="context-metric-item">
                       <span class="context-metric-label" data-i18n="context_metric_free">Disponible</span>
-                      <span id="context-metric-free-val" class="context-metric-val">128,000</span>
+                      <span id="context-metric-free-val" data-ref data-ref class="context-metric-val">128,000</span>
                     </div>
                     <div class="context-metric-item">
                       <span class="context-metric-label" data-i18n="context_metric_status">Estado</span>
-                      <span id="context-metric-status-val" class="context-metric-val status-ok">Óptimo</span>
+                      <span id="context-metric-status-val" data-ref data-ref class="context-metric-val status-ok">Óptimo</span>
                     </div>
                   </div>
                   <div class="context-limit-control">
-                    <span id="context-limit-source" class="context-limit-source"></span>
-                    <button type="button" id="btn-compact-context" class="btn-secondary btn-compact-context" data-i18n="context_compact_btn" data-i18n-title="context_compact_title" title="Resume los turnos anteriores para liberar contexto; el último turno se conserva tal cual">Compactar</button>
+                    <span id="context-limit-source" data-ref data-ref class="context-limit-source"></span>
+                    <button type="button" id="btn-compact-context" data-ref data-ref class="btn-secondary btn-compact-context" data-i18n="context_compact_btn" data-i18n-title="context_compact_title" title="Resume los turnos anteriores para liberar contexto; el último turno se conserva tal cual">Compactar</button>
                   </div>
                 </div>
 
@@ -484,11 +484,11 @@
                   <div class="context-metrics-grid">
                     <div class="context-metric-item">
                       <span class="context-metric-label" data-i18n="context_metric_cached_read">Leídos (Ahorro)</span>
-                      <span id="context-metric-cached-read-val" class="context-metric-val accent">0 tok</span>
+                      <span id="context-metric-cached-read-val" data-ref data-ref class="context-metric-val accent">0 tok</span>
                     </div>
                     <div class="context-metric-item">
                       <span class="context-metric-label" data-i18n="context_metric_cached_write">Escritos en caché</span>
-                      <span id="context-metric-cached-write-val" class="context-metric-val">0 tok</span>
+                      <span id="context-metric-cached-write-val" data-ref data-ref class="context-metric-val">0 tok</span>
                     </div>
                   </div>
                 </div>
@@ -499,69 +499,69 @@
                   <div class="context-metrics-grid">
                     <div class="context-metric-item">
                       <span class="context-metric-label" data-i18n="context_metric_turn_prompt">Entrada (Prompt)</span>
-                      <span id="context-metric-turn-prompt-val" class="context-metric-val">0 tok</span>
+                      <span id="context-metric-turn-prompt-val" data-ref data-ref class="context-metric-val">0 tok</span>
                     </div>
                     <div class="context-metric-item">
                       <span class="context-metric-label" data-i18n="context_metric_turn_completion">Salida (Respuesta)</span>
-                      <span id="context-metric-turn-completion-val" class="context-metric-val">0 tok</span>
+                      <span id="context-metric-turn-completion-val" data-ref data-ref class="context-metric-val">0 tok</span>
                     </div>
                     <div class="context-metric-item">
                       <span class="context-metric-label" data-i18n="context_metric_turn_reasoning">Razonamiento</span>
-                      <span id="context-metric-turn-reasoning-val" class="context-metric-val">-</span>
+                      <span id="context-metric-turn-reasoning-val" data-ref data-ref class="context-metric-val">-</span>
                     </div>
                     <div class="context-metric-item">
                       <span class="context-metric-label" data-i18n="context_metric_turn_time">Tiempo</span>
-                      <span id="context-metric-turn-time-val" class="context-metric-val">-</span>
+                      <span id="context-metric-turn-time-val" data-ref data-ref class="context-metric-val">-</span>
                     </div>
                     <div class="context-metric-item">
                       <span class="context-metric-label" data-i18n="context_metric_turn_speed">Velocidad</span>
-                      <span id="context-metric-turn-speed-val" class="context-metric-val">-</span>
+                      <span id="context-metric-turn-speed-val" data-ref data-ref class="context-metric-val">-</span>
                     </div>
                     <div class="context-metric-item">
                       <span class="context-metric-label" data-i18n="context_metric_turn_latency">Latencia (TTFT)</span>
-                      <span id="context-metric-turn-latency-val" class="context-metric-val">-</span>
+                      <span id="context-metric-turn-latency-val" data-ref data-ref class="context-metric-val">-</span>
                     </div>
                   </div>
                 </div>
 
                 <!-- Sección 4: Total de la conversación (control de costes) -->
-                <div id="context-session-section" class="context-popover-section" hidden>
+                <div id="context-session-section" data-ref data-ref class="context-popover-section" hidden>
                   <div class="context-section-title" data-i18n="context_section_session">Total de la conversación</div>
                   <div class="context-metrics-grid">
                     <div class="context-metric-item">
                       <span class="context-metric-label" data-i18n="context_metric_session_prompt">Entrada</span>
-                      <span id="context-metric-session-prompt-val" class="context-metric-val">0 tok</span>
+                      <span id="context-metric-session-prompt-val" data-ref data-ref class="context-metric-val">0 tok</span>
                     </div>
                     <div class="context-metric-item">
                       <span class="context-metric-label" data-i18n="context_metric_session_cached">Caché leída</span>
-                      <span id="context-metric-session-cached-val" class="context-metric-val accent">0 tok</span>
+                      <span id="context-metric-session-cached-val" data-ref data-ref class="context-metric-val accent">0 tok</span>
                     </div>
                     <div class="context-metric-item">
                       <span class="context-metric-label" data-i18n="context_metric_session_completion">Salida</span>
-                      <span id="context-metric-session-completion-val" class="context-metric-val">0 tok</span>
+                      <span id="context-metric-session-completion-val" data-ref data-ref class="context-metric-val">0 tok</span>
                     </div>
                     <div class="context-metric-item">
                       <span class="context-metric-label" data-i18n="context_metric_session_reasoning">Razonamiento</span>
-                      <span id="context-metric-session-reasoning-val" class="context-metric-val">-</span>
+                      <span id="context-metric-session-reasoning-val" data-ref data-ref class="context-metric-val">-</span>
                     </div>
                     <div class="context-metric-item">
                       <span class="context-metric-label" data-i18n="context_metric_session_calls">Llamadas</span>
-                      <span id="context-metric-session-calls-val" class="context-metric-val">0</span>
+                      <span id="context-metric-session-calls-val" data-ref data-ref class="context-metric-val">0</span>
                     </div>
                     <div class="context-metric-item">
                       <span class="context-metric-label" data-i18n="context_metric_session_time">Tiempo</span>
-                      <span id="context-metric-session-time-val" class="context-metric-val">-</span>
+                      <span id="context-metric-session-time-val" data-ref data-ref class="context-metric-val">-</span>
                     </div>
                   </div>
                 </div>
               </div>
             </div>
 
-            <button type="button" id="btn-stop-stream" class="btn-stop-stream" hidden data-i18n-title="btn_stop_title" data-i18n-aria="btn_stop_title" title="Detener respuesta" aria-label="Detener respuesta">
+            <button type="button" id="btn-stop-stream" data-ref data-ref class="btn-stop-stream" hidden data-i18n-title="btn_stop_title" data-i18n-aria="btn_stop_title" title="Detener respuesta" aria-label="Detener respuesta">
               <svg class="ui-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor"><use href="#icon-stop"></use></svg>
             </button>
 
-            <button type="submit" id="btn-send" class="btn-send" data-i18n-title="btn_send_title" data-i18n-aria="btn_send_title" title="Enviar mensaje" aria-label="Enviar mensaje">
+            <button type="submit" id="btn-send" data-ref data-ref class="btn-send" data-i18n-title="btn_send_title" data-i18n-aria="btn_send_title" title="Enviar mensaje" aria-label="Enviar mensaje">
               <svg class="ui-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor"><use href="#icon-send"></use></svg>
             </button>
           </div>
@@ -571,23 +571,23 @@
   </main>
 
   <!-- Panel Lateral Derecho: Log & Debug / Razonamiento -->
-  <aside id="debug-panel" class="debug-panel" hidden aria-labelledby="debug-panel-title">
+  <aside id="debug-panel" data-ref data-ref class="debug-panel" hidden aria-labelledby="debug-panel-title">
     <div class="debug-panel-header">
       <div class="debug-title">
         <span class="debug-badge-icon">
           <svg class="ui-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor"><use href="#icon-terminal"></use></svg>
         </span>
         <span id="debug-panel-title" data-i18n="debug_panel_title">Logs y Debug</span>
-        <span id="debug-status-indicator" class="debug-status-indicator idle" aria-live="polite">Inactivo</span>
+        <span id="debug-status-indicator" data-ref data-ref class="debug-status-indicator idle" aria-live="polite">Inactivo</span>
       </div>
       <div class="debug-actions">
-        <button type="button" id="btn-copy-debug" class="btn-debug-action" data-i18n-title="btn_copy_debug_title" title="Copiar logs al portapapeles">
+        <button type="button" id="btn-copy-debug" data-ref data-ref class="btn-debug-action" data-i18n-title="btn_copy_debug_title" title="Copiar logs al portapapeles">
           <svg class="ui-icon" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor"><use href="#icon-copy"></use></svg>
         </button>
-        <button type="button" id="btn-clear-debug" class="btn-debug-action" data-i18n-title="btn_clear_debug_title" title="Limpiar logs">
+        <button type="button" id="btn-clear-debug" data-ref data-ref class="btn-debug-action" data-i18n-title="btn_clear_debug_title" title="Limpiar logs">
           <svg class="ui-icon" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor"><use href="#icon-trash"></use></svg>
         </button>
-        <button type="button" id="btn-close-debug" class="btn-debug-action btn-close-panel" data-i18n-title="btn_close_debug_title" title="Cerrar panel de logs">
+        <button type="button" id="btn-close-debug" data-ref data-ref class="btn-debug-action btn-close-panel" data-i18n-title="btn_close_debug_title" title="Cerrar panel de logs">
           <svg class="ui-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor"><use href="#icon-close"></use></svg>
         </button>
       </div>
@@ -598,12 +598,12 @@
       <div class="debug-control-group">
         <div class="debug-toggle-wrapper">
           <label class="switch switch-sm" data-i18n-title="debug_messages_toggle_title" title="Activar/Desactivar depuración interactiva de mensajes salientes">
-            <input type="checkbox" id="chk-enable-debug-messages">
+            <input type="checkbox" id="chk-enable-debug-messages" data-ref data-ref>
             <span class="slider"></span>
           </label>
           <span class="debug-toggle-label" data-i18n="debug_messages_toggle">Debug messages</span>
         </div>
-        <span id="debug-messages-status-badge" class="debug-status-pill off">OFF</span>
+        <span id="debug-messages-status-badge" data-ref data-ref class="debug-status-pill off">OFF</span>
       </div>
     </div>
 
@@ -617,7 +617,7 @@
     </div>
 
     <!-- Contenedor del Log Monospace -->
-    <div id="debug-log-content" class="debug-log-content" tabindex="0">
+    <div id="debug-log-content" data-ref data-ref class="debug-log-content" tabindex="0">
       <div class="debug-entry debug-entry-system" data-type="system">
         <span class="debug-time">[--:--:--]</span>
         <span class="debug-tag system">[SISTEMA]</span>
@@ -627,20 +627,20 @@
   </aside>
 
   <!-- Modales de la aplicación (renderizados dinámicamente desde sus módulos UI) -->
-  <dialog id="settings-dialog" class="settings-modal" closedby="any"></dialog>
-  <dialog id="profiles-dialog" class="settings-modal" closedby="any"></dialog>
+  <dialog id="settings-dialog" data-ref data-ref class="settings-modal" closedby="any"></dialog>
+  <dialog id="profiles-dialog" data-ref data-ref class="settings-modal" closedby="any"></dialog>
   <dialog id="profile-test-dialog" class="settings-modal profile-test-modal" closedby="any" aria-labelledby="profile-test-title"></dialog>
-  <dialog id="active-profile-popover" class="settings-modal profile-selector-modal" closedby="any" hidden>
+  <dialog id="active-profile-popover" data-ref data-ref class="settings-modal profile-selector-modal" closedby="any" hidden>
     <div class="modal-header settings-section-header">
       <div class="modal-title">
         <h3 id="profile-menu-title" data-i18n="profile_menu_title">Perfiles</h3>
       </div>
       <div class="settings-header-actions">
-        <button type="button" id="btn-menu-new-profile" class="btn-secondary" data-i18n-title="btn_new_profile_title" title="Crear un perfil nuevo" aria-label="Crear un perfil nuevo">
+        <button type="button" id="btn-menu-new-profile" data-ref data-ref class="btn-secondary" data-i18n-title="btn_new_profile_title" title="Crear un perfil nuevo" aria-label="Crear un perfil nuevo">
           <svg class="ui-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor"><use href="#icon-plus"></use></svg>
           <span class="btn-text-responsive" data-i18n="btn_new_profile_short">Nuevo</span>
         </button>
-        <button type="button" id="btn-menu-close-profiles" class="btn-close" data-i18n-aria="modal_close_aria" aria-label="Cerrar modal">
+        <button type="button" id="btn-menu-close-profiles" data-ref data-ref class="btn-close" data-i18n-aria="modal_close_aria" aria-label="Cerrar modal">
           <svg class="ui-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor"><use href="#icon-close"></use></svg>
         </button>
       </div>
@@ -650,16 +650,16 @@
         <div class="profile-background-row">
           <span class="profile-background-label" data-i18n="profile_background_toggle">Ejecución en segundo plano</span>
           <label class="switch switch-sm">
-            <input type="checkbox" id="toggle-background-run" aria-labelledby="profile-background-bar">
+            <input type="checkbox" id="toggle-background-run" data-ref data-ref aria-labelledby="profile-background-bar">
             <span class="slider"></span>
           </label>
         </div>
-        <p id="profile-background-hint" class="label-hint" hidden></p>
+        <p id="profile-background-hint" data-ref data-ref class="label-hint" hidden></p>
       </div>
-      <div id="active-profile-list" class="header-profile-list" role="menu" aria-labelledby="profile-menu-title"></div>
+      <div id="active-profile-list" data-ref data-ref class="header-profile-list" role="menu" aria-labelledby="profile-menu-title"></div>
     </div>
   </dialog>
-  <dialog id="reasoning-modal" class="settings-modal reasoning-modal" closedby="any" hidden aria-labelledby="reasoning-modal-title">
+  <dialog id="reasoning-modal" data-ref data-ref class="settings-modal reasoning-modal" closedby="any" hidden aria-labelledby="reasoning-modal-title">
     <div class="modal-header settings-section-header">
       <div class="modal-title">
         <h3 id="reasoning-modal-title" class="reasoning-modal-title">
@@ -668,7 +668,7 @@
         </h3>
       </div>
       <div class="settings-header-actions">
-        <button type="button" id="btn-close-reasoning" class="btn-close" data-i18n-aria="modal_close_aria" aria-label="Cerrar modal">
+        <button type="button" id="btn-close-reasoning" data-ref data-ref class="btn-close" data-i18n-aria="modal_close_aria" aria-label="Cerrar modal">
           <svg class="ui-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor"><use href="#icon-close"></use></svg>
         </button>
       </div>
@@ -676,8 +676,8 @@
     <div class="modal-body reasoning-modal-body">
       <div class="settings-section-card">
         <div class="reasoning-intensity-control">
-          <div class="reasoning-intensity-heading"><span data-i18n="reasoning_intensity_title">Intensidad</span><output id="reasoning-intensity-value" for="reasoning-intensity" aria-live="polite">Ninguno</output></div>
-          <input id="reasoning-intensity" class="reasoning-intensity-slider" type="range" min="0" max="4" step="1" value="0" data-i18n-aria="reasoning_intensity_aria" aria-label="Intensidad de razonamiento">
+          <div class="reasoning-intensity-heading"><span data-i18n="reasoning_intensity_title">Intensidad</span><output id="reasoning-intensity-value" data-ref data-ref for="reasoning-intensity" aria-live="polite">Ninguno</output></div>
+          <input id="reasoning-intensity" data-ref data-ref class="reasoning-intensity-slider" type="range" min="0" max="4" step="1" value="0" data-i18n-aria="reasoning_intensity_aria" aria-label="Intensidad de razonamiento">
           <div class="reasoning-intensity-scale" aria-hidden="true"><span data-i18n="reasoning_intensity_none">Ninguno</span><span data-i18n="reasoning_intensity_max">Máximo</span></div>
         </div>
       </div>
@@ -688,14 +688,14 @@
             <div class="reasoning-agent-toggle-desc" data-i18n="subagents_desc">Usar agentes para gestionar subtareas.</div>
           </div>
           <label class="switch switch-sm">
-            <input type="checkbox" id="chk-subagents" data-i18n-aria="subagents_title" aria-label="Subagentes">
+            <input type="checkbox" id="chk-subagents" data-ref data-ref data-i18n-aria="subagents_title" aria-label="Subagentes">
             <span class="slider"></span>
           </label>
         </div>
       </div>
     </div>
   </dialog>
-  <dialog id="project-modal" class="settings-modal project-modal" closedby="any" aria-labelledby="project-modal-title">
+  <dialog id="project-modal" data-ref data-ref class="settings-modal project-modal" closedby="any" aria-labelledby="project-modal-title">
     <div class="modal-header settings-section-header">
       <div class="modal-title">
         <h3 id="project-modal-title" class="reasoning-modal-title">
@@ -704,19 +704,19 @@
         </h3>
       </div>
       <div class="settings-header-actions project-modal-header-actions">
-        <div id="project-modal-tabs" class="project-modal-tabs" role="tablist" data-i18n-aria="project_modal_tabs_aria" aria-label="Vistas del proyecto" hidden>
-          <button type="button" id="project-tab-overview" class="project-modal-tab" role="tab" data-project-tab="overview" aria-selected="true" data-i18n="project_tab_overview">Proyecto</button>
-          <button type="button" id="project-tab-files" class="project-modal-tab" role="tab" data-project-tab="files" aria-selected="false" data-i18n="project_tab_files">Ficheros</button>
+        <div id="project-modal-tabs" data-ref data-ref class="project-modal-tabs" role="tablist" data-i18n-aria="project_modal_tabs_aria" aria-label="Vistas del proyecto" hidden>
+          <button type="button" id="project-tab-overview" data-ref data-ref class="project-modal-tab" role="tab" data-project-tab="overview" aria-selected="true" data-i18n="project_tab_overview">Proyecto</button>
+          <button type="button" id="project-tab-files" data-ref data-ref class="project-modal-tab" role="tab" data-project-tab="files" aria-selected="false" data-i18n="project_tab_files">Ficheros</button>
         </div>
-        <button type="button" id="btn-close-project" class="btn-close" data-i18n-aria="modal_close_aria" aria-label="Cerrar modal">
+        <button type="button" id="btn-close-project" data-ref data-ref class="btn-close" data-i18n-aria="modal_close_aria" aria-label="Cerrar modal">
           <svg class="ui-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor"><use href="#icon-close"></use></svg>
         </button>
       </div>
     </div>
-    <div id="project-mode-panel" class="modal-body reasoning-modal-body"></div>
+    <div id="project-mode-panel" data-ref data-ref class="modal-body reasoning-modal-body"></div>
   </dialog>
-  <dialog id="export-modal" class="settings-modal"></dialog>
-  <dialog id="debug-interceptor-dialog" class="debug-interceptor-modal"></dialog>
+  <dialog id="export-modal" data-ref data-ref class="settings-modal"></dialog>
+  <dialog id="debug-interceptor-dialog" data-ref data-ref class="debug-interceptor-modal"></dialog>
   <dialog id="rag-modal" class="settings-modal rag-modal"></dialog>
 
   <dialog id="notice-dialog" class="settings-modal notice-dialog" aria-labelledby="notice-title" aria-describedby="notice-message">
@@ -735,16 +735,16 @@
     <div class="modal-footer"><button type="button" id="notice-cancel" class="btn-secondary" data-i18n="notice_cancel" hidden></button><button type="button" id="notice-accept" class="btn-primary" data-i18n="notice_accept"></button></div>
   </dialog>
 
-  <dialog id="login-dialog" class="settings-modal notice-dialog" aria-labelledby="login-title" aria-describedby="login-desc">
-    <form id="login-form">
+  <dialog id="login-dialog" data-ref data-ref class="settings-modal notice-dialog" aria-labelledby="login-title" aria-describedby="login-desc">
+    <form id="login-form" data-ref data-ref>
       <div class="modal-header"><h3 id="login-title" data-i18n="login_title">Identificación en el servidor local</h3></div>
       <div class="modal-body">
-        <p id="login-desc"></p>
-        <div class="form-field"><label for="login-user"><strong data-i18n="login_user">Usuario</strong></label><input type="text" id="login-user" class="form-input" autocomplete="username" maxlength="512" spellcheck="false" required></div>
-        <div class="form-field"><label for="login-password"><strong data-i18n="login_password">Contraseña</strong></label><input type="password" id="login-password" class="form-input" autocomplete="current-password" maxlength="512" required></div>
-        <p id="login-error" class="label-hint" role="alert"></p>
+        <p id="login-desc" data-ref data-ref></p>
+        <div class="form-field"><label for="login-user"><strong data-i18n="login_user">Usuario</strong></label><input type="text" id="login-user" data-ref data-ref class="form-input" autocomplete="username" maxlength="512" spellcheck="false" required></div>
+        <div class="form-field"><label for="login-password"><strong data-i18n="login_password">Contraseña</strong></label><input type="password" id="login-password" data-ref data-ref class="form-input" autocomplete="current-password" maxlength="512" required></div>
+        <p id="login-error" data-ref data-ref class="label-hint" role="alert"></p>
       </div>
-      <div class="modal-footer"><button type="button" id="login-cancel" class="btn-secondary" data-i18n="notice_cancel">Cancelar</button><button type="submit" id="login-submit" class="btn-primary" data-i18n="login_submit">Identificarse</button></div>
+      <div class="modal-footer"><button type="button" id="login-cancel" data-ref data-ref class="btn-secondary" data-i18n="notice_cancel">Cancelar</button><button type="submit" id="login-submit" data-ref data-ref class="btn-primary" data-i18n="login_submit">Identificarse</button></div>
     </form>
   </dialog>
 
