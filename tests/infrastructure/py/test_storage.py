@@ -19,7 +19,7 @@ class StorageEngineTest(unittest.TestCase):
             migrations = {row["version"] for row in conn.execute("SELECT version FROM schema_migrations;").fetchall()}
         for expected_table in ("schema_migrations", "profiles", "conversations", "messages", "blobs", "conversation_blobs", "security_policies", "secrets", "project_environments", "settings", "runs"):
             self.assertIn(expected_table, tables)
-        self.assertEqual(migrations, {14, 15})
+        self.assertEqual(migrations, {14, 16})
         if os.name != "nt":
             self.assertEqual(stat.S_IMODE(self.storage_dir.stat().st_mode), 0o700)
             self.assertEqual(stat.S_IMODE(self.db_path.stat().st_mode), 0o600)
@@ -663,6 +663,19 @@ class StorageEngineTest(unittest.TestCase):
         zerochat.delete_conversation("conv_rev_1")
         rev3 = zerochat.conversations_revision()
         self.assertGreater(int(rev3), int(rev2))
+
+    def test_migracion_conversations_revision_con_version_15_previa(self):
+        with zerochat.open_storage() as conn:
+            conn.execute("DELETE FROM schema_migrations WHERE version >= 15;")
+            conn.execute("INSERT INTO schema_migrations (version, applied_at, description) VALUES (15, 1, '015_browser_action_to_playwright');")
+            conn.execute("DELETE FROM settings WHERE key = 'system:conversations_revision';")
+            for event in ("insert", "update", "delete"):
+                conn.execute(f"DROP TRIGGER IF EXISTS conversations_revision_{event};")
+            conn.commit()
+        zerochat._INITIALIZED_DB = None
+        self.assertEqual(zerochat.conversations_revision(), "0")
+        zerochat.save_conversation({"id": "conv_mig_16", "title": "Mig", "updatedAt": 1000}, [{"id": "m1", "role": "user", "content": "hola"}])
+        self.assertGreater(int(zerochat.conversations_revision()), 0)
 
     def test_entorno_por_proyecto_sqlite_y_rpc(self):
         project_a = self.data_dir / "proj_a"

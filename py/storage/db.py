@@ -70,7 +70,7 @@ _CONVERSATIONS_REVISION_KEY = "system:conversations_revision"
 
 
 # Esquema de la base. La 14 es el esquema completo: las bases que ya existían tienen apuntadas las versiones 1 a 14
-# y no la repiten, así que cada cambio posterior es una migración nueva a partir de la 15.
+# (y algunas la 15 retirada `015_browser_action_to_playwright`), así que las migraciones nuevas parten de la 16.
 STORAGE_MIGRATIONS: list[tuple[int, str, str]] = [
     (14, "014_initial_schema", """
         CREATE TABLE IF NOT EXISTS profiles (
@@ -167,7 +167,7 @@ STORAGE_MIGRATIONS: list[tuple[int, str, str]] = [
         );
     """),
     # La clave y las operaciones SQL que forman estos disparadores son constantes internas.
-    (15, "015_conversations_revision", f"""
+    (16, "016_conversations_revision", f"""
         INSERT OR IGNORE INTO settings (key, value_json, updated_at)
         VALUES ('{_CONVERSATIONS_REVISION_KEY}', '0', 0);
     """  # noqa: S608
