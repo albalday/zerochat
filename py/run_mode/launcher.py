@@ -31,6 +31,7 @@ from storage.db import (
     get_general_profile_by_name,
     get_run_state,
     list_run_states,
+    list_unfinished_run_summaries,
     mark_conversation_server_run,
     mark_run_interrupted,
     upsert_run_state,
@@ -118,9 +119,10 @@ def list_server_runs(focus_conversation_id: str | None = None) -> tuple[list[dic
     if current_run_session() is not None:
         return [], None
     entries = []
+    unresolved_focus = None
     clean_focus_id = focus_conversation_id.strip() if (isinstance(focus_conversation_id, str) and focus_conversation_id.strip()) else None
 
-    for data in list_run_states():
+    for data in list_unfinished_run_summaries():
         conv_id = data.get("conversation_id")
         if not conv_id or not isinstance(conv_id, str):
             continue
@@ -137,7 +139,10 @@ def list_server_runs(focus_conversation_id: str | None = None) -> tuple[list[dic
                 data = current
             except (sqlite3.Error, OSError) as err:
                 log_event(f"[zerochat] No se pudo reconciliar la ejecución de '{conv_id}': {err}", level="warning")
-                data.update(status="error", error=error, updated_at=now, finished_at=now)
+                data["status"] = "error"
+                if conv_id == clean_focus_id:
+                    unresolved_focus = {"run_id": data["run_id"], "status": "error", "error": error,
+                                        "updated_at": now, "finished_at": now}
 
         status = data["status"]
         if status == "running":
@@ -149,7 +154,7 @@ def list_server_runs(focus_conversation_id: str | None = None) -> tuple[list[dic
             "status": status
         }
         started_at = data.get("started_at", 0)
-        entries.append((started_at, light, data))
+        entries.append((started_at, light))
 
     # Filas sin conversación de ejecuciones que ya no siguen (fallaron antes de guardarla): no son de nadie.
     try:
@@ -162,15 +167,22 @@ def list_server_runs(focus_conversation_id: str | None = None) -> tuple[list[dic
     # Las completadas solo interesan a quien sigue su conversación: el latido no las arrastra todas.
     runs = [item[1] for item in entries if item[1]["status"] != "completed"]
 
-    focus_run = None
-    if clean_focus_id:
-        for _, _, full_data in entries:
-            if full_data.get("conversation_id") == clean_focus_id:
-                # La interfaz recarga la conversación grabada cuando cambia esta fecha (el runner graba cada paso).
-                focus_run = {**full_data, "conversation_updated_at": _conversation_updated_at(clean_focus_id)}
-                break
-
+    focus_run = _read_focus_run(clean_focus_id, unresolved_focus) if clean_focus_id not in orphans else None
     return runs, focus_run
+
+
+def _read_focus_run(conversation_id: str | None, unresolved: dict | None) -> dict | None:
+    if conversation_id is None:
+        return None
+    try:
+        focus_run = get_run_state(conversation_id)
+    except ValueError:
+        return None
+    if focus_run is not None:
+        if unresolved and focus_run["status"] == "running" and focus_run["run_id"] == unresolved["run_id"]:
+            focus_run.update(unresolved)
+        focus_run["conversation_updated_at"] = _conversation_updated_at(conversation_id)
+    return focus_run
 
 
 def _conversation_updated_at(conversation_id: str) -> int | None:

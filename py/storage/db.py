@@ -27,6 +27,7 @@ from storage.obfuscation import obfuscate_secret, reveal_secret
 # Persistencia local de zerochat.py con SQLite embebido para perfiles de conexión generales y conversaciones.
 _STORAGE_LOCK = threading.RLock()
 _INITIALIZED_DB: Path | None = None
+_CACHED_SERVER_ID: str | None = None
 # Perfiles de agentes CLI con su propio bucle (M103): cada CLI tiene su tipo de conexión, dirección fija, ejecutable y
 # patrón de modelo, sin clave y solo en ejecuciones del servidor.
 AGY_CLI_TYPE = "agy-cli"
@@ -172,12 +173,8 @@ MAX_PROJECT_TOOL_ID_LENGTH = 128
 
 
 def get_storage_dir() -> Path:
-    """Directorio persistente con permisos 0700 para la base de datos local de ZeroChat."""
-    storage_dir = get_data_dir() / "storage"
-    storage_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
-    if os.name != "nt":
-        storage_dir.chmod(0o700)
-    return storage_dir
+    """Ruta del directorio persistente de la base de datos local."""
+    return get_data_dir() / "storage"
 
 
 def get_storage_db_path() -> Path:
@@ -221,19 +218,24 @@ def _apply_migrations(conn: sqlite3.Connection):
 @contextlib.contextmanager
 def open_storage():
     """Abre una conexión SQLite segura con migraciones aplicadas y la cierra al salir."""
-    global _INITIALIZED_DB
+    global _INITIALIZED_DB, _CACHED_SERVER_ID
     with _STORAGE_LOCK:
         db_path = get_storage_db_path()
         needs_init = _INITIALIZED_DB != db_path or not db_path.exists()
-        _secure_db_files(db_path)
+        if needs_init:
+            _CACHED_SERVER_ID = None
+            db_path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+            if os.name != "nt":
+                db_path.parent.chmod(0o700)
+            _secure_db_files(db_path)
         conn = sqlite3.connect(str(db_path), timeout=5.0)
         try:
             conn.row_factory = sqlite3.Row
-            conn.execute("PRAGMA journal_mode=WAL;")
             conn.execute("PRAGMA foreign_keys=ON;")
             conn.execute("PRAGMA busy_timeout=5000;")
-            _secure_db_files(db_path)
             if needs_init:
+                conn.execute("PRAGMA journal_mode=WAL;")
+                _secure_db_files(db_path)
                 _apply_migrations(conn)
                 _INITIALIZED_DB = db_path
             yield conn
@@ -1225,13 +1227,15 @@ def mark_run_interrupted(conversation_id: str, run_id: str, error: str, now: int
 def delete_orphan_run_states() -> list[str]:
     """Borra las filas de runs que ya no están en marcha y cuya conversación no existe (una ejecución que falló antes
     de guardarla); devuelve sus conversation_id. Las que siguen en marcha se conservan: su agente aún no la ha guardado."""
+    select_orphans = ("SELECT conversation_id FROM runs WHERE status != 'running' "
+                      "AND conversation_id NOT IN (SELECT id FROM conversations);")
     with open_storage() as conn:
+        with contextlib.closing(conn.execute(select_orphans)) as cursor:
+            if cursor.fetchone() is None:
+                return []
         with _immediate_transaction(conn):
-            ids = [row["conversation_id"] for row in conn.execute(
-                "SELECT conversation_id FROM runs WHERE status != 'running' "
-                "AND conversation_id NOT IN (SELECT id FROM conversations);")]
-            if ids:
-                conn.executemany("DELETE FROM runs WHERE conversation_id = ?;", [(conv_id,) for conv_id in ids])
+            ids = [row["conversation_id"] for row in conn.execute(select_orphans)]
+            conn.executemany("DELETE FROM runs WHERE conversation_id = ?;", [(conv_id,) for conv_id in ids])
     if ids:
         notify_live_change()
     return ids
@@ -1250,6 +1254,14 @@ def list_run_states() -> list[dict]:
     with open_storage() as conn:
         rows = conn.execute("SELECT * FROM runs ORDER BY started_at ASC, conversation_id ASC;").fetchall()
         return [_row_to_run_state(row) for row in rows]
+
+
+def list_unfinished_run_summaries() -> list[dict]:
+    """Lee los campos necesarios para seguir y reconciliar ejecuciones que no terminaron bien."""
+    with open_storage() as conn:
+        return [dict(row) for row in conn.execute(
+            "SELECT conversation_id, run_id, status, pid, pid_start, started_at FROM runs "
+            "WHERE status != 'completed' ORDER BY started_at ASC, conversation_id ASC;")]
 
 
 def delete_run_state(conversation_id: str, run_id: str | None = None) -> bool:
@@ -1295,12 +1307,18 @@ def conversations_revision() -> str:
 def get_server_id() -> str:
     """Identificador único y persistente de este servidor en SQLite: si dos procesos lo crean a la vez, ambos
     devuelven el mismo (la transacción de escritura serializa la lectura y la creación)."""
-    with open_storage() as conn, _immediate_transaction(conn):
-        row = conn.execute("SELECT value FROM secrets WHERE name = ?;", (SERVER_ID_KEY,)).fetchone()
-        if row and (existing := reveal_secret(row["value"])):
-            return existing
-        server_id = str(uuid.uuid4())
-        _write_secret_on_conn(conn, SERVER_ID_KEY, server_id, int(time.time() * 1000))
+    global _CACHED_SERVER_ID
+    with _STORAGE_LOCK:
+        db_path = get_storage_db_path()
+        if _CACHED_SERVER_ID is not None and _INITIALIZED_DB == db_path and db_path.exists():
+            return _CACHED_SERVER_ID
+        with open_storage() as conn, _immediate_transaction(conn):
+            row = conn.execute("SELECT value FROM secrets WHERE name = ?;", (SERVER_ID_KEY,)).fetchone()
+            server_id = reveal_secret(row["value"]) if row else None
+            if not server_id:
+                server_id = str(uuid.uuid4())
+                _write_secret_on_conn(conn, SERVER_ID_KEY, server_id, int(time.time() * 1000))
+        _CACHED_SERVER_ID = server_id
         return server_id
 
 

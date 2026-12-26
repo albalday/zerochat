@@ -37,12 +37,16 @@ class StorageEngineTest(unittest.TestCase):
                 with zerochat.open_storage():
                     pass
 
-    def test_guardar_listar_recuperar_actualizar_y_borrar_perfil_general(self):
+    def test_el_latido_sin_huerfanos_reutiliza_la_identidad_y_no_abre_transacciones_de_escritura(self):
         first_id = zerochat.get_server_id()
         self.assertTrue(first_id)
+        with mock.patch.object(zerochat, "_immediate_transaction", side_effect=AssertionError("Escritura en lectura")):
+            self.assertEqual(zerochat.live_state(zerochat.project_context())["serverId"], first_id)
+        with mock.patch.dict(os.environ, {"ZEROCHAT_DATA_DIR": str(self.data_dir / "otra")}):
+            self.assertNotEqual(zerochat.get_server_id(), first_id)
         self.assertEqual(zerochat.get_server_id(), first_id)
-        self.assertEqual(zerochat.live_state(zerochat.project_context())["serverId"], first_id)
 
+    def test_guardar_listar_recuperar_actualizar_y_borrar_perfil_general(self):
         sample = {
             "name": "OpenAI GPT-4o",
             "description": "Perfil de prueba en backend",
