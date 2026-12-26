@@ -98,6 +98,36 @@
     return messages.findLastIndex(m => m.role === 'user' || m.role === 'tool');
   }
 
+  /** Marca la última herramienta, el último sistema (opcional) y el último turno procesable como puntos de caché efímeros. */
+  function applyEphemeralCacheBreakpoints(payload, messages = [], { includeSystem = false, copyTools = false } = {}) {
+    if (Array.isArray(payload.tools) && payload.tools.length > 0) {
+      const lastIdx = payload.tools.length - 1;
+      if (copyTools) {
+        const lastTool = payload.tools[lastIdx];
+        payload.tools = lastTool.cache_control
+          ? [...payload.tools]
+          : [...payload.tools.slice(0, lastIdx), { ...lastTool, cache_control: { type: 'ephemeral' } }];
+      } else {
+        payload.tools[lastIdx].cache_control = { type: 'ephemeral' };
+      }
+    }
+    const lastSystemIdx = includeSystem ? messages.findLastIndex(m => m.role === 'system') : -1;
+    const lastProcessableIdx = findLastProcessableIndex(messages);
+    payload.messages = messages.map((m, idx) => (idx === lastSystemIdx || idx === lastProcessableIdx
+      ? { ...m, content: attachCacheControl(m.content) }
+      : m));
+  }
+
+  function normalizeModelEntries(list, { readId, includeOwnedBy = false }) {
+    return list.map(item => {
+      if (typeof item === 'string') return { id: item, name: item };
+      const id = readId(item) || '';
+      return includeOwnedBy
+        ? { id, name: id, owned_by: item.owned_by, details: item }
+        : { id, name: id, details: item };
+    }).filter(m => !!m.id);
+  }
+
   function stripTrailingSlash(url) {
     return url.endsWith('/') ? url.slice(0, -1) : url;
   }
@@ -401,27 +431,9 @@
      * Parsea la respuesta del endpoint de modelos.
      */
     parseModelsResponse(data) {
-      if (data && Array.isArray(data.data)) {
-        return data.data.map(item => {
-          if (typeof item === 'string') return { id: item, name: item };
-          return {
-            id: item.id || item.name || '',
-            name: item.id || item.name || '',
-            owned_by: item.owned_by,
-            details: item
-          };
-        }).filter(m => !!m.id);
-      }
-      if (Array.isArray(data)) {
-        return data.map(item => {
-          if (typeof item === 'string') return { id: item, name: item };
-          return {
-            id: item.id || item.name || '',
-            name: item.id || item.name || '',
-            details: item
-          };
-        }).filter(m => !!m.id);
-      }
+      const readId = item => item.id || item.name;
+      if (data && Array.isArray(data.data)) return normalizeModelEntries(data.data, { readId, includeOwnedBy: true });
+      if (Array.isArray(data)) return normalizeModelEntries(data, { readId });
       return [];
     }
   }
@@ -475,15 +487,7 @@
       super({
         id: 'claude',
         label: 'Anthropic Claude',
-        connection: { endpoint: 'https://api.anthropic.com/v1' },
-        capabilities: {
-          streaming: true,
-          vision: true,
-          tools: true,
-          reasoning: true,
-          promptCaching: true,
-          modelListing: true
-        }
+        connection: { endpoint: 'https://api.anthropic.com/v1' }
       });
       this.effectiveMaxTokens = new Map();
     }
@@ -693,15 +697,8 @@
     }
 
     applyContextCache(payload, options = {}) {
-      const { messages = [] } = options;
-
-      if (Array.isArray(payload.tools) && payload.tools.length > 0) {
-        payload.tools[payload.tools.length - 1].cache_control = { type: 'ephemeral' };
-      }
-
       // El sistema va en payload.system con su propio punto de caché; aquí solo hay turnos.
-      const lastProcessableIdx = findLastProcessableIndex(messages);
-      payload.messages = messages.map((m, idx) => (idx === lastProcessableIdx ? { ...m, content: attachCacheControl(m.content) } : m));
+      applyEphemeralCacheBreakpoints(payload, options.messages || []);
     }
 
     handleHttpError(status, serverErrorMsg, payload) {
@@ -788,13 +785,8 @@
         label: 'Google Gemini',
         connection: { endpoint: 'https://generativelanguage.googleapis.com/v1beta/openai' },
         capabilities: {
-          streaming: true,
-          vision: true,
-          tools: true,
           // Google rechazará temperature, top_p y top_k en los próximos modelos Gemini
-          temperature: false,
-          promptCaching: true,
-          modelListing: true
+          temperature: false
         }
       });
     }
@@ -980,14 +972,7 @@
         id: 'ollama',
         label: 'Ollama',
         connection: { endpoint: 'http://localhost:11434' },
-        capabilities: {
-          streaming: true,
-          vision: true,
-          tools: true,
-          reasoning: true,
-          promptCaching: false,
-          modelListing: true
-        }
+        capabilities: { promptCaching: false }
       });
     }
 
@@ -1008,14 +993,7 @@
 
     parseModelsResponse(data) {
       if (data && Array.isArray(data.models)) {
-        return data.models.map(item => {
-          if (typeof item === 'string') return { id: item, name: item };
-          return {
-            id: item.name || item.model || item.id || '',
-            name: item.name || item.model || item.id || '',
-            details: item
-          };
-        }).filter(m => !!m.id);
+        return normalizeModelEntries(data.models, { readId: item => item.name || item.model || item.id });
       }
       return super.parseModelsResponse(data);
     }
@@ -1029,15 +1007,7 @@
       super({
         id: 'openrouter',
         label: 'OpenRouter',
-        connection: { endpoint: 'https://openrouter.ai/api/v1' },
-        capabilities: {
-          streaming: true,
-          vision: true,
-          tools: true,
-          reasoning: true,
-          promptCaching: true,
-          modelListing: true
-        }
+        connection: { endpoint: 'https://openrouter.ai/api/v1' }
       });
     }
 
@@ -1047,38 +1017,7 @@
     }
 
     applyContextCache(payload, options = {}) {
-      // Inyectar cache_control con límite estricto de máximo 4 puntos efímeros (política OpenRouter / Anthropic)
-      const { messages = [] } = options;
-      let usedBreakpoints = 0;
-      const MAX_BREAKPOINTS = 4;
-
-      // 1. Marcar la última herramienta si hay tools (1 punto), sin mutar los objetos recibidos
-      if (Array.isArray(payload.tools) && payload.tools.length > 0 && usedBreakpoints < MAX_BREAKPOINTS) {
-        const lastIdx = payload.tools.length - 1;
-        const lastTool = payload.tools[lastIdx];
-        payload.tools = lastTool.cache_control
-          ? [...payload.tools]
-          : [...payload.tools.slice(0, lastIdx), { ...lastTool, cache_control: { type: 'ephemeral' } }];
-        usedBreakpoints++;
-      }
-
-      // 2. Último system prompt consolidado (1 punto) y 3. último turno procesable (1 punto)
-      const lastSystemIdx = messages.findLastIndex(m => m.role === 'system');
-      const lastProcessableIdx = findLastProcessableIndex(messages);
-
-      payload.messages = messages.map((m, idx) => {
-        if (idx === lastSystemIdx && usedBreakpoints < MAX_BREAKPOINTS) {
-          usedBreakpoints++;
-          return { ...m, content: attachCacheControl(m.content) };
-        }
-
-        if (idx === lastProcessableIdx && usedBreakpoints < MAX_BREAKPOINTS) {
-          usedBreakpoints++;
-          return { ...m, content: attachCacheControl(m.content) };
-        }
-
-        return m;
-      });
+      applyEphemeralCacheBreakpoints(payload, options.messages || [], { includeSystem: true, copyTools: true });
     }
 
     getModelEndpoints(cleanUrl) {

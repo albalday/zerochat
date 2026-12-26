@@ -358,37 +358,21 @@
     return call;
   }
 
-  function buildStats({
-    ttftSec = '0.00',
-    generationSec = '0.00',
-    totalSec = '0.00',
-    tokens = 0,
-    tokensPerSec = '0.0',
-    cachedTokens = 0,
-    cacheCreationTokens = 0,
-    promptTokens = 0,
-    completionTokens = 0,
-    totalTokens = 0,
-    reasoningTokens = 0,
-    reasoningEstimated = false,
-    isEstimated = true
-  } = {}) {
-    return {
-      ttftSec,
-      generationSec,
-      totalSec,
-      tokens,
-      tokensPerSec,
-      cachedTokens,
-      cacheCreationTokens,
-      promptTokens,
-      completionTokens,
-      totalTokens,
-      reasoningTokens,
-      reasoningEstimated,
-      isEstimated
-    };
-  }
+  const EMPTY_STATS = Object.freeze({
+    ttftSec: '0.00',
+    generationSec: '0.00',
+    totalSec: '0.00',
+    tokens: 0,
+    tokensPerSec: '0.0',
+    cachedTokens: 0,
+    cacheCreationTokens: 0,
+    promptTokens: 0,
+    completionTokens: 0,
+    totalTokens: 0,
+    reasoningTokens: 0,
+    reasoningEstimated: false,
+    isEstimated: true
+  });
 
   function streamResult({
     accumulatedText = '',
@@ -472,7 +456,7 @@
         tokensPerSec = tokens > 0 ? (tokens / generationElapsedSec).toFixed(1) : '0.0';
       }
 
-      return buildStats({
+      return {
         ttftSec,
         generationSec,
         totalSec: totalElapsedSec,
@@ -486,7 +470,7 @@
         reasoningTokens,
         reasoningEstimated,
         isEstimated
-      });
+      };
     }
 
     const parsesTextToolCalls = toolsList.length > 0;
@@ -720,7 +704,7 @@
 
     if (detectedType === 'mirror') {
       const accumulatedText = mirrorResponse(payload);
-      const stats = buildStats({ tokens: estimateTokens(accumulatedText, 1) });
+      const stats = { ...EMPTY_STATS, tokens: estimateTokens(accumulatedText, 1) };
       if (onLog) {
         onLog({ type: 'network', text: `MIRROR POST ${endpoint} [OPENAI] | The request was not sent.` });
         onLog({ type: 'raw', subtype: 'outgoing', text: `>>> MIRROR POST ${endpoint}\n${accumulatedText}` });
