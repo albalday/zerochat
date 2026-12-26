@@ -1,6 +1,5 @@
 import json
 import os
-import shlex
 import signal
 import subprocess
 import sys
@@ -235,15 +234,13 @@ class RunCommandTest(unittest.TestCase):
 
 @unittest.skipIf(os.name == "nt", "Comandos POSIX")
 class BackgroundCommandTest(unittest.TestCase):
-    SEMAPHORE_SCRIPT = Path(__file__).resolve().parents[3] / "skills/zerochat/semaphore/scripts/semaphore.py"
-
     def setUp(self):
         self.data_dir = use_data_dir(self)
         self.project = (self.data_dir / "project").resolve()
         self.project.mkdir()
         use_project(self, self.project)
         use_fresh_jobs(self)
-        use_patch(self, patch.object(zerochat, "BACKGROUND_STARTUP_WAIT", 0.25))
+        use_patch(self, patch.object(zerochat, "BACKGROUND_STARTUP_WAIT", 0.02))
 
     def _gate(self, name: str) -> Path:
         """FIFO en que el comando se queda bloqueado con `read _ < gate` hasta que la prueba la abre."""
@@ -271,72 +268,14 @@ class BackgroundCommandTest(unittest.TestCase):
         self.assertGreaterEqual(len(text), size)
         return text, offset
 
-    def test_skill_semaphore_entre_herramientas(self):
-        def acquire(request, *extra, background=True):
-            cmd = shlex.join([sys.executable, "-I", str(self.SEMAPHORE_SCRIPT), "--acquire", request, *extra, "index"])
-            return run(cmd, background=background)
-
-        def admitted(job, request):
-            marker = f"ACQUIRED {request} index"
-            if marker not in job["output"]:
-                job = check(job["job_id"], pattern=marker, wait_seconds=5)
-                self.assertIn(marker, job["new_output"], job)
-            self.assertEqual(job["status"], "running", job)
-
-        first = acquire("first")
-        admitted(first, "first")
-        ctx = zerochat.project_context()
-        zerochat.write_file("index.txt", "one", ctx=ctx)
-        expired = acquire("short", "--timeout", "1", background=False)
-        self.assertEqual(expired["exit_code"], zerochat.RUN_EXIT_LIMIT, expired)
-        self.assertNotIn("ACQUIRED", expired["output"])
-        second = acquire("second")
-        self.assertEqual(second["output"], "", second)
-        self.assertEqual(json.loads(zerochat.read_file("index.txt", ctx=ctx))["content"], "one")
-        self.assertEqual(check(first["job_id"], stop=True)["status"], "stopped")
-        admitted(second, "second")
-        self.assertEqual(check(second["job_id"], stop=True)["status"], "stopped")
-
-    def test_skill_semaphore_comando_compatible(self):
-        def command(spec, *args, timeout=5):
-            return shlex.join([sys.executable, "-I", str(self.SEMAPHORE_SCRIPT), "--timeout", str(timeout), spec, "--", *args])
-
-        # El comando protegido ocupa la plaza hasta salir, incluso si pasa a segundo plano.
-        gate = self._gate("gate-semaphore")
-        holder = run(command("index", "sh", "-c", f"echo ready; read _ < '{gate}'; exit 17"), background=True)
-        self.assertEqual(holder["status"], "running", holder)
-        self._follow_log(holder["job_id"], len("ready"))
-        blocked = run(command("index", "touch", "forbidden", timeout=1))
-        self.assertEqual(blocked["exit_code"], zerochat.RUN_EXIT_LIMIT, blocked)
-        self.assertFalse((self.project / "forbidden").exists())
-        queued = run(command("index", "echo", "a; touch forbidden"), background=True)
-        self.assertEqual(queued["status"], "running", queued)
-        self._open_gate(gate)
-        self.assertEqual(check(holder["job_id"], wait_seconds=5)["exit_code"], 17)
-        finished = check(queued["job_id"], wait_seconds=5)
-        self.assertEqual((finished["exit_code"], finished["new_output"]), (0, "a; touch forbidden\n"))
-        self.assertFalse((self.project / "forbidden").exists())
-
-        # El semáforo de agente y el de comando comparten las mismas plazas.
-        session = zerochat.RunSession(semaphore="gpu:2", persist_state=False)
-        with zerochat.acquire_run_semaphore(session):
-            self.assertEqual(run(command("gpu:2", "echo", "second"))["output"], "second\n")
-            with zerochat.acquire_run_semaphore(session):
-                self.assertEqual(run(command("gpu:2", "echo", "third", timeout=1))["exit_code"], zerochat.RUN_EXIT_LIMIT)
-
-        maximum = zerochat.SEMAPHORE_TIMEOUT_MAX
-        self.assertEqual(run(command(f"gpu:{zerochat.MAX_CONCURRENT_RUNS}", "true", timeout=maximum))["exit_code"], 0)
-        for spec, timeout in [("../escape", 1), ("gpu", 0), ("gpu", maximum + 1), (f"gpu:{zerochat.MAX_CONCURRENT_RUNS + 1}", 1)]:
-            self.assertEqual(run(command(spec, "touch", "forbidden", timeout=timeout))["exit_code"], 2)
-        self.assertFalse((self.project / "forbidden").exists())
-
     def test_check_command_sigue_la_salida_nueva_y_detiene_el_comando(self):
-        failed = run("echo ocupado; exit 4", background=True)
-        self.assertEqual((failed["status"], failed["exit_code"], failed["output"]), ("exited", 4, "ocupado\n"))
+        with patch.object(zerochat, "BACKGROUND_STARTUP_WAIT", 0.25):
+            failed = run("echo ocupado; exit 4", background=True)
+            self.assertEqual((failed["status"], failed["exit_code"], failed["output"]), ("exited", 4, "ocupado\n"))
 
-        gate = self._gate("gate-follow")
-        started = time.monotonic()
-        first = run(f"echo uno; read _ < '{gate}'; echo dos; echo tres", background=True, job_key="clave-de-prueba")
+            gate = self._gate("gate-follow")
+            started = time.monotonic()
+            first = run(f"echo uno; read _ < '{gate}'; echo dos; echo tres", background=True, job_key="clave-de-prueba")
         self.assertLess(time.monotonic() - started, 2)
         self.assertEqual((first["status"], first["output"]), ("running", "uno\n"))
         self.assertIn("check_command", first["note"])
@@ -404,7 +343,8 @@ class BackgroundCommandTest(unittest.TestCase):
     def test_check_command_vuelve_en_cuanto_una_linea_nueva_cumple_el_patron(self):
         # Texto literal con | (no regex: (a+)+$ contra 40 «a» y «!» no bloquea ni casa) y sin distinguir mayúsculas.
         gate = self._gate("gate-pattern")
-        server = run(f"echo arrancando; read _ < '{gate}'; printf 'a%.0s' $(seq 40); printf '!\\nServer listening(8080)\\n'; exec sleep 100", background=True)
+        with patch.object(zerochat, "BACKGROUND_STARTUP_WAIT", 0.25):
+            server = run(f"echo arrancando; read _ < '{gate}'; printf 'a%.0s' $(seq 40); printf '!\\nServer listening(8080)\\n'; exec sleep 100", background=True)
         self._open_gate(gate)
         started = time.monotonic()
         matched = check(server["job_id"], wait_seconds=30, pattern="(a+)+$|LISTENING(")

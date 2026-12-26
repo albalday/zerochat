@@ -14,32 +14,18 @@ const CONTENT_TYPES = {
 
 let browserPromise = null;
 
-const WS_ENDPOINT_ENV = 'ZEROCHAT_PW_WS_ENDPOINT';
 const CHROMIUM_LAUNCH_OPTIONS = {
   headless: true,
   args: ['--no-sandbox', '--disable-dev-shm-usage']
 };
 
-async function startSharedBrowserServer() {
-  const server = await chromium.launchServer(CHROMIUM_LAUNCH_OPTIONS);
-  return {
-    wsEndpoint: server.wsEndpoint(),
-    close: () => server.close().catch(() => {})
-  };
-}
-
-function openBrowser() {
-  const wsEndpoint = process.env[WS_ENDPOINT_ENV];
-  return wsEndpoint ? chromium.connect(wsEndpoint) : chromium.launch(CHROMIUM_LAUNCH_OPTIONS);
-}
-
 async function getBrowser() {
   if (!browserPromise) {
-    browserPromise = openBrowser();
+    browserPromise = chromium.launch(CHROMIUM_LAUNCH_OPTIONS);
   }
   const browser = await browserPromise;
   if (!browser.isConnected()) {
-    browserPromise = openBrowser();
+    browserPromise = chromium.launch(CHROMIUM_LAUNCH_OPTIONS);
     return browserPromise;
   }
   return browser;
@@ -187,8 +173,6 @@ function appPage(optionsOrFn, maybeFn) {
 }
 
 module.exports = {
-  WS_ENDPOINT_ENV,
-  startSharedBrowserServer,
   getBrowser,
   closeGlobalBrowser,
   createTestBrowser,

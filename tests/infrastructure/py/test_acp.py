@@ -216,11 +216,11 @@ class AcpClientTest(unittest.TestCase):
 
     def test_el_plazo_o_la_cancelacion_envian_session_cancel_y_devuelven_cancelled(self):
         with unittest.mock.patch.dict(os.environ, {"FAKE_ACP_MODE": "hang"}):
-            timed_out = agy_turn(self.command, "x", cwd=str(self.dir), timeout=0.5)
+            timed_out = agy_turn(self.command, "x", cwd=str(self.dir), timeout=0.05)
         self.assertEqual(timed_out.stop_reason, "cancelled")
         self.assertIn("session/cancel", [item["method"] for item in self.received()])
         stop = threading.Event()
-        threading.Timer(0.5, stop.set).start()
+        threading.Timer(0.05, stop.set).start()
         with unittest.mock.patch.dict(os.environ, {"FAKE_ACP_MODE": "hang"}):
             cancelled = agy_turn(self.command, "x", cwd=str(self.dir), cancel=stop)
         self.assertEqual(cancelled.stop_reason, "cancelled")

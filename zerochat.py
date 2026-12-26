@@ -18758,7 +18758,7 @@ def run_acp(session: RunSession) -> None:
     blocked: dict = {}
     activity = {"events": 0}
     on_permission, on_step = _cli_handlers(session, ctx, cancel, blocked, activity)
-    remaining = None if session.timeout_seconds is None else max(1.0, session.started_monotonic + session.timeout_seconds - time.monotonic())
+    remaining = None if session.timeout_seconds is None else max(0.0, session.started_monotonic + session.timeout_seconds - time.monotonic())
     try:
         turn = adapter.run_turn(CliTurnRequest(
             task=task, cwd=str(ctx.workspace_dir), model=cli_profile_model(session), reasoning=session.reasoning,

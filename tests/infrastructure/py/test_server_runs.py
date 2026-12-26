@@ -774,7 +774,7 @@ class ServerRunsInfrastructureTest(unittest.TestCase):
             zerochat.save_conversation({"id": conv_id, "title": conv_id, "updatedAt": updated_at, "project": ctx.key, "agent": agent},
                                        [{"id": f"{conv_id}_u", "role": "user", "content": "Empieza"}])
         run = lambda conv_id, status, **extra: upsert_run({"run_id": f"r_{conv_id}", "conversation_id": conv_id, "status": status, **extra})
-        later = lambda *args, **kwargs: threading.Timer(0.3, run, args, kwargs).start()
+        later = lambda *args, **kwargs: threading.Timer(0.05, run, args, kwargs).start()
         zerochat.RUN_SESSION = zerochat.RunSession("Vigila", conversation_id="master", controller=True)
         self.assertIsNone(zerochat.validate_local_tool_arguments("check_agents", {"wait_seconds": 30}))
         self.assertIsNotNone(zerochat.validate_local_tool_arguments("check_agents", {"wait_seconds": "30"}))
@@ -806,11 +806,11 @@ class ServerRunsInfrastructureTest(unittest.TestCase):
         # (2) Con varios en marcha sigue esperando hasta que termina el último; el que termina antes no corta la espera.
         run("diario", "running", **alive)
         run("mensual", "running", **alive)
-        threading.Timer(0.3, run, ("diario", "completed")).start()
-        threading.Timer(0.9, run, ("mensual", "completed")).start()
+        threading.Timer(0.05, run, ("diario", "completed")).start()
+        threading.Timer(0.15, run, ("mensual", "completed")).start()
         started = time.monotonic()
         result = check(wait_seconds=30)
-        self.assertGreaterEqual(time.monotonic() - started, 0.9)
+        self.assertGreaterEqual(time.monotonic() - started, 0.14)
         self.assertEqual((result["returned_because"], sorted(item["status"] for item in result["agents"])),
                          ("not_running", ["completed", "completed", "needs_input"]))
         # Uno que pasa a needs_input o error corta la espera aunque otro siga en marcha; el que ya esperaba al empezar, no.
@@ -834,7 +834,7 @@ class ServerRunsInfrastructureTest(unittest.TestCase):
         run("mensual", "completed")
         run("diario", "running", pid=worker.pid, pid_start=zerochat._process_start_token(worker.pid))
         with mock.patch.object(zerochat, "AGENT_WAIT_RECHECK_SECONDS", 60):
-            threading.Timer(0.3, worker.terminate).start()
+            threading.Timer(0.05, worker.terminate).start()
             started = time.monotonic()
             result = check(agent="informes.diario", wait_seconds=30, include_turn=True)
         self.assertLess(time.monotonic() - started, 10)
@@ -872,7 +872,7 @@ class ServerRunsInfrastructureTest(unittest.TestCase):
         self.assertEqual((check(conversation_id=new_id)["status"]), "running")
         self.assertEqual([(item["conversation_id"], item["status"]) for item in check()["agents"]], [(new_id, "running")])
         # La espera no sale al pasar de no existir a en marcha: sigue hasta que termina.
-        threading.Timer(0.3, upsert_run, [{"run_id": "r_nuevo", "conversation_id": new_id, "status": "completed", "result_text": "Nuevo"}]).start()
+        threading.Timer(0.05, upsert_run, [{"run_id": "r_nuevo", "conversation_id": new_id, "status": "completed", "result_text": "Nuevo"}]).start()
         result = check(conversation_id=new_id, wait_seconds=30)
         self.assertEqual((result["returned_because"], result["status"], result["result_text"]), ("not_running", "completed", "Nuevo"))
         # Cuando el agente la guarda, se lista una sola vez.
@@ -891,11 +891,11 @@ class ServerRunsInfrastructureTest(unittest.TestCase):
             with mock.patch.object(zerochat, "launch_run_file", side_effect=fake_parallel):
                 ids.append(json.loads(zerochat.launch_agent(agent="informes.diario", prompt=f"Parte {index}", ctx=ctx))["conversation_id"])
         self.assertEqual(sorted(item["conversation_id"] for item in check()["agents"]), sorted([new_id, *ids]))
-        threading.Timer(0.3, upsert_run, [{"run_id": "r_par0", "conversation_id": ids[0], "status": "completed", "result_text": "Parte 0"}]).start()
-        threading.Timer(0.8, upsert_run, [{"run_id": "r_par1", "conversation_id": ids[1], "status": "completed", "result_text": "Parte 1"}]).start()
+        threading.Timer(0.05, upsert_run, [{"run_id": "r_par0", "conversation_id": ids[0], "status": "completed", "result_text": "Parte 0"}]).start()
+        threading.Timer(0.15, upsert_run, [{"run_id": "r_par1", "conversation_id": ids[1], "status": "completed", "result_text": "Parte 1"}]).start()
         started = time.monotonic()
         result = check(wait_seconds=30)
-        self.assertGreaterEqual(time.monotonic() - started, 0.7, "Espera también a la segunda")
+        self.assertGreaterEqual(time.monotonic() - started, 0.14, "Espera también a la segunda")
         # La de antes ya se entregó en el detalle: no se repite, y las dos nuevas llegan enteras.
         self.assertEqual((result["returned_because"], sorted(item.get("result_text", "visto") for item in result["agents"])),
                          ("not_running", ["Parte 0", "Parte 1", "visto"]))
@@ -1214,7 +1214,7 @@ class ServerRunsInfrastructureTest(unittest.TestCase):
         run_file = folder / "agente.md"
         run_file.write_text(run_md({"agent": "informes.diario", "conversation_id": "session_sin_entorno", "prompt": "Hola", "profile": "remoto"}))
         # Una conversación nueva cuyo runner de Node no arranca: sale con código 3 sin dejar fila.
-        with mock.patch.object(sys, "argv", ["zerochat", "--run-file", str(run_file)]), mock.patch("sys.stderr", io.StringIO()), \
+        with mock.patch.object(sys, "argv", ["zerochat", "--no-venv", "--run-file", str(run_file)]), mock.patch("sys.stderr", io.StringIO()), \
                 mock.patch.object(zerochat, "launch_node_runner", return_value=None), \
                 mock.patch.dict(os.environ, {"ZEROCHAT_RUN_ID": ""}), self.assertRaises(SystemExit) as cm:
             zerochat.main()

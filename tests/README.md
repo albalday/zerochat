@@ -59,7 +59,7 @@ node scripts/test-runner.mjs --group=composer --list
 node scripts/test-runner.mjs tests/unit/test_icons.js
 ```
 
-Cada `test_*.py` seleccionado se ejecuta en su propio proceso `python3 -m unittest -v -b` (`python` en Windows), acotado a `--concurrency` (o `os.availableParallelism()`) y en paralelo con `node --test`; cada uno informa de cada caso y de cada fallo con su traza y con lo que imprimió el backend durante ese caso. Sus informes se escriben en el orden de los ficheros cuando termina `node --test`, para no mezclar las salidas, y el código de salida falla si falla cualquiera de los dos ejecutores. Cuando la selección incluye suites de `browser/`, el runner levanta una única instancia compartida de Chromium (`launchServer`) a la que se conectan los workers mediante `ZEROCHAT_PW_WS_ENDPOINT`.
+Cada `test_*.py` seleccionado se ejecuta en su propio proceso `python3 -m unittest -v -b` (`python` en Windows), acotado a `--concurrency` (o `os.availableParallelism()`) y en paralelo con `node --test`; cada uno informa de cada caso y de cada fallo con su traza y con lo que imprimió el backend durante ese caso. Sus informes se escriben en el orden de los ficheros cuando termina `node --test`, para no mezclar las salidas, y el código de salida falla si falla cualquiera de los dos ejecutores.
 
 El runner carga `tests/helpers/storage-env.js` en cada proceso de prueba: IndexedDB simulado con `fake-indexeddb` y `localStorage`/`sessionStorage` en memoria. Los módulos usan así las mismas APIs que en el navegador, sin respaldos propios; para lanzar una suite con `node --test` directamente, añade `--require ./tests/helpers/storage-env.js`.
 

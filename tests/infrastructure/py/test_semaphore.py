@@ -1,12 +1,17 @@
+import importlib.util
+import io
+import json
 import os
+import shlex
 import signal
 import subprocess
 import sys
 import time
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
-from backend import use_data_dir, zerochat
+from backend import use_data_dir, use_patch, use_project, zerochat
 
 _LOCK_CHILD_CODE = r"""
 import os, sys, time
@@ -163,6 +168,123 @@ class RunSemaphoreTest(unittest.TestCase):
                 self.assertFalse(acquired_fourth)
             code4, _ = zerochat.run_outcome(fourth)
             self.assertEqual(code4, zerochat.RUN_EXIT_LIMIT)
+
+
+@unittest.skipIf(os.name == "nt", "Comandos POSIX")
+class SemaphoreSkillTest(unittest.TestCase):
+    SEMAPHORE_SCRIPT = Path(__file__).resolve().parents[3] / "skills/zerochat/semaphore/scripts/semaphore.py"
+
+    def setUp(self):
+        self.data_dir = use_data_dir(self)
+        self.project = (self.data_dir / "project").resolve()
+        self.project.mkdir()
+        use_project(self, self.project)
+        jobs = zerochat.JobManager()
+        use_patch(self, patch.object(zerochat, "JOBS", jobs))
+        self.addCleanup(jobs.shutdown)
+        use_patch(self, patch.object(zerochat, "BACKGROUND_STARTUP_WAIT", 0.02))
+
+    def _run(self, command: str, **kwargs):
+        return json.loads(zerochat.run_command(command, ctx=zerochat.project_context(), **kwargs))
+
+    def _check(self, job_id: int, **kwargs):
+        return json.loads(zerochat.check_command(job_id=job_id, ctx=zerochat.project_context(), **kwargs))
+
+    def _gate(self, name: str) -> Path:
+        gate = self.project / name
+        os.mkfifo(gate)
+        return gate
+
+    def _open_gate(self, gate: Path):
+        fd = os.open(gate, os.O_RDWR | os.O_NONBLOCK)
+        self.addCleanup(os.close, fd)
+        os.write(fd, b"go\n")
+
+    def _follow_log(self, job_id: int, size: int, offset: int = 0) -> tuple[str, int]:
+        text = ""
+        deadline = time.monotonic() + 5
+        while len(text) < size and time.monotonic() < deadline:
+            page, err, _ = zerochat.dispatch_jobs("zerochat/jobs/log", {"id": job_id, "offset": offset}, zerochat.project_context())
+            self.assertIsNone(err)
+            if not page["text"]:
+                time.sleep(0.02)
+                continue
+            text, offset = text + page["text"], page["next"]
+        self.assertGreaterEqual(len(text), size)
+        return text, offset
+
+    def _load_semaphore_module(self):
+        spec = importlib.util.spec_from_file_location("zerochat_semaphore_script", self.SEMAPHORE_SCRIPT)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module
+
+    def test_skill_semaphore_entre_herramientas(self):
+        def acquire(request, *extra, background=True):
+            cmd = shlex.join([sys.executable, "-I", str(self.SEMAPHORE_SCRIPT), "--acquire", request, *extra, "index"])
+            return self._run(cmd, background=background)
+
+        def admitted(job, request):
+            marker = f"ACQUIRED {request} index"
+            if marker not in job["output"]:
+                job = self._check(job["job_id"], pattern=marker, wait_seconds=5)
+                self.assertIn(marker, job["new_output"], job)
+            self.assertEqual(job["status"], "running", job)
+
+        first = acquire("first")
+        admitted(first, "first")
+        ctx = zerochat.project_context()
+        zerochat.write_file("index.txt", "one", ctx=ctx)
+        expired = acquire("short", "--timeout", "1", background=False)
+        self.assertEqual(expired["exit_code"], zerochat.RUN_EXIT_LIMIT, expired)
+        self.assertNotIn("ACQUIRED", expired["output"])
+        second = acquire("second")
+        self.assertEqual(second["output"], "", second)
+        self.assertEqual(json.loads(zerochat.read_file("index.txt", ctx=ctx))["content"], "one")
+        self.assertEqual(self._check(first["job_id"], stop=True)["status"], "stopped")
+        admitted(second, "second")
+        self.assertEqual(self._check(second["job_id"], stop=True)["status"], "stopped")
+
+    def test_skill_semaphore_comando_compatible(self):
+        def command(spec, *args, timeout=5):
+            return shlex.join([sys.executable, "-I", str(self.SEMAPHORE_SCRIPT), "--timeout", str(timeout), spec, "--", *args])
+
+        # El comando protegido ocupa la plaza hasta salir, incluso si pasa a segundo plano.
+        gate = self._gate("gate-semaphore")
+        holder = self._run(command("index", "sh", "-c", f"echo ready; read _ < '{gate}'; exit 17"), background=True)
+        self.assertEqual(holder["status"], "running", holder)
+        self._follow_log(holder["job_id"], len("ready"))
+        blocked = self._run(command("index", "touch", "forbidden", timeout=1))
+        self.assertEqual(blocked["exit_code"], zerochat.RUN_EXIT_LIMIT, blocked)
+        self.assertFalse((self.project / "forbidden").exists())
+        queued = self._run(command("index", "echo", "a; touch forbidden"), background=True)
+        self.assertEqual(queued["status"], "running", queued)
+        self._open_gate(gate)
+        self.assertEqual(self._check(holder["job_id"], wait_seconds=5)["exit_code"], 17)
+        finished = self._check(queued["job_id"], wait_seconds=5)
+        self.assertEqual((finished["exit_code"], finished["new_output"]), (0, "a; touch forbidden\n"))
+        self.assertFalse((self.project / "forbidden").exists())
+
+        # El semáforo de agente y el de comando comparten las mismas plazas.
+        session = zerochat.RunSession(semaphore="gpu:2", persist_state=False)
+        with zerochat.acquire_run_semaphore(session):
+            self.assertEqual(self._run(command("gpu:2", "echo", "second"))["output"], "second\n")
+            with zerochat.acquire_run_semaphore(session):
+                self.assertEqual(self._run(command("gpu:2", "echo", "third", timeout=1))["exit_code"], zerochat.RUN_EXIT_LIMIT)
+
+        # Validación CLI de bordes y argumentos inválidos sobre el script real sin reimportar zerochat.py en cada caso.
+        script = self._load_semaphore_module()
+        maximum = zerochat.SEMAPHORE_TIMEOUT_MAX
+        env_without_backend = {k: v for k, v in os.environ.items() if k != "ZEROCHAT_BACKEND_FILE"}
+        with patch.dict(os.environ, env_without_backend, clear=True):
+            with patch.object(sys, "argv", ["semaphore.py", "--timeout", str(maximum), f"gpu:{zerochat.MAX_CONCURRENT_RUNS}", "--", "true"]):
+                self.assertEqual(script.main(), 0)
+            for spec, timeout in [("../escape", 1), ("gpu", 0), ("gpu", maximum + 1), (f"gpu:{zerochat.MAX_CONCURRENT_RUNS + 1}", 1)]:
+                with patch.object(sys, "argv", ["semaphore.py", "--timeout", str(timeout), spec, "--", "touch", str(self.project / "forbidden")]), \
+                        patch("sys.stderr", io.StringIO()), self.assertRaises(SystemExit) as cm:
+                    script.main()
+                self.assertEqual(cm.exception.code, 2, (spec, timeout))
+        self.assertFalse((self.project / "forbidden").exists())
 
 
 if __name__ == "__main__":

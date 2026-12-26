@@ -208,7 +208,9 @@ describe('Browser UI - generación, estado y paneles auxiliares', { concurrency:
       assert.equal(await savedSessions(page), 0, 'Las conversaciones se han borrado');
   }));
 
-  test('Browser UI - título y favicon avisan cuando un turno termina o pide permiso en segundo plano y se limpian al volver, y cuentan las conversaciones que necesitan atención', appPage(async page => {
+  test('Browser UI - título y favicon avisan cuando un turno termina o pide permiso en segundo plano y se limpian al volver, y cuentan las conversaciones que necesitan atención', appPage({
+    beforeGoto: async page => { await page.clock.install(); }
+  }, async page => {
       const setHidden = hidden => page.evaluate(value => {
         Object.defineProperty(document, 'hidden', { configurable: true, get: () => value });
         document.dispatchEvent(new Event('visibilitychange'));
@@ -313,6 +315,7 @@ describe('Browser UI - generación, estado y paneles auxiliares', { concurrency:
       assert.equal(await page.isHidden('#attention-notice'), false, 'Una conversación nueva vuelve a mostrar la tarjeta cerrada');
       const agentsDetail = await tr('attention_notice_agents', { detail: await tr('attention_notice_error', { count: 1 }) });
       assert.equal(await page.textContent('#attention-notice-text'), await tr('attention_notice', { groups: `${agentsDetail} · ${chatsDetail}` }));
+      await page.clock.runFor(1600);
       await page.waitForFunction(expected => document.title === expected, await tr('tab_alert_attention', { count: 2, title: baseTitle }));
 
       await setHidden(false);
