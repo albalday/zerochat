@@ -3,9 +3,7 @@ const assert = require('node:assert/strict');
 const { createTestBrowser, closeGlobalBrowser, seedConnectionProfiles, getIndexUrl, waitForAppReady, openSavedSession, startStaticServer, stopStaticServer } = require('../helpers/browser-env.js');
 
 describe('Browser UI - conversation', { concurrency: 2 }, () => {
-  after(async () => {
-    await closeGlobalBrowser();
-  });
+  after(closeGlobalBrowser);
 
 test('Browser UI - pintado de mensajes: bloques independientes, copia, cursor, error escapado, imágenes saneadas y resumen plegado', async () => {
   const browser = await createTestBrowser();

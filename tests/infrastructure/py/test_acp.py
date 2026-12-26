@@ -9,7 +9,7 @@ import threading
 import unittest
 import unittest.mock
 from pathlib import Path
-from backend import ZEROCHAT_PY, use_data_dir, use_project, zerochat
+from backend import ZEROCHAT_PY, use_data_dir, use_project, zerochat, use_patch
 
 
 def patch_cli_models(api_type, list_models):
@@ -157,9 +157,7 @@ class AcpClientTest(unittest.TestCase):
         (self.dir / "agent.py").write_text(FAKE_AGENT, encoding="utf-8")
         self.log = self.dir / "log.jsonl"
         self.command = [sys.executable, str(self.dir / "agent.py")]
-        patcher = unittest.mock.patch.dict(os.environ, {"FAKE_ACP_LOG": str(self.log)})
-        patcher.start()
-        self.addCleanup(patcher.stop)
+        use_patch(self, unittest.mock.patch.dict(os.environ, {"FAKE_ACP_LOG": str(self.log)}))
 
     def received(self):
         return [json.loads(line) for line in self.log.read_text().splitlines()]
@@ -319,12 +317,8 @@ class AcpRunTest(unittest.TestCase):
         (self.dir / "proj").mkdir()
         self.ctx = use_project(self, self.dir / "proj")
         env = {"FAKE_ACP_LOG": str(self.log), "FAKE_ACP_CMD": "sudo curl http://x"}
-        patcher = unittest.mock.patch.dict(os.environ, env)
-        patcher.start()
-        self.addCleanup(patcher.stop)
-        command = unittest.mock.patch.object(zerochat, "agy_command", return_value=[sys.executable, str(self.dir / "agent.py")])
-        command.start()
-        self.addCleanup(command.stop)
+        use_patch(self, unittest.mock.patch.dict(os.environ, env))
+        use_patch(self, unittest.mock.patch.object(zerochat, "agy_command", return_value=[sys.executable, str(self.dir / "agent.py")]))
 
     def session(self, conversation_id=None, new_id="session_acp_1", **options):
         data = {"id": "profile:Agy", "settings": {"apiType": "agy-cli", "apiUrl": "agy-cli://local", "model": "claude-sonnet-5-5-low"}}
@@ -1031,9 +1025,7 @@ class AcpToolServerTest(unittest.TestCase):
     def with_playwright_browser(self):
         zerochat.save_project_environment(self.ctx.key, {"mcpServers": ["playwright"]})
         for name, value in (("start", None), ("tools", [])):
-            patcher = unittest.mock.patch.object(zerochat.GLOBAL_MCP_MANAGER, name, return_value=value)
-            patcher.start()
-            self.addCleanup(patcher.stop)
+            use_patch(self, unittest.mock.patch.object(zerochat.GLOBAL_MCP_MANAGER, name, return_value=value))
 
     def test_lo_que_las_reglas_no_deciden_vuelve_a_la_espera_y_la_llamada_aprobada_pasa_una_vez(self):
         self.with_playwright_browser()
@@ -1369,9 +1361,7 @@ class CodexAdapterTest(unittest.TestCase):
         self.log = self.dir / "codex.jsonl"
         (self.dir / "proj").mkdir()
         self.ctx = use_project(self, self.dir / "proj")
-        patcher = unittest.mock.patch.dict(os.environ, {"FAKE_CODEX_LOG": str(self.log), "FAKE_CODEX_CMD": "/bin/bash -lc 'ls -la'"})
-        patcher.start()
-        self.addCleanup(patcher.stop)
+        use_patch(self, unittest.mock.patch.dict(os.environ, {"FAKE_CODEX_LOG": str(self.log), "FAKE_CODEX_CMD": "/bin/bash -lc 'ls -la'"}))
         self.real_codex_command = zerochat.codex_command
         cmd_patch = unittest.mock.patch.object(zerochat, "codex_command", return_value=[sys.executable, str(self.dir / "codex.py")])
         self.codex_command = cmd_patch.start()

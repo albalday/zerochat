@@ -56,11 +56,16 @@ def http_post(rpc: dict, headers: dict, client_address=("127.0.0.1", 50000)) -> 
     return SimpleNamespace(status=int(head.split(b" ", 2)[1]), body=json.loads(payload) if payload else None, log=log.getvalue())
 
 
+def use_patch(test, patcher):
+    """Arranca un parche de unittest.mock y registra su parada al terminar el caso."""
+    started = patcher.start()
+    test.addCleanup(patcher.stop)
+    return started
+
+
 def use_project(test, path: Path):
     """Fija el proyecto del servidor para la prueba (sin cambiar el directorio del proceso) y devuelve su contexto."""
-    patcher = mock.patch.object(zerochat, "PROJECT_DIR", Path(path).resolve())
-    patcher.start()
-    test.addCleanup(patcher.stop)
+    use_patch(test, mock.patch.object(zerochat, "PROJECT_DIR", Path(path).resolve()))
     return zerochat.project_context()
 
 
@@ -71,8 +76,6 @@ def use_data_dir(test) -> Path:
     """
     data_dir = tempfile.TemporaryDirectory()
     test.addCleanup(data_dir.cleanup)
-    patcher = mock.patch.dict(os.environ, {"ZEROCHAT_DATA_DIR": data_dir.name})
-    patcher.start()
-    test.addCleanup(patcher.stop)
+    use_patch(test, mock.patch.dict(os.environ, {"ZEROCHAT_DATA_DIR": data_dir.name}))
     return Path(data_dir.name).resolve()
 

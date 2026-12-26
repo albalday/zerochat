@@ -3,9 +3,7 @@ const assert = require('node:assert/strict');
 const { createTestBrowser, closeGlobalBrowser, getIndexUrl, waitForAppReady, openSavedSession } = require('../helpers/browser-env.js');
 
 describe('Browser UI - mcp_tools', { concurrency: 2 }, () => {
-  after(async () => {
-    await closeGlobalBrowser();
-  });
+  after(closeGlobalBrowser);
 
 test('Browser UI - autorización de Composio muestra y devuelve únicamente su servicio', async () => {
   const browser = await createTestBrowser();

@@ -8,7 +8,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
-from backend import ZEROCHAT_PY, use_data_dir, zerochat
+from backend import ZEROCHAT_PY, use_data_dir, zerochat, use_patch
 
 
 REPO_ROOT = ZEROCHAT_PY.parent
@@ -189,9 +189,7 @@ class MailMcpOutboxAttachmentsTest(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
         self.outbox = self.root / "outbox"
-        patcher = patch.object(mail_mcp, "OUTBOX_DIR", self.outbox)
-        patcher.start()
-        self.addCleanup(patcher.stop)
+        use_patch(self, patch.object(mail_mcp, "OUTBOX_DIR", self.outbox))
         mail_mcp.ensure_outbox()
 
     def _smtp(self):

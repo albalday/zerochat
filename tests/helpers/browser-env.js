@@ -146,11 +146,17 @@ async function withTestApp(optionsOrFn, maybeFn) {
   }
 }
 
+/** Envuelve un callback de `node:test` para ejecutarlo sobre una página de la aplicación lista y cerrada al acabar. */
+function appPage(optionsOrFn, maybeFn) {
+  return () => withTestApp(optionsOrFn, maybeFn);
+}
+
 module.exports = {
   getBrowser,
   closeGlobalBrowser,
   createTestBrowser,
   withTestApp,
+  appPage,
   seedConnectionProfiles,
   getIndexUrl,
   waitForAppReady,

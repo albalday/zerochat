@@ -1,11 +1,9 @@
 const { describe, test, after } = require('node:test');
 const assert = require('node:assert/strict');
-const { closeGlobalBrowser, withTestApp } = require('../helpers/browser-env.js');
+const { closeGlobalBrowser, appPage } = require('../helpers/browser-env.js');
 
 describe('Browser UI - Navegación de Configuración Móvil y Sidebar', { concurrency: 1 }, () => {
-  after(async () => {
-    await closeGlobalBrowser();
-  });
+  after(closeGlobalBrowser);
 
   /**
    * Abre los ajustes desde la barra lateral en la sección indicada. Con el diálogo modal abierto la
@@ -17,8 +15,7 @@ describe('Browser UI - Navegación de Configuración Móvil y Sidebar', { concur
     await page.waitForFunction(id => document.getElementById('settings-dialog').open && document.getElementById(`settings-${id}`).classList.contains('active'), section);
   }
 
-  test('Browser UI - la sección MCP se aplica al momento: sin Guardar ni cambios pendientes', async () => {
-    await withTestApp({ viewport: { width: 1280, height: 800 } }, async page => {
+  test('Browser UI - la sección MCP se aplica al momento: sin Guardar ni cambios pendientes', appPage({ viewport: { width: 1280, height: 800 } }, async page => {
       page.setDefaultTimeout(5000);
       await openSettings(page, 'mcp');
       assert.equal(await page.locator('#btn-save-settings').isHidden(), true);
@@ -38,11 +35,9 @@ describe('Browser UI - Navegación de Configuración Móvil y Sidebar', { concur
       await page.fill('#mcp-directory-rules', 'R:/workspace/**');
       await openSettings(page, 'mcp');
       assert.equal(await page.locator('#btn-save-settings').isVisible(), true, 'Con cambios de otra sección se puede guardar desde MCP');
-    });
-  });
+  }));
 
-  test('Browser UI - Instrucciones globales abre, guarda y restablece desde el editor', async () => {
-    await withTestApp({ viewport: { width: 1280, height: 800 } }, async page => {
+  test('Browser UI - Instrucciones globales abre, guarda y restablece desde el editor', appPage({ viewport: { width: 1280, height: 800 } }, async page => {
       page.setDefaultTimeout(5000);
       await openSettings(page, 'instructions');
       const pane = page.locator('#settings-instructions');
@@ -87,11 +82,9 @@ describe('Browser UI - Navegación de Configuración Móvil y Sidebar', { concur
       await reset.waitFor({ state: 'hidden' });
       assert.match(await format.locator('.instruction-status').textContent(), /Predeterminado/);
       assert.equal(await page.evaluate(() => window.ChatStorage.loadInstructions().formatCustomized), false);
-    });
-  });
+  }));
 
-  test('Browser UI - guardar aplica reglas y política MCP, y una regla inválida muestra el error', async () => {
-    await withTestApp({ viewport: { width: 1280, height: 800 } }, async page => {
+  test('Browser UI - guardar aplica reglas y política MCP, y una regla inválida muestra el error', appPage({ viewport: { width: 1280, height: 800 } }, async page => {
       page.setDefaultTimeout(5000);
       await page.evaluate(() => {
         const client = {
@@ -197,11 +190,9 @@ describe('Browser UI - Navegación de Configuración Móvil y Sidebar', { concur
       const errText = await page.textContent('#mcp-directory-rules-error');
       assert.match(errText, /Invalid directory rule/, 'El error del backend se muestra en el formulario');
       assert.equal(await page.evaluate(() => document.getElementById('settings-dialog').open), true, 'Una regla inválida no cierra los ajustes');
-    });
-  });
+  }));
 
-  test('Browser UI - el navegador de la tarjeta de Playwright se guarda en el proyecto y el token al momento sin mostrarse', async () => {
-    await withTestApp({ viewport: { width: 1280, height: 800 } }, async page => {
+  test('Browser UI - el navegador de la tarjeta de Playwright se guarda en el proyecto y el token al momento sin mostrarse', appPage({ viewport: { width: 1280, height: 800 } }, async page => {
       page.setDefaultTimeout(5000);
       await page.evaluate(() => {
         window.__tokenCalls = [];
@@ -267,11 +258,9 @@ describe('Browser UI - Navegación de Configuración Móvil y Sidebar', { concur
       await page.click('[data-browser-action="token-delete"]');
       await page.waitForFunction(() => !document.querySelector('[data-browser-action="token-delete"]'));
       assert.deepEqual(await page.evaluate(() => window.__tokenCalls), ['tok_1', null]);
-    });
-  });
+  }));
 
-  test('Browser UI - un fallo al guardar en MCP revierte el interruptor', async () => {
-    await withTestApp({ viewport: { width: 1280, height: 800 } }, async page => {
+  test('Browser UI - un fallo al guardar en MCP revierte el interruptor', appPage({ viewport: { width: 1280, height: 800 } }, async page => {
       page.setDefaultTimeout(5000);
       await page.evaluate(() => {
         window.ChatMCP.manager.client = ({
@@ -297,6 +286,5 @@ describe('Browser UI - Navegación de Configuración Móvil y Sidebar', { concur
       await openSettings(page, 'mcp');
       await page.locator('#mcp-tools-container .mcp-tool-card input[type="checkbox"]').first().evaluate(input => input.click());
       await page.waitForFunction(() => window.__envSetFailed && document.querySelector('#mcp-tools-container .mcp-tool-card input[type="checkbox"]')?.checked === true && window.ChatConfig.getActive().enabledTools.mcp_demo_read === undefined);
-    });
-  });
+  }));
 });

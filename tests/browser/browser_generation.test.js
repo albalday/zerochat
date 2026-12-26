@@ -1,6 +1,6 @@
 const { describe, test, after } = require('node:test');
 const assert = require('node:assert/strict');
-const { withTestApp, closeGlobalBrowser } = require('../helpers/browser-env.js');
+const { closeGlobalBrowser, appPage } = require('../helpers/browser-env.js');
 
 // Envío de mensajes, estado de generación y errores de proveedor sobre la aplicación real.
 // El proveedor se sustituye en ChatAPI.streamChatCompletion.
@@ -24,12 +24,9 @@ const lastAssistant = page => page.locator('#messages-list .message-wrapper.assi
 const savedSessions = page => page.evaluate(async () => (await window.ChatStorage.getConversationsList()).length);
 
 describe('Browser UI - generación, estado y paneles auxiliares', { concurrency: 2 }, () => {
-  after(async () => {
-    await closeGlobalBrowser();
-  });
+  after(closeGlobalBrowser);
 
-  test('Browser UI - sin modelo, un error del proveedor o un error en el streaming se muestran escapados en su tarjeta', async () => {
-    await withTestApp(async page => {
+  test('Browser UI - sin modelo, un error del proveedor o un error en el streaming se muestran escapados en su tarjeta', appPage(async page => {
       page.on('console', () => {});
       await page.evaluate(() => window.ChatConfig.updateRuntime({ model: '', apiUrl: 'http://x/<img src=x onerror="window.__probe=1">', apiType: 'openai' }));
       await send(page, 'Hola');
@@ -81,11 +78,9 @@ describe('Browser UI - generación, estado y paneles auxiliares', { concurrency:
       assert.match(await card.textContent(), /Overloaded <b>/);
       assert.equal(await card.locator('.message-error-card-hint').count(), 0, 'Un error del servidor no lleva la pista de conexión');
       assert.equal(await page.evaluate(() => Boolean(window.__probe)), false);
-    });
-  });
+  }));
 
-  test('Browser UI - el resultado real de cada turno pone el punto del perfil activo', async () => {
-    await withTestApp(async page => {
+  test('Browser UI - el resultado real de cada turno pone el punto del perfil activo', appPage(async page => {
       const check = () => page.evaluate(() => window.ChatState.get('ui').profileCheck);
       await page.waitForFunction(() => window.ChatState.get('ui').profileCheck.status !== 'checking');
       await page.evaluate(() => window.ChatState.setProfileCheck({ status: 'error', reason: 'unreachable', message: 'x' }));
@@ -95,11 +90,9 @@ describe('Browser UI - generación, estado y paneles auxiliares', { concurrency:
       await useProvider(page, async () => { throw Object.assign(new Error('Invalid key'), { modelUnavailable: true, status: 401 }); });
       await send(page, 'Otra');
       assert.deepEqual(await check(), { status: 'error', reason: 'auth', message: 'Invalid key' });
-    });
-  });
+  }));
 
-  test('Browser UI - una respuesta cortada conserva el texto y avisa, y parar a mitad conserva el mensaje del usuario', async () => {
-    await withTestApp(async page => {
+  test('Browser UI - una respuesta cortada conserva el texto y avisa, y parar a mitad conserva el mensaje del usuario', appPage(async page => {
       await useProvider(page, async () => ({ accumulatedText: 'Parcial', toolCalls: null, stats: null, truncated: true }));
       await send(page, 'Hola');
       assert.match(await lastAssistant(page).locator('.message-content').textContent(), /Parcial/);
@@ -119,11 +112,9 @@ describe('Browser UI - generación, estado y paneles auxiliares', { concurrency:
       assert.equal(await page.evaluate(() => window.ChatState.get('messages')[1].content), 'Detén la tarea');
       assert.equal(await page.evaluate(() => window.ChatState.isConversationBusy()), false);
       assert.equal(await savedSessions(page), 2);
-    });
-  });
+  }));
 
-  test('Browser UI - con el modo proyecto, las normas y el estado se releen antes de cada turno', async () => {
-    await withTestApp(async page => {
+  test('Browser UI - con el modo proyecto, las normas y el estado se releen antes de cada turno', appPage(async page => {
       await useProvider(page, async () => ({ accumulatedText: 'Hecho', toolCalls: null, stats: null }));
       await page.evaluate(() => {
         const context = window.ChatProjectContext;
@@ -140,11 +131,9 @@ describe('Browser UI - generación, estado y paneles auxiliares', { concurrency:
         await send(page, 'Hola');
         assert.equal(await page.evaluate(() => window.__turnRefreshes), expected, `projectMode=${projectMode}`);
       }
-    });
-  });
+  }));
 
-  test('Browser UI - cada paso con herramientas queda guardado antes de que termine el turno', async () => {
-    await withTestApp(async page => {
+  test('Browser UI - cada paso con herramientas queda guardado antes de que termine el turno', appPage(async page => {
       await page.evaluate(() => {
         window.ChatConfig.updateRuntime({ enabledTools: { ...window.ChatConfig.getActive().enabledTools, execute_javascript: true } });
         let step = 0;
@@ -173,11 +162,9 @@ describe('Browser UI - generación, estado y paneles auxiliares', { concurrency:
       await page.waitForFunction(() => !window.ChatState.get('streaming').isGenerating);
       const final = await page.evaluate(async () => (await window.ChatStorage.getConversation(window.ChatState.get('sessions').activeId)).history);
       assert.equal(final.at(-1).content, 'Son 42.');
-    });
-  });
+  }));
 
-  test('Browser UI - borrar todos los datos pide confirmación, detiene la generación, limpia y recarga; si falla avisa sin recargar', async () => {
-    await withTestApp(async page => {
+  test('Browser UI - borrar todos los datos pide confirmación, detiene la generación, limpia y recarga; si falla avisa sin recargar', appPage(async page => {
       await useProvider(page, async () => ({ accumulatedText: 'ok', toolCalls: null, stats: null }));
       await send(page, 'Conversación a borrar');
       assert.equal(await savedSessions(page), 1);
@@ -219,11 +206,9 @@ describe('Browser UI - generación, estado y paneles auxiliares', { concurrency:
       await Promise.all([page.waitForEvent('load'), page.click('#notice-accept')]);
       await page.waitForFunction(() => document.documentElement.classList.contains('zerochat-ready') && window.ChatState.get('messages').length > 0);
       assert.equal(await savedSessions(page), 0, 'Las conversaciones se han borrado');
-    });
-  });
+  }));
 
-  test('Browser UI - título y favicon avisan cuando un turno termina o pide permiso en segundo plano y se limpian al volver, y cuentan las conversaciones que necesitan atención', async () => {
-    await withTestApp(async page => {
+  test('Browser UI - título y favicon avisan cuando un turno termina o pide permiso en segundo plano y se limpian al volver, y cuentan las conversaciones que necesitan atención', appPage(async page => {
       const setHidden = hidden => page.evaluate(value => {
         Object.defineProperty(document, 'hidden', { configurable: true, get: () => value });
         document.dispatchEvent(new Event('visibilitychange'));
@@ -568,6 +553,5 @@ describe('Browser UI - generación, estado y paneles auxiliares', { concurrency:
       assert.ok(telemetryPopover.sessionReasoning.startsWith('~'));
       assert.notEqual(telemetryPopover.sessionTime, '-');
       await page.click('#btn-close-context-popover');
-    });
-  });
+  }));
 });

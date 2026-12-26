@@ -52,7 +52,7 @@ Done when: las refactorizaciones del hito están aplicadas, las pruebas aplicabl
 - [x] M123-T13 Derivar referencias DOM con data-ref en js/app.js, simplificar selector de aviso en js/ui-dialogs.js, refactorizar notificaciones/secretos en js/ui-settings.js y transiciones en js/ui-project-panel.js (2A, 2B, 2D, 2E, 2F) (2026-12-26)
 - [x] M123-T14 Declarar capacidades por diferencia, compartir lectura de catálogos y puntos de caché en js/providers.js, y unificar estadísticas de llamada en js/api.js (5B, 5C, 5D) (2026-12-26)
 - [x] M123-T15 Unificar secuencia buildPayload en js/providers.js para compartir orden y decisiones comunes con Messages API (5A) (2026-12-26)
-- [ ] M123-T16 Simplificar ciclo de vida de Chromium con appPage en tests/browser/, respuestas rpcResult en test_mcp.js y limpieza use_patch en tests/infrastructure/py/ (8.1, 8.2, 8.3)
+- [x] M123-T16 Simplificar ciclo de vida de Chromium con appPage en tests/browser/, respuestas rpcResult en test_mcp.js y limpieza use_patch en tests/infrastructure/py/ (8.1, 8.2, 8.3) (2026-12-26)
 
 ## M124 Auditoría de simplificación de ZeroChat: closed 2026-12-25
 

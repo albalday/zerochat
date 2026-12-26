@@ -1,14 +1,11 @@
 const { describe, test, after } = require('node:test');
 const assert = require('node:assert/strict');
-const { withTestApp, createTestBrowser, closeGlobalBrowser, openSavedSession, startStaticServer, stopStaticServer, waitForAppReady } = require('../helpers/browser-env.js');
+const { createTestBrowser, closeGlobalBrowser, openSavedSession, startStaticServer, stopStaticServer, waitForAppReady, appPage } = require('../helpers/browser-env.js');
 
 describe('Browser UI - sidebar', { concurrency: 2 }, () => {
-  after(async () => {
-    await closeGlobalBrowser();
-  });
+  after(closeGlobalBrowser);
 
-test('Browser UI - en móvil la barra ocupa toda la pantalla, deja el chat inerte y el menú contextual es táctil', async () => {
-  await withTestApp({ viewport: { width: 390, height: 800 }, isMobile: true }, async page => {
+test('Browser UI - en móvil la barra ocupa toda la pantalla, deja el chat inerte y el menú contextual es táctil', appPage({ viewport: { width: 390, height: 800 }, isMobile: true }, async page => {
     const state = () => page.evaluate(() => ({
       visible: document.getElementById('chat-sidebar').classList.contains('sidebar-visible'),
       inert: document.getElementById('chat-container').hasAttribute('inert'),
@@ -44,8 +41,7 @@ test('Browser UI - en móvil la barra ocupa toda la pantalla, deja el chat inert
 
     await page.click('#btn-close-sidebar');
     assert.deepEqual(await state(), { visible: false, inert: false, toggleHidden: false });
-  });
-});
+}));
 
 const DAY_MS = 86400000;
 
@@ -80,8 +76,7 @@ const repaintSidebar = page => page.evaluate(() => document.getElementById('side
 const sidebarTitles = page => page.$$eval('#sidebar-chats-list .sidebar-chat-title', titles => titles.map(title => title.textContent));
 const sidebarHeaders = page => page.$$eval('#sidebar-chats-list .sidebar-group-label', labels => labels.map(label => label.textContent));
 
-test('Browser UI - la barra agrupa las conversaciones por fecha, marca la activa y filtra por título sin cabeceras de fecha', async () => {
-  await withTestApp(async page => {
+test('Browser UI - la barra agrupa las conversaciones por fecha, marca la activa y filtra por título sin cabeceras de fecha', appPage(async page => {
     await seedSessions(page, [
       { id: 'a', title: 'Hoy <b>', ageMs: 0 },
       { id: 'b', title: 'Ayer', ageMs: DAY_MS + 1000 },
@@ -112,11 +107,9 @@ test('Browser UI - la barra agrupa las conversaciones por fecha, marca la activa
     await page.fill('#sidebar-search-input', 'nada');
     await page.waitForFunction(() => document.querySelector('#sidebar-chats-list .sidebar-no-chats'));
     assert.equal(await page.textContent('#sidebar-chats-list .sidebar-no-chats'), await page.evaluate(() => window.ChatI18n.t('sidebar_no_chats')));
-  });
-});
+}));
 
-test('Browser UI - el selector muestra el proyecto actual, general, todos agrupados por proyecto o las tareas pendientes', async () => {
-  await withTestApp(async page => {
+test('Browser UI - el selector muestra el proyecto actual, general, todos agrupados por proyecto o las tareas pendientes', appPage(async page => {
     const now = Date.now();
     const sessions = [
       { id: 'a1', title: 'A reciente', project: '/repo/app', updatedAt: now },
@@ -193,11 +186,9 @@ test('Browser UI - el selector muestra el proyecto actual, general, todos agrupa
     assert.equal(await noneHidden(), true);
     assert.equal(await page.$eval('#sidebar-project-filter', select => select.value), 'current');
     assert.deepEqual(await sidebarTitles(page), ['Sin proyecto']);
-  });
-});
+}));
 
-test('Browser UI - en la vista de todos los proyectos empiezan plegados y vuelven a plegarse al elegirla otra vez', async () => {
-  await withTestApp(async page => {
+test('Browser UI - en la vista de todos los proyectos empiezan plegados y vuelven a plegarse al elegirla otra vez', appPage(async page => {
     // Plegar repinta desde el estado de la aplicación: las conversaciones y el proyecto van en él.
     await page.evaluate(() => {
       const now = Date.now();
@@ -233,11 +224,9 @@ test('Browser UI - en la vista de todos los proyectos empiezan plegados y vuelve
     await page.selectOption('#sidebar-project-filter', 'current');
     await page.selectOption('#sidebar-project-filter', 'all');
     assert.deepEqual(await sidebarTitles(page), []);
-  });
-});
+}));
 
-test('Browser UI - el historial de agentes va aparte de los chats, cada conversación con el nombre de su agente, y sigue a la conversación activa', async () => {
-  await withTestApp(async page => {
+test('Browser UI - el historial de agentes va aparte de los chats, cada conversación con el nombre de su agente, y sigue a la conversación activa', appPage(async page => {
     await page.evaluate(day => {
       const now = Date.now();
       const list = [
@@ -325,11 +314,9 @@ test('Browser UI - el historial de agentes va aparte de los chats, cada conversa
     });
     await repaintSidebar(page);
     assert.equal((await historySwitch()).hidden, true);
-  });
-});
+}));
 
-test('Browser UI - cada grupo pinta 50 conversaciones y "Mostrar más" añade el resto', async () => {
-  await withTestApp(async page => {
+test('Browser UI - cada grupo pinta 50 conversaciones y "Mostrar más" añade el resto', appPage(async page => {
     const render = async count => {
       await page.evaluate(count => {
         const now = Date.now();
@@ -350,11 +337,9 @@ test('Browser UI - cada grupo pinta 50 conversaciones y "Mostrar más" añade el
     await page.click('.sidebar-show-more');
     assert.equal((await sidebarTitles(page)).at(-1), 'Chat 50');
     assert.deepEqual(await showMore(), []);
-  });
-});
+}));
 
-test('Browser UI - confirmar cambio de proyecto al abrir un chat', async () => {
-  await withTestApp(async page => {
+test('Browser UI - confirmar cambio de proyecto al abrir un chat', appPage(async page => {
     const noProjectDir = '/home/u/zerochat/general';
 
     await page.evaluate(async noProjectDir => {
@@ -458,8 +443,7 @@ test('Browser UI - confirmar cambio de proyecto al abrir un chat', async () => {
     assert.equal(await page.evaluate(() => window.ChatConfig.getActive().subagents), false);
     assert.equal(await page.locator('#btn-reasoning').getAttribute('data-subagents'), null);
     assert.equal(await page.locator('#reasoning-subagents-badge').isHidden(), true);
-  });
-});
+}));
 
 test('Browser UI - abrir nueva pestaña desde el icono usa el proyecto actual', async () => {
   const server = await startStaticServer();
@@ -527,8 +511,7 @@ async function noticeText(page) {
   return text;
 }
 
-test('Browser UI - importar asigna un id nuevo y rechaza JSON inválidos y archivos por encima del tope', async () => {
-  await withTestApp(async page => {
+test('Browser UI - importar asigna un id nuevo y rechaza JSON inválidos y archivos por encima del tope', appPage(async page => {
     const sessionIds = () => page.evaluate(() => window.ChatState.get('sessions').list.map(session => session.id));
     const exported = JSON.stringify({ session: { id: 'original', title: 'Copia', history: [{ role: 'user', content: 'Hola' }] } });
     await importFile(page, { name: 'copia.json', content: exported });
@@ -546,11 +529,9 @@ test('Browser UI - importar asigna un id nuevo y rechaza JSON inválidos y archi
     await importFile(page, { name: 'enorme.json', size: maxBytes + 1 });
     assert.match(await noticeText(page), /"enorme\.json" supera el tamaño máximo permitido \(50(?:\.0)? MB\)/);
     assert.equal((await sessionIds()).length, 1, 'Los archivos rechazados no crean conversaciones');
-  });
-});
+}));
 
-test('Browser UI - sincroniza conversaciones locales y remotas al conectar desde el panel de Conexión', async () => {
-  await withTestApp(async page => {
+test('Browser UI - sincroniza conversaciones locales y remotas al conectar desde el panel de Conexión', appPage(async page => {
     // 1. Fase offline: guardar conversación local en IndexedDB y activarla
     await page.evaluate(async () => {
       const session = { id: 'chat_local_1', title: 'Conversación Local', createdAt: Date.now() - 5000, updatedAt: Date.now() - 5000, messageCount: 1 };
@@ -623,11 +604,9 @@ test('Browser UI - sincroniza conversaciones locales y remotas al conectar desde
     await page.locator('.sidebar-chat-item[data-session-id="chat_local_1"]').click();
     await page.waitForSelector('.sidebar-chat-item[data-session-id="chat_local_1"].active');
     assert.equal(await page.locator('#messages-list').textContent(), 'Mensaje creado sin conexión');
-  });
-});
+}));
 
-test('Browser UI - el botón de sincronizar y conversationsRev muestran conversaciones nuevas de --prompt', async () => {
-  await withTestApp(async page => {
+test('Browser UI - el botón de sincronizar y conversationsRev muestran conversaciones nuevas de --prompt', appPage(async page => {
     assert.equal(await page.locator('#btn-sync-chats').isHidden(), true, 'Oculto sin conexión');
 
     await page.evaluate(() => {
@@ -658,11 +637,9 @@ test('Browser UI - el botón de sincronizar y conversationsRev muestran conversa
       await window.ChatMCP.manager.applyLiveState({ conversations_rev: '2:300:500' });
     });
     await page.waitForSelector('.sidebar-chat-item[data-session-id="chat_prompt_2"]');
-  });
-});
+}));
 
-test('Browser UI - cambiar de chat restaura perfil y razonamiento propios y avisa si el perfil ya no existe', async () => {
-  await withTestApp(async page => {
+test('Browser UI - cambiar de chat restaura perfil y razonamiento propios y avisa si el perfil ya no existe', appPage(async page => {
     await page.evaluate(async () => {
       const Profiles = window.ChatProfileRepository;
       Profiles.save({ id: 'prof_alpha', name: 'Alpha', settings: { apiType: 'openai', apiUrl: 'http://localhost:11434/v1', model: 'm-alpha', reasoningEffort: 'medium' } });
@@ -726,8 +703,7 @@ test('Browser UI - cambiar de chat restaura perfil y razonamiento propios y avis
       reasoning: window.ChatConfig.getActive().reasoningEffort
     }));
     assert.deepEqual(betaAgain, { profileId: 'prof_beta', reasoning: 'high' });
-  });
-});
+}));
 
 test('Browser UI - en móvil y PWA el botón atrás pide confirmación antes de salir', async () => {
   const server = await startStaticServer();

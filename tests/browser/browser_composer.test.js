@@ -3,9 +3,7 @@ const assert = require('node:assert/strict');
 const { createTestBrowser, closeGlobalBrowser, getIndexUrl, waitForAppReady } = require('../helpers/browser-env.js');
 
 describe('Browser UI - composer', { concurrency: 2 }, () => {
-  after(async () => {
-    await closeGlobalBrowser();
-  });
+  after(closeGlobalBrowser);
 
 test('Browser UI - el modo proyecto se activa desde el diálogo de proyecto de la cabecera, persiste y ofrece acciones por estado', async () => {
   const browser = await createTestBrowser();

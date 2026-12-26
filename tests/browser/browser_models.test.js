@@ -33,9 +33,7 @@ async function withEditor({ apiType = 'openai', apiUrl = 'http://localhost:1234/
 }
 
 describe('Browser UI - consulta de modelos', { concurrency: 2 }, () => {
-  after(async () => {
-    await closeGlobalBrowser();
-  });
+  after(closeGlobalBrowser);
 
   test('Browser UI - consultar el servidor rellena la lista, elige el primero y usa el endpoint por defecto', async () => {
     await withEditor({ apiUrl: '' }, async page => {

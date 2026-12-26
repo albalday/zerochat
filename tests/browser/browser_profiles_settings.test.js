@@ -3,9 +3,7 @@ const assert = require('node:assert/strict');
 const { createTestBrowser, closeGlobalBrowser, seedConnectionProfiles, getIndexUrl, waitForAppReady, openSavedSession } = require('../helpers/browser-env.js');
 
 describe('Browser UI - profiles_settings', { concurrency: 4 }, () => {
-  after(async () => {
-    await closeGlobalBrowser();
-  });
+  after(closeGlobalBrowser);
 
 test('Browser UI - perfiles: teclado, editor, borrado y conversación sin perfil activo', async () => {
   const browser = await createTestBrowser();

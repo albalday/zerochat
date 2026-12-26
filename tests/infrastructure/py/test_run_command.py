@@ -11,7 +11,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from backend import use_data_dir, use_project, zerochat
+from backend import use_data_dir, use_project, zerochat, use_patch
 
 
 def use_fresh_jobs(test):
@@ -245,9 +245,7 @@ class BackgroundCommandTest(unittest.TestCase):
         self.project.mkdir()
         use_project(self, self.project)
         use_fresh_jobs(self)
-        patcher = patch.object(zerochat, "BACKGROUND_STARTUP_WAIT", 0.25)
-        patcher.start()
-        self.addCleanup(patcher.stop)
+        use_patch(self, patch.object(zerochat, "BACKGROUND_STARTUP_WAIT", 0.25))
 
     def _gate(self, name: str) -> Path:
         """FIFO en que el comando se queda bloqueado con `read _ < gate` hasta que la prueba la abre."""
@@ -502,9 +500,7 @@ class BackgroundCommandTest(unittest.TestCase):
                 entered.set()
                 return real(*args)
 
-            patcher = patch.object(zerochat.JOBS, "wait_registered", side_effect=tracked)
-            patcher.start()
-            self.addCleanup(patcher.stop)
+            use_patch(self, patch.object(zerochat.JOBS, "wait_registered", side_effect=tracked))
             waiter = threading.Thread(target=lambda: results.append(log(key, wait_ms)))
             waiter.start()
             self.assertTrue(entered.wait(5))
@@ -647,9 +643,7 @@ class OrphanJobsTest(unittest.TestCase):
         use_data_dir(self)
         jobs_tmp = tempfile.TemporaryDirectory()
         self.addCleanup(jobs_tmp.cleanup)
-        patcher = patch.object(tempfile, "tempdir", jobs_tmp.name)
-        patcher.start()
-        self.addCleanup(patcher.stop)
+        use_patch(self, patch.object(tempfile, "tempdir", jobs_tmp.name))
         use_fresh_jobs(self)
         self.base = zerochat._jobs_base_dir()
         self.assertEqual(self.base.parent, Path(jobs_tmp.name))

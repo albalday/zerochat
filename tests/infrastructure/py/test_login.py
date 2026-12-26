@@ -2,7 +2,7 @@ import json
 import unittest
 from unittest import mock
 
-from backend import http_post, use_data_dir, zerochat
+from backend import http_post, use_data_dir, zerochat, use_patch
 
 
 def rpc(method, params=None):
@@ -23,12 +23,8 @@ class LoginTest(unittest.TestCase):
             ("system_account", lambda: "ana"),
             ("check_system_password", lambda user, password: self.checked.append(user) or password == "buena"),
         ):
-            patcher = mock.patch.object(zerochat, target, value)
-            patcher.start()
-            self.addCleanup(patcher.stop)
-        patcher = mock.patch.object(zerochat.time, "monotonic", lambda: self.clock)
-        patcher.start()
-        self.addCleanup(patcher.stop)
+            use_patch(self, mock.patch.object(zerochat, target, value))
+        use_patch(self, mock.patch.object(zerochat.time, "monotonic", lambda: self.clock))
 
     def attempt(self, user="ana", password="buena"):
         try:

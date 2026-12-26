@@ -1,18 +1,15 @@
 const { describe, test, after } = require('node:test');
 const assert = require('node:assert/strict');
-const { withTestApp, closeGlobalBrowser } = require('../helpers/browser-env.js');
+const { closeGlobalBrowser, appPage } = require('../helpers/browser-env.js');
 
 // Tarjetas de herramientas, gráficos y utilidades de DOM en el navegador real. Las pestañas nuevas
 // se registran sustituyendo window.open, y los Blob que se abren, envolviendo URL.createObjectURL.
 
 
 describe('Browser UI - tarjetas y contenido interactivo', { concurrency: 2 }, () => {
-  after(async () => {
-    await closeGlobalBrowser();
-  });
+  after(closeGlobalBrowser);
 
-  test('Browser UI - render_chart dibuja el gráfico en vivo y en el historial, y los argumentos del modelo no crean nodos ni atributos', async () => {
-    await withTestApp(async page => {
+  test('Browser UI - render_chart dibuja el gráfico en vivo y en el historial, y los argumentos del modelo no crean nodos ni atributos', appPage(async page => {
       const result = await page.evaluate(async () => {
         const payload = '"/><img src=x onerror="window.__chartXss=1">';
         const render = spec => {
@@ -47,11 +44,9 @@ describe('Browser UI - tarjetas y contenido interactivo', { concurrency: 2 }, ()
       assert.equal(result.validColor, true, 'Un color válido se respeta');
       assert.equal(result.unsafeColor, false);
       assert.equal(result.xss, false);
-    });
-  });
+  }));
 
-  test('Browser UI - las tarjetas de conocimiento, imágenes y búsqueda web muestran los datos externos como texto', async () => {
-    await withTestApp(async page => {
+  test('Browser UI - las tarjetas de conocimiento, imágenes y búsqueda web muestran los datos externos como texto', appPage(async page => {
       const result = await page.evaluate(() => {
         const cards = window.ChatToolCards;
         const out = {};
@@ -98,11 +93,9 @@ describe('Browser UI - tarjetas y contenido interactivo', { concurrency: 2 }, ()
       assert.equal(result.webQuery, '<script>alert(1)</script>');
       assert.equal(result.webLink[0], '<i>t</i>');
       assert.doesNotMatch(result.webLink[1], /^javascript:/);
-    });
-  });
+  }));
 
-  test('Browser UI - la tarjeta de ask_user escapa la pregunta y las opciones, las pinta desactivadas y muestra el error', async () => {
-    await withTestApp(async page => {
+  test('Browser UI - la tarjeta de ask_user escapa la pregunta y las opciones, las pinta desactivadas y muestra el error', appPage(async page => {
       const result = await page.evaluate(() => {
         const cards = window.ChatToolCards;
         const card = cards.createLiveToolCard('ask_user', {
@@ -124,11 +117,9 @@ describe('Browser UI - tarjetas y contenido interactivo', { concurrency: 2 }, ()
       assert.equal(result.firstOption, '"><script>bad()</script>');
       assert.equal(result.allDisabled, true, 'Las opciones se pintan desactivadas hasta que la aplicación las habilita');
       assert.match(result.error, /options must contain 2 to 4/);
-    });
-  });
+  }));
 
-  test('Browser UI - la tarjeta de wait dice hasta qué hora espera, queda fuera de los grupos y el historial dice cuándo terminó', async () => {
-    await withTestApp(async page => {
+  test('Browser UI - la tarjeta de wait dice hasta qué hora espera, queda fuera de los grupos y el historial dice cuándo terminó', appPage(async page => {
       const result = await page.evaluate(() => {
         const cards = window.ChatToolCards;
         const container = document.createElement('div');
@@ -148,11 +139,9 @@ describe('Browser UI - tarjetas y contenido interactivo', { concurrency: 2 }, ()
       assert.equal(result.inGroup, false, 'Una espera tiene que verse sin abrir el grupo de herramientas');
       assert.equal(result.collapsible, false);
       assert.match(result.done, /Espera terminada a las 23:59:30/);
-    });
-  });
+  }));
 
-  test('Browser UI - la tarjeta de read_file solo muestra capturas Base64 válidas de imagen', async () => {
-    await withTestApp(async page => {
+  test('Browser UI - la tarjeta de read_file solo muestra capturas Base64 válidas de imagen', appPage(async page => {
       const shots = await page.evaluate(async () => {
         const { McpToolProvider } = window.ChatMCP;
         const registry = window.ChatAgentCore.registry;
@@ -173,11 +162,9 @@ describe('Browser UI - tarjetas y contenido interactivo', { concurrency: 2 }, ()
         return out;
       });
       assert.deepEqual(shots, ['data:image/png;base64,aGVsbG8=', null, null]);
-    });
-  });
+  }));
 
-  test('Browser UI - abrir imágenes y documentos usa un visor Blob en una sola pestaña con noopener', async () => {
-    await withTestApp(async page => {
+  test('Browser UI - abrir imágenes y documentos usa un visor Blob en una sola pestaña con noopener', appPage(async page => {
       const result = await page.evaluate(async () => {
         const opened = [];
         const blobs = new Map();
@@ -219,11 +206,9 @@ describe('Browser UI - tarjetas y contenido interactivo', { concurrency: 2 }, ()
       assert.deepEqual(result.document, [true, '_blank', 'noopener,noreferrer', 'text/html;charset=utf-8']);
       assert.equal(result.viewer, '<h1>Folleto</h1>', 'El visor lleva el documento íntegro en su iframe');
       assert.match(result.imageCsp, /default-src 'none'.*img-src data: blob: http: https:/, 'El visor de imágenes no ejecuta scripts');
-    });
-  });
+  }));
 
-  test('Browser UI - las escrituras del servidor local muestran Diff con la ruta absoluta del resultado', async () => {
-    await withTestApp(async page => {
+  test('Browser UI - las escrituras del servidor local muestran Diff con la ruta absoluta del resultado', appPage(async page => {
       const result = await page.evaluate(async () => {
         const registry = window.ChatAgentCore.registry;
         // `serverId` da las herramientas de un servicio MCP externo; sin él, las del servidor local.
@@ -311,6 +296,5 @@ describe('Browser UI - tarjetas y contenido interactivo', { concurrency: 2 }, ()
           { path: '/home/user/project/file.js', commitFallback: true }
         ]
       });
-    });
-  });
+  }));
 });

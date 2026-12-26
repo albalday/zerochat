@@ -58,9 +58,7 @@ async function openFilesTab(handle) {
 }
 
 describe('Browser UI - pestaña Ficheros del panel de proyecto', { concurrency: 2 }, () => {
-  after(async () => {
-    await closeGlobalBrowser();
-  });
+  after(closeGlobalBrowser);
 
   test('Browser UI - la pestaña Ficheros explica los errores del servidor (proyecto inexistente)', async () => {
     const files = await openFilesTab(() => { throw { code: -32003, message: 'gone' }; });

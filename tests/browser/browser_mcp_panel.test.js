@@ -71,9 +71,7 @@ const TOOLS = [
 ];
 
 describe('Browser UI - panel MCP', { concurrency: 2 }, () => {
-  after(async () => {
-    await closeGlobalBrowser();
-  });
+  after(closeGlobalBrowser);
 
   test('Browser UI - el estado de conexión actualiza insignia, guía de arranque y detalles, y sobrevive a las traducciones', async () => {
     await withMcpPanel({}, async page => {

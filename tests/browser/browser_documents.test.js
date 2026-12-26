@@ -2,7 +2,7 @@ const { describe, test, after } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const { createTestBrowser, withTestApp, closeGlobalBrowser } = require('../helpers/browser-env.js');
+const { createTestBrowser, closeGlobalBrowser, appPage } = require('../helpers/browser-env.js');
 
 const FIXTURES = path.resolve(__dirname, '../fixtures/office');
 const fixture = (name, as = name, mimeType = 'application/octet-stream') => ({ name: as, mimeType, buffer: fs.readFileSync(path.join(FIXTURES, name)) });
@@ -16,9 +16,7 @@ const PDF_CMYK_RESTART = '/9j/7gAOQWRvYmUAZAAAAAAA/9sAQwADAgIDAgIDAwMDBAMDBAUIBQ
 const PDF_CMYK_NO_ADOBE = '/9j/2wBDAAMCAgMCAgMDAwMEAwMEBQgFBQQEBQoHBwYIDAoMDAsKCwsNDhIQDQ4RDgsLEBYQERMUFRUVDA8XGBYUGBIUFRT/wAAUCAAQABAEQxEATREAWREASxEA/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/9oADgRDAE0AWQBLAAA/APyqr9U6/VOvyqoooooooooooor/2Q==';
 
 describe('Browser - documents', () => {
-  after(async () => {
-    await closeGlobalBrowser();
-  });
+  after(closeGlobalBrowser);
 
   test('Browser - convertCmykDataUrlToRgb pinta los JPEG CMYK de un PDF con sus colores reales', async () => {
     const browser = await createTestBrowser();
@@ -141,8 +139,7 @@ describe('Browser - documents', () => {
     }
   });
 
-  test('Browser - el compositor adjunta Word, Excel y OpenDocument y explica los formatos antiguos', async () => {
-    await withTestApp(async page => {
+  test('Browser - el compositor adjunta Word, Excel y OpenDocument y explica los formatos antiguos', appPage(async page => {
       const errors = [];
       page.on('pageerror', error => errors.push(error.message));
       await page.route(/^https?:/, route => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ data: [], models: [] }) }));
@@ -190,11 +187,9 @@ describe('Browser - documents', () => {
       assert.equal(await page.evaluate(() => ChatAttachments.getFiles().length), 0);
       assert.equal(await page.locator('#attachments-container').isHidden(), true);
       assert.deepEqual(errors, []);
-    });
-  });
+  }));
 
-  test('Browser - la extracción HTML resuelve imágenes relativas y descarta píxeles de seguimiento', async () => {
-    await withTestApp(async page => {
+  test('Browser - la extracción HTML resuelve imágenes relativas y descarta píxeles de seguimiento', appPage(async page => {
       const extracted = await page.evaluate(() => ChatWebBrowser.extractReadableTextFromHtml(`
         <html>
           <head><title>Artículo de prueba</title></head>
@@ -225,11 +220,9 @@ describe('Browser - documents', () => {
       assert.ok(!extracted.includes('tracker.gif') && !extracted.includes('pic.png'), 'Omite píxeles de seguimiento de 1x1 y 2x2');
       assert.ok(!extracted.includes('Menú') && !extracted.includes('alert(1)'), 'Descarta navegación y scripts');
       assert.ok(!extracted.includes('--- Images on page ---'), 'No duplica las imágenes en una sección aparte');
-    });
-  });
+  }));
 
-  test('Browser - la rama del navegador existe sin crearla: se renombra, indexa, borra, activa y pide confirmación con cambios sin guardar', async () => {
-    await withTestApp(async page => {
+  test('Browser - la rama del navegador existe sin crearla: se renombra, indexa, borra, activa y pide confirmación con cambios sin guardar', appPage(async page => {
       await page.click('#btn-open-rag');
       await page.waitForSelector('#rag-list-view:not([hidden])');
       assert.equal(await page.$eval('#btn-rag-new-branch', el => el.hidden), true, 'Sin servidor no se crean ramas');
@@ -274,7 +267,6 @@ describe('Browser - documents', () => {
       await page.waitForFunction(() => ChatConfig.getActive().localRagActive);
       await page.click('#btn-close-rag');
       await page.waitForFunction(() => !document.getElementById('rag-modal').open);
-    });
-  });
+  }));
 
 });

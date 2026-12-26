@@ -14,7 +14,7 @@ import unittest
 import urllib.parse
 from pathlib import Path
 from unittest import mock
-from backend import ZEROCHAT_PY, http_post, use_data_dir, use_project, zerochat
+from backend import ZEROCHAT_PY, http_post, use_data_dir, use_project, zerochat, use_patch
 
 # Proyecto de la petición, distinto del proyecto por defecto del servidor.
 CTX = zerochat.SecurityContext(Path(tempfile.gettempdir()).resolve())
@@ -391,9 +391,7 @@ class ServerRunsInfrastructureTest(unittest.TestCase):
     def test_run_file_valida_la_peticion_crea_o_continua_la_conversacion_y_exige_entorno_guardado(self):
         # Las sesiones de esta prueba quedan anotadas en runs como vivas (son este proceso) y nunca terminan: con un
         # run_id fijo, como el hijo de zerochat/run/start, la siguiente de la misma conversación no las toma por otra.
-        run_id = mock.patch.dict(os.environ, {"ZEROCHAT_RUN_ID": "run_de_prueba"})
-        run_id.start()
-        self.addCleanup(run_id.stop)
+        use_patch(self, mock.patch.dict(os.environ, {"ZEROCHAT_RUN_ID": "run_de_prueba"}))
         zerochat.save_general_profile({"name": "local", "settings": {}})
         parser = zerochat.build_parser()
         folder = Path(tempfile.mkdtemp())
@@ -2099,9 +2097,7 @@ class FinishRunOutputTest(unittest.TestCase):
         self.assertNotIn("tardía", log.getvalue())
 
     def test_el_perfil_de_respaldo_se_valida_se_conserva_al_reanudar_y_repite_una_vez_el_turno_que_no_llego_al_modelo(self):
-        run_id = mock.patch.dict(os.environ, {"ZEROCHAT_RUN_ID": "run_respaldo"})
-        run_id.start()
-        self.addCleanup(run_id.stop)
+        use_patch(self, mock.patch.dict(os.environ, {"ZEROCHAT_RUN_ID": "run_respaldo"}))
         for name in ("local", "respaldo"):
             zerochat.save_general_profile({"name": name, "settings": {}})
         parser = zerochat.build_parser()

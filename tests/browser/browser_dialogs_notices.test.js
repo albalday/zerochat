@@ -4,9 +4,7 @@ const path = require('node:path');
 const { createTestBrowser, closeGlobalBrowser, getIndexUrl } = require('../helpers/browser-env.js');
 
 describe('Browser UI - dialogs_notices', { concurrency: 2 }, () => {
-  after(async () => {
-    await closeGlobalBrowser();
-  });
+  after(closeGlobalBrowser);
 
 test('Browser UI - Internal notices queue safely above modals and restore focus', async () => {
   const browser = await createTestBrowser();

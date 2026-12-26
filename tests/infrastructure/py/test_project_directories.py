@@ -2,7 +2,7 @@ import os
 import unittest
 from unittest.mock import patch
 
-from backend import use_data_dir, zerochat
+from backend import use_data_dir, zerochat, use_patch
 
 
 class ProjectDirectoriesTest(unittest.TestCase):
@@ -18,9 +18,7 @@ class ProjectDirectoriesTest(unittest.TestCase):
         self.outside = (data_dir / "fuera").resolve()
         self.outside.mkdir()
         self.ctx = zerochat.SecurityContext(self.root)
-        home = patch("pathlib.Path.home", return_value=self.home)
-        home.start()
-        self.addCleanup(home.stop)
+        use_patch(self, patch("pathlib.Path.home", return_value=self.home))
 
     def test_lista_solo_subcarpetas_no_ocultas_por_nombre_y_avisa_si_pasan_del_tope(self):
         listing = zerochat.browse_directories({}, self.ctx)

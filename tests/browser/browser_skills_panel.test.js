@@ -1,11 +1,9 @@
 const { describe, test, after } = require('node:test');
 const assert = require('node:assert/strict');
-const { closeGlobalBrowser, withTestApp } = require('../helpers/browser-env.js');
+const { closeGlobalBrowser, appPage } = require('../helpers/browser-env.js');
 
 describe('Browser UI - Panel de catálogos de skills', { concurrency: 1 }, () => {
-  after(async () => {
-    await closeGlobalBrowser();
-  });
+  after(closeGlobalBrowser);
 
   async function openSkillsSection(page) {
     if (await page.locator('#sidebar-view-settings').isHidden()) await page.click('#btn-open-settings');
@@ -13,18 +11,15 @@ describe('Browser UI - Panel de catálogos de skills', { concurrency: 1 }, () =>
     await page.waitForFunction(() => document.getElementById('settings-dialog').open && document.getElementById('settings-skills').classList.contains('active'));
   }
 
-  test('Browser UI - sin conexión muestra el aviso offline y oculta el contenido y Guardar', async () => {
-    await withTestApp({ viewport: { width: 1280, height: 800 } }, async page => {
+  test('Browser UI - sin conexión muestra el aviso offline y oculta el contenido y Guardar', appPage({ viewport: { width: 1280, height: 800 } }, async page => {
       page.setDefaultTimeout(5000);
       await openSkillsSection(page);
       assert.equal(await page.locator('#skills-offline-hint').isVisible(), true);
       assert.equal(await page.locator('#skills-content').isVisible(), false);
       assert.equal(await page.locator('#btn-save-settings').isHidden(), true);
-    });
-  });
+  }));
 
-  test('Browser UI - lista catálogos, cambia niveles por proyecto, estima tamaño y muestra qué ve el modelo', async () => {
-    await withTestApp({ viewport: { width: 1280, height: 800 } }, async page => {
+  test('Browser UI - lista catálogos, cambia niveles por proyecto, estima tamaño y muestra qué ve el modelo', appPage({ viewport: { width: 1280, height: 800 } }, async page => {
       page.setDefaultTimeout(5000);
 
       await page.evaluate(() => {
@@ -259,6 +254,5 @@ describe('Browser UI - Panel de catálogos de skills', { concurrency: 1 }, () =>
         await window.__staleSave;
       });
       assert.notEqual(await page.evaluate(() => window.ChatConfig.getActive().skillCatalogLevels.software), 'hidden');
-    });
-  });
+  }));
 });

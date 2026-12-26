@@ -13,7 +13,7 @@ from functools import partial
 from http.server import SimpleHTTPRequestHandler
 from unittest.mock import Mock, patch
 
-from backend import ZEROCHAT_PY, use_data_dir, zerochat
+from backend import ZEROCHAT_PY, use_data_dir, zerochat, use_patch
 
 PUBLIC_TOOL_NAMES = ZEROCHAT_PY.parent / "tests" / "fixtures" / "mcp" / "public-tool-names.json"
 REPO_SERVICES = ZEROCHAT_PY.parent / "services"
@@ -198,9 +198,7 @@ class ManagedServicesTest(unittest.TestCase):
         }), encoding="utf-8")
         manager = zerochat.McpServiceManager(self.root)
         self.addCleanup(manager.close)
-        global_manager = patch.object(zerochat, "GLOBAL_MCP_MANAGER", manager)
-        global_manager.start()
-        self.addCleanup(global_manager.stop)
+        use_patch(self, patch.object(zerochat, "GLOBAL_MCP_MANAGER", manager))
         client = Mock(tools=[])
         client.running.return_value = True
 
@@ -610,9 +608,7 @@ class StdioClientTest(unittest.TestCase):
         root = data_dir / "services"
         child_pid_file = data_dir / "child.pid"
         write_service(root, "limits", LIMITS_MCP, args=[str(child_pid_file)], handshakeTimeoutSeconds=5, callTimeoutSeconds=1.5)
-        patcher = patch.object(zerochat.StdioMcpClient, "max_message_chars", 1024 * 1024)
-        patcher.start()
-        self.addCleanup(patcher.stop)
+        use_patch(self, patch.object(zerochat.StdioMcpClient, "max_message_chars", 1024 * 1024))
         manager = zerochat.McpServiceManager(root)
         self.addCleanup(manager.close)
         self.assertEqual(next(item for item in manager.start("limits") if item["id"] == "limits")["status"], "running")

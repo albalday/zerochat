@@ -5,7 +5,7 @@ import unittest
 import unittest.mock
 from pathlib import Path
 
-from backend import use_data_dir, use_project, zerochat
+from backend import use_data_dir, use_project, zerochat, use_patch
 
 
 # Las pruebas preparan y leen el estado por el mismo contrato que la RPC (import_state/export_state),
@@ -917,9 +917,7 @@ class ChallengeTest(HandlerTestCase):
     def test_a_browser_is_used_by_one_conversation_until_it_stays_idle(self):
         self.addCleanup(setattr, zerochat, "BROWSER_LEASES", zerochat.BROWSER_LEASES)
         zerochat.BROWSER_LEASES = zerochat.BrowserLease()
-        patcher = unittest.mock.patch.dict(zerochat.LOCAL_TOOL_HANDLERS, {"browser_session": lambda **_: '{"success": true}'})
-        patcher.start()
-        self.addCleanup(patcher.stop)
+        use_patch(self, unittest.mock.patch.dict(zerochat.LOCAL_TOOL_HANDLERS, {"browser_session": lambda **_: '{"success": true}'}))
         call = (lambda conversation: zerochat.dispatch_local(
             "tools/call", {"name": "browser_session", "arguments": {}, "_meta": {"zerochatConversationId": conversation}}, cwd())[0])
 
@@ -1028,9 +1026,7 @@ class ApprovedCallOnResumeTest(HandlerTestCase):
     def run_session(self, decision, target):
         tool_decision = {"toolName": "write_file", "args": {"path": target, "content": "hola"}, "decision": decision}
         session = zerochat.RunSession(prompt="hola", tool_security={"tool_decision": tool_decision})
-        patcher = unittest.mock.patch.object(zerochat, "RUN_SESSION", session)
-        patcher.start()
-        self.addCleanup(patcher.stop)
+        use_patch(self, unittest.mock.patch.object(zerochat, "RUN_SESSION", session))
 
     def test_solo_la_llamada_aprobada_y_una_sola_vez_y_una_denegacion_no_ejecuta_nada(self):
         target = str(self.base_dir / "approved.txt")
@@ -1314,9 +1310,7 @@ class PowerShellCommandTest(ControllerTestCase):
 
     def setUp(self):
         super().setUp()
-        patcher = unittest.mock.patch.object(zerochat, "COMMAND_SHELL", "powershell")
-        patcher.start()
-        self.addCleanup(patcher.stop)
+        use_patch(self, unittest.mock.patch.object(zerochat, "COMMAND_SHELL", "powershell"))
 
     def test_powershell_commands_split_with_its_quoting_and_operators(self):
         split = lambda cmd: [pc.raw for pc in zerochat.parse_shell_commands(cmd)] if zerochat.parse_shell_commands(cmd) is not None else None

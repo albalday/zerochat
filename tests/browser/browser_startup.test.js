@@ -3,12 +3,10 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const { version } = require('../../package.json');
-const { createTestBrowser, withTestApp, closeGlobalBrowser, getIndexUrl, waitForAppReady, startStaticServer, stopStaticServer } = require('../helpers/browser-env.js');
+const { createTestBrowser, closeGlobalBrowser, getIndexUrl, waitForAppReady, startStaticServer, stopStaticServer, appPage } = require('../helpers/browser-env.js');
 
 describe('Browser UI - startup', { concurrency: 2 }, () => {
-  after(async () => {
-    await closeGlobalBrowser();
-  });
+  after(closeGlobalBrowser);
 
 test('Browser UI - sin preferencia guardada la interfaz usa el idioma del navegador', async () => {
   const browser = await createTestBrowser();
@@ -274,8 +272,7 @@ for (const outcome of ['later', 'reload', 'none', 'offline']) {
   });
 }
 
-test('Browser - ChatVendorLoader inyecta los bundles una vez en file:// y explica el fallo sin conexión', async () => {
-  await withTestApp(async page => {
+test('Browser - ChatVendorLoader inyecta los bundles una vez en file:// y explica el fallo sin conexión', appPage(async page => {
     const loaded = await page.evaluate(async () => {
       window.ZeroChatOrama = undefined;
       const [a, b] = await Promise.all([ChatVendorLoader.load('orama'), ChatVendorLoader.load('orama')]);
@@ -303,7 +300,6 @@ test('Browser - ChatVendorLoader inyecta los bundles una vez en file:// y explic
     assert.equal(failure.code, 'VENDOR_UNAVAILABLE');
     assert.match(failure.message, /first use/);
     assert.equal(failure.leftover, 0);
-  });
-});
+}));
 
 });

@@ -6,6 +6,16 @@ const AgentCore = require('../../js/agent-core.js');
 const MCP = require('../../js/mcp.js');
 const ChatState = require('../../js/state.js');
 
+const rpcResult = (body, makeResult) => ({
+  ok: true,
+  status: 200,
+  json: async () => ({
+    jsonrpc: '2.0',
+    id: body.id,
+    result: typeof makeResult === 'function' ? makeResult() : makeResult
+  })
+});
+
 test('MCP - Descubrimiento, invocación, errores JSON-RPC y cabeceras del cliente', async () => {
   const originalFetch = global.fetch;
 
@@ -13,76 +23,44 @@ test('MCP - Descubrimiento, invocación, errores JSON-RPC y cabeceras del client
     global.fetch = async (url, options) => {
       const body = JSON.parse(options.body || '{}');
       if (body.method === 'initialize') {
-        return {
-          ok: true,
-          status: 200,
-          json: async () => ({
-            jsonrpc: '2.0',
-            id: body.id,
-            result: {
-              protocolVersion: '2024-11-05',
-              serverInfo: { name: 'Weather MCP Server', version: '1.2.0' },
-              capabilities: { tools: {} }
-            }
-          })
-        };
+        return rpcResult(body, () => ({
+          protocolVersion: '2024-11-05',
+          serverInfo: { name: 'Weather MCP Server', version: '1.2.0' },
+          capabilities: { tools: {} }
+        }));
       }
       if (body.method === 'tools/list') {
-        return {
-          ok: true,
-          status: 200,
-          json: async () => ({
-            jsonrpc: '2.0',
-            id: body.id,
-            result: {
-              tools: [
-                {
-                  name: 'weatherz5fzserver_get_weather_forecast',
-                  description: 'Obtiene el pronóstico del tiempo para una ciudad.',
-                  metadata: { mcpServerId: 'weather_server', originalName: 'get_weather_forecast' },
-                  inputSchema: {
-                    type: 'object',
-                    properties: {
-                      city: { type: 'string', description: 'Nombre de la ciudad' },
-                      days: { type: 'number', description: 'Días de previsión' }
-                    },
-                    required: ['city']
-                  }
-                }
-              ]
+        return rpcResult(body, () => ({
+          tools: [
+            {
+              name: 'weatherz5fzserver_get_weather_forecast',
+              description: 'Obtiene el pronóstico del tiempo para una ciudad.',
+              metadata: { mcpServerId: 'weather_server', originalName: 'get_weather_forecast' },
+              inputSchema: {
+                type: 'object',
+                properties: {
+                  city: { type: 'string', description: 'Nombre de la ciudad' },
+                  days: { type: 'number', description: 'Días de previsión' }
+                },
+                required: ['city']
+              }
             }
-          })
-        };
+          ]
+        }));
       }
       if (body.method === 'tools/call') {
         if (body.params.arguments?.invalid) {
-          return {
-            ok: true,
-            status: 200,
-            json: async () => ({
-              jsonrpc: '2.0',
-              id: body.id,
-              result: {
-                content: [{ type: 'text', text: 'Parámetro inválido proporcionado' }],
-                isError: true
-              }
-            })
-          };
+          return rpcResult(body, () => ({
+            content: [{ type: 'text', text: 'Parámetro inválido proporcionado' }],
+            isError: true
+          }));
         }
         assert.equal(body.params.name, 'calculate_math');
         assert.equal(body.params.arguments.expression, '40 + 2');
-        return {
-          ok: true,
-          status: 200,
-          json: async () => ({
-            jsonrpc: '2.0',
-            id: body.id,
-            result: {
-              content: [{ type: 'text', text: 'Resultado: 42' }],
-              isError: false
-            }
-          })
-        };
+        return rpcResult(body, () => ({
+          content: [{ type: 'text', text: 'Resultado: 42' }],
+          isError: false
+        }));
       }
       return {
         ok: true,
@@ -161,15 +139,7 @@ test('MCP - Cancelación con AbortSignal, truncado de salida y capturas Base64 c
       const text = body.params?.name === 'read_file'
         ? JSON.stringify({ success: true, path: '/repo/shot.png', mime_type: 'image/png', image_base64: screenshotBase64 })
         : 'X'.repeat(70000);
-      return {
-        ok: true,
-        status: 200,
-        json: async () => ({
-          jsonrpc: '2.0',
-          id: body.id,
-          result: { content: [{ type: 'text', text }], isError: false }
-        })
-      };
+      return rpcResult(body, () => ({ content: [{ type: 'text', text }], isError: false }));
     };
 
     const hugeRes = await client.callTool('large_dump', {});
@@ -225,32 +195,16 @@ test('MCP - probeConnection, degradación por salud fallida y conexión silencio
     global.fetch = async (url, options) => {
       const body = JSON.parse(options?.body || '{}');
       if (body.method === 'initialize') {
-        return {
-          ok: true,
-          status: 200,
-          json: async () => ({
-            jsonrpc: '2.0',
-            id: body.id,
-            result: {
-              protocolVersion: '2024-11-05',
-              serverInfo: { name: 'mcp-proxy-auto', version: '1.0.0' },
-              capabilities: { tools: {} }
-            }
-          })
-        };
+        return rpcResult(body, () => ({
+          protocolVersion: '2024-11-05',
+          serverInfo: { name: 'mcp-proxy-auto', version: '1.0.0' },
+          capabilities: { tools: {} }
+        }));
       }
       if (body.method === 'tools/list') {
-        return {
-          ok: true,
-          status: 200,
-          json: async () => ({
-            jsonrpc: '2.0',
-            id: body.id,
-            result: {
-              tools: [{ name: 'auto_tool', description: 'Herramienta de prueba autoconectada', inputSchema: { type: 'object', properties: {} } }]
-            }
-          })
-        };
+        return rpcResult(body, () => ({
+          tools: [{ name: 'auto_tool', description: 'Herramienta de prueba autoconectada', inputSchema: { type: 'object', properties: {} } }]
+        }));
       }
       return { ok: false, status: 404, text: async () => 'Not Found' };
     };
@@ -386,7 +340,7 @@ function fakeLocalServer(state) {
     if (state.server === 'down') throw new TypeError('Failed to fetch');
     if (state.server === 'newToken') return { ok: false, status: 401, text: async () => 'Unauthorized' };
     const body = options?.body ? JSON.parse(options.body) : {};
-    const reply = result => ({ ok: true, status: 200, json: async () => ({ jsonrpc: '2.0', id: body.id, result }) });
+    const reply = result => rpcResult(body, result);
     const liveState = state.live ? {
       externalTools: [{ name: 'sqlite_query', description: 'Query SQLite', metadata: { mcpServerId: 'sqlite', originalName: 'query' } }],
       ...state.live
@@ -498,7 +452,7 @@ test('MCP - un 401 pide identificarse y zerochat/login da el token con el que se
   t.mock.method(global, 'fetch', async (url, options) => {
     const body = JSON.parse(options.body);
     requests.push({ url, method: body.method, headers: options.headers, params: body.params });
-    const reply = result => ({ ok: true, status: 200, json: async () => ({ jsonrpc: '2.0', id: body.id, result }) });
+    const reply = result => rpcResult(body, result);
     if (body.method === 'zerochat/login') {
       return body.params.password === 'buena'
         ? reply({ token: validToken })
@@ -1199,29 +1153,17 @@ test('MCP - mantiene el proyecto de la pestaña tras desconectar y reconectar al
     if (body.method === 'initialize') {
       initProjects.push({ url, project: requestedProject });
       const defaultCwd = url.includes('7777') ? '/repo/remoto' : '/repo/default';
-      return {
-        ok: true,
-        status: 200,
-        json: async () => ({
-          jsonrpc: '2.0',
-          id: body.id,
-          result: {
-            protocolVersion: '2024-11-05',
-            serverInfo: { name: 'ZeroChat', cwd: requestedProject || defaultCwd },
-            capabilities: { tools: {} },
-            tools: []
-          }
-        })
-      };
+      return rpcResult(body, () => ({
+        protocolVersion: '2024-11-05',
+        serverInfo: { name: 'ZeroChat', cwd: requestedProject || defaultCwd },
+        capabilities: { tools: {} },
+        tools: []
+      }));
     }
     if (body.method === 'zerochat/project/set_directory') {
-      return {
-        ok: true,
-        status: 200,
-        json: async () => ({ jsonrpc: '2.0', id: body.id, result: { cwd: body.params.path } })
-      };
+      return rpcResult(body, () => ({ cwd: body.params.path }));
     }
-    return { ok: true, status: 200, json: async () => ({ jsonrpc: '2.0', id: body.id, result: {} }) };
+    return rpcResult(body, {});
   };
 
   t.after(() => {
@@ -1268,22 +1210,14 @@ test('MCP - connect y refreshExternalTools descartan respuestas obsoletas en lla
     const body = JSON.parse(options.body || '{}');
     if (body.method === 'initialize') {
       if (url.includes('6388')) await firstPending;
-      return {
-        ok: true,
-        status: 200,
-        json: async () => ({
-          jsonrpc: '2.0',
-          id: body.id,
-          result: {
-            protocolVersion: '2024-11-05',
-            serverInfo: { name: url.includes('7777') ? 'Second' : 'First', cwd: url.includes('7777') ? '/repo/b' : '/repo/a' },
-            capabilities: { tools: {} },
-            tools: []
-          }
-        })
-      };
+      return rpcResult(body, () => ({
+        protocolVersion: '2024-11-05',
+        serverInfo: { name: url.includes('7777') ? 'Second' : 'First', cwd: url.includes('7777') ? '/repo/b' : '/repo/a' },
+        capabilities: { tools: {} },
+        tools: []
+      }));
     }
-    return { ok: true, status: 200, json: async () => ({ jsonrpc: '2.0', id: body.id, result: {} }) };
+    return rpcResult(body, {});
   };
 
   t.after(() => {
