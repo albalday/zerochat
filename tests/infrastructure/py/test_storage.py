@@ -258,6 +258,36 @@ class StorageEngineTest(unittest.TestCase):
         res_empty, _, _ = zerochat.dispatch_conversations("zerochat/conversations/list", {})
         self.assertEqual(len(res_empty["conversations"]), 0)
 
+    def test_lista_incremental_detecta_cambios_con_la_misma_fecha_y_borrados_con_el_mismo_recuento(self):
+        def read(cursor):
+            result, error, _ = zerochat.dispatch_conversations("zerochat/conversations/list", {"sinceSnapshot": cursor})
+            self.assertIsNone(error)
+            return result
+
+        for conv_id, date in (("antigua", 100), ("borrada", 200), ("intacta", 300)):
+            zerochat.save_conversation({"id": conv_id, "title": conv_id, "updatedAt": date}, [])
+        before = read("")
+        self.assertNotIn("deletedIds", before)
+        self.assertEqual(len(before["conversations"]), 3)
+        zerochat.save_conversation({"id": "antigua", "title": "actualizada", "updatedAt": 100}, [])
+        zerochat.delete_conversation("borrada")
+        zerochat.save_conversation({"id": "añadida", "title": "nueva", "updatedAt": 200}, [])
+
+        delta = read(before["snapshot"])
+        self.assertEqual(delta["totalCount"], 3)
+        self.assertEqual(delta["deletedIds"], ["borrada"])
+        self.assertEqual([(header["id"], header["title"]) for header in delta["conversations"]],
+                         [("añadida", "nueva"), ("antigua", "actualizada")])
+        self.assertEqual(read(delta["snapshot"]), {
+            "snapshot": delta["snapshot"], "totalCount": 3, "deletedIds": [], "conversations": []})
+
+        for n in range(zerochat._MAX_CONVERSATION_SNAPSHOTS):
+            zerochat.save_conversation({"id": "antigua", "title": str(n), "updatedAt": 100}, [])
+            read("")
+        expired = read(before["snapshot"])
+        self.assertNotIn("deletedIds", expired)
+        self.assertEqual(len(expired["conversations"]), 3)
+
     def test_rpc_dispatch_conversations_validaciones(self):
         # get: id vacío o ausente (-32602)
         for bad_id in ({}, {"id": ""}, {"id": "   "}, {"id": 123}):

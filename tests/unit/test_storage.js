@@ -699,6 +699,35 @@ test('Storage guarda y recarga incrementalmente cuando el prefijo coincide y hac
   await clearConversations(Storage);
 });
 
+test('Storage recompone la lista incremental sin borrar cabeceras que el servidor omite por intactas', async t => {
+  const MCP = require('../../js/mcp.js');
+  await clearConversations(Storage);
+  const old = { id: 'list_old', title: 'Sale', createdAt: 1, updatedAt: 2, messageCount: 0 };
+  const keep = { id: 'list_keep', title: 'Sigue', createdAt: 1, updatedAt: 3, messageCount: 0 };
+  const edited = { id: 'list_edit', title: 'Antes', createdAt: 1, updatedAt: 4, messageCount: 0 };
+  const added = { ...old, id: 'list_new', title: 'Entra' };
+  const calls = [];
+  const replies = [
+    { snapshot: 'first', totalCount: 3, conversations: [old, keep, edited] },
+    { snapshot: 'second', totalCount: 3, deletedIds: [old.id], conversations: [added, { ...edited, title: 'Después' }] },
+    { conversations: [keep] }
+  ];
+  t.mock.method(MCP.manager, 'isConnected', () => true);
+  t.mock.method(MCP.manager, 'request', async (method, params) => {
+    assert.equal(method, 'zerochat/conversations/list');
+    calls.push(params);
+    return replies.shift();
+  });
+
+  await Storage.getConversationsList();
+  const next = await Storage.getConversationsList();
+  assert.deepEqual(next.map(({ id, title }) => [id, title]), [
+    [edited.id, 'Después'], [keep.id, keep.title], [added.id, added.title]
+  ]);
+  assert.deepEqual((await Storage.getConversationsList()).map(item => item.id), [keep.id]);
+  assert.deepEqual(calls, [{ sinceSnapshot: '' }, { sinceSnapshot: 'first' }, { sinceSnapshot: 'second' }]);
+});
+
 test('Storage.saveRemoteConversation sube como blob la captura inline y no la repite en el siguiente guardado', async () => {
   const calls = [];
   const backend = async (method, params) => {

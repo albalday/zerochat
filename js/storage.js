@@ -611,6 +611,30 @@
     }
   }
 
+  let remoteConversationList = null;
+  let conversationListSeq = 0;
+
+  async function readRemoteConversationHeaders(baseline) {
+    const read = sinceSnapshot => requestBackend('zerochat/conversations/list', { sinceSnapshot });
+    let result = await read(baseline?.snapshot || '');
+    if (Array.isArray(result.deletedIds) && baseline) {
+      const headers = new Map(baseline.headers);
+      for (const id of result.deletedIds) headers.delete(id);
+      for (const header of result.conversations) headers.set(header.id, header);
+      if (headers.size === result.totalCount) return { snapshot: result.snapshot, headers };
+      result = await read('');
+    }
+    return {
+      snapshot: result.snapshot,
+      headers: new Map((result.conversations || []).map(header => [header.id, header]))
+    };
+  }
+
+  function headerMatches(local, remote) {
+    const { messagesPending: _pending, ...localHeader } = toConversationHeader(local);
+    return canonicalJson(localHeader) === canonicalJson(toConversationHeader(remote));
+  }
+
   /**
    * Cabeceras de las conversaciones, de la más reciente a la más antigua, sin sus mensajes.
    * Con el backend conectado se sincroniza en los dos sentidos y gana la copia más reciente: guarda en
@@ -620,30 +644,42 @@
    * Los borrados sin conexión no se recuerdan: una conversación borrada sin conexión vuelve a bajar del servidor.
    */
   async function getConversationsList() {
-    if (!isBackendConnected()) return (await readLocalConversationRecords()).map(toConversationHeader);
+    const seq = ++conversationListSeq;
+    if (!isBackendConnected()) return readLocalConversationsList();
+    const client = getMCP().manager.client;
+    const isCurrent = () => seq === conversationListSeq && getMCP().manager.client === client && isBackendConnected();
 
     // Solo se puede inferir un borrado remoto de las copias sincronizadas antes de pedir la lista.
     const before = await readLocalConversationRecords();
     // La copia local se lee tras la respuesta del servidor: una edición hecha mientras llegaba no se pisa.
-    const { conversations: remoteList = [] } = await requestBackend('zerochat/conversations/list');
+    const baseline = remoteConversationList?.client === client ? remoteConversationList : null;
+    const { snapshot, headers: remoteMap } = await readRemoteConversationHeaders(baseline);
     const localRecords = await readLocalConversationRecords();
+    if (!isCurrent()) return localRecords.map(toConversationHeader);
     const localMap = new Map(localRecords.map(item => [item.id, item]));
-    const remoteMap = new Map(remoteList.map(item => [item.id, item]));
-    const stale = remoteList.filter(remote => {
+    const stale = [];
+    for (const remote of remoteMap.values()) {
       const local = localMap.get(remote.id);
-      return !local || (local.updatedAt !== remote.updatedAt && !localWins(local, remote));
-    });
+      const changedAtSameDate = local?.updatedAt === remote.updatedAt && snapshot
+        && remote !== baseline?.headers.get(remote.id) && !headerMatches(local, remote);
+      if (!local || (!localWins(local, remote) && (local.updatedAt !== remote.updatedAt || changedAtSameDate))) {
+        stale.push(remote);
+      }
+    }
     const missing = before.filter(local => !remoteMap.has(local.id) && (local.synced || local.messagesPending));
     const unsynced = localRecords.filter(local => {
       const remote = remoteMap.get(local.id);
       return remote ? localWins(local, remote) : !local.synced && !local.messagesPending;
     });
     if (stale.length > 0) await writePendingHeaders(stale);
-    if (missing.length > 0) {
+    if (isCurrent() && missing.length > 0) {
       const expected = new Map(missing.map(item => [item.id, item]));
       await deleteLocalConversations('prune deleted conversations', expected.keys(), expected);
     }
-    await uploadUnsynced(unsynced);
+    if (isCurrent()) {
+      remoteConversationList = snapshot ? { client, snapshot, headers: remoteMap } : null;
+      await uploadUnsynced(unsynced);
+    }
     return stale.length > 0 || missing.length > 0 ? readLocalConversationsList() : localRecords.map(toConversationHeader);
   }
 

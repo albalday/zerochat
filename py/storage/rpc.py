@@ -19,6 +19,7 @@ from storage.db import (
     get_conversation,
     get_conversation_updated_at,
     has_blobs,
+    list_conversation_changes,
     list_conversations,
     purge_agent_conversations,
     list_general_profiles,
@@ -161,13 +162,18 @@ def _rpc_rename_conversation(params: dict) -> RpcOutcome:
     })
 
 
-def _rpc_list_conversations(_params: dict) -> RpcOutcome:
+def _rpc_list_conversations(params: dict) -> RpcOutcome:
+    since_snapshot = params.get("sinceSnapshot")
+    if since_snapshot is not None and (not isinstance(since_snapshot, str) or len(since_snapshot) > 32):
+        raise ValueError("sinceSnapshot debe ser un cursor de conversación válido")
     # La limpieza diaria de agentes antiguos va antes de listar, así la interfaz recibe ya la lista limpia; si falla,
     # se registra y el listado sigue.
     try:
         forget_conversations(purge_agent_conversations())
     except Exception as exc:
         log_event(f"No se pudo limpiar las conversaciones de agentes antiguas: {exc}")
+    if since_snapshot is not None:
+        return rpc_result(list_conversation_changes(since_snapshot))
     return rpc_result({"conversations": list_conversations()})
 
 

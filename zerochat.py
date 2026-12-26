@@ -4710,6 +4710,8 @@ def reveal_secret(stored: str) -> str:
 _STORAGE_LOCK = threading.RLock()
 _INITIALIZED_DB: Path | None = None
 _CACHED_SERVER_ID: str | None = None
+_CONVERSATION_SNAPSHOTS: dict[str, dict[str, dict]] = {}
+_MAX_CONVERSATION_SNAPSHOTS = 4
 # Perfiles de agentes CLI con su propio bucle (M103): cada CLI tiene su tipo de conexión, dirección fija, ejecutable y
 # patrón de modelo, sin clave y solo en ejecuciones del servidor.
 AGY_CLI_TYPE = "agy-cli"
@@ -4906,6 +4908,7 @@ def open_storage():
         needs_init = _INITIALIZED_DB != db_path or not db_path.exists()
         if needs_init:
             _CACHED_SERVER_ID = None
+            _CONVERSATION_SNAPSHOTS.clear()
             db_path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
             if os.name != "nt":
                 db_path.parent.chmod(0o700)
@@ -5179,6 +5182,35 @@ def list_conversations() -> list[dict]:
     with open_storage() as conn:
         rows = conn.execute("SELECT * FROM conversations ORDER BY updated_at DESC;").fetchall()
         return [_row_to_conversation_header(row) for row in rows]
+
+
+def list_conversation_changes(since_snapshot: str) -> dict:
+    """Devuelve las cabeceras cambiadas y los IDs borrados desde una instantánea de este servidor."""
+    with _STORAGE_LOCK:
+        current = {header["id"]: header for header in list_conversations()}
+        previous = _CONVERSATION_SNAPSHOTS.get(since_snapshot)
+        latest = next(reversed(_CONVERSATION_SNAPSHOTS), "")
+        latest_headers = _CONVERSATION_SNAPSHOTS.get(latest)
+        if current == latest_headers:
+            snapshot = latest
+        else:
+            snapshot = uuid.uuid4().hex
+            if latest_headers is not None:
+                # Comparte las cabeceras intactas entre instantáneas.
+                for conv_id, header in current.items():
+                    if header == latest_headers.get(conv_id):
+                        current[conv_id] = latest_headers[conv_id]
+            _CONVERSATION_SNAPSHOTS[snapshot] = current
+            if len(_CONVERSATION_SNAPSHOTS) > _MAX_CONVERSATION_SNAPSHOTS:
+                del _CONVERSATION_SNAPSHOTS[next(iter(_CONVERSATION_SNAPSHOTS))]
+        result = {"snapshot": snapshot, "totalCount": len(current)}
+        if previous is None:
+            return {**result, "conversations": list(current.values())}
+        return {
+            **result,
+            "conversations": [header for conv_id, header in current.items() if header != previous.get(conv_id)],
+            "deletedIds": [conv_id for conv_id in previous if conv_id not in current],
+        }
 
 
 def get_conversation_updated_at(session_id: str) -> int | None:
@@ -15493,13 +15525,18 @@ def _rpc_rename_conversation(params: dict) -> RpcOutcome:
     })
 
 
-def _rpc_list_conversations(_params: dict) -> RpcOutcome:
+def _rpc_list_conversations(params: dict) -> RpcOutcome:
+    since_snapshot = params.get("sinceSnapshot")
+    if since_snapshot is not None and (not isinstance(since_snapshot, str) or len(since_snapshot) > 32):
+        raise ValueError("sinceSnapshot debe ser un cursor de conversación válido")
     # La limpieza diaria de agentes antiguos va antes de listar, así la interfaz recibe ya la lista limpia; si falla,
     # se registra y el listado sigue.
     try:
         forget_conversations(purge_agent_conversations())
     except Exception as exc:
         log_event(f"No se pudo limpiar las conversaciones de agentes antiguas: {exc}")
+    if since_snapshot is not None:
+        return rpc_result(list_conversation_changes(since_snapshot))
     return rpc_result({"conversations": list_conversations()})
 
 
