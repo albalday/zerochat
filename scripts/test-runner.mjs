@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { spawn, execSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
@@ -178,10 +179,9 @@ export function getChangedFiles() {
 }
 
 /**
- * Resuelve los archivos de prueba impactados por los cambios detectados en git.
+ * Selecciona los archivos de prueba impactados por una lista de rutas modificadas.
  */
-export function resolveChangedFiles() {
-  const changed = getChangedFiles();
+export function selectChangedFiles(changed) {
   if (changed.length === 0) return [];
 
   // Excepción AGENTS.md: cambios exclusivos de documentación no disparan tests (help/ solo su prueba de páginas)
@@ -198,11 +198,18 @@ export function resolveChangedFiles() {
   for (const f of changed) {
     if (f.startsWith('tests/')) {
       if (f.startsWith('tests/helpers/')) {
-        for (const lvl of ['unit', 'integration', 'browser', 'architecture']) levelsToRun.add(lvl);
+        for (const lvl of VALID_LEVELS) levelsToRun.add(lvl);
         continue;
       }
-      if (isTestFile(path.basename(f)) && fs.existsSync(path.join(ROOT_DIR, f))) {
-        directTestFiles.add(f);
+      if (f.startsWith('tests/fixtures/')) {
+        for (const lvl of ['unit', 'integration', 'infrastructure']) levelsToRun.add(lvl);
+        continue;
+      }
+      if (isTestFile(path.basename(f))) {
+        if (fs.existsSync(path.join(ROOT_DIR, f))) {
+          directTestFiles.add(f);
+        }
+        continue;
       }
       for (const lvl of VALID_LEVELS) {
         if (f.startsWith(`tests/${lvl}/`)) {
@@ -256,6 +263,34 @@ export function resolveChangedFiles() {
   }
 
   return Array.from(resultFiles).sort();
+}
+
+/**
+ * Resuelve los archivos de prueba impactados por los cambios detectados en git.
+ */
+export function resolveChangedFiles() {
+  return selectChangedFiles(getChangedFiles());
+}
+
+/**
+ * Ejecuta `worker` sobre cada elemento con a lo sumo `limit` tareas simultáneas,
+ * devolviendo los resultados en el orden original.
+ */
+export async function runWithConcurrency(items, limit, worker) {
+  if (items.length === 0) return [];
+  const cap = Math.max(1, Math.min(items.length, Number.isInteger(limit) && limit > 0 ? limit : 1));
+  const results = new Array(items.length);
+  let nextIndex = 0;
+
+  async function lane() {
+    while (nextIndex < items.length) {
+      const idx = nextIndex++;
+      results[idx] = await worker(items[idx], idx);
+    }
+  }
+
+  await Promise.all(Array.from({ length: cap }, lane));
+  return results;
 }
 
 /**
@@ -384,18 +419,22 @@ export async function run() {
 
   // Ejecutar node --test pasando los archivos directamente (sin shell interpolation)
   const testArgs = [...process.execArgv, '--require', './tests/helpers/storage-env.js', '--test'];
-  if (args.concurrency) {
-    testArgs.push(`--test-concurrency=${args.concurrency}`);
+  const effectiveConcurrency = Number.isInteger(args.concurrency) && args.concurrency > 0
+    ? args.concurrency
+    : null;
+  if (effectiveConcurrency) {
+    testArgs.push(`--test-concurrency=${effectiveConcurrency}`);
   }
   testArgs.push(...jsFiles);
 
   // unittest importa cada test_*.py por su nombre de módulo desde su carpeta,
   // donde también están los helpers compartidos; -v informa de cada caso y -b
-  // muestra lo que imprime el backend solo en los casos que fallan. Cada fichero
-  // corre en su propio proceso para que los lentos no se esperen unos a otros.
+  // muestra lo que imprime el backend solo en los casos que fallan. El paralelismo
+  // se acota para evitar picos de CPU al cargar zerochat.py en muchos procesos.
   const pyDirs = [...new Set(pyFiles.map(f => path.resolve(ROOT_DIR, path.dirname(f))))];
   const pyArgs = file => ['-m', 'unittest', '-v', '-b', path.basename(file, '.py')];
   const pyEnv = { ...process.env, PYTHONPATH: [...pyDirs, process.env.PYTHONPATH].filter(Boolean).join(path.delimiter) };
+  const pyConcurrency = effectiveConcurrency ?? os.availableParallelism();
 
   // Con buffered, la salida se guarda en orden y se devuelve para escribirla
   // después, de modo que dos ejecuciones simultáneas no mezclan sus líneas.
@@ -422,7 +461,7 @@ export async function run() {
   // de los ficheros, al terminar este.
   const runOnce = async () => {
     const python = process.platform === 'win32' ? 'python' : 'python3';
-    const py = Promise.all(pyFiles.map(file => spawnTests(python, pyArgs(file), pyEnv, { buffered: true })));
+    const py = runWithConcurrency(pyFiles, pyConcurrency, file => spawnTests(python, pyArgs(file), pyEnv, { buffered: true }));
     // Evita UnhandledPromiseRejection si python falla al arrancar mientras node --test sigue en curso.
     py.catch(() => {});
     const js = jsFiles.length ? await spawnTests(process.execPath, testArgs, process.env) : { code: 0 };
