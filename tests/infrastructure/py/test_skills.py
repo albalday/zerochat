@@ -8,7 +8,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from backend import use_data_dir, zerochat
+from backend import use_data_dir, use_patch, zerochat
 
 
 class OfficialSkillsMirrorTest(unittest.TestCase):
@@ -17,9 +17,7 @@ class OfficialSkillsMirrorTest(unittest.TestCase):
         self.mirror = self.root / "zerochat"
         self.base = "https://example.test/interface/"
         self.remote = {}
-        patch = mock.patch.object(zerochat, "download", side_effect=self.fetch)
-        self.download = patch.start()
-        self.addCleanup(patch.stop)
+        self.download = use_patch(self, mock.patch.object(zerochat, "download", side_effect=self.fetch))
 
     def fetch(self, url):
         if url not in self.remote:

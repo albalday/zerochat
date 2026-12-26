@@ -11,10 +11,9 @@ import tempfile
 import threading
 import time
 import unittest
-import urllib.parse
 from pathlib import Path
 from unittest import mock
-from backend import ZEROCHAT_PY, http_post, use_data_dir, use_project, zerochat, use_patch
+from backend import ZEROCHAT_PY, post_rpc as backend_post_rpc, use_data_dir, use_project, zerochat, use_patch
 
 # Proyecto de la petición, distinto del proyecto por defecto del servidor.
 CTX = zerochat.SecurityContext(Path(tempfile.gettempdir()).resolve())
@@ -42,9 +41,7 @@ def waiting_on(test, condition) -> Waiting:
         waiting.set()
         return real_wait(timeout)
 
-    patcher = mock.patch.object(condition, "wait", side_effect=wait)
-    patcher.start()
-    test.addCleanup(patcher.stop)
+    use_patch(test, mock.patch.object(condition, "wait", side_effect=wait))
     return waiting
 
 
@@ -58,12 +55,7 @@ def start_worker(test) -> subprocess.Popen:
 
 def post_rpc(method, sent_token, user_agent=None, project=None) -> int:
     """Una petición HTTP entera al manejador, en memoria; devuelve su estado."""
-    headers = {"X-ZeroChat-Token": sent_token}
-    if user_agent:
-        headers["User-Agent"] = user_agent
-    if project:
-        headers["X-ZeroChat-Project"] = urllib.parse.quote(str(project))
-    return http_post({"jsonrpc": "2.0", "id": 1, "method": method, "params": {}}, headers).status
+    return backend_post_rpc(method, token=sent_token, user_agent=user_agent, project=project).status
 
 
 def save_conv(*conversation_ids):
@@ -1853,10 +1845,8 @@ class ServerRunsInfrastructureTest(unittest.TestCase):
         token = "heartbeat-test-token"
         today = zerochat.datetime.date.today().isoformat()
         # ACTIVE_USER_AGENT propio: la petición de la prueba no fija el User-Agent de las salidas web.
-        patches = mock.patch.multiple(zerochat, SESSION_TOKEN=token, SESSION_TOKEN_DATE=today, HEARTBEAT_INITIALIZED=False,
-                                      HEARTBEAT_LAST_SEEN=0.0, ACTIVE_USER_AGENT="test-agent")
-        patches.start()
-        self.addCleanup(patches.stop)
+        use_patch(self, mock.patch.multiple(zerochat, SESSION_TOKEN=token, SESSION_TOKEN_DATE=today, HEARTBEAT_INITIALIZED=False,
+                                            HEARTBEAT_LAST_SEEN=0.0, ACTIVE_USER_AGENT="test-agent"))
 
         def renews(method, sent_token, status):
             # Un valor que ninguna lectura de time.monotonic() puede dar: renovar es dejar de tenerlo, sin esperar a que avance el reloj.
@@ -1894,11 +1884,9 @@ class ServerRunsInfrastructureTest(unittest.TestCase):
         token = "ua-test-token"
         today = zerochat.datetime.date.today().isoformat()
         default = zerochat.DEFAULT_USER_AGENT
-        patches = mock.patch.multiple(zerochat, SESSION_TOKEN=token, SESSION_TOKEN_DATE=today, ACTIVE_USER_AGENT=default,
-                                      SERVICE_USER_AGENT=default, _FRONTEND_USER_AGENT_CAPTURED=False,
-                                      _STORED_USER_AGENT=None, _STORED_USER_AGENT_LOADED=False)
-        patches.start()
-        self.addCleanup(patches.stop)
+        use_patch(self, mock.patch.multiple(zerochat, SESSION_TOKEN=token, SESSION_TOKEN_DATE=today, ACTIVE_USER_AGENT=default,
+                                            SERVICE_USER_AGENT=default, _FRONTEND_USER_AGENT_CAPTURED=False,
+                                            _STORED_USER_AGENT=None, _STORED_USER_AGENT_LOADED=False))
         runner_token = zerochat.issue_runner_token("run-ua", "conv-ua", zerochat.project_context().key)
         self.addCleanup(zerochat.revoke_token, runner_token)
 

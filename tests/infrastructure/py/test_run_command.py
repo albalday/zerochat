@@ -17,9 +17,7 @@ from backend import use_data_dir, use_project, zerochat, use_patch
 def use_fresh_jobs(test):
     """Da a la prueba su propio registro de comandos, que se detiene y se borra al terminar."""
     jobs = zerochat.JobManager()
-    patcher = patch.object(zerochat, "JOBS", jobs)
-    patcher.start()
-    test.addCleanup(patcher.stop)
+    use_patch(test, patch.object(zerochat, "JOBS", jobs))
     test.addCleanup(jobs.shutdown)
 
 

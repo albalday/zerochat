@@ -1,18 +1,17 @@
 """Pruebas de notificaciones ntfy: almacenamiento ofuscado, RPC, CLI --notify, --run-file y respuesta silenciosa."""
 
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler
 from email.header import decode_header
-import threading
 import unittest
 from urllib.parse import parse_qs, urlsplit
 
-from backend import use_data_dir, zerochat
+from backend import start_http_server, use_data_dir, zerochat
 
 
 class _RecordingNtfyServer:
     """Servidor HTTP local que simula un endpoint ntfy y registra las peticiones recibidas."""
 
-    def __init__(self):
+    def __init__(self, test):
         self.requests: list[dict] = []
         records = self.requests
 
@@ -32,15 +31,9 @@ class _RecordingNtfyServer:
             def log_message(self, _format, *_args):
                 return
 
-        self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.server = start_http_server(test, Handler)
         self.port = self.server.server_address[1]
         self.url = f"http://127.0.0.1:{self.port}/zerochat-test"
-        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
-        self.thread.start()
-
-    def close(self):
-        self.server.shutdown()
-        self.server.server_close()
 
 
 def _decode_rfc2047(value: str) -> str:
@@ -56,8 +49,7 @@ class NotifyTest(unittest.TestCase):
         self.proj_dir = self.data_dir / "proj"
         self.proj_dir.mkdir(parents=True)
         self.ctx = zerochat.SecurityContext(self.proj_dir.resolve())
-        self.ntfy = _RecordingNtfyServer()
-        self.addCleanup(self.ntfy.close)
+        self.ntfy = _RecordingNtfyServer(self)
 
     def test_rpc_settings_obfuscation_validation_and_bounds(self):
         res, err, _ = zerochat.dispatch_local("zerochat/notify/get", {}, self.ctx)

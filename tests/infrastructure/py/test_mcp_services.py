@@ -13,7 +13,7 @@ from functools import partial
 from http.server import SimpleHTTPRequestHandler
 from unittest.mock import Mock, patch
 
-from backend import ZEROCHAT_PY, use_data_dir, zerochat, use_patch
+from backend import ZEROCHAT_PY, start_http_server, use_data_dir, zerochat, use_patch
 
 PUBLIC_TOOL_NAMES = ZEROCHAT_PY.parent / "tests" / "fixtures" / "mcp" / "public-tool-names.json"
 REPO_SERVICES = ZEROCHAT_PY.parent / "services"
@@ -88,9 +88,7 @@ class Traces(list):
 def capture_console(test) -> Traces:
     """Recoge lo que el backend escribe en la consola durante la prueba."""
     traces = Traces()
-    patcher = patch.object(zerochat, "console_log", traces.add)
-    patcher.start()
-    test.addCleanup(patcher.stop)
+    use_patch(test, patch.object(zerochat, "console_log", traces.add))
     return traces
 
 
@@ -261,9 +259,7 @@ class ServiceCatalogTest(unittest.TestCase):
         self.root = data_dir / "services"
         self.site = data_dir / "site"
         self.site.mkdir()
-        self.server = zerochat.ZeroChatHTTPServer(("127.0.0.1", 0), partial(QuietFiles, directory=str(self.site)))
-        threading.Thread(target=self.server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True).start()
-        self.addCleanup(self.server.server_close)
+        self.server = start_http_server(self, partial(QuietFiles, directory=str(self.site)))
         self.base = zerochat.catalog_base(f"http://127.0.0.1:{self.server.server_address[1]}/zerochat.html#token=t")
         self.manager = zerochat.McpServiceManager(self.root)
         self.addCleanup(self.manager.close)

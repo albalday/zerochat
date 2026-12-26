@@ -7,6 +7,8 @@ import json
 import os
 import sys
 import tempfile
+import threading
+import urllib.parse
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
@@ -54,6 +56,44 @@ def http_post(rpc: dict, headers: dict, client_address=("127.0.0.1", 50000)) -> 
         zerochat.ZeroChatServerHandler(connection, client_address, mock.Mock())
     head, _, payload = bytes(connection.sent).partition(b"\r\n\r\n")
     return SimpleNamespace(status=int(head.split(b" ", 2)[1]), body=json.loads(payload) if payload else None, log=log.getvalue())
+
+
+def rpc_request(method: str, params: dict | None = None, req_id=1) -> dict:
+    """Construye una petición JSON-RPC 2.0 estándar."""
+    return {"jsonrpc": "2.0", "id": req_id, "method": method, "params": {} if params is None else params}
+
+
+def post_rpc(
+    method: str,
+    params: dict | None = None,
+    *,
+    headers: dict | None = None,
+    token: str | None = None,
+    user_agent: str | None = None,
+    project=None,
+    client_address=("127.0.0.1", 50000),
+) -> SimpleNamespace:
+    """Envía una petición JSON-RPC al manejador en memoria con las cabeceras de sesión opcionales."""
+    merged = dict(headers or {})
+    if token is not None:
+        merged["X-ZeroChat-Token"] = token
+    if user_agent is not None:
+        merged["User-Agent"] = user_agent
+    if project is not None:
+        merged["X-ZeroChat-Project"] = urllib.parse.quote(str(project))
+    return http_post(rpc_request(method, params), merged, client_address)
+
+
+def start_http_server(test, handler, *, poll_interval: float = 0.01):
+    """
+    Arranca un ZeroChatHTTPServer en un puerto libre (sin socket.getfqdn) y registra
+    su parada ordenada (shutdown antes de server_close) en la limpieza del caso.
+    """
+    server = zerochat.ZeroChatHTTPServer(("127.0.0.1", 0), handler)
+    threading.Thread(target=server.serve_forever, kwargs={"poll_interval": poll_interval}, daemon=True).start()
+    test.addCleanup(server.server_close)
+    test.addCleanup(server.shutdown)
+    return server
 
 
 def use_patch(test, patcher):

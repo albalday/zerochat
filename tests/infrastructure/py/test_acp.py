@@ -1379,9 +1379,7 @@ class CodexAdapterTest(unittest.TestCase):
         self.ctx = use_project(self, self.dir / "proj")
         use_patch(self, unittest.mock.patch.dict(os.environ, {"FAKE_CODEX_LOG": str(self.log), "FAKE_CODEX_CMD": "/bin/bash -lc 'ls -la'"}))
         self.real_codex_command = zerochat.codex_command
-        cmd_patch = unittest.mock.patch.object(zerochat, "codex_command", return_value=[sys.executable, str(self.dir / "codex.py")])
-        self.codex_command = cmd_patch.start()
-        self.addCleanup(cmd_patch.stop)
+        self.codex_command = use_patch(self, unittest.mock.patch.object(zerochat, "codex_command", return_value=[sys.executable, str(self.dir / "codex.py")]))
 
     def session(self, conversation_id=None, new_id="session_codex_1", **options):
         data = {"settings": {"apiType": "codex-cli", "apiUrl": "codex-cli://local", "model": "gpt-6-luna"}}
@@ -1695,8 +1693,7 @@ class ClaudeAdapterTest(unittest.TestCase):
         self.ctx = use_project(self, self.dir / "proj")
         for patcher in (unittest.mock.patch.dict(os.environ, {"FAKE_CLAUDE_LOG": str(self.log), "FAKE_CLAUDE_MODELS": json.dumps(CLAUDE_TEST_MODELS)}),
                         unittest.mock.patch.object(zerochat, "CLAUDE_EXECUTABLE", str(fake))):
-            patcher.start()
-            self.addCleanup(patcher.stop)
+            use_patch(self, patcher)
 
     def session(self, conversation_id=None, new_id="session_claude_1", model="sonnet", **options):
         data = {"settings": {"apiType": "claude-cli", "apiUrl": "claude-cli://local", "model": model}}
@@ -1873,8 +1870,7 @@ class CopilotAdapterTest(unittest.TestCase):
         (self.user_home / "permissions-config.json").write_text(json.dumps({"locations": {"x": {}}}), encoding="utf-8")
         for patcher in (unittest.mock.patch.dict(os.environ, {"FAKE_ACP_LOG": str(self.log), "COPILOT_HOME": str(self.user_home)}),
                         unittest.mock.patch.object(zerochat, "COPILOT_EXECUTABLE", str(fake))):
-            patcher.start()
-            self.addCleanup(patcher.stop)
+            use_patch(self, patcher)
 
     def session(self, new_id="session_cp_1", **options):
         data = {"settings": {"apiType": "copilot-cli", "apiUrl": "copilot-cli://local", "model": "auto"}}

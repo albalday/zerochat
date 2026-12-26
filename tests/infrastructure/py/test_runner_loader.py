@@ -12,7 +12,7 @@ from http.server import BaseHTTPRequestHandler, SimpleHTTPRequestHandler
 from pathlib import Path
 from unittest import mock
 
-from backend import ZEROCHAT_PY, use_data_dir, zerochat
+from backend import ZEROCHAT_PY, start_http_server, use_data_dir, zerochat
 
 # Una interfaz mínima: js/run-node.js con dependencias en dos niveles, una que sube de carpeta, y una librería
 # que se pide al usarla (como ChatVendorLoader). startHeadlessRun imprime lo que ve y termina.
@@ -65,9 +65,7 @@ class RunnerLoaderTest(unittest.TestCase):
         self.cache_dir.mkdir()
         RecordingSite.requests = []
         RecordingSite.dropped = set()
-        self.server = zerochat.ZeroChatHTTPServer(("127.0.0.1", 0), partial(RecordingSite, directory=str(self.site)))
-        threading.Thread(target=self.server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True).start()
-        self.addCleanup(self.server.server_close)
+        self.server = start_http_server(self, partial(RecordingSite, directory=str(self.site)))
         self.url = f"http://127.0.0.1:{self.server.server_address[1]}/zerochat.html#run=r1"
 
     def go_offline(self):
@@ -285,10 +283,7 @@ class RealNodeRunTest(unittest.TestCase):
 
     def setUp(self):
         use_data_dir(self)
-        model = zerochat.ZeroChatHTTPServer(("127.0.0.1", 0), FakeModel)
-        threading.Thread(target=model.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True).start()
-        self.addCleanup(model.server_close)
-        self.addCleanup(model.shutdown)
+        model = start_http_server(self, FakeModel)
         api_url = f"http://127.0.0.1:{model.server_address[1]}/v1"
         zerochat.save_general_profile({"name": "local", "settings": {"apiType": "openai", "apiUrl": api_url, "model": "fake", "apiKey": "sk-local"}})
         zerochat.save_general_profile({"name": "Otro", "settings": {"apiType": "openai", "apiUrl": api_url, "model": "fake-otro", "apiKey": "sk-otro"}})

@@ -7,14 +7,12 @@ import json
 import os
 from pathlib import Path
 import tempfile
-import threading
-import time
 import unittest
 from unittest.mock import patch
 import urllib.request
 import zlib
 
-from backend import use_data_dir, zerochat
+from backend import rpc_request, start_http_server, use_data_dir, zerochat
 
 
 class ServerBindTest(unittest.TestCase):
@@ -166,10 +164,7 @@ class WebFetchTest(unittest.TestCase):
             def log_message(self, *args):
                 pass
 
-        server = zerochat.ZeroChatHTTPServer(("127.0.0.1", 0), Chain)
-        self.addCleanup(server.server_close)
-        threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True).start()
-        self.addCleanup(server.shutdown)
+        server = start_http_server(self, Chain)
         base = f"http://127.0.0.1:{server.server_address[1]}/r"
         limit = zerochat.WEB_FETCH_MAX_REDIRECTS
         with patch.object(zerochat, "is_dangerous_host", return_value=False):
@@ -297,11 +292,7 @@ class HttpTransportOptimizationTest(unittest.TestCase):
 
     def _start_server(self):
         use_data_dir(self)
-        server = zerochat.ZeroChatHTTPServer(("127.0.0.1", 0), zerochat.ZeroChatServerHandler)
-        thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True)
-        thread.start()
-        self.addCleanup(server.server_close)
-        self.addCleanup(server.shutdown)
+        server = start_http_server(self, zerochat.ZeroChatServerHandler, poll_interval=0.05)
         return server.server_address[1], zerochat.get_daily_token()
 
     def test_decompress_gzip_bounded_respeta_borde_exacto(self):
@@ -328,7 +319,7 @@ class HttpTransportOptimizationTest(unittest.TestCase):
         first_sock = conn.sock
 
         # 2. Misma conexión TCP (HTTP/1.1 keep-alive) para POST initialize con Accept-Encoding: gzip.
-        payload = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}}).encode("utf-8")
+        payload = json.dumps(rpc_request("initialize")).encode("utf-8")
         conn.request("POST", "/", body=payload, headers={
             "Content-Type": "application/json",
             "Accept-Encoding": "gzip",
@@ -344,9 +335,7 @@ class HttpTransportOptimizationTest(unittest.TestCase):
         self.assertIn("serverInfo", decoded["result"])
 
         # 3. Petición con Content-Encoding: gzip (y rechazo 413 si excede el límite descomprimido).
-        req_gz = gzip.compress(json.dumps({
-            "jsonrpc": "2.0", "id": 2, "method": "zerochat/profiles/list", "params": {},
-        }).encode("utf-8"))
+        req_gz = gzip.compress(json.dumps(rpc_request("zerochat/profiles/list", req_id=2)).encode("utf-8"))
         conn.request("POST", "/", body=req_gz, headers={
             "Content-Type": "application/json",
             "Content-Encoding": "gzip",
@@ -360,10 +349,11 @@ class HttpTransportOptimizationTest(unittest.TestCase):
         self.assertIn("profiles", json.loads(raw_gz.decode("utf-8"))["result"])
 
         # 4. Cuerpo gzip pequeño en wire pero mayor que MAX_HTTP_BODY_BYTES descomprimido -> 413.
-        bomb = gzip.compress(json.dumps({
-            "jsonrpc": "2.0", "id": 3, "method": "zerochat/profiles/list",
-            "params": {"pad": "x" * (zerochat.MAX_HTTP_BODY_BYTES + 100)},
-        }).encode("utf-8"))
+        bomb = gzip.compress(json.dumps(rpc_request(
+            "zerochat/profiles/list",
+            {"pad": "x" * (zerochat.MAX_HTTP_BODY_BYTES + 100)},
+            req_id=3,
+        )).encode("utf-8"))
         conn.request("POST", "/", body=bomb, headers={
             "Content-Type": "application/json",
             "Content-Encoding": "gzip",
