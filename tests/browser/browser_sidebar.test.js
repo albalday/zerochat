@@ -730,11 +730,26 @@ test('Browser UI - en móvil y PWA el botón atrás pide confirmación antes de 
           : origMatchMedia(query)
       );
     });
-    await standalonePage.goto(url, { waitUntil: 'load' });
+    await Promise.all([
+      standalonePage.waitForURL(url, { waitUntil: 'load' }),
+      standalonePage.evaluate(target => location.replace(target), url)
+    ]);
     await waitForAppReady(standalonePage);
     assert.equal(await standalonePage.evaluate(() => Boolean(history.state?.zerochatBackGuard)), false, 'No empuja historial antes del primer gesto');
     await standalonePage.click('#user-input');
     assert.equal(await standalonePage.evaluate(() => Boolean(history.state?.zerochatBackGuard)), true);
+
+    // Una PWA abierta directamente puede seguir abierta si el navegador rechaza window.close().
+    await standalonePage.evaluate(() => {
+      window.close = () => { window.__closeAttempts = (window.__closeAttempts || 0) + 1; };
+    });
+    await standalonePage.evaluate(() => history.back());
+    await standalonePage.waitForFunction(() => document.getElementById('notice-dialog').open);
+    await standalonePage.click('#notice-accept');
+    await standalonePage.waitForFunction(() => window.__closeAttempts === 1 && history.state?.zerochatBackGuard, null, { timeout: 5000 });
+    assert.equal(standalonePage.url(), url);
+    await standalonePage.evaluate(() => history.back());
+    await standalonePage.waitForFunction(() => document.getElementById('notice-dialog').open);
 
     // En móvil arma la guarda tras interactuar y pide confirmación al pulsar «Atrás».
     const mobilePage = await browser.newPage({ viewport: { width: 390, height: 800 }, isMobile: true });
@@ -743,6 +758,17 @@ test('Browser UI - en móvil y PWA el botón atrás pide confirmación antes de 
     await waitForAppReady(mobilePage);
     await mobilePage.click('#user-input');
     assert.equal(await mobilePage.evaluate(() => Boolean(history.state?.zerochatBackGuard)), true);
+
+    await Promise.all([
+      mobilePage.waitForURL(url + '#detalle'),
+      mobilePage.evaluate(() => { location.hash = 'detalle'; })
+    ]);
+    assert.equal(await mobilePage.$eval('#notice-dialog', dialog => dialog.open), false);
+    await Promise.all([
+      mobilePage.waitForURL(url),
+      mobilePage.evaluate(() => history.back())
+    ]);
+    assert.equal(await mobilePage.$eval('#notice-dialog', dialog => dialog.open), false);
 
     await mobilePage.evaluate(() => history.back());
     await mobilePage.waitForFunction(() => document.getElementById('notice-dialog').open);

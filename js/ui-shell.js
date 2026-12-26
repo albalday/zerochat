@@ -153,17 +153,11 @@
     }
   }
 
-  const BACK_GUARD_STATE = Object.freeze({ zerochatBackGuard: true });
-
   function isStandalonePwa() {
     return Boolean(
       (typeof window.matchMedia === 'function' && window.matchMedia('(display-mode: standalone)').matches)
       || window.navigator?.standalone === true
     );
-  }
-
-  function hasBackGuard() {
-    return Boolean(window.history.state && window.history.state.zerochatBackGuard === true);
   }
 
   /**
@@ -172,20 +166,38 @@
    * pide confirmación antes de salir (pulsar «Quedarse» re-arma la guarda con gesto real).
    */
   function setupBackNavigation({ isMobile }) {
+    const history = window.history;
+    let atGuard = history.state?.zerochatBackGuard === true;
+    let armed = atGuard;
+    let hasPreviousEntry = history.state?.zerochatBackHasPrevious ?? true;
     let exitPromptPending = false;
+    let leaving = false;
     const shouldHandleBack = () => isStandalonePwa() || isMobile();
 
     const armBackGuard = () => {
-      if (!shouldHandleBack() || exitPromptPending || hasBackGuard()) return;
-      window.history.pushState(BACK_GUARD_STATE, '');
+      if (!shouldHandleBack() || armed || exitPromptPending) return;
+      history.replaceState({ ...history.state, zerochatBackBase: true }, '');
+      history.pushState({ zerochatBackGuard: true }, '');
+      // pushState descarta las entradas de delante, así que las demás son anteriores a la guarda.
+      hasPreviousEntry = history.length > 2;
+      history.replaceState({ ...history.state, zerochatBackHasPrevious: hasPreviousEntry }, '');
+      atGuard = armed = true;
     };
 
     if (navigator.userActivation?.hasBeenActive) armBackGuard();
     listen(document, 'pointerdown', armBackGuard, { capture: true, passive: true });
     listen(document, 'keydown', armBackGuard, { capture: true, passive: true });
 
-    listen(window, 'popstate', async () => {
-      if (!shouldHandleBack() || hasBackGuard() || exitPromptPending) return;
+    listen(window, 'popstate', async event => {
+      const fromGuard = atGuard;
+      atGuard = event.state?.zerochatBackGuard === true;
+      if (leaving) {
+        leaving = false;
+        armed = atGuard;
+        armBackGuard();
+        return;
+      }
+      if (!shouldHandleBack() || !fromGuard || !event.state?.zerochatBackBase || exitPromptPending) return;
       exitPromptPending = true;
       const shouldLeave = await Dialogs.confirm(t('pwa_exit_confirm'), {
         type: 'info',
@@ -194,8 +206,14 @@
         cancelText: t('pwa_exit_stay')
       });
       exitPromptPending = false;
-      if (shouldLeave) window.history.back();
-      else armBackGuard();
+      armed = false;
+      if (shouldLeave && hasPreviousEntry) {
+        leaving = true;
+        history.back();
+        return;
+      }
+      if (shouldLeave) window.close();
+      armBackGuard();
     });
   }
 

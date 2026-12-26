@@ -54,7 +54,7 @@ Done when: las refactorizaciones del hito están aplicadas, las pruebas aplicabl
 - [x] M123-T23 Vincular la inicialización de open_storage, la caché de server_id y las instantáneas de conversaciones en py/storage/db.py a la identidad del fichero SQLite (st_dev, st_ino) para detectar reemplazos o recreaciones en caliente y reaplicar permisos y migraciones (2026-12-26)
 - [x] M123-T24 Conservar avisos en pestañas ocultas y revisión de herramientas MCP en js/mcp.js: preservar liveToolsRev en restartLiveWait al cambiar de conversación y mantener el seguimiento en segundo plano (o diferir/disparar avisos de finalización y atención) con exit_on_close=false (2026-12-26)
 - [x] M123-T25 Unificar la lectura de runs y focus_run en una misma instantánea coherente en py/run_mode/launcher.py y reemplazar la suma heurística de conversations_revision en py/storage/db.py por una revisión monótona persistida en SQLite que avance en cada mutación del historial (2026-12-26)
-- [ ] M123-T26 Distinguir la entrada de guarda propia en setupBackNavigation (js/ui-shell.js) frente a navegación por fragmentos o ausencia de página previa en móvil y PWA standalone, rearmando la protección si la ventana no se cierra
+- [x] M123-T26 Distinguir la entrada de guarda propia en setupBackNavigation (js/ui-shell.js) frente a navegación por fragmentos o ausencia de página previa en móvil y PWA standalone, rearmando la protección si la ventana no se cierra (2026-12-26)
 - [ ] M123-T27 Fijar reloj determinista en la prueba sensible a turnSec de tests/integration/test_agent_runtime.js y limpiar las referencias huérfanas a docs/audit.md en AGENTS.md y docs/architecture.md
 
 ## M124 Auditoría de simplificación de ZeroChat: closed 2026-12-25
