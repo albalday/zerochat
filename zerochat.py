@@ -4751,10 +4751,26 @@ MAX_CONVERSATION_SAVE_BYTES = 64 * 1024 * 1024
 _CONVERSATIONS_REVISION_KEY = "system:conversations_revision"
 
 
-# Esquema de la base. La 14 es el esquema completo: las bases que ya existían tienen apuntadas las versiones 1 a 14
-# (y algunas la 15 retirada `015_browser_action_to_playwright`), así que las migraciones nuevas parten de la 16.
+# Esquema de la base. La 16 es el esquema completo (las bases existentes ya la tienen aplicada);
+# las migraciones nuevas parten de la 17.
+_CONVERSATIONS_REVISION_SQL = (
+    f"""
+        -- Revisión persistente del historial, actualizada en la misma transacción que cada cambio.
+        INSERT OR IGNORE INTO settings (key, value_json, updated_at)
+        VALUES ('{_CONVERSATIONS_REVISION_KEY}', '0', 0);
+    """  # noqa: S608
+    + "".join(f"""
+        CREATE TRIGGER IF NOT EXISTS conversations_revision_{event.lower()}
+        AFTER {event} ON conversations
+        BEGIN
+            UPDATE settings SET value_json = CAST(value_json AS INTEGER) + 1
+            WHERE key = '{_CONVERSATIONS_REVISION_KEY}';
+        END;
+    """  # noqa: S608
+    for event in ("INSERT", "UPDATE", "DELETE"))
+)
 STORAGE_MIGRATIONS: list[tuple[int, str, str]] = [
-    (14, "014_initial_schema", """
+    (16, "016_initial_schema", """
         CREATE TABLE IF NOT EXISTS profiles (
             id TEXT PRIMARY KEY,
             name TEXT UNIQUE NOT NULL,
@@ -4847,21 +4863,7 @@ STORAGE_MIGRATIONS: list[tuple[int, str, str]] = [
             warnings_json TEXT,
             usage_json TEXT
         );
-    """),
-    # La clave y las operaciones SQL que forman estos disparadores son constantes internas.
-    (16, "016_conversations_revision", f"""
-        INSERT OR IGNORE INTO settings (key, value_json, updated_at)
-        VALUES ('{_CONVERSATIONS_REVISION_KEY}', '0', 0);
-    """  # noqa: S608
-    + "".join(f"""
-        CREATE TRIGGER IF NOT EXISTS conversations_revision_{event.lower()}
-        AFTER {event} ON conversations
-        BEGIN
-            UPDATE settings SET value_json = CAST(value_json AS INTEGER) + 1
-            WHERE key = '{_CONVERSATIONS_REVISION_KEY}';
-        END;
-    """  # noqa: S608
-    for event in ("INSERT", "UPDATE", "DELETE"))),
+    """ + _CONVERSATIONS_REVISION_SQL),
 ]
 # Tope de un secreto guardado (una API key cabe de sobra).
 MAX_SECRET_LENGTH = 4096
@@ -4918,7 +4920,7 @@ def _apply_migrations(conn: sqlite3.Connection):
         if version not in applied:
             conn.executescript(migration)
             conn.execute(
-                "INSERT OR IGNORE INTO schema_migrations (version, applied_at, description) VALUES (?, ?, ?);",
+                "INSERT INTO schema_migrations (version, applied_at, description) VALUES (?, ?, ?);",
                 (version, int(time.time() * 1000), description)
             )
     conn.commit()
