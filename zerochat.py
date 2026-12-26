@@ -4739,6 +4739,8 @@ MAX_AGENT_ID_LENGTH = 64
 _AGENT_SEGMENT = r"[a-z0-9_-]+"
 _AGENT_ID_PATTERN = re.compile(rf"{_AGENT_SEGMENT}(?:\.{_AGENT_SEGMENT})?")
 MAX_BLOB_SIZE = 50 * 1024 * 1024
+MAX_BLOB_IDS_PER_CHECK = 1000
+BLOB_ID_PATTERN = re.compile(r"^[0-9a-f]{64}$")
 # Cuerpo HTTP de zerochat/blobs/put: el blob en base64 y su envoltorio JSON-RPC.
 MAX_BLOB_HTTP_BYTES = 72 * 1024 * 1024
 # Cuerpo HTTP de zerochat/conversations/save: la conversación entera en una petición (las imágenes van aparte como blobs).
@@ -5683,7 +5685,7 @@ def purge_agent_conversations() -> list[str]:
 
 def _validate_blob_id(blob_id: str) -> str:
     """Valida que el identificador del blob sea un hash SHA-256 en hexadecimal (64 caracteres)."""
-    if not isinstance(blob_id, str) or not re.match(r"^[0-9a-f]{64}$", blob_id.strip().lower()):
+    if not isinstance(blob_id, str) or not BLOB_ID_PATTERN.match(blob_id.strip().lower()):
         raise ValueError(f"ID de blob inválido (debe ser un hash SHA-256 hexadecimal de 64 caracteres): {blob_id}")
     return blob_id.strip().lower()
 
@@ -5747,8 +5749,8 @@ def has_blobs(blob_ids: list[str]) -> dict:
     """Comprueba la existencia de una lista de IDs de blobs, devolviendo los existentes y los faltantes."""
     if not isinstance(blob_ids, list):
         raise ValueError("La lista de IDs de blobs debe ser una lista")
-    if len(blob_ids) > 1000:
-        raise ValueError("No se pueden consultar más de 1000 IDs de blobs a la vez")
+    if len(blob_ids) > MAX_BLOB_IDS_PER_CHECK:
+        raise ValueError(f"No se pueden consultar más de {MAX_BLOB_IDS_PER_CHECK} IDs de blobs a la vez")
     clean_ids = [_validate_blob_id(bid) for bid in blob_ids]
     if not clean_ids:
         return {"existing": [], "missing": []}

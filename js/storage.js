@@ -19,19 +19,23 @@
   const STORAGE_PREFIX = 'zerochat_';
   const BACKEND_SESSION_COOKIE_PREFIX = 'zerochat_backend_session_v2_';
   const BACKEND_SESSION_MAX_AGE_SECONDS = 26 * 60 * 60;
-  // Campos opcionales de un mensaje que se guardan cuando están presentes.
-  const OPTIONAL_MESSAGE_FIELDS = ['tool_calls', 'tool_call_id', 'name', 'stats', 'contextDateAnchor', 'images', 'commandNotes', 'cliCommand', '_isSummaryBlock', '_plan', '_compressedMetadata'];
+  // Claves gestionadas por el esquema de IndexedDB que no se copian tal cual del mensaje original.
+  const INTERNAL_MESSAGE_RECORD_KEYS = new Set(['id', 'messageId', 'conversationId', 'position', 'role', 'content', 'blobIds']);
   // Tope de tamaño de un blob en bytes: coincide con MAX_BLOB_SIZE en py/storage/db.py.
   const MAX_BLOB_SIZE = 50 * 1024 * 1024;
+  // Formato de identificador de blob (SHA-256 hex): coincide con BLOB_ID_PATTERN en py/storage/db.py.
   const BLOB_ID_PATTERN = /^[0-9a-f]{64}$/;
+  // IDs por consulta de zerochat/blobs/has: coincide con MAX_BLOB_IDS_PER_CHECK en py/storage/db.py.
+  const MAX_BLOB_IDS_PER_CHECK = 1000;
+  const BLOB_TRANSFER_CONCURRENCY = 4;
   let lastClearAllStorageError = '';
   const memoryStorageFallback = new Map();
   const syncedBlobIds = new Set();
   const syncedPrefixByConv = new Map();
-  // IDs por consulta de zerochat/blobs/has: el tope de has_blobs en py/storage/db.py.
-  const MAX_BLOB_IDS_PER_CHECK = 1000;
-  const BLOB_TRANSFER_CONCURRENCY = 4;
+  const externalizedImageIds = new WeakMap();
   let syncedBlobClient;
+  let remoteConversationList = null;
+  let conversationListSeq = 0;
 
   function ensureBlobSyncCache(cacheKey = getMCP().manager.client || null) {
     if (cacheKey !== syncedBlobClient) {
@@ -41,9 +45,36 @@
     }
   }
 
-  /** Firma determinista (independiente del orden de claves) para detectar cambios en el prefijo sincronizado. */
+  /** Extrae el tipo MIME de un data URL (`data:<mime>;...`), o `fallback` si no lo trae. */
+  function parseDataUrlMimeType(dataUrl, fallback = 'application/octet-stream') {
+    if (typeof dataUrl === 'string' && dataUrl.startsWith('data:')) {
+      const scIdx = dataUrl.indexOf(';');
+      if (scIdx > 5) return dataUrl.slice(5, scIdx).trim() || fallback;
+    }
+    return fallback;
+  }
+
+  /** Resumen en tiempo O(1) de un data URL para detectar cambios sin serializar megabytes de base64. */
+  function inlineDataUrlDigest(dataUrl) {
+    const len = dataUrl.length;
+    let hash = 2166136261;
+    const step = Math.max(1, Math.floor(len / 64));
+    for (let i = 0; i < len; i += step) {
+      hash ^= dataUrl.charCodeAt(i);
+      hash = Math.imul(hash, 16777619);
+    }
+    return `${len}:${dataUrl.slice(0, 64)}:${dataUrl.slice(-64)}:${hash >>> 0}`;
+  }
+
+  /** Firma determinista (independiente del orden de claves y sin serializar dataUrl en imágenes) para el prefijo sincronizado. */
   function messageFingerprint(msg) {
-    return canonicalJson(msg);
+    if (!Array.isArray(msg?.images) || !msg.images.some(img => img?.dataUrl)) return canonicalJson(msg);
+    const images = msg.images.map(img => {
+      if (!img || typeof img !== 'object' || !img.dataUrl) return img;
+      const { dataUrl, ...rest } = img;
+      return img.blobId ? { ...rest, blobId: img.blobId } : { ...rest, _inlineImage: inlineDataUrlDigest(dataUrl) };
+    });
+    return canonicalJson({ ...msg, images });
   }
 
   function buildSyncedPrefix(messages) {
@@ -248,6 +279,8 @@
     syncedBlobIds.clear();
     syncedPrefixByConv.clear();
     syncedBlobClient = undefined;
+    remoteConversationList = null;
+    lastClearAllStorageError = '';
     const results = await Promise.allSettled(RESET_OPERATIONS.map(async ([, run]) => run()));
     const failures = results
       .map((result, index) => result.status === 'rejected'
@@ -352,7 +385,9 @@
       content: message.content !== undefined ? message.content : '',
       ...(blobIds.length > 0 ? { blobIds } : {})
     };
-    for (const field of OPTIONAL_MESSAGE_FIELDS) if (message[field]) record[field] = message[field];
+    for (const [key, value] of Object.entries(message)) {
+      if (!INTERNAL_MESSAGE_RECORD_KEYS.has(key) && value !== undefined) record[key] = value;
+    }
     return record;
   }
 
@@ -547,13 +582,16 @@
       shouldTransform: images => images.some(img => img?.dataUrl),
       mapImage: async img => {
         if (!img?.dataUrl) return img;
-        // Una imagen hidratada desde el servidor ya lleva su blobId confirmado: no se decodifica ni se re-sube.
-        if (img.blobId && syncedBlobIds.has(img.blobId)) return toLightweightImage(img, img.blobId);
-        const blobId = img.blobId || (await computeBlobId(dataUrlToBytes(img.dataUrl)));
+        // Una imagen hidratada o ya externalizada lleva su blobId confirmado: no se decodifica ni se re-sube.
+        const cachedBlobId = img.blobId || externalizedImageIds.get(img);
+        if (cachedBlobId && syncedBlobIds.has(cachedBlobId)) return toLightweightImage(img, cachedBlobId);
+        const blobId = cachedBlobId || (await computeBlobId(dataUrlToBytes(img.dataUrl)));
         if (!syncedBlobIds.has(blobId)) {
-          await backend('zerochat/blobs/put', { id: blobId, mimeType: img.mimeType || 'image/jpeg', data: img.dataUrl });
+          const mimeType = img.mimeType || parseDataUrlMimeType(img.dataUrl, 'image/jpeg');
+          await backend('zerochat/blobs/put', { id: blobId, mimeType, data: img.dataUrl });
           syncedBlobIds.add(blobId);
         }
+        externalizedImageIds.set(img, blobId);
         return toLightweightImage(img, blobId);
       }
     });
@@ -667,9 +705,6 @@
       }
     }
   }
-
-  let remoteConversationList = null;
-  let conversationListSeq = 0;
 
   async function readRemoteConversationHeaders(baseline) {
     const read = sinceSnapshot => requestBackend('zerochat/conversations/list', { sinceSnapshot });
@@ -827,7 +862,7 @@
       ...rest,
       name: img.name || '',
       blobId: blobId || '',
-      mimeType: img.mimeType || 'image/jpeg',
+      mimeType: img.mimeType || parseDataUrlMimeType(img.dataUrl, 'image/jpeg'),
       size: typeof img.size === 'number' ? img.size : (img.dataUrl ? dataUrlByteSize(img.dataUrl) : 0)
     };
   }
@@ -858,14 +893,17 @@
         try {
           const res = await requestBackend('zerochat/blobs/get', { id: blobId });
           if (res?.blob?.data) {
-            ensureBlobSyncCache();
-            syncedBlobIds.add(blobId);
+            const expectedId = String(blobId).trim().toLowerCase();
+            if (res.blob.id && String(res.blob.id).trim().toLowerCase() !== expectedId) {
+              throw new Error(`Remote blob id (${res.blob.id}) does not match requested id (${expectedId})`);
+            }
             blob = await saveBlob({
-              id: res.blob.id,
+              id: expectedId,
               mimeType: res.blob.mimeType,
-              size: res.blob.size,
               dataUrl: `data:${res.blob.mimeType};base64,${res.blob.data}`
             });
+            ensureBlobSyncCache();
+            syncedBlobIds.add(blobId);
           }
         } catch (error) {
           // Si el servidor falla o no tiene el blob, se continúa sin interrumpir la carga del mensaje.
@@ -878,26 +916,21 @@
 
   /** Sube al backend los blobs pendientes antes de guardar la conversación. */
   async function syncPendingBlobs(backend, messages) {
+    // El runner no tiene IndexedDB local desde el que subir blobs faltantes: sus imágenes inline ya salen en externalizeInlineImages.
+    if (backend !== requestBackend) return;
     const blobIds = blobIdsOf(messages);
     if (blobIds.length === 0) return;
     const uniqueIds = Array.from(new Set(blobIds)).filter(id => !syncedBlobIds.has(id));
     if (uniqueIds.length === 0) return;
     const missing = [];
     for (let start = 0; start < uniqueIds.length; start += MAX_BLOB_IDS_PER_CHECK) {
-      try {
-        const batch = await backend('zerochat/blobs/has', { ids: uniqueIds.slice(start, start + MAX_BLOB_IDS_PER_CHECK) });
-        missing.push(...(batch.missing || []));
-      } catch (error) {
-        // Un runner con un backend antiguo conserva las referencias remotas que ya usaba al guardar.
-        if (backend !== requestBackend && (error?.status === 403 || error?.rpcError?.code === -32601)) return;
-        throw error;
-      }
+      const batch = await backend('zerochat/blobs/has', { ids: uniqueIds.slice(start, start + MAX_BLOB_IDS_PER_CHECK) });
+      missing.push(...(batch.missing || []));
     }
     const missingSet = new Set(missing);
     for (const id of uniqueIds) {
       if (!missingSet.has(id)) syncedBlobIds.add(id);
     }
-    if (backend !== requestBackend) return;
     await runBounded(missing, BLOB_TRANSFER_CONCURRENCY, async blobId => {
       const blob = await getBlob(blobId);
       if (blob?.dataUrl) {
@@ -1036,6 +1069,12 @@
       .join('');
   }
 
+  function bytesEqual(a, b) {
+    if (a.length !== b.length) return false;
+    for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+    return true;
+  }
+
   /**
    * Guarda un blob en IndexedDB indexado por su hash SHA-256 (deduplicado automáticamente).
    * Admite { dataUrl, mimeType, size?, id? } o { bytes, mimeType, size?, id? }.
@@ -1044,14 +1083,15 @@
     if (!blob || typeof blob !== 'object') throw new Error('Blob data is required');
     let bytes = blob.bytes;
     let dataUrl = blob.dataUrl;
-    let mimeType = blob.mimeType || 'application/octet-stream';
+    const mimeType = blob.mimeType || parseDataUrlMimeType(dataUrl, 'application/octet-stream');
 
-    if (!bytes && dataUrl) {
-      bytes = dataUrlToBytes(dataUrl);
-      if (!blob.mimeType && dataUrl.startsWith('data:')) {
-        const scIdx = dataUrl.indexOf(';');
-        if (scIdx > 5) mimeType = dataUrl.slice(5, scIdx);
+    if (bytes && dataUrl) {
+      const decoded = dataUrlToBytes(dataUrl);
+      if (!bytesEqual(bytes, decoded)) {
+        throw new Error('Blob bytes do not match dataUrl');
       }
+    } else if (!bytes && dataUrl) {
+      bytes = dataUrlToBytes(dataUrl);
     } else if (bytes && !dataUrl) {
       dataUrl = `data:${mimeType};base64,${Utils.bytesToBase64(bytes)}`;
     }
@@ -1061,11 +1101,19 @@
       throw new Error(`Blob size (${bytes.length} bytes) exceeds maximum allowed (${MAX_BLOB_SIZE} bytes)`);
     }
 
-    const id = (blob.id ? String(blob.id) : (await computeBlobId(bytes))).trim().toLowerCase();
-    if (!BLOB_ID_PATTERN.test(id)) {
-      throw new Error('Invalid blob id (must be a 64-character SHA-256 hex digest)');
+    const computedId = await computeBlobId(bytes);
+    let id = computedId;
+    if (blob.id !== undefined && blob.id !== null) {
+      const expectedId = String(blob.id).trim().toLowerCase();
+      if (!BLOB_ID_PATTERN.test(expectedId)) {
+        throw new Error('Invalid blob id (must be a 64-character SHA-256 hex digest)');
+      }
+      if (expectedId !== computedId) {
+        throw new Error(`Blob id (${expectedId}) does not match SHA-256 of data (${computedId})`);
+      }
+      id = expectedId;
     }
-    const size = typeof blob.size === 'number' ? blob.size : bytes.length;
+    const size = bytes.length;
     const now = Date.now();
     const record = {
       id,
@@ -1177,6 +1225,8 @@
     deleteConversations,
     CONVERSATION_NOT_DOWNLOADED,
     MAX_BLOB_SIZE,
+    MAX_BLOB_IDS_PER_CHECK,
+    BLOB_ID_PATTERN,
     renameConversation,
     saveBlob,
     getBlob

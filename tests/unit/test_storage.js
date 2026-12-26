@@ -474,15 +474,20 @@ test('Storage IndexedDB - gestión, deduplicación y validación de bordes en bl
   await assert.rejects(Storage.saveBlob({}), /Blob data cannot be empty/);
   await assert.rejects(Storage.saveBlob({ bytes: new Uint8Array(0) }), /Blob data cannot be empty/);
   await assert.rejects(Storage.saveBlob({ bytes, id: 'not-a-sha256' }), /Invalid blob id/);
+  await assert.rejects(Storage.saveBlob({ bytes, id: 'a'.repeat(64) }), /does not match SHA-256/);
+  await assert.rejects(
+    Storage.saveBlob({ bytes, dataUrl: 'data:application/octet-stream;base64,AA==' }),
+    /bytes do not match dataUrl/
+  );
   // Borde exacto N y N+1 en MAX_BLOB_SIZE.
   const atLimit = await Storage.saveBlob({
     bytes: new Uint8Array(Storage.MAX_BLOB_SIZE),
-    dataUrl: 'data:application/octet-stream;base64,AA==',
-    id: 'a'.repeat(64)
+    mimeType: 'application/octet-stream'
   });
   assert.equal(atLimit.size, Storage.MAX_BLOB_SIZE);
+  assert.match(atLimit.id, Storage.BLOB_ID_PATTERN);
   await assert.rejects(
-    Storage.saveBlob({ bytes: new Uint8Array(Storage.MAX_BLOB_SIZE + 1), dataUrl: 'data:application/octet-stream;base64,AA==' }),
+    Storage.saveBlob({ bytes: new Uint8Array(Storage.MAX_BLOB_SIZE + 1), mimeType: 'application/octet-stream' }),
     /exceeds maximum allowed/
   );
 });
@@ -1138,4 +1143,95 @@ test('Storage.getConversationsList relee IndexedDB tras uploadUnsynced para devo
     connected = false;
     await clearConversations(Storage);
   }
+});
+
+test('Storage preserva campos extra y valores falsy en mensajes y extrae el MIME real de dataUrl en runner sin consultar blobs/has', async () => {
+  await clearConversations(Storage);
+  // 1. Campos extra nuevos y valores falsy (false, 0) sobreviven en IndexedDB igual que en SQLite.
+  await Storage.saveConversation({ id: 'extra_fields', title: 'Extra' }, [
+    { id: 'm1', role: 'user', content: 'hola', cliCommand: false, customFlag: 0, extraMeta: { version: 2 } }
+  ]);
+  const loaded = await Storage.getConversation('extra_fields');
+  assert.equal(loaded.history[0].cliCommand, false);
+  assert.equal(loaded.history[0].customFlag, 0);
+  assert.deepEqual(loaded.history[0].extraMeta, { version: 2 });
+
+  // 2. En el runner, externalizeInlineImages extrae el MIME del dataUrl si img.mimeType falta,
+  // no consulta zerochat/blobs/has y usa append en pasos siguientes con capturas inline.
+  const calls = [];
+  const backend = async (method, params) => {
+    calls.push({ method, params });
+    return { conversation: params.conversation };
+  };
+  const pngUrl = `data:image/png;base64,${Buffer.from('png-inline-bytes').toString('base64')}`;
+  const m1 = { id: 'r1', role: 'tool', content: 'ok', images: [{ dataUrl: pngUrl }] };
+  const m2 = { id: 'r2', role: 'assistant', content: 'hecho' };
+  const m3 = { id: 'r3', role: 'user', content: 'siguiente', images: [{ blobId: 'f'.repeat(64), mimeType: 'image/png' }] };
+
+  await Storage.saveRemoteConversation(backend, { id: 'runner_mime', title: 'Runner' }, [m1]);
+  assert.equal(calls.find(c => c.method === 'zerochat/blobs/put')?.params.mimeType, 'image/png');
+  assert.equal(calls.find(c => c.method === 'zerochat/conversations/save')?.params.messages[0].images[0].mimeType, 'image/png');
+
+  calls.length = 0;
+  // Paso siguiente con m1 clonado (como entrega ChatState.get): usa append sin re-subir ni consultar blobs/has.
+  await Storage.saveRemoteConversation(backend, { id: 'runner_mime', title: 'Runner' }, [{ ...m1, images: [{ ...m1.images[0] }] }, m2, m3]);
+  assert.deepEqual(calls.map(c => c.method), ['zerochat/conversations/append']);
+  await clearConversations(Storage);
+});
+
+test('Storage.getConversation no marca syncedBlobIds ni guarda en IndexedDB un blob remoto cuyo hash no coincide', async t => {
+  const MCP = require('../../js/mcp.js');
+  await clearConversations(Storage);
+  let connected = true;
+  const wrongId = 'c'.repeat(64);
+  const badPayload = Buffer.from('contenido-corrupto').toString('base64');
+  let getBlobCalls = 0;
+  t.mock.method(console, 'warn', () => {});
+  t.mock.method(MCP.manager, 'isConnected', () => connected);
+  t.mock.method(MCP.manager, 'request', async (method, params) => {
+    if (method === 'zerochat/conversations/get') {
+      return {
+        conversation: {
+          id: 'bad_blob_conv', title: 'Bad Blob', createdAt: 100, updatedAt: 200, messageCount: 1,
+          history: [{ id: 'm1', role: 'user', content: 'img', images: [{ blobId: wrongId, mimeType: 'image/png' }] }]
+        }
+      };
+    }
+    if (method === 'zerochat/blobs/get') {
+      getBlobCalls += 1;
+      return { blob: { id: wrongId, mimeType: 'image/png', size: 18, data: badPayload } };
+    }
+    if (method === 'zerochat/blobs/has') return { existing: [], missing: params.ids };
+    if (method === 'zerochat/conversations/save') return { conversation: params.conversation };
+    throw new Error(`Unexpected RPC ${method}`);
+  });
+
+  try {
+    const conv = await Storage.getConversation('bad_blob_conv');
+    assert.equal(getBlobCalls, 1);
+    assert.equal(conv.history[0].images[0].dataUrl, undefined);
+    assert.equal(await Storage.getBlob(wrongId), null);
+  } finally {
+    connected = false;
+    await clearConversations(Storage);
+  }
+});
+
+test('Storage.clearAllStorage reinicia el cursor incremental de cabeceras remotas', async t => {
+  const MCP = require('../../js/mcp.js');
+  await clearConversations(Storage);
+  const calls = [];
+  t.mock.method(MCP.manager, 'isConnected', () => true);
+  t.mock.method(MCP.manager, 'request', async (method, params) => {
+    if (method === 'zerochat/conversations/list') {
+      calls.push(params);
+      return { snapshot: 'snap-1', totalCount: 0, conversations: [] };
+    }
+    throw new Error(`Unexpected RPC ${method}`);
+  });
+
+  await Storage.getConversationsList();
+  assert.equal(await Storage.clearAllStorage(), true);
+  await Storage.getConversationsList();
+  assert.deepEqual(calls, [{ sinceSnapshot: '' }, { sinceSnapshot: '' }]);
 });
