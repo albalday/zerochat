@@ -1608,7 +1608,8 @@ class ServerRunsInfrastructureTest(unittest.TestCase):
         upsert_run(state1)
         upsert_run(state2)
         upsert_run(state_dead)
-        upsert_run({"run_id": "run_ok", "conversation_id": "conv_ok", "status": "completed", "finished_at": now,
+        upsert_run({"run_id": "run_ok", "conversation_id": "conv_ok", "status": "completed",
+                    "started_at": now, "updated_at": now, "finished_at": now,
                     "result_text": "Hecho.", "warnings": ["run_command: denegado"]})
         runs = zerochat.list_server_runs()
         self.assertEqual([(run["conversation_id"], run["run_id"], run["status"]) for run in runs], [
