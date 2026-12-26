@@ -27,6 +27,8 @@
   const BLOB_ID_PATTERN = /^[0-9a-f]{64}$/;
   // IDs por consulta de zerochat/blobs/has: coincide con MAX_BLOB_IDS_PER_CHECK en py/storage/db.py.
   const MAX_BLOB_IDS_PER_CHECK = 1000;
+  // Tope de longitud de título: coincide con MAX_CONVERSATION_TITLE_LENGTH en py/storage/db.py.
+  const MAX_CONVERSATION_TITLE_LENGTH = 256;
   const BLOB_TRANSFER_CONCURRENCY = 4;
   let lastClearAllStorageError = '';
   const memoryStorageFallback = new Map();
@@ -770,6 +772,8 @@
     if (isCurrent() && stale.length > 0) await writePendingHeaders(stale, localMap);
     if (isCurrent() && missing.length > 0) {
       const expected = new Map(missing.map(item => [item.id, item]));
+      // El servidor borra los blobs que solo usaban las conversaciones desaparecidas: hay que volver a comprobarlos.
+      syncedBlobIds.clear();
       await deleteLocalConversations('prune deleted conversations', expected.keys(), expected);
     }
     if (isCurrent()) {
@@ -1029,7 +1033,13 @@
    */
   async function deleteConversations({ project, agents }) {
     if (typeof agents !== 'boolean') throw new TypeError('agents must be a boolean');
-    const target = project === null ? null : (typeof project === 'string' ? project.trim() : '');
+    if (project !== null && typeof project !== 'string') {
+      throw new TypeError('project must be a string or null');
+    }
+    const target = project === null ? null : project.trim();
+    if (project !== null && project && !target) {
+      throw new TypeError('project cannot be whitespace only');
+    }
     const ids = (await readLocalConversationsList())
       .filter(item => Boolean(item.agent) === agents && (target === null || (item.project || '') === target))
       .map(item => item.id);
@@ -1040,6 +1050,9 @@
     if (!sessionId || typeof newTitle !== 'string') return false;
     const title = newTitle.trim();
     if (!title) return false;
+    if ([...title].length > MAX_CONVERSATION_TITLE_LENGTH) {
+      throw new Error(`Conversation title cannot exceed ${MAX_CONVERSATION_TITLE_LENGTH} characters`);
+    }
     const remoteResult = isBackendConnected()
       ? await requestBackend('zerochat/conversations/rename', { id: sessionId, title })
       : null;
@@ -1226,6 +1239,7 @@
     CONVERSATION_NOT_DOWNLOADED,
     MAX_BLOB_SIZE,
     MAX_BLOB_IDS_PER_CHECK,
+    MAX_CONVERSATION_TITLE_LENGTH,
     BLOB_ID_PATTERN,
     renameConversation,
     saveBlob,

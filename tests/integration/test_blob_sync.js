@@ -37,6 +37,11 @@ test('Sincronización de blobs desacoplados entre frontend y backend local', asy
     if (method === 'zerochat/conversations/get') {
       return { conversation: backendConversations.get(params?.id) || null };
     }
+    if (method === 'zerochat/conversations/list') {
+      return {
+        conversations: Array.from(backendConversations.values()).map(({ history: _h, ...header }) => header)
+      };
+    }
     if (method === 'zerochat/conversations/delete') {
       backendConversations.delete(params?.id);
       return { deleted: true };
@@ -123,6 +128,17 @@ test('Sincronización de blobs desacoplados entre frontend y backend local', asy
     rpcCalls.length = 0;
     await Storage.saveConversation(sessionMeta, messages);
     assert.equal(rpcCalls.filter(call => call.method === 'zerochat/blobs/has').length, 1);
+
+    // Una purga o borrado remoto detectado en getConversationsList también invalida syncedBlobIds.
+    const purgedMeta = { id: 'sync_conv_purged', title: 'Purgada', createdAt: Date.now(), updatedAt: Date.now() };
+    await Storage.saveConversation(purgedMeta, []);
+    backendConversations.delete(purgedMeta.id);
+    backendBlobs.delete(expectedSha1);
+    await Storage.getConversationsList();
+    rpcCalls.length = 0;
+    await Storage.saveConversation({ ...sessionMeta, updatedAt: Date.now() + 1 }, messages);
+    assert.equal(rpcCalls.filter(call => call.method === 'zerochat/blobs/has').length, 1);
+    assert.deepEqual(rpcCalls.filter(call => call.method === 'zerochat/blobs/put').map(c => c.params.id), [expectedSha1]);
 
     // Más de 1000 imágenes distintas se consultan en lotes del tope del servidor (1000 y 1).
     const manyImages = Array.from({ length: 1001 }, (_, i) => ({ dataUrl: `data:image/png;base64,${Buffer.from(`img-${i}`).toString('base64')}`, mimeType: 'image/png' }));

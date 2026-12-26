@@ -404,6 +404,14 @@ test('Storage Backend - sincroniza en los dos sentidos con la copia más recient
   assert.equal(await Storage.getConversation('proj_xa'), null);
   assert.ok(await Storage.getConversation('proj_y'), 'Borrar los agentes conserva los chats');
 
+  // project debe ser null o string válida (nunca undefined ni solo espacios, para no caer en general).
+  backendCalls.length = 0;
+  for (const badProject of [undefined, 123, '   ']) {
+    await assert.rejects(Storage.deleteConversations({ project: badProject, agents: false }), TypeError);
+  }
+  assert.deepEqual(backendCalls, []);
+  assert.ok(await Storage.getConversation('proj_g'), 'Un project inválido no debe tocar general');
+
   await Storage.deleteConversations({ project: '', agents: false });
   assert.deepEqual(backendCalls.pop(), { method: 'zerochat/conversations/delete', params: { project: '', agents: false } });
   assert.equal(await Storage.getConversation('proj_g'), null);
@@ -1091,16 +1099,27 @@ test('Storage.renameConversation rechaza títulos en blanco y sincroniza renombr
   });
 
   try {
-    // 1. Títulos vacíos, solo espacios o no string no llaman al servidor ni tocan IndexedDB.
+    // 1. Títulos vacíos, solo espacios, no string o que superan MAX_CONVERSATION_TITLE_LENGTH (N+1) no llaman al servidor ni tocan IndexedDB.
     await Storage.getConversationsList();
     rpcCalls.length = 0;
     assert.equal(await Storage.renameConversation('pend_ren', '   '), false);
     assert.equal(await Storage.renameConversation('pend_ren', null), false);
+    await assert.rejects(
+      Storage.renameConversation('pend_ren', 't'.repeat(Storage.MAX_CONVERSATION_TITLE_LENGTH + 1)),
+      /cannot exceed 256 characters/
+    );
     assert.deepEqual(rpcCalls, []);
 
-    // 2. Sin conexión, renombrar una cabecera messagesPending conserva el título y al reconectar usa conversations/rename (nunca save vacío).
+    // 2. Sin conexión, también rechaza N+1 y acepta el borde exacto N, conservando renombrados sobre cabeceras messagesPending.
     connected = false;
     t.mock.method(Date, 'now', () => 300);
+    await assert.rejects(
+      Storage.renameConversation('pend_ren', 't'.repeat(Storage.MAX_CONVERSATION_TITLE_LENGTH + 1)),
+      /cannot exceed 256 characters/
+    );
+    const maxTitle = 'a'.repeat(Storage.MAX_CONVERSATION_TITLE_LENGTH);
+    assert.equal(await Storage.renameConversation('pend_ren', maxTitle), true);
+    assert.equal((await Storage.getConversationsList()).find(c => c.id === 'pend_ren')?.title, maxTitle);
     assert.equal(await Storage.renameConversation('pend_ren', '  Renombrada offline  '), true);
     connected = true;
     rpcCalls.length = 0;

@@ -130,7 +130,7 @@ test('Backend Higiene - paridad JS-Python de niveles de razonamiento y contratos
     assert.equal(match[1].startsWith('"') ? JSON.parse(match[1]) : Number(match[1]), Defaults[name], name);
   }
 
-  // Paridad de contratos de blobs entre py/storage/db.py y js/storage.js.
+  // Paridad de contratos de almacenamiento entre py/storage/db.py y js/storage.js.
   const Storage = require('../../js/storage.js');
   const dbSource = fs.readFileSync(path.join(PY_DIR, 'storage', 'db.py'), 'utf8');
   const maxBlobMatch = dbSource.match(/^MAX_BLOB_SIZE\s*=\s*([^\n#]+)/m);
@@ -138,6 +138,7 @@ test('Backend Higiene - paridad JS-Python de niveles de razonamiento y contratos
   const pyMaxBlob = maxBlobMatch[1].trim().split('*').reduce((acc, part) => acc * Number(part.trim()), 1);
   assert.equal(Storage.MAX_BLOB_SIZE, pyMaxBlob);
   assert.equal(parsePyInt('MAX_BLOB_IDS_PER_CHECK', dbSource), Storage.MAX_BLOB_IDS_PER_CHECK);
+  assert.equal(parsePyInt('MAX_CONVERSATION_TITLE_LENGTH', dbSource), Storage.MAX_CONVERSATION_TITLE_LENGTH);
   const blobIdMatch = dbSource.match(/^BLOB_ID_PATTERN\s*=\s*re\.compile\(r"([^"]+)"\)/m);
   assert.ok(blobIdMatch, 'BLOB_ID_PATTERN debe existir en storage/db.py');
   assert.equal(blobIdMatch[1], Storage.BLOB_ID_PATTERN.source);
