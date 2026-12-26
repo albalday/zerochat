@@ -1,19 +1,19 @@
 const { describe, test, after } = require('node:test');
 const assert = require('node:assert/strict');
-const { createTestBrowser, closeGlobalBrowser, getIndexUrl, waitForAppReady } = require('../helpers/browser-env.js');
+const { withTestApp, closeGlobalBrowser, waitForAppReady } = require('../helpers/browser-env.js');
 
 describe('Browser UI - composer', { concurrency: 2 }, () => {
   after(closeGlobalBrowser);
 
 test('Browser UI - el modo proyecto se activa desde el diálogo de proyecto de la cabecera, persiste y ofrece acciones por estado', async () => {
-  const browser = await createTestBrowser();
-  try {
-    const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
-    const errors = [];
-    page.on('pageerror', error => errors.push(error.message));
-    page.on('console', message => { if (message.type() === 'error') errors.push(message.text()); });
-    await page.goto(getIndexUrl(), { waitUntil: 'load' });
-    await waitForAppReady(page);
+  const errors = [];
+  await withTestApp({
+    viewport: { width: 390, height: 844 },
+    beforeGoto: page => {
+      page.on('pageerror', error => errors.push(error.message));
+      page.on('console', message => { if (message.type() === 'error') errors.push(message.text()); });
+    }
+  }, async page => {
 
     await page.waitForFunction(() => window.ChatState.get('project').status === 'unavailable');
     // Sin servidor local el botón de la cabecera dice que no hay conexión y no abre el diálogo.
@@ -76,20 +76,17 @@ test('Browser UI - el modo proyecto se activa desde el diálogo de proyecto de l
     await waitForAppReady(page);
     assert.equal(await page.evaluate(() => window.ChatConfig.getActive().projectMode), true, 'El modo proyecto persiste tras recargar');
     assert.deepEqual(errors, []);
-  } finally {
-    await browser.close();
-  }
+  });
 });
 
   test('Browser UI - el panel muestra la carpeta de trabajo y la cambia con el selector de carpetas', async () => {
-    const browser = await createTestBrowser();
-    try {
-      const page = await browser.newPage();
-      const errors = [];
-      page.on('pageerror', error => errors.push(error.message));
-      page.on('console', message => { if (message.type() === 'error' && !/Project directory change failed/.test(message.text())) errors.push(message.text()); });
-      await page.goto(getIndexUrl(), { waitUntil: 'load' });
-      await waitForAppReady(page);
+    const errors = [];
+    await withTestApp({
+      beforeGoto: page => {
+        page.on('pageerror', error => errors.push(error.message));
+        page.on('console', message => { if (message.type() === 'error' && !/Project directory change failed/.test(message.text())) errors.push(message.text()); });
+      }
+    }, async page => {
       await page.evaluate(() => {
         window.__directoryCalls = [];
         window.__directoryError = '';
@@ -268,20 +265,17 @@ test('Browser UI - el modo proyecto se activa desde el diálogo de proyecto de l
       assert.equal(await page.locator('#project-recent-list').isVisible(), true);
       assert.equal(await page.evaluate(() => window.__directoryCalls.length), 2);
       assert.deepEqual(errors, []);
-    } finally {
-      await browser.close();
-    }
+    });
   });
 
   test('Browser UI - al terminar un turno con comandos en segundo plano se añade un aviso estático y plegado al final del chat', { timeout: 30000 }, async () => {
-    const browser = await createTestBrowser();
-    try {
-      const page = await browser.newPage();
-      const errors = [];
-      page.on('pageerror', error => errors.push(error.message));
-      page.on('console', message => { if (message.type() === 'error') errors.push(message.text()); });
-      await page.goto(getIndexUrl(), { waitUntil: 'load' });
-      await waitForAppReady(page);
+    const errors = [];
+    await withTestApp({
+      beforeGoto: page => {
+        page.on('pageerror', error => errors.push(error.message));
+        page.on('console', message => { if (message.type() === 'error') errors.push(message.text()); });
+      }
+    }, async page => {
 
       await page.evaluate(() => {
         // La tarjeta del comando 1 está en esta conversación, archivada en un grupo cerrado.
@@ -408,8 +402,6 @@ test('Browser UI - el modo proyecto se activa desde el diálogo de proyecto de l
       await page.waitForURL('about:blank#salir');
       assert.equal(secondDialog, null, 'Sin comandos en marcha no se pide confirmación al salir');
       assert.deepEqual(errors, []);
-    } finally {
-      await browser.close();
-    }
+    });
   });
 });

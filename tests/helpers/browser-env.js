@@ -14,18 +14,32 @@ const CONTENT_TYPES = {
 
 let browserPromise = null;
 
+const WS_ENDPOINT_ENV = 'ZEROCHAT_PW_WS_ENDPOINT';
 const CHROMIUM_LAUNCH_OPTIONS = {
   headless: true,
   args: ['--no-sandbox', '--disable-dev-shm-usage']
 };
 
+async function startSharedBrowserServer() {
+  const server = await chromium.launchServer(CHROMIUM_LAUNCH_OPTIONS);
+  return {
+    wsEndpoint: server.wsEndpoint(),
+    close: () => server.close().catch(() => {})
+  };
+}
+
+function openBrowser() {
+  const wsEndpoint = process.env[WS_ENDPOINT_ENV];
+  return wsEndpoint ? chromium.connect(wsEndpoint) : chromium.launch(CHROMIUM_LAUNCH_OPTIONS);
+}
+
 async function getBrowser() {
   if (!browserPromise) {
-    browserPromise = chromium.launch(CHROMIUM_LAUNCH_OPTIONS);
+    browserPromise = openBrowser();
   }
   const browser = await browserPromise;
   if (!browser.isConnected()) {
-    browserPromise = chromium.launch(CHROMIUM_LAUNCH_OPTIONS);
+    browserPromise = openBrowser();
     return browserPromise;
   }
   return browser;
@@ -120,29 +134,50 @@ async function stopStaticServer(server) {
 
 /**
  * Ejecuta una prueba sobre una página de la aplicación ya lista, garantizando
- * el cierre y la limpieza del contexto y browser al finalizar.
+ * el cierre y la limpieza del contexto, browser y servidor estático al finalizar.
  */
 async function withTestApp(optionsOrFn, maybeFn) {
   const options = typeof optionsOrFn === 'function' ? {} : (optionsOrFn || {});
   const fn = typeof optionsOrFn === 'function' ? optionsOrFn : maybeFn;
+  const {
+    seedProfiles,
+    initScript,
+    beforeGoto,
+    httpOrigin,
+    path: urlPath,
+    url,
+    skipGoto,
+    skipReady,
+    ...contextOptions
+  } = options;
+  const server = httpOrigin ? await startStaticServer() : null;
   const browser = await createTestBrowser();
   try {
-    const page = await browser.newPage(options);
-    if (options.seedProfiles) {
+    const page = await browser.newPage(contextOptions);
+    if (seedProfiles) {
       await seedConnectionProfiles(page);
     }
-    if (options.initScript) {
-      await page.addInitScript(options.initScript);
+    if (initScript) {
+      await page.addInitScript(initScript);
     }
-    if (!options.skipGoto) {
-      await page.goto(options.url || getIndexUrl(), { waitUntil: 'load' });
-      if (!options.skipReady) {
+    if (typeof beforeGoto === 'function') {
+      await beforeGoto(page, { browser, server });
+    }
+    if (!skipGoto) {
+      const targetUrl = url || (server
+        ? `http://127.0.0.1:${server.address().port}/${urlPath || 'zerochat.html'}`
+        : getIndexUrl());
+      await page.goto(targetUrl, { waitUntil: 'load' });
+      if (!skipReady) {
         await waitForAppReady(page);
       }
     }
-    return await fn(page, browser);
+    return await fn(page, browser, server);
   } finally {
     await browser.close();
+    if (server) {
+      await stopStaticServer(server);
+    }
   }
 }
 
@@ -152,6 +187,8 @@ function appPage(optionsOrFn, maybeFn) {
 }
 
 module.exports = {
+  WS_ENDPOINT_ENV,
+  startSharedBrowserServer,
   getBrowser,
   closeGlobalBrowser,
   createTestBrowser,

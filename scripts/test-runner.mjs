@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 
 import fs from 'node:fs';
+import { createRequire } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 import { spawn, execSync } from 'node:child_process';
@@ -457,6 +458,16 @@ export async function run() {
     child.on('close', (code, signal) => resolve({ code: code ?? (signal ? 1 : 0), output }));
   });
 
+  const needsBrowser = jsFiles.some(f => f.startsWith('tests/browser/'));
+  let sharedBrowser = null;
+  let jsEnv = process.env;
+  if (needsBrowser && !process.env.ZEROCHAT_PW_WS_ENDPOINT) {
+    const require = createRequire(import.meta.url);
+    const { startSharedBrowserServer, WS_ENDPOINT_ENV } = require('../tests/helpers/browser-env.js');
+    sharedBrowser = await startSharedBrowserServer();
+    jsEnv = { ...process.env, [WS_ENDPOINT_ENV]: sharedBrowser.wsEndpoint };
+  }
+
   // Python corre a la vez que node --test y sus informes se escriben, en el orden
   // de los ficheros, al terminar este.
   const runOnce = async () => {
@@ -464,7 +475,7 @@ export async function run() {
     const py = runWithConcurrency(pyFiles, pyConcurrency, file => spawnTests(python, pyArgs(file), pyEnv, { buffered: true }));
     // Evita UnhandledPromiseRejection si python falla al arrancar mientras node --test sigue en curso.
     py.catch(() => {});
-    const js = jsFiles.length ? await spawnTests(process.execPath, testArgs, process.env) : { code: 0 };
+    const js = jsFiles.length ? await spawnTests(process.execPath, testArgs, jsEnv) : { code: 0 };
     let code = js.code;
     for (const result of await py) {
       for (const [stream, chunk] of result.output) stream.write(chunk);
@@ -473,10 +484,15 @@ export async function run() {
     return code;
   };
 
-  const exitCode = await runOnce();
-  if (args.retryOnFailure && exitCode !== 0) {
-    console.log('\nLa ejecución falló; reintento único (solo CI).\n');
-    process.exit(await runOnce());
+  let exitCode = 1;
+  try {
+    exitCode = await runOnce();
+    if (args.retryOnFailure && exitCode !== 0) {
+      console.log('\nLa ejecución falló; reintento único (solo CI).\n');
+      exitCode = await runOnce();
+    }
+  } finally {
+    await sharedBrowser?.close();
   }
   process.exit(exitCode);
 }

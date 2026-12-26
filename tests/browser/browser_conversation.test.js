@@ -1,18 +1,15 @@
 const { describe, test, after } = require('node:test');
 const assert = require('node:assert/strict');
-const { createTestBrowser, closeGlobalBrowser, seedConnectionProfiles, getIndexUrl, waitForAppReady, openSavedSession, startStaticServer, stopStaticServer } = require('../helpers/browser-env.js');
+const { withTestApp, appPage, closeGlobalBrowser, waitForAppReady } = require('../helpers/browser-env.js');
 
 describe('Browser UI - conversation', { concurrency: 2 }, () => {
   after(closeGlobalBrowser);
 
 test('Browser UI - pintado de mensajes: bloques independientes, copia, cursor, error escapado, imágenes saneadas y resumen plegado', async () => {
-  const browser = await createTestBrowser();
-  try {
-    const page = await browser.newPage();
-    const errors = [];
-    page.on('pageerror', error => errors.push(error.message));
-    await page.goto(getIndexUrl(), { waitUntil: 'load' });
-    await waitForAppReady(page);
+  const errors = [];
+  await withTestApp({
+    beforeGoto: page => { page.on('pageerror', error => errors.push(error.message)); }
+  }, async page => {
     const result = await page.evaluate(async () => {
       const ui = window.ChatUIConversation;
       const out = {};
@@ -156,15 +153,10 @@ test('Browser UI - pintado de mensajes: bloques independientes, copia, cursor, e
     assert.deepEqual(result.empty, { welcome: true, telemetry: ['reset'] });
     assert.equal(result.probe, false);
     assert.deepEqual(errors, []);
-  } finally { await browser.close(); }
+  });
 });
 
-test('Browser UI - el streaming actualiza el texto junto a imágenes en listas y párrafos sin recrearlas', async () => {
-  const browser = await createTestBrowser();
-  try {
-    const page = await browser.newPage();
-    await page.goto(getIndexUrl(), { waitUntil: 'load' });
-    await waitForAppReady(page);
+test('Browser UI - el streaming actualiza el texto junto a imágenes en listas y párrafos sin recrearlas', appPage(async page => {
     await page.route(/^https:\/\/x\.org\//, route => route.fulfill({ status: 200, contentType: 'image/svg+xml', body: '<svg xmlns="http://www.w3.org/2000/svg"/>' }));
     const result = await page.evaluate(() => {
       const ui = window.ChatUIConversation;
@@ -194,15 +186,9 @@ test('Browser UI - el streaming actualiza el texto junto a imágenes en listas y
       final: { sameImg: true, text: true },
       inline: { sameImg: true, text: true }
     });
-  } finally { await browser.close(); }
-});
+}));
 
-test('Browser UI - agrupa llamadas consecutivas de herramientas y conserva su detalle desplegable', async () => {
-  const browser = await createTestBrowser();
-  try {
-    const page = await browser.newPage();
-    await page.goto(getIndexUrl(), { waitUntil: 'load' });
-    await waitForAppReady(page);
+test('Browser UI - agrupa llamadas consecutivas de herramientas y conserva su detalle desplegable', appPage(async page => {
     const result = await page.evaluate(() => {
       const ToolCards = window.ChatToolCards;
       const container = document.createElement('div');
@@ -258,15 +244,11 @@ test('Browser UI - agrupa llamadas consecutivas de herramientas y conserva su de
     assert.equal(result.expandedCards, 2);
     assert.equal(result.atLimitGroups, 1);
     assert.deepEqual(result.groupCounts, [result.limit, 1]);
-  } finally { await browser.close(); }
-});
+}));
 
-test('Browser UI - completing one tool preserves user-opened groups and previous executions', async () => {
-  const browser = await createTestBrowser();
-  try {
-    const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
-    await page.goto(getIndexUrl(), { waitUntil: 'load' });
-    await waitForAppReady(page);
+test('Browser UI - completing one tool preserves user-opened groups and previous executions', appPage({
+  viewport: { width: 390, height: 844 }
+}, async page => {
     const errors = [];
     page.on('pageerror', error => errors.push(error.message));
     const result = await page.evaluate(() => {
@@ -326,18 +308,15 @@ test('Browser UI - completing one tool preserves user-opened groups and previous
     });
     for (const [name, value] of Object.entries(result)) assert.equal(value, true, name);
     assert.deepEqual(errors, []);
-  } finally { await browser.close(); }
-});
+}));
 
 test('Browser UI - el botón volver al final y el desplegable de herramientas mantienen la visibilidad', async () => {
-  const browser = await createTestBrowser();
-  try {
-    const page = await browser.newPage({ viewport: { width: 1000, height: 700 } });
-    const errors = [];
-    page.on('pageerror', error => errors.push(error.message));
-    await seedConnectionProfiles(page);
-    await page.goto(getIndexUrl(), { waitUntil: 'load' });
-    await waitForAppReady(page);
+  const errors = [];
+  await withTestApp({
+    viewport: { width: 1000, height: 700 },
+    seedProfiles: true,
+    beforeGoto: page => { page.on('pageerror', error => errors.push(error.message)); }
+  }, async page => {
 
     const button = page.locator('#btn-scroll-bottom');
     assert.equal(await button.isHidden(), true, 'Sin conversación no hay nada debajo');
@@ -390,16 +369,11 @@ test('Browser UI - el botón volver al final y el desplegable de herramientas ma
     await page.click(header);
     await cardVisible();
     assert.deepEqual(errors, []);
-  } finally { await browser.close(); }
+  });
 });
 
 
-test('Browser UI - borrar respuesta respeta bloqueo en streaming y, al parar, elimina también sus respuestas tool y estado transitorio', async () => {
-  const browser = await createTestBrowser();
-  try {
-    const page = await browser.newPage();
-    await page.goto(getIndexUrl(), { waitUntil: 'load' });
-    await waitForAppReady(page);
+test('Browser UI - borrar respuesta respeta bloqueo en streaming y, al parar, elimina también sus respuestas tool y estado transitorio', appPage(async page => {
 
     const sessionId = 'test_session_delete_tools';
     const baseId = 'msg_ast_interactive_test';
@@ -465,19 +439,14 @@ test('Browser UI - borrar respuesta respeta bloqueo en streaming y, al parar, el
     assert.deepEqual(after.deleteHiddenStates, [false, false]);
     assert.equal(after.composerValue, '¿Qué hora es?');
     assert.deepEqual(after.roles, ['user', 'assistant']);
-  } finally {
-    await browser.close();
-  }
-});
+}));
 
 test('Browser UI - el autoscroll sigue el final salvo que el usuario suba por rueda, arrastre, teclas o toque, y lo retoma al volver o con force', async () => {
-  const browser = await createTestBrowser();
-  try {
-    const page = await browser.newPage({ hasTouch: true });
-    const errors = [];
-    page.on('pageerror', error => errors.push(error.message));
-    await page.goto(getIndexUrl(), { waitUntil: 'load' });
-    await waitForAppReady(page);
+  const errors = [];
+  await withTestApp({
+    hasTouch: true,
+    beforeGoto: page => { page.on('pageerror', error => errors.push(error.message)); }
+  }, async page => {
     const result = await page.evaluate(async () => {
       const ui = window.ChatUIConversation;
       const frame = () => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
@@ -565,17 +534,15 @@ test('Browser UI - el autoscroll sigue el final salvo que el usuario suba por ru
       forced: true
     });
     assert.deepEqual(errors, []);
-  } finally { await browser.close(); }
+  });
 });
 
 test('Browser UI - ask_user habilita solo la pregunta pendiente y envía la opción elegida', async () => {
-  const browser = await createTestBrowser();
-  try {
-    const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
-    const errors = [];
-    page.on('pageerror', error => errors.push(error.message));
-    await page.goto(getIndexUrl(), { waitUntil: 'load' });
-    await waitForAppReady(page);
+  const errors = [];
+  await withTestApp({
+    viewport: { width: 390, height: 844 },
+    beforeGoto: page => { page.on('pageerror', error => errors.push(error.message)); }
+  }, async page => {
     await page.evaluate(() => {
       const ask = (id, question, options) => [
         { id: `${id}_turn_0_assistant`, role: 'assistant', content: null, tool_calls: [{ id: `call_${id}`, type: 'function', function: { name: 'ask_user', arguments: JSON.stringify({ question, options }) } }] },
@@ -615,18 +582,14 @@ test('Browser UI - ask_user habilita solo la pregunta pendiente y envía la opci
     assert.equal(sent.content, 'Aplicar\n\ncon una nota');
     assert.equal(sent.enabled, 0, 'Tras responder no queda ninguna opción activa');
     assert.deepEqual(errors, []);
-  } finally { await browser.close(); }
+  });
 });
 
-test('Browser UI - la conversación de un agente se supervisa en solo lectura sin cambiar el perfil y solo se contesta su ask_user con servidor', async () => {
-  const browser = await createTestBrowser();
-  try {
-    const page = await browser.newPage();
-    page.setDefaultTimeout(5000);
-    await seedConnectionProfiles(page);
-    await page.addInitScript(() => localStorage.setItem('zerochat_runtime_config_v2', JSON.stringify({ activeProfile: { id: 'profile:local' } })));
-    await page.goto(getIndexUrl(), { waitUntil: 'load' });
-    await waitForAppReady(page);
+test('Browser UI - la conversación de un agente se supervisa en solo lectura sin cambiar el perfil y solo se contesta su ask_user con servidor', appPage({
+  seedProfiles: true,
+  initScript: () => localStorage.setItem('zerochat_runtime_config_v2', JSON.stringify({ activeProfile: { id: 'profile:local' } })),
+  beforeGoto: page => { page.setDefaultTimeout(5000); }
+}, async page => {
     // El perfil de la pestaña se fija antes de cargar, como los perfiles: Chromium guarda localStorage con retraso y una
     // recarga justo después de activarlo desde el menú podía leer la configuración anterior (Mirror) con la suite cargada.
     // Lo que se prueba es que abrir la conversación no lo cambie.
@@ -730,19 +693,9 @@ test('Browser UI - la conversación de un agente se supervisa en solo lectura si
       supervision: false, profileMenuHidden: false, readonlyBadgeHidden: true, readonlyTitle: '',
       notice: '', form: true, stop: false, reuse: true, branch: false
     });
-  } finally {
-    await browser.close();
-  }
-});
+}));
 
-test('Browser UI - el HTML exportado se abre solo, sin scripts, con el aspecto del chat y desplazamiento normal', async () => {
-  const server = await startStaticServer();
-  const browser = await createTestBrowser();
-  try {
-    const port = server.address().port;
-    const page = await browser.newPage();
-    await page.goto(`http://127.0.0.1:${port}/`, { waitUntil: 'load' });
-    await waitForAppReady(page);
+test('Browser UI - el HTML exportado se abre solo, sin scripts, con el aspecto del chat y desplazamiento normal', appPage({ httpOrigin: true }, async (page, browser) => {
     await page.evaluate(() => {
       const elements = {
         messagesList: document.getElementById('messages-list'),
@@ -779,20 +732,10 @@ test('Browser UI - el HTML exportado se abre solo, sin scripts, con el aspecto d
       };
     });
     assert.deepEqual(view, { theme: expected.theme, user: 'Hola', background: expected.background, overflow: 'visible', actions: 0, iconResolved: true });
-  } finally {
-    await browser.close();
-    await stopStaticServer(server);
-  }
-});
+}));
 
-test('Browser UI - arranque con ?chat=<id> abre esa conversación, limpia la URL y HTML/Imprimir aborta si falla el cambio', async () => {
-  const server = await startStaticServer();
-  const browser = await createTestBrowser();
-  try {
+test('Browser UI - arranque con ?chat=<id> abre esa conversación, limpia la URL y HTML/Imprimir aborta si falla el cambio', appPage({ httpOrigin: true }, async (page, _browser, server) => {
     const port = server.address().port;
-    const page = await browser.newPage();
-    await page.goto(`http://127.0.0.1:${port}/`, { waitUntil: 'load' });
-    await waitForAppReady(page);
     await page.evaluate(async () => {
       await window.ChatStorage.saveConversation(
         { id: 'tab_target_1', title: 'Chat en pestaña', createdAt: 1000, updatedAt: 2000 },
@@ -820,10 +763,6 @@ test('Browser UI - arranque con ?chat=<id> abre esa conversación, limpia la URL
     const htmlExport = await exportPromise;
     await page.evaluate(() => window.ChatState.set('streaming', { isGenerating: false }));
     assert.equal(htmlExport, null);
-  } finally {
-    await browser.close();
-    await stopStaticServer(server);
-  }
-});
+}));
 
 });

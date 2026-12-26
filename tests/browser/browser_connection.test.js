@@ -1,6 +1,6 @@
 const { test, after } = require('node:test');
 const assert = require('node:assert/strict');
-const { createTestBrowser, closeGlobalBrowser, startStaticServer, stopStaticServer, waitForAppReady } = require('../helpers/browser-env.js');
+const { withTestApp, closeGlobalBrowser } = require('../helpers/browser-env.js');
 
 // Ajustes › Conexión y el diálogo de identificación sobre la aplicación real: el servidor local,
 // detrás de un proxy inverso, se simula en la red de la página.
@@ -45,14 +45,14 @@ async function routeBackend(page) {
 }
 
 test('Browser UI - Conectar pide identificarse ante un 401 y guarda el token diario sin la contraseña', { timeout: 30000 }, async () => {
-  const server = await startStaticServer();
-  const browser = await createTestBrowser();
-  try {
-    const page = await browser.newPage();
-    page.setDefaultTimeout(5000);
-    const requests = await routeBackend(page);
-    await page.goto(`http://127.0.0.1:${server.address().port}/zerochat.html`, { waitUntil: 'load' });
-    await waitForAppReady(page);
+  let requests;
+  await withTestApp({
+    httpOrigin: true,
+    beforeGoto: async page => {
+      page.setDefaultTimeout(5000);
+      requests = await routeBackend(page);
+    }
+  }, async page => {
     assert.deepEqual(requests, [], 'sin sesión guardada no se conecta al arrancar');
     const iconStatus = () => page.getAttribute('#btn-open-connection', 'data-status');
     assert.equal(await iconStatus(), 'disconnected');
@@ -139,8 +139,5 @@ test('Browser UI - Conectar pide identificarse ante un 401 y guarda el token dia
     await page.click('#btn-backend-connect');
     await page.waitForFunction(() => window.ChatState.get('mcp').status === 'connected');
     assert.equal(await page.evaluate(() => document.getElementById('login-dialog').open), false);
-  } finally {
-    await browser.close();
-    await stopStaticServer(server);
-  }
+  });
 });

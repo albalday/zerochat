@@ -1,24 +1,26 @@
 const { describe, test, after } = require('node:test');
 const assert = require('node:assert/strict');
-const path = require('node:path');
-const { createTestBrowser, closeGlobalBrowser, getIndexUrl } = require('../helpers/browser-env.js');
+const { withTestApp, closeGlobalBrowser } = require('../helpers/browser-env.js');
+
+function stubHttpRoutes(page) {
+  return page.route(/^https?:/, route => route.fulfill(route.request().resourceType() === 'eventsource'
+    ? { status: 204, body: '' }
+    : { status: 200, contentType: 'application/json', body: JSON.stringify({ data: [], models: [] }) }));
+}
 
 describe('Browser UI - dialogs_notices', { concurrency: 2 }, () => {
   after(closeGlobalBrowser);
 
 test('Browser UI - Internal notices queue safely above modals and restore focus', async () => {
-  const browser = await createTestBrowser();
-  try {
-    const page = await browser.newPage();
-    await page.route(/^https?:/, route => route.fulfill(route.request().resourceType() === 'eventsource'
-      ? { status: 204, body: '' }
-      : { status: 200, contentType: 'application/json', body: JSON.stringify({ data: [], models: [] }) }));
-    const errors = [];
-    page.on('pageerror', error => errors.push(error.message));
-    page.on('console', message => { if (message.type() === 'error') errors.push(message.text()); });
-    page.on('dialog', dialog => { errors.push('Native dialog: ' + dialog.type()); dialog.dismiss(); });
-    await page.goto(getIndexUrl());
-    await page.waitForFunction(() => window.ChatState?.get('messages').length > 0);
+  const errors = [];
+  await withTestApp({
+    beforeGoto: async page => {
+      await stubHttpRoutes(page);
+      page.on('pageerror', error => errors.push(error.message));
+      page.on('console', message => { if (message.type() === 'error') errors.push(message.text()); });
+      page.on('dialog', dialog => { errors.push('Native dialog: ' + dialog.type()); dialog.dismiss(); });
+    }
+  }, async page => {
     await page.evaluate(() => {
       const settings = document.getElementById('settings-dialog');
       settings.showModal();
@@ -97,21 +99,18 @@ test('Browser UI - Internal notices queue safely above modals and restore focus'
     assert.equal(await page.locator('#notice-input').inputValue(), '');
 
     assert.deepEqual(errors, []);
-  } finally { await browser.close(); }
+  });
 });
 
 test('Browser UI - Confirmations with removable items return the kept items safely', async () => {
-  const browser = await createTestBrowser();
-  try {
-    const page = await browser.newPage();
-    await page.route(/^https?:/, route => route.fulfill(route.request().resourceType() === 'eventsource'
-      ? { status: 204, body: '' }
-      : { status: 200, contentType: 'application/json', body: JSON.stringify({ data: [], models: [] }) }));
-    const errors = [];
-    page.on('pageerror', error => errors.push(error.message));
-    page.on('console', message => { if (message.type() === 'error') errors.push(message.text()); });
-    await page.goto(getIndexUrl());
-    await page.waitForFunction(() => window.ChatState?.get('messages').length > 0);
+  const errors = [];
+  await withTestApp({
+    beforeGoto: async page => {
+      await stubHttpRoutes(page);
+      page.on('pageerror', error => errors.push(error.message));
+      page.on('console', message => { if (message.type() === 'error') errors.push(message.text()); });
+    }
+  }, async page => {
     const items = [{ id: 'a', label: '<img src=x onerror="window.injected=true">' }, { id: 'b', label: 'Beta' }, { id: 'c', label: 'Gamma' }];
     await page.evaluate(list => {
       window.itemResults = [];
@@ -140,7 +139,7 @@ test('Browser UI - Confirmations with removable items return the kept items safe
     await page.locator('#notice-accept').click();
     assert.equal(await page.evaluate(() => window.injected), undefined);
     assert.deepEqual(errors, []);
-  } finally { await browser.close(); }
+  });
 });
 
 });

@@ -3,40 +3,34 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const { version } = require('../../package.json');
-const { createTestBrowser, closeGlobalBrowser, getIndexUrl, waitForAppReady, startStaticServer, stopStaticServer, appPage } = require('../helpers/browser-env.js');
+const { createTestBrowser, closeGlobalBrowser, getIndexUrl, waitForAppReady, withTestApp, appPage } = require('../helpers/browser-env.js');
 
 describe('Browser UI - startup', { concurrency: 2 }, () => {
   after(closeGlobalBrowser);
 
 test('Browser UI - sin preferencia guardada la interfaz usa el idioma del navegador', async () => {
-  const browser = await createTestBrowser();
-  try {
-    for (const [locale, lang] of [['en-US', 'en'], ['fr-FR', 'es'], ['es-ES', 'es']]) {
-      const page = await browser.newPage({ locale });
-      await page.goto(getIndexUrl(), { waitUntil: 'load' });
-      await waitForAppReady(page);
+  for (const [locale, lang] of [['en-US', 'en'], ['fr-FR', 'es'], ['es-ES', 'es']]) {
+    await withTestApp({ locale }, async page => {
       assert.equal(await page.evaluate(() => document.documentElement.lang), lang, locale);
       assert.equal(await page.evaluate(() => window.ChatConfig.getActive().language), lang, locale);
-    }
-  } finally {
-    await browser.close();
+    });
   }
 });
 
 // Prueba de humo: recorre lo que se ejecuta en cada uso normal de la aplicación. Lo que ella cubre
 // no necesita prueba propia (tests/README.md, sección 6).
 test('Browser UI - humo: arranca, conversa sin perfil activo, gestiona conversaciones y abre los ajustes sin errores de consola', { timeout: 20000 }, async () => {
-  const browser = await createTestBrowser();
-  try {
-    const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
-    page.setDefaultTimeout(5000);
-    const consoleErrors = [];
-    page.on('console', msg => {
-      if (msg.type() === 'error' && !msg.text().includes('favicon')) consoleErrors.push(msg.text());
-    });
-    page.on('pageerror', err => consoleErrors.push(err.message));
-    await page.goto(getIndexUrl(), { waitUntil: 'load' });
-    await waitForAppReady(page);
+  const consoleErrors = [];
+  await withTestApp({
+    viewport: { width: 1280, height: 800 },
+    beforeGoto: page => {
+      page.setDefaultTimeout(5000);
+      page.on('console', msg => {
+        if (msg.type() === 'error' && !msg.text().includes('favicon')) consoleErrors.push(msg.text());
+      });
+      page.on('pageerror', err => consoleErrors.push(err.message));
+    }
+  }, async page => {
     assert.equal(await page.title(), `ZeroChat v${version}`);
 
     const send = async text => {
@@ -84,9 +78,7 @@ test('Browser UI - humo: arranca, conversa sin perfil activo, gestiona conversac
     assert.equal(await page.evaluate(() => document.documentElement.lang), 'en');
 
     assert.deepEqual(consoleErrors, []);
-  } finally {
-    await browser.close();
-  }
+  });
 });
 
 test('Browser PWA - no ofrece instalación al abrir directamente ni desde la ayuda', async () => {
@@ -125,20 +117,18 @@ test('Browser PWA - no ofrece instalación al abrir directamente ni desde la ayu
 });
 
 test('Browser UI - el fragmento inicial persiste la sesión en cookie, limpia la URL y la reutiliza en nuevas pestañas', async () => {
-  const server = await startStaticServer();
-  const browser = await createTestBrowser();
-  const context = await browser.newContext();
-  try {
-    // Sin servidor local: un zerochat real en el 6388 respondería 401 al token de la prueba y abriría la identificación.
-    await context.route('http://127.0.0.1:6388/**', route => route.abort());
-    const page = await context.newPage();
-    const pageErrors = [];
-    page.on('pageerror', err => pageErrors.push(err.message));
-    const testToken = 'startup-token-test-12345';
-    const expectedSession = { token: testToken, url: 'http://127.0.0.1:6388' };
-
-    await page.goto(`http://127.0.0.1:${server.address().port}/zerochat.html#token=${testToken}&host=127.0.0.1&port=6388`, { waitUntil: 'load' });
-    await waitForAppReady(page);
+  const testToken = 'startup-token-test-12345';
+  const expectedSession = { token: testToken, url: 'http://127.0.0.1:6388' };
+  const pageErrors = [];
+  await withTestApp({
+    httpOrigin: true,
+    path: `zerochat.html#token=${testToken}&host=127.0.0.1&port=6388`,
+    beforeGoto: async page => {
+      // Sin servidor local: un zerochat real en el 6388 respondería 401 al token de la prueba y abriría la identificación.
+      await page.context().route('http://127.0.0.1:6388/**', route => route.abort());
+      page.on('pageerror', err => pageErrors.push(err.message));
+    }
+  }, async page => {
     const state = await page.evaluate(() => ({
       backendSession: window.ChatStorage.getBackendSession(),
       href: window.location.href,
@@ -152,94 +142,92 @@ test('Browser UI - el fragmento inicial persiste la sesión en cookie, limpia la
     await waitForAppReady(page);
     assert.deepEqual(await page.evaluate(() => window.ChatStorage.getBackendSession()), expectedSession, 'F5 debe recuperar la sesión desde la cookie');
 
-    const [newPage] = await Promise.all([context.waitForEvent('page'), page.click('#btn-sidebar-new-tab')]);
+    const [newPage] = await Promise.all([page.context().waitForEvent('page'), page.click('#btn-sidebar-new-tab')]);
     await newPage.waitForFunction(() => document.documentElement.classList.contains('zerochat-ready'));
     assert.deepEqual(await newPage.evaluate(() => window.ChatStorage.getBackendSession()), expectedSession, 'La nueva pestaña debe recuperar la sesión desde la cookie');
     assert.deepEqual(pageErrors, []);
-  } finally {
-    await context.close();
-    await browser.close();
-    await stopStaticServer(server);
-  }
+  });
 });
 
 for (const outcome of ['later', 'reload', 'none', 'offline']) {
   test(`Browser PWA - aviso MCP posterior al control de actualización (${outcome})`, async () => {
-    const server = await startStaticServer();
-    const browser = await createTestBrowser();
-    try {
-      const page = await browser.newPage();
-      const errors = [];
-      page.on('pageerror', error => errors.push(error.message));
-      page.on('console', message => { if (message.type() === 'error') errors.push(message.text()); });
-      await page.route('http://127.0.0.1:6388/**', route => route.fulfill({
-        contentType: 'application/json', body: JSON.stringify({ success: true })
-      }));
-      await page.addInitScript(({ outcome }) => {
-        const events = JSON.parse(sessionStorage.getItem('startup-events') || '[]');
-        window.__startupEvents = events;
-        window.__recordStartup = event => {
-          events.push(event);
-          sessionStorage.setItem('startup-events', JSON.stringify(events));
-        };
-        const secondLoad = events.includes('update');
-        const listeners = [];
-        const controllerListeners = [];
-        // El worker en espera solo toma el control (y la página recarga) cuando recibe el mensaje de activación.
-        const worker = {
-          state: 'installing',
-          addEventListener: (type, listener) => listeners.push(listener),
-          postMessage: message => {
-            window.__recordStartup(`activate:${message.type}`);
-            controllerListeners.forEach(listener => listener());
-          }
-        };
-        const registration = {
-          waiting: null,
-          installing: !secondLoad && ['later', 'reload'].includes(outcome) ? worker : null,
-          addEventListener: () => {},
-          update: async () => {
-            window.__recordStartup('check');
-            if (outcome === 'offline') throw new Error('offline');
-          }
-        };
-        window.__finishUpdate = () => {
-          worker.state = 'installed';
-          registration.waiting = worker;
-          listeners.forEach(listener => listener());
-        };
-        Object.defineProperty(navigator, 'serviceWorker', {
-          configurable: true,
-          value: {
-            controller: {},
-            register: async () => registration,
-            addEventListener: (type, listener) => { if (type === 'controllerchange') controllerListeners.push(listener); }
-          }
+    const errors = [];
+    await withTestApp({
+      httpOrigin: true,
+      path: 'zerochat.html#token=test-startup&host=127.0.0.1&port=6388',
+      skipReady: true,
+      beforeGoto: async page => {
+        page.on('pageerror', error => errors.push(error.message));
+        page.on('console', message => { if (message.type() === 'error') errors.push(message.text()); });
+        await page.route('http://127.0.0.1:6388/**', route => route.fulfill({
+          contentType: 'application/json', body: JSON.stringify({ success: true })
+        }));
+        await page.addInitScript(({ outcome }) => {
+          const events = JSON.parse(sessionStorage.getItem('startup-events') || '[]');
+          window.__startupEvents = events;
+          window.__recordStartup = event => {
+            events.push(event);
+            sessionStorage.setItem('startup-events', JSON.stringify(events));
+          };
+          const secondLoad = events.includes('update');
+          const listeners = [];
+          const controllerListeners = [];
+          // El worker en espera solo toma el control (y la página recarga) cuando recibe el mensaje de activación.
+          const worker = {
+            state: 'installing',
+            addEventListener: (type, listener) => listeners.push(listener),
+            postMessage: message => {
+              window.__recordStartup(`activate:${message.type}`);
+              controllerListeners.forEach(listener => listener());
+            }
+          };
+          const registration = {
+            waiting: null,
+            installing: !secondLoad && ['later', 'reload'].includes(outcome) ? worker : null,
+            addEventListener: () => {},
+            update: async () => {
+              window.__recordStartup('check');
+              if (outcome === 'offline') throw new Error('offline');
+            }
+          };
+          window.__finishUpdate = () => {
+            worker.state = 'installed';
+            registration.waiting = worker;
+            listeners.forEach(listener => listener());
+          };
+          Object.defineProperty(navigator, 'serviceWorker', {
+            configurable: true,
+            value: {
+              controller: {},
+              register: async () => registration,
+              addEventListener: (type, listener) => { if (type === 'controllerchange') controllerListeners.push(listener); }
+            }
+          });
+        }, { outcome });
+        await page.route('**/js/app.js', async route => {
+          const source = fs.readFileSync(path.resolve(__dirname, '../../js/app.js'), 'utf8');
+          await route.fulfill({ contentType: 'application/javascript', body: `
+            window.ChatMCP.manager.connect = async () => {
+              window.ChatConfig.updateRuntime({ mcpServers: ['mail'] });
+              window.ChatState.set('mcp', { status: 'connected', externalServers: [
+                { id: 'mail', status: 'stopped' }
+              ] });
+              return { success: true };
+            };
+            window.ChatMCP.manager.startExternalServer = async serverId => {
+              window.__recordStartup('mcp');
+              window.__mcpStartedId = serverId;
+              return { servers: [{ id: serverId, status: 'running' }] };
+            };
+            window.ChatDialogs.confirm = async (message, options) => {
+              window.__updateNotice = { message, options };
+              window.__recordStartup('update');
+              return new Promise(resolve => { window.__resolveUpdate = resolve; });
+            };
+          ` + source });
         });
-      }, { outcome });
-      await page.route('**/js/app.js', async route => {
-        const source = fs.readFileSync(path.resolve(__dirname, '../../js/app.js'), 'utf8');
-        await route.fulfill({ contentType: 'application/javascript', body: `
-          window.ChatMCP.manager.connect = async () => {
-            window.ChatConfig.updateRuntime({ mcpServers: ['mail'] });
-            window.ChatState.set('mcp', { status: 'connected', externalServers: [
-              { id: 'mail', status: 'stopped' }
-            ] });
-            return { success: true };
-          };
-          window.ChatMCP.manager.startExternalServer = async serverId => {
-            window.__recordStartup('mcp');
-            window.__mcpStartedId = serverId;
-            return { servers: [{ id: serverId, status: 'running' }] };
-          };
-          window.ChatDialogs.confirm = async (message, options) => {
-            window.__updateNotice = { message, options };
-            window.__recordStartup('update');
-            return new Promise(resolve => { window.__resolveUpdate = resolve; });
-          };
-        ` + source });
-      });
-      await page.goto(`http://127.0.0.1:${server.address().port}/zerochat.html#token=test-startup&host=127.0.0.1&port=6388`, { waitUntil: 'load' });
+      }
+    }, async page => {
       await page.waitForFunction(() => window.__startupEvents.includes('check'));
       if (['later', 'reload'].includes(outcome)) {
         assert.deepEqual(await page.evaluate(() => window.__startupEvents), ['check']);
@@ -265,10 +253,7 @@ for (const outcome of ['later', 'reload', 'none', 'offline']) {
       assert.deepEqual(await page.evaluate(() => window.__startupEvents), expected);
       assert.equal(await page.evaluate(() => window.__mcpStartedId), 'mail');
       assert.deepEqual(errors, []);
-    } finally {
-      await browser.close();
-      await stopStaticServer(server);
-    }
+    });
   });
 }
 

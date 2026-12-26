@@ -1,16 +1,11 @@
 const { describe, test, after } = require('node:test');
 const assert = require('node:assert/strict');
-const { createTestBrowser, closeGlobalBrowser, getIndexUrl, waitForAppReady, openSavedSession } = require('../helpers/browser-env.js');
+const { withTestApp, appPage, closeGlobalBrowser } = require('../helpers/browser-env.js');
 
 describe('Browser UI - mcp_tools', { concurrency: 2 }, () => {
   after(closeGlobalBrowser);
 
-test('Browser UI - autorización de Composio muestra y devuelve únicamente su servicio', async () => {
-  const browser = await createTestBrowser();
-  try {
-    const page = await browser.newPage();
-    await page.goto(getIndexUrl(), { waitUntil: 'load' });
-    await waitForAppReady(page);
+test('Browser UI - autorización de Composio muestra y devuelve únicamente su servicio', appPage(async page => {
     const result = await page.evaluate(async () => {
       const provider = new window.ChatMCP.McpToolProvider({
         id: 'mcp_external', name: 'ZeroChat External MCP Host',
@@ -63,15 +58,9 @@ test('Browser UI - autorización de Composio muestra y devuelve únicamente su s
     assert.equal(result.hasServerInLocal, false);
     assert.equal(result.hasAlwaysInLocal, false);
     assert.equal(result.hasSessionInLocal, true);
-  } finally { await browser.close(); }
-});
+}));
 
-test('Browser UI - autorización de comando concede la línea editable con alcance de sesión, proyecto o todos', async () => {
-  const browser = await createTestBrowser();
-  try {
-    const page = await browser.newPage();
-    await page.goto(getIndexUrl(), { waitUntil: 'load' });
-    await waitForAppReady(page);
+test('Browser UI - autorización de comando concede la línea editable con alcance de sesión, proyecto o todos', appPage(async page => {
     const result = await page.evaluate(async () => {
       // 1. Tarjeta con oferta de comando
       const cardCmd = window.ChatToolCards.createLiveToolCard('run_command', {});
@@ -161,15 +150,9 @@ test('Browser UI - autorización de comando concede la línea editable con alcan
     assert.equal(result.hasGenericAlwaysInCmd, false, 'El botón genérico permitir siempre no debe aparecer en comandos');
     assert.equal(result.hasGenericAlwaysInFile, false, 'Las herramientas locales de ficheros se autorizan por carpeta, no con permitir siempre global');
     assert.equal(result.hasGenericAlwaysInGeneric, true, 'El botón genérico permitir siempre debe aparecer en herramientas sin ruta ni patrón');
-  } finally { await browser.close(); }
-});
+}));
 
-test('Browser UI - la tarjeta de autorización sale del historial, inspecciona comandos largos y ofrece reglas de carpeta válidas', async () => {
-  const browser = await createTestBrowser();
-  try {
-    const page = await browser.newPage();
-    await page.goto(getIndexUrl(), { waitUntil: 'load' });
-    await waitForAppReady(page);
+test('Browser UI - la tarjeta de autorización sale del historial, inspecciona comandos largos y ofrece reglas de carpeta válidas', appPage(async page => {
 
     const foldedResult = await page.evaluate(async () => {
       const collapsed = card => card.querySelector('.tool-execution-card').classList.contains('collapsed');
@@ -330,15 +313,11 @@ test('Browser UI - la tarjeta de autorización sale del historial, inspecciona c
       return { clampedAndScrollable, scrolled, promptTopVisible };
     });
     assert.deepEqual(writeResult, { clampedAndScrollable: true, scrolled: true, promptTopVisible: true });
-  } finally { await browser.close(); }
-});
+}));
 
-test('Browser UI - la petición de permisos agrupa las autorizaciones ampliadas y se adapta a móvil', async () => {
-  const browser = await createTestBrowser();
-  try {
-    const page = await browser.newPage({ viewport: { width: 390, height: 800 } });
-    await page.goto(getIndexUrl(), { waitUntil: 'load' });
-    await waitForAppReady(page);
+test('Browser UI - la petición de permisos agrupa las autorizaciones ampliadas y se adapta a móvil', appPage({
+  viewport: { width: 390, height: 800 }
+}, async page => {
     await page.evaluate(() => {
       const messagesList = document.getElementById('messages-list');
       messagesList.replaceChildren(Object.assign(document.createElement('div'), { style: 'height: 1200px; flex: 0 0 1200px;' }));
@@ -434,15 +413,11 @@ test('Browser UI - la petición de permisos agrupa las autorizaciones ampliadas 
     assert.equal(presetCheck.afterFamily, 'git *');
     assert.equal(presetCheck.starValid, true);
     assert.deepEqual(presetCheck.decision, { decision: 'allow_project', commandPattern: '*' });
-  } finally { await browser.close(); }
-});
+}));
 
-test('Browser UI - los cambios de Agente y Permisos avisan antes de cerrar ajustes y descartarlos no los guarda', async () => {
-  const browser = await createTestBrowser();
-  try {
-    const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
-    await page.goto(getIndexUrl(), { waitUntil: 'load' });
-    await waitForAppReady(page);
+test('Browser UI - los cambios de Agente y Permisos avisan antes de cerrar ajustes y descartarlos no los guarda', appPage({
+  viewport: { width: 1280, height: 800 }
+}, async page => {
 
     await page.click('#btn-open-settings');
     const savedState = () => page.evaluate(() => ({
@@ -491,20 +466,16 @@ test('Browser UI - los cambios de Agente y Permisos avisan antes de cerrar ajust
       allowAll: document.getElementById('mcp-allow-all').checked,
       rules: document.getElementById('mcp-directory-rules').value
     })), { allowAll: before.allowAll, rules: before.rules.join('\n') }, 'Reabrir restaura los permisos guardados');
-  } finally {
-    await browser.close();
-  }
-});
+}));
 
 test('Browser UI - el progreso MCP sobrevive al renderizado, transiciona a OAuth/running sin reabrir y avisa al agotar el plazo', async () => {
-  const browser = await createTestBrowser();
-  try {
-    const page = await browser.newPage();
-    const errors = [];
-    page.on('pageerror', error => errors.push(error.message));
-    page.on('console', message => { if (message.type() === 'error') errors.push(message.text()); });
-    await page.goto(getIndexUrl(), { waitUntil: 'load' });
-    await waitForAppReady(page);
+  const errors = [];
+  await withTestApp({
+    beforeGoto: page => {
+      page.on('pageerror', error => errors.push(error.message));
+      page.on('console', message => { if (message.type() === 'error') errors.push(message.text()); });
+    }
+  }, async page => {
 
     const progressResult = await page.evaluate(async () => {
       const container = document.getElementById('mcp-servers-list');
@@ -536,23 +507,20 @@ test('Browser UI - el progreso MCP sobrevive al renderizado, transiciona a OAuth
     assert.match(progressResult.timedOut.error, /OAuth/);
     assert.equal(progressResult.action, 'stop');
     assert.deepEqual(errors, []);
-  } finally {
-    await browser.close();
-  }
+  });
 });
 
 test('Browser UI - la tarjeta de run_command sigue al comando, muestra su log al desplegarse, lo detiene y ve su final en el latido', { timeout: 30000 }, async () => {
-  const browser = await createTestBrowser();
-  try {
-    const page = await browser.newPage();
-    page.setDefaultTimeout(5000);
-    const errors = [];
-    page.on('pageerror', error => errors.push(error.message));
-    page.on('console', message => { if (message.type() === 'error') errors.push(message.text()); });
-    // El reloj de la tarjeta avanza con runFor.
-    await page.clock.install();
-    await page.goto(getIndexUrl(), { waitUntil: 'load' });
-    await waitForAppReady(page);
+  const errors = [];
+  await withTestApp({
+    beforeGoto: async page => {
+      page.setDefaultTimeout(5000);
+      page.on('pageerror', error => errors.push(error.message));
+      page.on('console', message => { if (message.type() === 'error') errors.push(message.text()); });
+      // El reloj de la tarjeta avanza con runFor.
+      await page.clock.install();
+    }
+  }, async page => {
 
     await page.evaluate(async () => {
       // run_command del servidor local, registrado como lo registra McpToolProvider al conectar.
@@ -732,22 +700,19 @@ test('Browser UI - la tarjeta de run_command sigue al comando, muestra su log al
     }), true);
 
     assert.deepEqual(errors, []);
-  } finally {
-    await browser.close();
-  }
+  });
 });
 
 test('Browser UI - la tarjeta de check_command muestra la salida nueva mientras espera y corta la espera sin detener el comando', { timeout: 30000 }, async () => {
-  const browser = await createTestBrowser();
-  try {
-    const page = await browser.newPage();
-    page.setDefaultTimeout(5000);
-    const errors = [];
-    page.on('pageerror', error => errors.push(error.message));
-    page.on('console', message => { if (message.type() === 'error') errors.push(message.text()); });
-    await page.clock.install();
-    await page.goto(getIndexUrl(), { waitUntil: 'load' });
-    await waitForAppReady(page);
+  const errors = [];
+  await withTestApp({
+    beforeGoto: async page => {
+      page.setDefaultTimeout(5000);
+      page.on('pageerror', error => errors.push(error.message));
+      page.on('console', message => { if (message.type() === 'error') errors.push(message.text()); });
+      await page.clock.install();
+    }
+  }, async page => {
 
     await page.evaluate(async () => {
       const provider = new window.ChatMCP.McpToolProvider({ id: 'mcp_proxy', name: 'ZeroChat', initialize: async () => ({ success: true }), listTools: async () => [{ name: 'check_command' }] }, { id: 'mcp_prov_wait_card_test' });
@@ -828,18 +793,13 @@ test('Browser UI - la tarjeta de check_command muestra la salida nueva mientras 
     await page.clock.runFor(5000);
     assert.equal(await page.evaluate(() => window.__waitCalls.length), ended.calls, 'Una espera terminada deja de consultarse');
     assert.deepEqual(errors, []);
-  } finally {
-    await browser.close();
-  }
+  });
 });
 
 
-test('Browser UI - Ajustes › Herramientas avisa de la herramienta nativa que sustituye una MCP activa', async () => {
-  const browser = await createTestBrowser();
-  try {
-    const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
-    await page.goto(getIndexUrl(), { waitUntil: 'load' });
-    await waitForAppReady(page);
+test('Browser UI - Ajustes › Herramientas avisa de la herramienta nativa que sustituye una MCP activa', appPage({
+  viewport: { width: 1280, height: 800 }
+}, async page => {
     await page.evaluate(() => {
       const { Tool, registry } = window.ChatAgentCore;
       registry.registerTool(new Tool({
@@ -860,9 +820,6 @@ test('Browser UI - Ajustes › Herramientas avisa de la herramienta nativa que s
     assert.equal(notes.length, 1);
     assert.equal(notes[0].tool, 'search_web');
     assert.match(notes[0].text, /brave_brave_web_search/);
-  } finally {
-    await browser.close();
-  }
-});
+}));
 
 });

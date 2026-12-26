@@ -1,6 +1,6 @@
 const { describe, test, after } = require('node:test');
 const assert = require('node:assert/strict');
-const { createTestBrowser, closeGlobalBrowser, openSavedSession, startStaticServer, stopStaticServer, waitForAppReady, appPage } = require('../helpers/browser-env.js');
+const { createTestBrowser, closeGlobalBrowser, openSavedSession, startStaticServer, stopStaticServer, waitForAppReady, withTestApp, appPage } = require('../helpers/browser-env.js');
 
 describe('Browser UI - sidebar', { concurrency: 2 }, () => {
   after(closeGlobalBrowser);
@@ -446,50 +446,44 @@ test('Browser UI - confirmar cambio de proyecto al abrir un chat', appPage(async
 }));
 
 test('Browser UI - abrir nueva pestaña desde el icono usa el proyecto actual', async () => {
-  const server = await startStaticServer();
-  const browser = await createTestBrowser();
-  const context = await browser.newContext();
-  try {
-    const initHeaders = [];
-    await context.route('http://127.0.0.1:6398/**', async route => {
-      const request = route.request();
-      const body = JSON.parse(request.postData() || '{}');
-      const project = decodeURIComponent(request.headers()['x-zerochat-project'] || '/repo/a');
-      if (body.method === 'initialize') initHeaders.push(project);
-      const result = body.method === 'initialize'
-        ? {
-          protocolVersion: '2024-11-05',
-          serverInfo: { name: 'ZeroChat', cwd: project, noProjectDir: '/home/u/zerochat/general' },
-          capabilities: { tools: {} },
-          tools: [],
-          policies: { allowAll: false, tools: {}, servers: {}, directoryRules: [], commandPatterns: { global: [], project: [], session: [] } },
-          liveState: { cwd: project, servers: [], jobs: [], runs: [] }
-        }
-        : body.method === 'zerochat/project/set_directory'
-          ? { cwd: body.params.path }
-          : body.method === 'zerochat/conversations/list'
-            ? { conversations: [] }
-            : {};
-      await route.fulfill({ contentType: 'application/json', body: JSON.stringify({ jsonrpc: '2.0', id: body.id, result }) });
-    });
-
-    const page = await context.newPage();
-    await page.goto(`http://127.0.0.1:${server.address().port}/zerochat.html#token=tok-tab&host=127.0.0.1&port=6398`, { waitUntil: 'load' });
-    await waitForAppReady(page);
+  const initHeaders = [];
+  await withTestApp({
+    httpOrigin: true,
+    path: 'zerochat.html#token=tok-tab&host=127.0.0.1&port=6398',
+    beforeGoto: async page => {
+      await page.context().route('http://127.0.0.1:6398/**', async route => {
+        const request = route.request();
+        const body = JSON.parse(request.postData() || '{}');
+        const project = decodeURIComponent(request.headers()['x-zerochat-project'] || '/repo/a');
+        if (body.method === 'initialize') initHeaders.push(project);
+        const result = body.method === 'initialize'
+          ? {
+            protocolVersion: '2024-11-05',
+            serverInfo: { name: 'ZeroChat', cwd: project, noProjectDir: '/home/u/zerochat/general' },
+            capabilities: { tools: {} },
+            tools: [],
+            policies: { allowAll: false, tools: {}, servers: {}, directoryRules: [], commandPatterns: { global: [], project: [], session: [] } },
+            liveState: { cwd: project, servers: [], jobs: [], runs: [] }
+          }
+          : body.method === 'zerochat/project/set_directory'
+            ? { cwd: body.params.path }
+            : body.method === 'zerochat/conversations/list'
+              ? { conversations: [] }
+              : {};
+        await route.fulfill({ contentType: 'application/json', body: JSON.stringify({ jsonrpc: '2.0', id: body.id, result }) });
+      });
+    }
+  }, async page => {
     await page.waitForFunction(() => window.ChatState.get('mcp').status === 'connected');
     await page.evaluate(() => window.ChatMCP.manager.setProjectDirectory('/repo/b'));
     await page.waitForFunction(() => window.ChatState.get('mcp').serverInfo?.cwd === '/repo/b');
     assert.match(await page.getAttribute('#btn-sidebar-new-tab', 'href'), /\?project=%2Frepo%2Fb$/);
 
-    const [newPage] = await Promise.all([context.waitForEvent('page'), page.click('#btn-sidebar-new-tab')]);
+    const [newPage] = await Promise.all([page.context().waitForEvent('page'), page.click('#btn-sidebar-new-tab')]);
     await newPage.waitForFunction(() => window.ChatState?.get('mcp')?.status === 'connected');
     assert.deepEqual(initHeaders, ['/repo/a', '/repo/b']);
     assert.equal(await newPage.evaluate(() => window.ChatState.get('mcp').serverInfo.cwd), '/repo/b');
-  } finally {
-    await context.close();
-    await browser.close();
-    await stopStaticServer(server);
-  }
+  });
 });
 
 /** Entrega un archivo al selector de importación como lo haría el navegador. */

@@ -1,18 +1,17 @@
 const { describe, test, after } = require('node:test');
 const assert = require('node:assert/strict');
-const { createTestBrowser, closeGlobalBrowser, seedConnectionProfiles, getIndexUrl, waitForAppReady, openSavedSession } = require('../helpers/browser-env.js');
+const { withTestApp, appPage, closeGlobalBrowser, waitForAppReady, openSavedSession } = require('../helpers/browser-env.js');
 
 describe('Browser UI - profiles_settings', { concurrency: 4 }, () => {
   after(closeGlobalBrowser);
 
 test('Browser UI - perfiles: teclado, editor, borrado y conversación sin perfil activo', async () => {
-  const browser = await createTestBrowser();
-  try {
-    const page = await browser.newPage();
-    const errors = [];
-    page.on('pageerror', error => errors.push(error.message));
-    await seedConnectionProfiles(page);
-    await page.goto(getIndexUrl(), { waitUntil: 'load' });
+  const errors = [];
+  await withTestApp({
+    seedProfiles: true,
+    skipReady: true,
+    beforeGoto: page => { page.on('pageerror', error => errors.push(error.message)); }
+  }, async page => {
     await page.focus('#active-profile-trigger');
     await page.keyboard.press('ArrowDown');
     assert.equal(await page.locator('[data-profile-id="profile:local"]').evaluate(el => el === document.activeElement), true);
@@ -86,16 +85,13 @@ test('Browser UI - perfiles: teclado, editor, borrado y conversación sin perfil
     assert.match(reply, /^# Bienvenido a ZeroChat/m);
     assert.match(reply, /WebLLM \(experimental\)/);
     assert.deepEqual(errors, []);
-  } finally { await browser.close(); }
+  });
 });
 
-test('Browser UI - editor de perfiles: modelo libre, bloqueo, cierre con confirmación y perfil nuevo vacío', async () => {
-  const browser = await createTestBrowser();
-  try {
-    const page = await openProfilesPage(browser, [
-      { id: 'profile:unlocked-test', name: 'Unlocked test', settings: { apiType: 'openai', model: 'test', apiKey: '' } },
-      { id: 'profile:locked-test', name: 'Locked test', settings: { apiType: 'openai', model: 'test', apiKey: 'sk-locked', apiKeyLocked: true } }
-    ]);
+test('Browser UI - editor de perfiles: modelo libre, bloqueo, cierre con confirmación y perfil nuevo vacío', () => withProfilesPage([
+  { id: 'profile:unlocked-test', name: 'Unlocked test', settings: { apiType: 'openai', model: 'test', apiKey: '' } },
+  { id: 'profile:locked-test', name: 'Locked test', settings: { apiType: 'openai', model: 'test', apiKey: 'sk-locked', apiKeyLocked: true } }
+], async page => {
 
     // 1. Perfil nuevo abre vacío sin pedir nombre ni heredar clave; sin cambios no crea registro
     await openProfileEditor(page, 'profile:locked-test');
@@ -167,19 +163,12 @@ test('Browser UI - editor de perfiles: modelo libre, bloqueo, cierre con confirm
     await page.waitForFunction(() => document.getElementById('notice-dialog').open);
     await page.click('#notice-accept');
     await page.waitForFunction(() => window.ChatProfileRepository.get('profile:locked-test') === null);
-  } finally {
-    await browser.close();
-  }
-});
+}));
 
-test('Browser UI - menú de perfiles: activar perfil, comprobarlo con el límite de LM Studio y guardar Ajustes sin alterar conexión', async () => {
-  const browser = await createTestBrowser();
-  try {
-    const page = await browser.newPage();
-    page.setDefaultTimeout(5000);
-    await seedConnectionProfiles(page);
-    await page.goto(getIndexUrl(), { waitUntil: 'load' });
-    await waitForAppReady(page);
+test('Browser UI - menú de perfiles: activar perfil, comprobarlo con el límite de LM Studio y guardar Ajustes sin alterar conexión', appPage({
+  seedProfiles: true,
+  beforeGoto: page => { page.setDefaultTimeout(5000); }
+}, async page => {
     // El servidor de LM Studio publica el contexto cargado del modelo del perfil local; no tiene el del remoto.
     await page.evaluate(() => {
       window.ChatAPI.fetchServerModels = async () => ({
@@ -219,24 +208,21 @@ test('Browser UI - menú de perfiles: activar perfil, comprobarlo con el límite
       const { activeProfile, apiType, apiUrl, model } = window.ChatConfig.getActive();
       return { profile: activeProfile.id, apiType, apiUrl, model };
     }), { profile: 'profile:local', apiType: 'openai', apiUrl: 'http://localhost:1234/v1', model: 'google/gemma-4-26b-a4b-qat' });
-  } finally {
-    await browser.close();
-  }
-});
+}));
 
 /** Página con los perfiles de prueba y, si se indican, perfiles editables guardados en el repositorio. */
-async function openProfilesPage(browser, profiles = []) {
-  const page = await browser.newPage();
-  page.setDefaultTimeout(5000);
-  await seedConnectionProfiles(page);
-  await page.goto(getIndexUrl(), { waitUntil: 'load' });
-  await waitForAppReady(page);
-  if (profiles.length) {
-    await page.evaluate(async profiles => {
-      for (const profile of profiles) await window.ChatProfileRepository.saveEditable(profile);
-    }, profiles);
-  }
-  return page;
+function withProfilesPage(profiles, fn) {
+  return withTestApp({
+    seedProfiles: true,
+    beforeGoto: page => { page.setDefaultTimeout(5000); }
+  }, async page => {
+    if (profiles.length) {
+      await page.evaluate(async list => {
+        for (const profile of list) await window.ChatProfileRepository.saveEditable(profile);
+      }, profiles);
+    }
+    return fn(page);
+  });
 }
 
 async function openProfileEditor(page, profileId) {
@@ -254,12 +240,7 @@ async function closeProfileEditor(page, { discard = false } = {}) {
   await page.waitForFunction(() => !document.getElementById('profiles-dialog').open);
 }
 
-test('Browser UI - el editor guarda con un único botón en ambos repositorios y unifica el panel de perfiles', async () => {
-  const browser = await createTestBrowser();
-  try {
-    const page = await browser.newPage();
-    await page.goto(getIndexUrl(), { waitUntil: 'load' });
-    await waitForAppReady(page);
+test('Browser UI - el editor guarda con un único botón en ambos repositorios y unifica el panel de perfiles', appPage(async page => {
 
     // Abrir modal de nuevo perfil
     await page.click('#active-profile-trigger');
@@ -300,17 +281,9 @@ test('Browser UI - el editor guarda con un único botón en ambos repositorios y
     assert.ok(localProfile);
     assert.equal(localProfile.synced, true);
     assert.equal(localProfile.updatedAt, serverCalls[0].updatedAt);
-  } finally {
-    await browser.close();
-  }
-});
+}));
 
-test('Browser UI - el selector único incluye switch superior de ejecución en segundo plano y lo bloquea sin perfil y con WebLLM', async () => {
-  const browser = await createTestBrowser();
-  try {
-    const page = await browser.newPage();
-    await page.goto(getIndexUrl(), { waitUntil: 'load' });
-    await waitForAppReady(page);
+test('Browser UI - el selector único incluye switch superior de ejecución en segundo plano y lo bloquea sin perfil y con WebLLM', appPage(async page => {
 
     await page.evaluate(async () => {
       const repo = window.ChatProfileRepository;
@@ -360,17 +333,9 @@ test('Browser UI - el selector único incluye switch superior de ejecución en s
     await page.click('.header-profile-item:has([data-profile-id="profile:claude"]) [data-profile-action="delete"]');
     await page.waitForFunction(() => window.deletedServerProfileId === 'profile:claude');
     assert.equal(await page.evaluate(() => window.ChatProfileRepository.get('profile:claude')), null);
-  } finally {
-    await browser.close();
-  }
-});
+}));
 
-test('Browser UI - un perfil agy-cli se lista siempre, sin conexión no se puede elegir y elegirlo enciende el modo servidor', async () => {
-  const browser = await createTestBrowser();
-  try {
-    const page = await browser.newPage();
-    await page.goto(getIndexUrl(), { waitUntil: 'load' });
-    await waitForAppReady(page);
+test('Browser UI - un perfil agy-cli se lista siempre, sin conexión no se puede elegir y elegirlo enciende el modo servidor', appPage(async page => {
     await page.evaluate(async () => {
       const repo = window.ChatProfileRepository;
       await repo.saveEditable({ id: 'profile:claude', name: 'Claude', settings: { apiType: 'claude', model: 'claude-3-5-sonnet', apiKey: 'sk-1' } });
@@ -445,17 +410,9 @@ test('Browser UI - un perfil agy-cli se lista siempre, sin conexión no se puede
     assert.equal(await page.isDisabled('#toggle-background-run'), false);
     await page.click('.profile-background-bar .switch');
     assert.equal(await page.evaluate(() => window.ChatUIProfiles.isServerMode()), false);
-  } finally {
-    await browser.close();
-  }
-});
+}));
 
-test('Browser UI - cambiar de serverId con perfiles previos pregunta antes de fusionar y cancelar conserva los locales', async () => {
-  const browser = await createTestBrowser();
-  try {
-    const page = await browser.newPage();
-    await page.goto(getIndexUrl(), { waitUntil: 'load' });
-    await waitForAppReady(page);
+test('Browser UI - cambiar de serverId con perfiles previos pregunta antes de fusionar y cancelar conserva los locales', appPage(async page => {
 
     // Simular perfiles previamente sincronizados con srv-A y conectar ahora a srv-B.
     const resultPromise = page.evaluate(async () => {
@@ -485,20 +442,13 @@ test('Browser UI - cambiar de serverId con perfiles previos pregunta antes de fu
     assert.equal(syncResult.cancelled, true);
     const localIds = await page.evaluate(() => window.ChatProfileRepository.list().map(p => p.id));
     assert.ok(localIds.includes('profile:a'));
-  } finally {
-    await browser.close();
-  }
-});
+}));
 
-test('Browser UI - abrir una conversación guardada con otro perfil no cambia el perfil activo de la pestaña', async () => {
-  const browser = await createTestBrowser();
-  try {
-    const page = await browser.newPage();
-    page.setDefaultTimeout(5000);
-    await seedConnectionProfiles(page);
-    await page.addInitScript(() => localStorage.setItem('zerochat_runtime_config_v2', JSON.stringify({ activeProfile: { id: 'profile:local' } })));
-    await page.goto(getIndexUrl(), { waitUntil: 'load' });
-    await waitForAppReady(page);
+test('Browser UI - abrir una conversación guardada con otro perfil no cambia el perfil activo de la pestaña', appPage({
+  seedProfiles: true,
+  initScript: () => localStorage.setItem('zerochat_runtime_config_v2', JSON.stringify({ activeProfile: { id: 'profile:local' } })),
+  beforeGoto: page => { page.setDefaultTimeout(5000); }
+}, async page => {
 
     // El perfil de la pestaña se fija antes de cargar, como los perfiles: Chromium guarda localStorage con retraso y una
     // recarga justo después de activarlo desde el menú podía leer la configuración anterior (Mirror) con la suite cargada.
@@ -509,20 +459,13 @@ test('Browser UI - abrir una conversación guardada con otro perfil no cambia el
     ));
     await openSavedSession(page, 'chat-remote-profile');
     assert.equal(await page.evaluate(() => window.ChatConfig.getActive().activeProfile?.id), 'profile:local');
-  } finally {
-    await browser.close();
-  }
-});
+}));
 
 
-test('Browser UI - el perfil activo se vuelve a comprobar al pulsarlo', async () => {
-  const browser = await createTestBrowser();
-  try {
-    const page = await browser.newPage();
-    page.setDefaultTimeout(5000);
-    await seedConnectionProfiles(page);
-    await page.goto(getIndexUrl(), { waitUntil: 'load' });
-    await waitForAppReady(page);
+test('Browser UI - el perfil activo se vuelve a comprobar al pulsarlo', appPage({
+  seedProfiles: true,
+  beforeGoto: page => { page.setDefaultTimeout(5000); }
+}, async page => {
     // El servidor solo tiene el modelo del perfil local: el remoto queda en error. Se cuentan las comprobaciones repetidas.
     await page.evaluate(() => {
       window.ChatAPI.fetchServerModels = async () => ({ success: true, models: [{ id: 'google/gemma-4-26b-a4b-qat' }] });
@@ -539,9 +482,6 @@ test('Browser UI - el perfil activo se vuelve a comprobar al pulsarlo', async ()
     await page.click('#active-profile-trigger');
     await page.click('[data-profile-id="profile:remote"]');
     assert.equal(await rechecks(), 1);
-  } finally {
-    await browser.close();
-  }
-});
+}));
 
 });
