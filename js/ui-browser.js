@@ -216,6 +216,7 @@
     } finally {
       readingEngines = false;
     }
+    syncEngines(getState().get('mcp').playwright?.enginesRev);
   }
 
   function syncEngines(rev) {

@@ -555,6 +555,25 @@ test('MCP - una lectura del latido colgada se corta al cumplirse su intervalo pa
   await assert.rejects(read, { name: 'AbortError' });
 });
 
+test('MCP - el arranque acepta el estado publicado mientras se aplica la respuesta inicial', async t => {
+  const previousMcp = ChatState.get('mcp');
+  const previousDocument = globalThis.document;
+  t.after(() => {
+    ChatState.set('mcp', previousMcp);
+    if (previousDocument === undefined) delete globalThis.document;
+    else globalThis.document = previousDocument;
+  });
+  globalThis.document = {};
+  ChatState.set('mcp', { status: 'connected', externalServers: [{ id: 'ejemplo', status: 'stopped' }] });
+  const manager = new MCP.McpManager();
+  t.mock.method(manager, 'request', async () => ({ servers: [{ id: 'ejemplo', status: 'starting' }] }));
+  t.mock.method(manager, 'applyLiveState', async () => {
+    ChatState.set('mcp', { externalServers: [{ id: 'ejemplo', status: 'running' }] });
+  });
+  const result = await manager.startExternalServer('ejemplo');
+  assert.equal(result.servers[0].status, 'running');
+});
+
 test('MCP - el runner sigue el arranque MCP con pulsos cortos y recoge la autorización OAuth', async t => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const manager = new MCP.McpManager();

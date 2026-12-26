@@ -4705,6 +4705,7 @@ def reveal_secret(stored: str) -> str:
 
 # Persistencia local de zerochat.py con SQLite embebido para perfiles de conexión generales y conversaciones.
 _STORAGE_LOCK = threading.RLock()
+_CONVERSATION_SNAPSHOT_LOCK = threading.Lock()
 _INITIALIZED_DB: tuple[Path, int, int] | None = None
 _CONVERSATION_SNAPSHOTS: dict[str, dict[str, dict]] = {}
 _MAX_CONVERSATION_SNAPSHOTS = 4
@@ -5219,31 +5220,32 @@ def list_conversations() -> list[dict]:
 
 def list_conversation_changes(since_snapshot: str) -> dict:
     """Devuelve las cabeceras cambiadas y los IDs borrados desde una instantánea de este servidor."""
-    current = {header["id"]: header for header in list_conversations()}
-    with _STORAGE_LOCK:
-        previous = _CONVERSATION_SNAPSHOTS.get(since_snapshot)
-        latest = next(reversed(_CONVERSATION_SNAPSHOTS), "")
-        latest_headers = _CONVERSATION_SNAPSHOTS.get(latest)
-        if current == latest_headers:
-            snapshot = latest
-        else:
-            snapshot = uuid.uuid4().hex
-            if latest_headers is not None:
-                # Comparte las cabeceras intactas entre instantáneas.
-                for conv_id, header in current.items():
-                    if header == latest_headers.get(conv_id):
-                        current[conv_id] = latest_headers[conv_id]
-            _CONVERSATION_SNAPSHOTS[snapshot] = current
-            if len(_CONVERSATION_SNAPSHOTS) > _MAX_CONVERSATION_SNAPSHOTS:
-                del _CONVERSATION_SNAPSHOTS[next(iter(_CONVERSATION_SNAPSHOTS))]
-        result = {"snapshot": snapshot, "totalCount": len(current)}
-        if previous is None:
-            return {**result, "conversations": list(current.values())}
-        return {
-            **result,
-            "conversations": [header for conv_id, header in current.items() if header != previous.get(conv_id)],
-            "deletedIds": [conv_id for conv_id in previous if conv_id not in current],
-        }
+    with _CONVERSATION_SNAPSHOT_LOCK:
+        current = {header["id"]: header for header in list_conversations()}
+        with _STORAGE_LOCK:
+            previous = _CONVERSATION_SNAPSHOTS.get(since_snapshot)
+            latest = next(reversed(_CONVERSATION_SNAPSHOTS), "")
+            latest_headers = _CONVERSATION_SNAPSHOTS.get(latest)
+            if current == latest_headers:
+                snapshot = latest
+            else:
+                snapshot = uuid.uuid4().hex
+                if latest_headers is not None:
+                    # Comparte las cabeceras intactas entre instantáneas.
+                    for conv_id, header in current.items():
+                        if header == latest_headers.get(conv_id):
+                            current[conv_id] = latest_headers[conv_id]
+                _CONVERSATION_SNAPSHOTS[snapshot] = current
+                if len(_CONVERSATION_SNAPSHOTS) > _MAX_CONVERSATION_SNAPSHOTS:
+                    del _CONVERSATION_SNAPSHOTS[next(iter(_CONVERSATION_SNAPSHOTS))]
+            result = {"snapshot": snapshot, "totalCount": len(current)}
+            if previous is None:
+                return {**result, "conversations": list(current.values())}
+            return {
+                **result,
+                "conversations": [header for conv_id, header in current.items() if header != previous.get(conv_id)],
+                "deletedIds": [conv_id for conv_id in previous if conv_id not in current],
+            }
 
 
 def get_conversation_updated_at(session_id: str) -> int | None:

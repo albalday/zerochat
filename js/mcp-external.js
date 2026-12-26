@@ -85,7 +85,7 @@
         timer = setTimeout(() => {
           reject(startingError(State.get('mcp').externalServers.find(item => item.id === serverId), true));
         }, START_DEADLINE_MS);
-        inspect(started, resolve, reject);
+        inspect({ servers: State.get('mcp').externalServers }, resolve, reject);
       });
     } finally {
       clearTimeout(timer);

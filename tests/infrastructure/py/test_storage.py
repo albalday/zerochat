@@ -2,6 +2,7 @@ from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 import stat
+import threading
 import unittest
 from unittest import mock
 from backend import use_data_dir, zerochat
@@ -60,6 +61,37 @@ class StorageEngineTest(unittest.TestCase):
                 opens.assert_called_once_with()
                 self.assertEqual(snapshot["conversations_rev"], expected)
         self.assertEqual(zerochat.live_state(ctx)["conversations_rev"], str(int(expected) + 1))
+
+    def test_las_instantaneas_concurrentes_se_publican_en_el_orden_de_lectura(self):
+        zerochat.save_conversation({"id": "primera", "title": "primera", "updatedAt": 1}, [])
+        before = zerochat.list_conversation_changes("")
+        read_done = threading.Event()
+        release = threading.Event()
+        original = zerochat.list_conversations
+
+        def delayed_read():
+            headers = original()
+            if threading.current_thread().name == "old-snapshot":
+                read_done.set()
+                if not release.wait(5):
+                    raise RuntimeError("La lectura no se desbloqueó")
+            return headers
+
+        with mock.patch.object(zerochat, "list_conversations", side_effect=delayed_read):
+            results = []
+            old = threading.Thread(name="old-snapshot", target=lambda: results.append(zerochat.list_conversation_changes(before["snapshot"])))
+            old.start()
+            self.assertTrue(read_done.wait(5))
+            zerochat.save_conversation({"id": "segunda", "title": "segunda", "updatedAt": 2}, [])
+            with ThreadPoolExecutor(max_workers=1) as executor:
+                newer = executor.submit(zerochat.list_conversation_changes, before["snapshot"])
+                release.set()
+                old.join(5)
+                new_result = newer.result(timeout=5)
+        delta = zerochat.list_conversation_changes(new_result["snapshot"])
+        self.assertEqual(delta["deletedIds"], [])
+        self.assertEqual(delta["conversations"], [])
+        self.assertEqual(new_result["totalCount"], 2)
 
     def test_reemplazar_sqlite_invalida_la_identidad_y_las_instantaneas(self):
         first_id = zerochat.get_server_id()
