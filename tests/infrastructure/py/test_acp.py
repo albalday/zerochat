@@ -402,6 +402,22 @@ class AcpRunTest(unittest.TestCase):
         self.assertEqual(prompts, ["\n\n---\n\n".join((zerochat.DEFAULT_FORMAT_PROMPT, "Manual", zerochat.AGY_ASK_USER_NOTE, "Haz ls"))])
         self.assertEqual([item["params"]["modelId"] for item in self.log_items() if item["method"] == "session/set_model"], ["claude-sonnet-5-5-low"])
 
+    def test_un_agente_nuevo_ya_figura_en_el_historial_al_empezar_su_primer_turno(self):
+        session = self.session(prompt="Primera tarea", agent="informes.linea", launch={"profile": "Agy"})
+        adapter = zerochat.CLI_ADAPTERS[zerochat.AGY_CLI_TYPE]
+
+        def assert_visible(_request):
+            header, = zerochat.list_conversations()
+            self.assertEqual((header["id"], header["agent"]), ("session_acp_1", "informes.linea"))
+            history = zerochat.get_conversation(header["id"])["history"]
+            self.assertEqual([(m["role"], m["content"]) for m in history], [("user", "Primera tarea")])
+            raise zerochat.AcpError("Execution interrupted")
+
+        updated = dataclasses.replace(adapter, run_turn=assert_visible)
+        with unittest.mock.patch.dict(zerochat.CLI_ADAPTERS, {zerochat.AGY_CLI_TYPE: updated}):
+            zerochat.run_acp(session)
+        self.assertEqual(session.error, "Execution interrupted")
+
     def log_items(self):
         return [json.loads(line) for line in self.log.read_text().splitlines()]
 

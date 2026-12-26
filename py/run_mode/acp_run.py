@@ -534,6 +534,8 @@ def run_acp(session: RunSession) -> None:
     if is_new_message:
         history.append(_message("user", task))
 
+    # La lista de agentes se construye a partir del historial persistido, incluso durante el primer turno.
+    saved_id = _save(session, stored, history) if session.agent and not stored else None
     cancel = threading.Event()
     blocked: dict = {}
     activity = {"events": 0}
@@ -550,7 +552,7 @@ def run_acp(session: RunSession) -> None:
                                           tool_security=session.tool_security,
                                           browser_session=session.browser_session)]))
     except AcpError as exc:
-        saved_id = _save(session, stored, history)
+        saved_id = saved_id or _save(session, stored, history)
         if project_write:
             set_conversation_acp(saved_id, {**state, "projectWrite": True})
         # El agente que no arrancó, no abrió sesión o falló antes de hacer nada: el modelo no estuvo disponible.
