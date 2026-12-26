@@ -45,7 +45,7 @@ Done when: las refactorizaciones del hito están aplicadas, las pruebas aplicabl
 - [x] M123-T6 Sustituir las esperas por reloj en tests/unit/test_storage.js, tests/integration/test_conversation_service.js y tests/infrastructure/py/test_semaphore.py por sincronización determinista (F-10) (2026-12-25)
 - [x] M123-T7 Auditoría de simplificación arquitectónica de ocho áreas y síntesis transversal (2026-12-25)
 - [x] M123-T8 Unificar registro de herramientas locales y manejadores en py/tools/registry.py y adaptar errores RPC en py/server/rpc.py (6A, 6C) (2026-12-26)
-- [ ] M123-T9 Compartir transacción interna de escritura y vinculación de blobs entre save_conversation y append_conversation_messages en py/storage/db.py (4B)
+- [x] M123-T9 Compartir transacción interna de escritura y vinculación de blobs entre save_conversation y append_conversation_messages en py/storage/db.py (4B) (2026-12-26)
 - [ ] M123-T10 Declarar acciones de autorización en un solo punto, unificar vista de imágenes (web/RAG/MCP) y acciones de cabecera MCP en js/tool-cards.js (3A, 3B, 3C)
 - [ ] M123-T11 Unificar recorrido e hidratación de imágenes navegador/runner, resolución única de claves en js/profile-repository.js, barrido único al borrar mensajes y prefijo confirmado en js/storage.js (4A, 4D, 4E, 4F)
 - [ ] M123-T12 Retirar movimiento CSS anulado e is-new-message, mover preferencias laterales a sidebar.css limpiando selectores muertos y retirar box-sizing redundantes (1A, 1B, 1F)
