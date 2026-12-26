@@ -66,6 +66,9 @@ MAX_BLOB_HTTP_BYTES = 72 * 1024 * 1024
 MAX_CONVERSATION_SAVE_BYTES = 64 * 1024 * 1024
 
 
+_CONVERSATIONS_REVISION_KEY = "system:conversations_revision"
+
+
 # Esquema de la base. La 14 es el esquema completo: las bases que ya existían tienen apuntadas las versiones 1 a 14
 # y no la repiten, así que cada cambio posterior es una migración nueva a partir de la 15.
 STORAGE_MIGRATIONS: list[tuple[int, str, str]] = [
@@ -163,6 +166,20 @@ STORAGE_MIGRATIONS: list[tuple[int, str, str]] = [
             usage_json TEXT
         );
     """),
+    # La clave y las operaciones SQL que forman estos disparadores son constantes internas.
+    (15, "015_conversations_revision", f"""
+        INSERT OR IGNORE INTO settings (key, value_json, updated_at)
+        VALUES ('{_CONVERSATIONS_REVISION_KEY}', '0', 0);
+    """  # noqa: S608
+    + "".join(f"""
+        CREATE TRIGGER IF NOT EXISTS conversations_revision_{event.lower()}
+        AFTER {event} ON conversations
+        BEGIN
+            UPDATE settings SET value_json = CAST(value_json AS INTEGER) + 1
+            WHERE key = '{_CONVERSATIONS_REVISION_KEY}';
+        END;
+    """  # noqa: S608
+    for event in ("INSERT", "UPDATE", "DELETE"))),
 ]
 # Tope de un secreto guardado (una API key cabe de sobra).
 MAX_SECRET_LENGTH = 4096
@@ -219,7 +236,7 @@ def _apply_migrations(conn: sqlite3.Connection):
         if version not in applied:
             conn.executescript(migration)
             conn.execute(
-                "INSERT INTO schema_migrations (version, applied_at, description) VALUES (?, ?, ?);",
+                "INSERT OR IGNORE INTO schema_migrations (version, applied_at, description) VALUES (?, ?, ?);",
                 (version, int(time.time() * 1000), description)
             )
     conn.commit()
@@ -1305,12 +1322,23 @@ def list_run_states() -> list[dict]:
         return [_row_to_run_state(row) for row in rows]
 
 
-def list_unfinished_run_summaries() -> list[dict]:
-    """Lee los campos necesarios para seguir y reconciliar ejecuciones que no terminaron bien."""
+def read_run_snapshot(focus_conversation_id: str | None) -> tuple[list[dict], dict | None]:
+    """Lee los resúmenes y el detalle enfocado en una misma instantánea de SQLite."""
     with open_storage() as conn:
-        return [dict(row) for row in conn.execute(
+        conn.execute("BEGIN;")
+        summaries = [dict(row) for row in conn.execute(
             "SELECT conversation_id, run_id, status, pid, pid_start, started_at FROM runs "
             "WHERE status != 'completed' ORDER BY started_at ASC, conversation_id ASC;")]
+        if focus_conversation_id is None:
+            return summaries, None
+        row = conn.execute("""
+            SELECT runs.*, conversations.updated_at AS conversation_updated_at
+            FROM runs LEFT JOIN conversations ON conversations.id = runs.conversation_id
+            WHERE runs.conversation_id = ?;
+        """, (focus_conversation_id,)).fetchone()
+        if row is None:
+            return summaries, None
+        return summaries, {**_row_to_run_state(row), "conversation_updated_at": row["conversation_updated_at"]}
 
 
 def delete_run_state(conversation_id: str, run_id: str | None = None) -> bool:
@@ -1345,12 +1373,11 @@ SERVER_ID_KEY = "system:server_id"
 
 
 def conversations_revision() -> str:
-    """Firma ligera del estado de conversaciones en SQLite para detectar cambios externos."""
+    """Revisión persistente que cambia en la misma transacción que el historial."""
     with open_storage() as conn:
-        row = conn.execute(
-            "SELECT COUNT(*) AS n, COALESCE(MAX(updated_at), 0) AS m, COALESCE(SUM(updated_at), 0) AS s FROM conversations;"
-        ).fetchone()
-        return f"{row['n']}:{row['m']}:{int(row['s'])}"
+        row = conn.execute("SELECT value_json FROM settings WHERE key = ?;",
+                           (_CONVERSATIONS_REVISION_KEY,)).fetchone()
+        return row["value_json"]
 
 
 def get_server_id() -> str:

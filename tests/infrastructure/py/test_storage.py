@@ -19,7 +19,7 @@ class StorageEngineTest(unittest.TestCase):
             migrations = {row["version"] for row in conn.execute("SELECT version FROM schema_migrations;").fetchall()}
         for expected_table in ("schema_migrations", "profiles", "conversations", "messages", "blobs", "conversation_blobs", "security_policies", "secrets", "project_environments", "settings", "runs"):
             self.assertIn(expected_table, tables)
-        self.assertEqual(migrations, {14})
+        self.assertEqual(migrations, {14, 15})
         if os.name != "nt":
             self.assertEqual(stat.S_IMODE(self.storage_dir.stat().st_mode), 0o700)
             self.assertEqual(stat.S_IMODE(self.db_path.stat().st_mode), 0o600)
@@ -652,13 +652,17 @@ class StorageEngineTest(unittest.TestCase):
         self.assertEqual(zerochat.live_state(zerochat.project_context())["conversations_rev"], rev0)
         zerochat.save_conversation({"id": "conv_rev_1", "title": "Primera", "updatedAt": 1000}, [{"id": "m1", "role": "user", "content": "hola"}])
         rev1 = zerochat.conversations_revision()
-        self.assertNotEqual(rev1, rev0)
+        self.assertGreater(int(rev1), int(rev0))
+        self.assertTrue(zerochat.mark_conversation_server_run("conv_rev_1"))
+        self.assertEqual(zerochat.get_conversation_updated_at("conv_rev_1"), 1000)
+        rev_extra = zerochat.live_state(zerochat.project_context())["conversations_rev"]
+        self.assertGreater(int(rev_extra), int(rev1))
         zerochat.rename_conversation("conv_rev_1", "Renombrada")
         rev2 = zerochat.conversations_revision()
-        self.assertNotEqual(rev2, rev1)
+        self.assertGreater(int(rev2), int(rev_extra))
         zerochat.delete_conversation("conv_rev_1")
         rev3 = zerochat.conversations_revision()
-        self.assertNotEqual(rev3, rev2)
+        self.assertGreater(int(rev3), int(rev2))
 
     def test_entorno_por_proyecto_sqlite_y_rpc(self):
         project_a = self.data_dir / "proj_a"

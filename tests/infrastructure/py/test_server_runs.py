@@ -1670,6 +1670,25 @@ class ServerRunsInfrastructureTest(unittest.TestCase):
         self.assertIsNone(hb_err)
         self.assertEqual(hb_res["focus_run"]["conversation_id"], "conv_1")
 
+    def test_list_server_runs_mantiene_el_focus_coherente_si_el_runner_termina_durante_el_latido(self):
+        conv_id = "conv_concurrente"
+        save_conv(conv_id)
+        running = {"conversation_id": conv_id, "run_id": "run_concurrente", "status": "running", "pid": os.getpid()}
+        upsert_run(running)
+
+        def finish_during_cleanup():
+            upsert_run({**running, "status": "completed", "result_text": "Hecho."})
+            return []
+
+        with mock.patch.object(zerochat, "delete_orphan_run_states", side_effect=finish_during_cleanup), \
+                mock.patch.object(zerochat, "watch_run_exit"):
+            runs, focus = zerochat.list_server_runs(conv_id)
+        self.assertEqual(focus["status"], "running")
+        self.assertEqual(runs, [{"conversation_id": conv_id, "run_id": running["run_id"], "status": focus["status"]}])
+        runs, focus = zerochat.list_server_runs(conv_id)
+        self.assertEqual(runs, [])
+        self.assertEqual((focus["status"], focus["result_text"]), ("completed", "Hecho."))
+
     def test_server_logs_ring_buffer_y_entrega_en_heartbeat(self):
         use_data_dir(self)
         start_seq = zerochat.latest_server_log_seq()
