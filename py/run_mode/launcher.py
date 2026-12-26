@@ -23,6 +23,7 @@ from run_mode.run_profiles import require_run_executable, resolve_run_profiles
 from security.context import SecurityContext
 from security.controller import ACCESS_CONTROLLER
 from storage.db import (
+    _json_column,
     _validate_conversation_id,
     get_conversation_launch,
     delete_orphan_run_states,
@@ -108,23 +109,12 @@ def watch_run_exit(pid: int, pid_start: str | None, proc: subprocess.Popen | Non
     threading.Thread(target=wait, name=f"run-exit-{pid}", daemon=True).start()
 
 
-def list_server_runs(focus_conversation_id: str | None = None, connection: sqlite3.Connection | None = None) -> tuple[list[dict], dict | None]:
-    """
-    Lee las ejecuciones en la tabla `runs` de SQLite. Si un proceso 'running' ya murió,
-    lo marca como 'error'. Devuelve (runs, focus_run), donde runs es una lista ligera de las que no han
-    terminado bien, ordenada por started_at, y focus_run es el detalle completo (también de una 'completed',
-    con su respuesta y sus avisos) si coincide con focus_conversation_id.
-    En un servidor de ejecución (--prompt o --conversation) devuelve ([], None) para que el propio
-    worker no se bloquee ni omita el guardado de su conversación.
-    """
+def list_server_runs(connection: sqlite3.Connection | None = None) -> list[dict]:
+    """Publica el progreso de las ejecuciones y reconcilia las que perdieron su proceso."""
     if current_run_session() is not None:
-        return [], None
-    try:
-        clean_focus_id = _validate_conversation_id(focus_conversation_id)
-    except ValueError:
-        clean_focus_id = None
+        return []
     with (open_storage() if connection is None else contextlib.nullcontext(connection)) as conn:
-        summaries, focus_run = read_run_snapshot(conn, clean_focus_id)
+        summaries = read_run_snapshot(conn)
         reconcile = False
         unresolved = {}
         for data in summaries:
@@ -147,7 +137,7 @@ def list_server_runs(focus_conversation_id: str | None = None, connection: sqlit
             log_event(f"[zerochat] No se pudieron limpiar las ejecuciones sin conversación: {err}", level="warning")
             orphans = []
         if reconcile or orphans:
-            summaries, focus_run = read_run_snapshot(conn, clean_focus_id)
+            summaries = read_run_snapshot(conn)
 
     runs = []
     for data in summaries:
@@ -156,16 +146,14 @@ def list_server_runs(focus_conversation_id: str | None = None, connection: sqlit
         if status == "running":
             if failure:
                 status = failure["status"]
-                if focus_run is not None and focus_run["conversation_id"] == conv_id:
-                    focus_run.update(failure)
             else:
                 watch_run_exit(data["pid"], data.get("pid_start"))
         runs.append({
             "conversation_id": conv_id, "run_id": run_id, "status": status,
             "step_text": data["step_text"], "error": failure["error"] if failure else data["error"],
-            "usage": data["usage"], "conversation_updated_at": data["conversation_updated_at"],
+            "usage": _json_column(data["usage_json"]), "conversation_updated_at": data["conversation_updated_at"],
         })
-    return runs, focus_run
+    return runs
 
 
 def _run_target(params: dict) -> tuple[str, dict, str, str]:

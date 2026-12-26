@@ -149,7 +149,6 @@ def _heartbeat(params: dict, ctx: SecurityContext) -> RpcOutcome:
         return rpc_error(INVALID_PARAMS, str(exc))
     return rpc_result(wait_live_state(
         ctx,
-        params.get("focus_conversation_id"),
         since_rev=since_rev,
         wait_ms=wait_ms,
         log_seq=log_seq,

@@ -694,54 +694,53 @@
    * al terminar, si tuvo texto en su caja de diálogo (o terminó en error/límite), se coloca antes de la última
    * respuesta del asistente y se minimiza automáticamente en memoria durante la sesión hasta el siguiente turno.
    */
-  function renderLiveServerRun(messagesList, welcomeBanner, activeRun, focusRun) {
+  function renderLiveServerRun(messagesList, welcomeBanner, run) {
     const activeSessionId = getState().get('sessions')?.activeId;
-    const conversationId = activeSessionId || activeRun?.conversationId || focusRun?.conversation_id || '';
-    const focus = focusRun && (!conversationId || focusRun.conversation_id === conversationId) ? focusRun : null;
+    const conversationId = activeSessionId || '';
     const prev = conversationId ? lastServerRunByConversation.get(conversationId) : null;
-    const hasActiveStatus = Boolean(activeRun && ['running', 'error', 'limit'].includes(activeRun.status));
+    const hasActiveStatus = Boolean(run && ['running', 'error', 'limit'].includes(run.status));
 
     let entry = null;
     if (hasActiveStatus) {
-      const runId = activeRun.runId || focus?.run_id || '';
-      const ended = activeRun.status !== 'running';
+      const runId = run.runId || '';
+      const ended = run.status !== 'running';
       const isNewRun = Boolean(
         !prev
         || prev.dismissed
         || (runId && prev.runId && prev.runId !== runId)
-        || (focus?.optimistic && prev.status !== 'running')
+        || (run?.optimistic && prev.status !== 'running')
       );
-      const focusStep = typeof focus?.step_text === 'string' ? focus.step_text.trim() : '';
-      const stepText = focusStep || (!isNewRun && !focus?.optimistic ? (prev?.stepText || '') : '');
-      const errorText = typeof focus?.error === 'string' && focus.error.trim()
-        ? focus.error.trim()
+      const liveStep = typeof run?.stepText === 'string' ? run.stepText.trim() : '';
+      const stepText = liveStep || (!isNewRun && !run?.optimistic ? (prev?.stepText || '') : '');
+      const errorText = typeof run?.error === 'string' && run.error.trim()
+        ? run.error.trim()
         : (!isNewRun ? (prev?.error || '') : '');
       let collapsed = !isNewRun ? Boolean(prev?.collapsed) : false;
       if (ended && stepText && (!prev || prev.status === 'running' || isNewRun)) collapsed = true;
-      entry = { runId, status: activeRun.status, stepText, error: errorText, collapsed, dismissed: false };
+      entry = { runId, status: run.status, stepText, error: errorText, collapsed, dismissed: false };
       if (conversationId) lastServerRunByConversation.set(conversationId, entry);
     } else {
-      const focusStep = typeof focus?.step_text === 'string' ? focus.step_text.trim() : '';
-      const focusRunId = focus?.run_id || '';
-      const isNeedsInput = focus?.status === 'needs_input';
-      const focusEnded = Boolean(focus && ['completed', 'error', 'limit'].includes(focus.status));
-      const sameStoredRun = Boolean(prev && (!focusRunId || !prev.runId || prev.runId === focusRunId));
-      const wasDismissed = Boolean(prev?.dismissed && (!focusRunId || prev.runId === focusRunId));
+      const liveStep = typeof run?.stepText === 'string' ? run.stepText.trim() : '';
+      const runId = run?.runId || '';
+      const isNeedsInput = run?.status === 'needs_input';
+      const runEnded = Boolean(run && ['completed', 'error', 'limit'].includes(run.status));
+      const sameStoredRun = Boolean(prev && (!runId || !prev.runId || prev.runId === runId));
+      const wasDismissed = Boolean(prev?.dismissed && (!runId || prev.runId === runId));
       const stepText = isNeedsInput
         ? ''
-        : (focusEnded && focusStep
-          ? focusStep
+        : (runEnded && liveStep
+          ? liveStep
           : (sameStoredRun && !wasDismissed ? (prev?.stepText || '') : ''));
 
       if (!wasDismissed && stepText) {
-        const status = focusEnded ? focus.status : 'completed';
-        const errorText = typeof focus?.error === 'string' && focus.error.trim()
-          ? focus.error.trim()
+        const status = runEnded ? run.status : 'completed';
+        const errorText = typeof run?.error === 'string' && run.error.trim()
+          ? run.error.trim()
           : (sameStoredRun ? (prev?.error || '') : '');
         const collapsed = sameStoredRun && prev && prev.status !== 'running'
           ? Boolean(prev.collapsed)
           : true;
-        entry = { runId: focusRunId || prev?.runId || '', status, stepText, error: errorText, collapsed, dismissed: false };
+        entry = { runId: runId || prev?.runId || '', status, stepText, error: errorText, collapsed, dismissed: false };
         if (conversationId) lastServerRunByConversation.set(conversationId, entry);
       } else {
         if (conversationId && !wasDismissed) lastServerRunByConversation.delete(conversationId);

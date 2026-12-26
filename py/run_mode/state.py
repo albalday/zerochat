@@ -463,15 +463,6 @@ def run_error(message: str):
     console_error(timestamp_message(f"[run] {message}"))
 
 
-def announce_run_conversation(session: RunSession):
-    """
-    Con --run-file, una línea en stderr (también con --log off) con la conversación de la ejecución, para que un
-    orquestador de shell la siga sin HTTP: `[run] conversation_id=<id> new=<true|false>`, nueva si no existía.
-    """
-    console_error(f"[run] conversation_id={session.conversation_id or session.new_conversation_id} "
-                  f"new={'false' if session.conversation_id else 'true'}")
-
-
 def run_outcome(session: RunSession) -> tuple[int, str | None]:
     """
     Código de salida y texto para stdout: la respuesta final o, si se pausó, lo que espera del usuario; el motivo de un

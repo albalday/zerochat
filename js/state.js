@@ -94,7 +94,6 @@
         exitOnClose: false,
         // Ejecuciones agénticas de conversación en el servidor (zerochat --conversation <id>).
         serverRuns: [],
-        focusRun: null,
         conversationsRev: ''
       },
 

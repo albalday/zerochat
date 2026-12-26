@@ -6004,27 +6004,20 @@ def list_run_states() -> list[dict]:
         return [_row_to_run_state(row) for row in rows]
 
 
-def read_run_snapshot(conn: sqlite3.Connection, focus_conversation_id: str | None) -> tuple[list[dict], dict | None]:
-    """Lee el progreso global y el detalle enfocado en una misma instantánea."""
-    with conn:
-        conn.execute("BEGIN;")
-        rows = conn.execute("""
-            SELECT runs.conversation_id, run_id, pid, pid_start, started_at, status, step_text,
-                   error, usage_json, conversations.updated_at AS conversation_updated_at
-            FROM runs LEFT JOIN conversations ON conversations.id = runs.conversation_id
-            WHERE status != 'completed'
-            ORDER BY started_at ASC, runs.conversation_id ASC;
-        """)
-        runs = [{**dict(row), "usage": _json_column(row["usage_json"])} for row in rows]
-        for run in runs:
-            del run["usage_json"]
-        row = conn.execute("""
-            SELECT runs.*, conversations.updated_at AS conversation_updated_at
-            FROM runs LEFT JOIN conversations ON conversations.id = runs.conversation_id
-            WHERE runs.conversation_id = ?;
-        """, (focus_conversation_id,)).fetchone() if focus_conversation_id is not None else None
-        focus = {**_row_to_run_state(row), "conversation_updated_at": row["conversation_updated_at"]} if row else None
-    return runs, focus
+def read_run_snapshot(conn: sqlite3.Connection) -> list[dict]:
+    """Lee el progreso de todas las ejecuciones en una consulta, con un tope para las completadas."""
+    rows = conn.execute("""
+        SELECT runs.conversation_id, run_id, pid, pid_start, status, step_text,
+               error, usage_json, conversations.updated_at AS conversation_updated_at
+        FROM runs LEFT JOIN conversations ON conversations.id = runs.conversation_id
+        WHERE status != 'completed' OR runs.conversation_id IN (
+            SELECT conversation_id FROM runs
+            WHERE status = 'completed' AND conversation_id IN (SELECT id FROM conversations)
+            ORDER BY finished_at DESC, conversation_id ASC LIMIT ?
+        )
+        ORDER BY started_at ASC, runs.conversation_id ASC;
+    """, (MAX_CONCURRENT_RUNS,))
+    return [dict(row) for row in rows]
 
 
 def delete_run_state(conversation_id: str, run_id: str | None = None) -> bool:
@@ -9465,15 +9458,6 @@ def run_error(message: str):
             session.error = message
             write_run_state(session)
     console_error(timestamp_message(f"[run] {message}"))
-
-
-def announce_run_conversation(session: RunSession):
-    """
-    Con --run-file, una línea en stderr (también con --log off) con la conversación de la ejecución, para que un
-    orquestador de shell la siga sin HTTP: `[run] conversation_id=<id> new=<true|false>`, nueva si no existía.
-    """
-    console_error(f"[run] conversation_id={session.conversation_id or session.new_conversation_id} "
-                  f"new={'false' if session.conversation_id else 'true'}")
 
 
 def run_outcome(session: RunSession) -> tuple[int, str | None]:
@@ -14356,23 +14340,12 @@ def watch_run_exit(pid: int, pid_start: str | None, proc: subprocess.Popen | Non
     threading.Thread(target=wait, name=f"run-exit-{pid}", daemon=True).start()
 
 
-def list_server_runs(focus_conversation_id: str | None = None, connection: sqlite3.Connection | None = None) -> tuple[list[dict], dict | None]:
-    """
-    Lee las ejecuciones en la tabla `runs` de SQLite. Si un proceso 'running' ya murió,
-    lo marca como 'error'. Devuelve (runs, focus_run), donde runs es una lista ligera de las que no han
-    terminado bien, ordenada por started_at, y focus_run es el detalle completo (también de una 'completed',
-    con su respuesta y sus avisos) si coincide con focus_conversation_id.
-    En un servidor de ejecución (--prompt o --conversation) devuelve ([], None) para que el propio
-    worker no se bloquee ni omita el guardado de su conversación.
-    """
+def list_server_runs(connection: sqlite3.Connection | None = None) -> list[dict]:
+    """Publica el progreso de las ejecuciones y reconcilia las que perdieron su proceso."""
     if current_run_session() is not None:
-        return [], None
-    try:
-        clean_focus_id = _validate_conversation_id(focus_conversation_id)
-    except ValueError:
-        clean_focus_id = None
+        return []
     with (open_storage() if connection is None else contextlib.nullcontext(connection)) as conn:
-        summaries, focus_run = read_run_snapshot(conn, clean_focus_id)
+        summaries = read_run_snapshot(conn)
         reconcile = False
         unresolved = {}
         for data in summaries:
@@ -14395,7 +14368,7 @@ def list_server_runs(focus_conversation_id: str | None = None, connection: sqlit
             log_event(f"[zerochat] No se pudieron limpiar las ejecuciones sin conversación: {err}", level="warning")
             orphans = []
         if reconcile or orphans:
-            summaries, focus_run = read_run_snapshot(conn, clean_focus_id)
+            summaries = read_run_snapshot(conn)
 
     runs = []
     for data in summaries:
@@ -14404,16 +14377,14 @@ def list_server_runs(focus_conversation_id: str | None = None, connection: sqlit
         if status == "running":
             if failure:
                 status = failure["status"]
-                if focus_run is not None and focus_run["conversation_id"] == conv_id:
-                    focus_run.update(failure)
             else:
                 watch_run_exit(data["pid"], data.get("pid_start"))
         runs.append({
             "conversation_id": conv_id, "run_id": run_id, "status": status,
             "step_text": data["step_text"], "error": failure["error"] if failure else data["error"],
-            "usage": data["usage"], "conversation_updated_at": data["conversation_updated_at"],
+            "usage": _json_column(data["usage_json"]), "conversation_updated_at": data["conversation_updated_at"],
         })
-    return runs, focus_run
+    return runs
 
 
 def _run_target(params: dict) -> tuple[str, dict, str, str]:
@@ -15010,14 +14981,14 @@ def _live_state_rev(state: dict) -> str:
     return hashlib.sha256(encoded).hexdigest()[:16]
 
 
-def live_state(ctx: SecurityContext, focus_conversation_id: str | None = None, log_seq: int | None = None) -> dict:
+def live_state(ctx: SecurityContext, log_seq: int | None = None) -> dict:
     """
     Estado del servidor que la interfaz sigue en vivo, en initialize y en cada zerochat/heartbeat:
     cwd, el proyecto de la pestaña que pregunta (su cabecera X-ZeroChat-Project); jobs, los comandos en
     marcha con su última línea de salida, para mostrarlos y avisar antes de cerrar si se detendrían; exit_on_close; playwright, si
     se puede navegar aunque se haya instalado o quitado durante la sesión; servers, los servicios
     MCP externos aunque otra pestaña los cambie o su proceso muera; runs, lista ligera de ejecuciones
-    en segundo plano; focus_run, estado detallado de la ejecución enfocada por el usuario; policies, los permisos del
+    en segundo plano con su progreso; policies, los permisos del
     proyecto, también los que aprueba una ejecución en servidor en su propio proceso; y server_logs
     (avisos y errores nuevos del servidor cuando se indica log_seq).
     """
@@ -15025,7 +14996,7 @@ def live_state(ctx: SecurityContext, focus_conversation_id: str | None = None, l
         server_id = get_server_id(conn)
         history_rev = conversations_revision(conn)
         policies = ACCESS_CONTROLLER.export_state(ctx, conn)
-        runs, focus_run = list_server_runs(focus_conversation_id, conn)
+        runs = list_server_runs(conn)
     external_tools = GLOBAL_MCP_MANAGER.tools()
     state: dict = {
         "serverId": server_id,
@@ -15037,7 +15008,6 @@ def live_state(ctx: SecurityContext, focus_conversation_id: str | None = None, l
         "externalTools": external_tools,
         "externalToolsRev": _external_tools_rev(external_tools),
         "runs": runs,
-        "focus_run": focus_run,
         "conversations_rev": history_rev,
         "server_log_seq": latest_server_log_seq(),
         "policies": policies,
@@ -15068,7 +15038,6 @@ def _trim_live_state(state: dict, since_rev: str | None, since_tools_rev: str | 
 
 def wait_live_state(
     ctx: SecurityContext,
-    focus_conversation_id: str | None = None,
     since_rev: str | None = None,
     wait_ms: int = 0,
     log_seq: int | None = None,
@@ -15079,7 +15048,7 @@ def wait_live_state(
     while True:
         with _LIVE_STATE_COND:
             seq = _LIVE_STATE_SEQ
-        state = live_state(ctx, focus_conversation_id, log_seq=log_seq)
+        state = live_state(ctx, log_seq=log_seq)
         if not since_rev or state["rev"] != since_rev or state.get("server_logs") or _SERVER_SHUTTING_DOWN.is_set():
             return _trim_live_state(state, since_rev, since_tools_rev)
         remaining = deadline - time.monotonic()
@@ -15092,11 +15061,8 @@ def wait_live_state(
 
 
 def _rereads_runs(state: dict) -> bool:
-    """Si el latido en espera debe releer SQLite cada _EXTERNAL_RUN_POLL_SECONDS (ver arriba)."""
-    focus = state.get("focus_run")
-    if isinstance(focus, dict) and focus.get("status") == "running":
-        return True
-    return not pid_exit_waitable() and any(r.get("status") == "running" for r in state["runs"])
+    """Relee el progreso de los procesos en marcha."""
+    return any(run["status"] == "running" for run in state["runs"])
 
 
 def stop_zerochat_server(server: ThreadingHTTPServer):
@@ -15158,7 +15124,7 @@ def heartbeat_watchdog(server: ThreadingHTTPServer, initial_grace_seconds: float
         if HEARTBEAT_INITIALIZED:
             with _LIVE_STATE_COND:
                 seq = _LIVE_STATE_SEQ
-            runs, _ = list_server_runs()
+            runs = list_server_runs()
             if any(r.get("status") == "running" for r in runs):
                 # Hasta que termine alguna (lo avisa watch_run_exit, que list_server_runs pone en marcha) o vuelva el navegador.
                 with _WATCHDOG_COND:
@@ -19071,7 +19037,6 @@ def _heartbeat(params: dict, ctx: SecurityContext) -> RpcOutcome:
         return rpc_error(INVALID_PARAMS, str(exc))
     return rpc_result(wait_live_state(
         ctx,
-        params.get("focus_conversation_id"),
         since_rev=since_rev,
         wait_ms=wait_ms,
         log_seq=log_seq,
@@ -20490,11 +20455,8 @@ def _prepare_run_environment(parser: ZeroChatArgumentParser, args, session: RunS
         set_browser_project(project_context().key)
     if session and session.browser_session:
         set_active_browser_session(project_context().key, session.browser_session)
-    if args.run_file is not None:
-        if session and session.conversation_id:
-            mark_conversation_server_run(session.conversation_id, used_profile_id(session))
-        if session:
-            announce_run_conversation(session)
+    if args.run_file is not None and session and session.conversation_id:
+        mark_conversation_server_run(session.conversation_id, used_profile_id(session))
 
 
 def main():

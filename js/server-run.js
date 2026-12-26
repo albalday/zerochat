@@ -38,10 +38,10 @@
     return getRuns().some(run => run.conversationId === conversation.id);
   }
 
-  /** Ejecución en curso, con error o detenida por un límite de la conversación activa, o null. */
+  /** Última ejecución publicada de la conversación activa. */
   function getActiveRun() {
     const activeId = getActiveId();
-    return getRuns().find(run => run.conversationId === activeId && ['running', 'error', 'limit'].includes(run.status)) || null;
+    return getRuns().find(run => run.conversationId === activeId) || null;
   }
 
   function isActiveSessionRunning() {
@@ -113,19 +113,13 @@
     return getMcpManager().cancelServerRun(getActiveId());
   }
 
-  /** Actualiza el foco del latido al cambiar de conversación. */
-  function refreshLiveState() {
-    const mcp = getMcpManager();
-    if (mcp.isConnected()) mcp.restartLiveWait();
-  }
-
   /**
    * La conversación abierta tiene grabado en el servidor algo más nuevo que lo que muestra la página:
-   * `focusRun` es de ella y su `conversation_updated_at` supera la fecha de la cabecera cargada.
+   * `run` es de ella y su `conversationUpdatedAt` supera la fecha de la cabecera cargada.
    */
-  function hasNewerSavedSteps(focusRun) {
-    if (!focusRun || focusRun.conversation_id !== getActiveId()) return false;
-    const savedAt = focusRun.conversation_updated_at;
+  function hasNewerSavedSteps(run) {
+    if (!run || run.conversationId !== getActiveId()) return false;
+    const savedAt = run.conversationUpdatedAt;
     const shown = getState().get('sessions').list.find(session => session.id === getActiveId());
     return Number.isFinite(savedAt) && savedAt > (shown?.updatedAt || 0);
   }
@@ -142,7 +136,6 @@
     keepDismissedAttention,
     start,
     cancelActive,
-    refreshLiveState,
     hasNewerSavedSteps
   };
 }));

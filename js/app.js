@@ -178,7 +178,7 @@
   }
 
   const syncLiveServerRun = () => UIConversation.renderLiveServerRun(
-    elements.messagesList, elements.welcomeBanner, ServerRun.getActiveRun(), State.get('mcp').focusRun
+    elements.messagesList, elements.welcomeBanner, ServerRun.getActiveRun()
   );
   const activeAgentSession = () => {
     const session = getActiveSession();
@@ -206,10 +206,10 @@
     // La pregunta del agente abre el compositor: el foco va a él para contestarla.
     if (agent && wasLocked && !locked) elements.userInput.focus();
     UIProfiles.syncHeaderReadOnly(elements, agent);
-    const focusRun = State.get('mcp').focusRun;
+    const activeRun = ServerRun.getActiveRun();
     const historyUsage = agent ? MessageTurns.summarizeHistoryUsage(history) : null;
-    const liveRunUsage = agent && !historyUsage && focusRun && focusRun.conversation_id === agent.id && focusRun.status === 'running'
-      ? focusRun.usage
+    const liveRunUsage = agent && !historyUsage && activeRun?.status === 'running'
+      ? activeRun.usage
       : null;
     UIComposer.renderAgentSupervisionNotice(elements, agent ? agent.agent : '', {
       usage: historyUsage || liveRunUsage,
@@ -608,7 +608,6 @@
       syncComposerBusyControls();
       syncCompactButton();
       syncLiveServerRun();
-      ServerRun.refreshLiveState();
     });
     syncComposerBusyControls();
     syncCompactButton();
@@ -626,14 +625,6 @@
     State.subscribe(state => state.ui.profileCheck, () => UIProfiles.syncActiveProfileTrigger());
     State.subscribe(state => state.ui.generationStatus, status => UIComposer.generationStatus.render(elements.generationStatus, status));
 
-    // Lo que la ejecución va grabando se trae de SQLite: la página muestra siempre la conversación grabada.
-    State.subscribe(state => state.mcp.focusRun, focusRun => {
-      syncLiveServerRun();
-      if (!ServerRun.hasNewerSavedSteps(focusRun) || isBusy()) return;
-      ConversationService.reloadActiveSession(getConversationServiceOptions())
-        .catch(error => console.warn('[App] Could not reload the server conversation:', error));
-    });
-
     State.subscribe(
       state => state.mcp.serverRuns,
       (serverRuns, previousRuns) => {
@@ -643,7 +634,13 @@
         syncTurnControls();
         syncLiveServerRun();
 
-        if (finishedIds.length === 0) return;
+        if (finishedIds.length === 0) {
+          if (ServerRun.hasNewerSavedSteps(ServerRun.getActiveRun()) && !isBusy()) {
+            ConversationService.reloadActiveSession(getConversationServiceOptions())
+              .catch(error => console.warn('[App] Could not reload the server conversation:', error));
+          }
+          return;
+        }
         const activeId = getCurrentSessionId();
         if (finishedIds.includes(activeId)) {
           // Esperar al usuario o fallar ya lo avisa el recuento de atención.

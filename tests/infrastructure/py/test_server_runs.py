@@ -577,20 +577,6 @@ class ServerRunsInfrastructureTest(unittest.TestCase):
         self.assertEqual(zerochat._run_target({"conversation_id": "session_agente_1", "profile": "local"})[2], "informes")
         self.assertEqual(zerochat.get_conversation("session_agente_1")["profileId"], "profile:informes")
 
-        ctx = use_project(self, folder)
-
-        # Ya preparada, --run-file anuncia en stderr, también sin registro, la conversación que sigue: nueva o la indicada.
-        zerochat.save_conversation({"id": "session_agente_3", "project": str(ctx.workspace_dir), "agent": "informes.diario"},
-                                   [{"id": "u1", "role": "user", "content": "Hola"}])
-        for request, new in (({"prompt": "Hola", "agent": "informes.efimero"}, "true"),
-                             ({"conversation_id": "session_agente_3", "agent": "informes.diario"}, "false")):
-            args = parser.parse_args(["--run-file", write_request(request)])
-            session = zerochat.run_session_from_args(parser, args)
-            with mock.patch("sys.stderr", io.StringIO()) as stderr:
-                zerochat._prepare_run_environment(parser, args, session)
-            conv_id = session.conversation_id or session.new_conversation_id
-            self.assertEqual(stderr.getvalue(), f"[run] conversation_id={conv_id} new={new}\n")
-
     def test_check_agents_solo_con_controller_y_solo_agentes_del_proyecto(self):
         ctx = use_project(self, Path(tempfile.mkdtemp()))
         self.addCleanup(shutil.rmtree, ctx.workspace_dir, True)
@@ -1271,19 +1257,17 @@ class ServerRunsInfrastructureTest(unittest.TestCase):
                     return False
 
                 with mock.patch.object(zerochat, "run_process_alive", side_effect=exit_after_read):
-                    runs, focus = zerochat.list_server_runs(conv_id)
+                    runs = zerochat.list_server_runs()
                 stored = zerochat.get_run_state(conv_id)
                 if change == "deleted":
                     self.assertIsNone(stored)
-                    self.assertIsNone(focus)
+                    self.assertEqual(runs, [])
                 elif change == "completed":
-                    self.assertEqual((stored["status"], focus["result_text"]), ("completed", "respuesta"))
+                    self.assertEqual((stored["status"], runs[0]["status"]), ("completed", "completed"))
                 else:
-                    self.assertEqual((stored["run_id"], focus["status"]), ("nueva", "running"))
+                    self.assertEqual((stored["run_id"], runs[0]["status"]), ("nueva", "running"))
                     self.assertEqual([(run["conversation_id"], run["run_id"], run["status"]) for run in runs],
                                      [(conv_id, "nueva", "running")])
-                if change != "running":
-                    self.assertEqual(runs, [])
 
     def test_el_borrado_no_alcanza_a_una_ejecucion_que_sustituye_a_la_observada(self):
         conv_id = "conv_sustituida"
@@ -1331,7 +1315,7 @@ class ServerRunsInfrastructureTest(unittest.TestCase):
         upsert_run({"run_id": "r4", "conversation_id": "en_marcha_sin_conv", "status": "running", **alive})
         upsert_run({"run_id": "r5", "conversation_id": "con_conv", "status": "error", "error": "fallo"})
 
-        runs, _ = zerochat.list_server_runs()
+        runs = zerochat.list_server_runs()
         # La que murió sin guardar su conversación pasa a error y se limpia en la misma pasada; la que sigue en marcha
         # aún no la ha guardado y se conserva, como una terminada que sí tiene conversación.
         self.assertEqual(sorted((run["conversation_id"], run["status"]) for run in runs), [("con_conv", "error"), ("en_marcha_sin_conv", "running")])
@@ -1580,10 +1564,8 @@ class ServerRunsInfrastructureTest(unittest.TestCase):
         if os.name != "nt":
             self.assertEqual(stat.S_IMODE(cache_dir.stat().st_mode), 0o700)
 
-    def test_list_server_runs_orden_focus_proceso_muerto_y_aislamiento_worker(self):
-        runs, focus = zerochat.list_server_runs()
-        self.assertEqual(runs, [])
-        self.assertIsNone(focus)
+    def test_list_server_runs_progreso_proceso_muerto_y_aislamiento_worker(self):
+        self.assertEqual(zerochat.list_server_runs(), [])
 
         now = int(time.time() * 1000)
         state1 = {
@@ -1626,30 +1608,19 @@ class ServerRunsInfrastructureTest(unittest.TestCase):
         upsert_run(state1)
         upsert_run(state2)
         upsert_run(state_dead)
-        # Una completada no va en la lista ligera del latido, pero quien sigue su conversación la lee entera.
         upsert_run({"run_id": "run_ok", "conversation_id": "conv_ok", "status": "completed", "finished_at": now,
                     "result_text": "Hecho.", "warnings": ["run_command: denegado"]})
-        _, focus_ok = zerochat.list_server_runs(focus_conversation_id="conv_ok")
-        self.assertEqual((focus_ok["status"], focus_ok["result_text"], focus_ok["warnings"]), ("completed", "Hecho.", ["run_command: denegado"]))
-
-        runs, focus = zerochat.list_server_runs(focus_conversation_id="conv_1")
-        self.assertEqual(len(runs), 3)
+        runs = zerochat.list_server_runs()
         self.assertEqual([(run["conversation_id"], run["run_id"], run["status"]) for run in runs], [
-            ("conv_2", "run_2", "needs_input"), ("conv_1", "run_1", "running"), ("conv_dead", "run_dead", "error"),
+            ("conv_2", "run_2", "needs_input"), ("conv_ok", "run_ok", "completed"),
+            ("conv_1", "run_1", "running"), ("conv_dead", "run_dead", "error"),
         ])
-        self.assertEqual(runs[1]["step_text"], "step 1")
-        self.assertEqual(runs[2]["usage"], state_dead["usage"])
-        self.assertIsNotNone(focus)
-        self.assertEqual(focus["conversation_id"], "conv_1")
-        self.assertEqual(focus["step_text"], "step 1")
-        # Sin la conversación en SQLite no hay fecha de grabación; con ella, la de su último guardado.
-        self.assertIsNone(focus["conversation_updated_at"])
+        self.assertEqual(runs[2]["step_text"], "step 1")
+        self.assertIsNone(runs[2]["conversation_updated_at"])
+        self.assertEqual(runs[3]["usage"], state_dead["usage"])
         zerochat.save_conversation({"id": "conv_1", "title": "uno", "updatedAt": now + 500}, [])
-        _, focus = zerochat.list_server_runs(focus_conversation_id="conv_1")
-        self.assertEqual(focus["conversation_updated_at"], now + 500)
-
-        _, focus_miss = zerochat.list_server_runs(focus_conversation_id="conv_otro")
-        self.assertIsNone(focus_miss)
+        state = zerochat.live_state(zerochat.project_context())
+        self.assertEqual(state["runs"][2]["conversation_updated_at"], now + 500)
 
         disk_dead = zerochat.get_run_state("conv_dead")
         self.assertEqual(disk_dead["status"], "error")
@@ -1658,40 +1629,9 @@ class ServerRunsInfrastructureTest(unittest.TestCase):
         for field in ("step_text", "warnings", "usage"):
             self.assertEqual(disk_dead[field], state_dead[field])
 
-        # En un servidor worker (RUN_SESSION activo), list_server_runs devuelve ([], None)
         zerochat.RUN_SESSION = zerochat.RunSession(prompt="worker")
-        self.assertEqual(zerochat.list_server_runs(focus_conversation_id="conv_1"), ([], None))
+        self.assertEqual(zerochat.list_server_runs(), [])
         zerochat.RUN_SESSION = None
-
-        # live_state y zerochat/heartbeat exponen runs y focus_run
-        state = zerochat.live_state(zerochat.project_context())
-        self.assertEqual(len(state["runs"]), 3)
-        self.assertIsNone(state["focus_run"])
-        state_focused = zerochat.live_state(zerochat.project_context(), focus_conversation_id="conv_1")
-        self.assertEqual(state_focused["focus_run"]["step_text"], "step 1")
-        hb_res, hb_err, _ = zerochat.dispatch_local("zerochat/heartbeat", {"focus_conversation_id": "conv_1"}, zerochat.project_context())
-        self.assertIsNone(hb_err)
-        self.assertEqual(hb_res["focus_run"]["conversation_id"], "conv_1")
-
-    def test_list_server_runs_mantiene_el_focus_coherente_si_el_runner_termina_durante_el_latido(self):
-        conv_id = "conv_concurrente"
-        save_conv(conv_id)
-        running = {"conversation_id": conv_id, "run_id": "run_concurrente", "status": "running", "pid": os.getpid()}
-        upsert_run(running)
-
-        def finish_during_cleanup(_conn):
-            upsert_run({**running, "status": "completed", "result_text": "Hecho."})
-            return []
-
-        with mock.patch.object(zerochat, "delete_orphan_run_states", side_effect=finish_during_cleanup), \
-                mock.patch.object(zerochat, "watch_run_exit"):
-            runs, focus = zerochat.list_server_runs(conv_id)
-        self.assertEqual(focus["status"], "running")
-        self.assertEqual([(run["conversation_id"], run["run_id"], run["status"]) for run in runs],
-                         [(conv_id, running["run_id"], focus["status"])])
-        runs, focus = zerochat.list_server_runs(conv_id)
-        self.assertEqual(runs, [])
-        self.assertEqual((focus["status"], focus["result_text"]), ("completed", "Hecho."))
 
     def test_server_logs_ring_buffer_y_entrega_en_heartbeat(self):
         use_data_dir(self)
@@ -1996,33 +1936,22 @@ class ServerRunsInfrastructureTest(unittest.TestCase):
         self.assertIsNotNone(worker.returncode)
         self.assertFalse(zerochat.run_process_alive({"pid": worker.pid, "pid_start": start}))
 
-    def test_el_latido_en_espera_despierta_al_terminar_una_ejecucion_y_solo_relee_con_su_conversacion_a_la_vista(self):
+    def test_el_latido_en_espera_despierta_al_terminar_una_ejecucion(self):
         ctx = zerochat.SecurityContext(workspace_dir=self.data_dir)
         waiting = waiting_on(self, zerochat._LIVE_STATE_COND)
         save_conv("conv_vista")
-        for focus in (None, "conv_vista"):
-            with self.subTest(focus=focus):
-                worker = start_worker(self)
-                upsert_run({"run_id": f"run_{focus}", "conversation_id": "conv_vista", "pid": worker.pid, "status": "running"})
-                initial = zerochat.live_state(ctx, focus)["rev"]
-                waiting.clear()
-                waiting.timeouts.clear()
+        worker = start_worker(self)
+        upsert_run({"run_id": "run_vista", "conversation_id": "conv_vista", "pid": worker.pid, "status": "running"})
+        initial = zerochat.live_state(ctx)["rev"]
 
-                def finish_once_waiting():
-                    self.assertTrue(waiting.wait(5))
-                    worker.terminate()
+        def finish_once_waiting():
+            self.assertTrue(waiting.wait(5))
+            worker.terminate()
 
-                threading.Thread(target=finish_once_waiting, daemon=True).start()
-                started = time.monotonic()
-                updated = zerochat.wait_live_state(ctx, focus, since_rev=initial, wait_ms=20000)
-                self.assertLess(time.monotonic() - started, 5)
-                # Murió sin dejar resultado: el latido la entrega en error.
-                self.assertEqual([run["status"] for run in updated["runs"]], ["error"])
-                if focus:
-                    # Su progreso no avisa: con su conversación a la vista se relee cada poco.
-                    self.assertLessEqual(waiting.timeouts[0], zerochat._EXTERNAL_RUN_POLL_SECONDS)
-                elif zerochat.pid_exit_waitable():
-                    self.assertGreater(waiting.timeouts[0], zerochat._EXTERNAL_RUN_POLL_SECONDS, "Sin trocear la espera")
+        threading.Thread(target=finish_once_waiting, daemon=True).start()
+        updated = zerochat.wait_live_state(ctx, since_rev=initial, wait_ms=20000)
+        self.assertEqual([run["status"] for run in updated["runs"]], ["error"])
+        self.assertLessEqual(waiting.timeouts[0], zerochat._EXTERNAL_RUN_POLL_SECONDS)
 
     def test_la_firma_del_estado_vivo_ignora_la_salida_de_los_comandos(self):
         job = {"id": 1, "status": "running", "elapsed_s": 1, "output_bytes": 10, "last_line": "a"}

@@ -152,7 +152,7 @@
 
   const historySignature = history => JSON.stringify(history);
   const isSessionServerRunning = sessionId => getState().get('mcp').serverRuns.some(
-    run => run.conversationId === sessionId && run.status === 'running' && !run.optimistic
+    run => run.conversationId === sessionId && run.status === 'running'
   );
 
   async function saveCurrentSession(options, overrides = {}) {
@@ -160,7 +160,7 @@
     const Storage = getStorage();
     const history = getHistory();
     const sessionId = getActiveSessionId();
-    if (isSessionServerRunning(sessionId)) {
+    if (!overrides.serverRun && isSessionServerRunning(sessionId)) {
       options.renderSidebarChats();
       return;
     }
@@ -271,9 +271,9 @@
   }
 
   function readActiveConversation(sessionId) {
-    const { focusRun, conversationsRev } = getState().get('mcp');
-    const key = [getBackendClient(), sessionId, conversationsRev,
-      focusRun?.conversation_id === sessionId ? focusRun.conversation_updated_at : null];
+    const { serverRuns, conversationsRev } = getState().get('mcp');
+    const run = serverRuns.find(item => item.conversationId === sessionId);
+    const key = [getBackendClient(), sessionId, conversationsRev, run?.conversationUpdatedAt];
     if (conversationRead && key.every((part, index) => part === conversationRead.key[index])) return conversationRead.promise;
     const promise = readConversation(sessionId).finally(() => {
       if (conversationRead?.promise === promise) conversationRead = null;

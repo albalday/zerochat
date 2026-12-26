@@ -97,7 +97,7 @@
   // Plazo de los sondeos al servidor local (conexión, comprobación y reconexión), holgado para túneles y redes lentas.
   const PROBE_TIMEOUT_MS = 4500;
   // Lo que el servidor local informa en vivo, vacío mientras no hay conexión.
-  const LIVE_RESET = Object.freeze({ serverInfo: null, tools: [], externalServers: [], externalTools: [], commandJobs: [], exitOnClose: false, playwright: null, serverRuns: [], focusRun: null, conversationsRev: '' });
+  const LIVE_RESET = Object.freeze({ serverInfo: null, tools: [], externalServers: [], externalTools: [], commandJobs: [], exitOnClose: false, playwright: null, serverRuns: [], conversationsRev: '' });
   const UNREACHABLE_SERVER_ERROR = 'Cannot reach the local server at that address and port. Make sure zerochat is running in your terminal.';
 
   const getAgentCore = () => resolveDep('ChatAgentCore', './agent-core.js');
@@ -728,29 +728,24 @@
           }));
         if (JSON.stringify(jobs) !== JSON.stringify(current.commandJobs)) next.commandJobs = jobs;
       }
-      let serverRuns = current.serverRuns;
       if (Array.isArray(payload.runs)) {
         const incoming = payload.runs
           .filter(run => run && typeof run.conversation_id === 'string' && typeof run.status === 'string')
           .map(run => ({
             conversationId: run.conversation_id,
             runId: typeof run.run_id === 'string' ? run.run_id : '',
-            status: run.status
+            status: run.status,
+            stepText: run.step_text || '',
+            error: run.error || '',
+            usage: run.usage ?? null,
+            conversationUpdatedAt: run.conversation_updated_at ?? null
           }));
         const incomingIds = new Set(incoming.map(run => run.conversationId));
         const optimisticRuns = (current.serverRuns || []).filter(
           run => run?.optimistic && !incomingIds.has(run.conversationId)
         );
-        serverRuns = [...incoming, ...optimisticRuns];
+        const serverRuns = [...incoming, ...optimisticRuns];
         if (JSON.stringify(serverRuns) !== JSON.stringify(current.serverRuns)) next.serverRuns = serverRuns;
-      }
-      if ('focus_run' in payload) {
-        const incomingFocus = payload.focus_run && typeof payload.focus_run === 'object' ? payload.focus_run : null;
-        const keepOptimisticFocus = !incomingFocus
-          && current.focusRun?.optimistic
-          && serverRuns.some(run => run.optimistic && run.conversationId === current.focusRun.conversation_id);
-        const focusRun = keepOptimisticFocus ? current.focusRun : incomingFocus;
-        if (JSON.stringify(focusRun) !== JSON.stringify(current.focusRun)) next.focusRun = focusRun;
       }
       if (typeof payload.conversations_rev === 'string' && payload.conversations_rev !== current.conversationsRev) {
         next.conversationsRev = payload.conversations_rev;
@@ -886,11 +881,9 @@
       this.heartbeatRequestAbort = request;
       const prevRev = this.liveStateRev;
       const seq = ++this.liveStateSeq;
-      const focusId = getState().get('sessions')?.activeId || null;
       const waitMs = (getState().get('mcp')?.commandJobs?.length || 0) > 0 ? HEARTBEAT_BUSY_WAIT_MS : HEARTBEAT_IDLE_WAIT_MS;
       const params = {
         log_seq: this.serverLogSeq,
-        ...(focusId ? { focus_conversation_id: focusId } : {}),
         ...(this.liveToolsRev ? { since_tools_rev: this.liveToolsRev } : {}),
         ...(prevRev ? { since_rev: prevRev, wait_ms: waitMs } : {})
       };
@@ -1064,10 +1057,8 @@
         const request = new AbortController();
         const seq = ++this.liveStateSeq;
         this.heartbeatRequestAbort = request;
-        const focusId = getState().get('sessions')?.activeId || null;
         const params = {
           log_seq: this.serverLogSeq,
-          ...(focusId ? { focus_conversation_id: focusId } : {}),
           ...(this.liveToolsRev ? { since_tools_rev: this.liveToolsRev } : {})
         };
         try {
@@ -1323,16 +1314,7 @@
         ...current.serverRuns.filter(item => item.conversationId !== runEntry.conversationId),
         runEntry
       ];
-      const nextState = { serverRuns: nextRuns };
-      if (State.get('sessions')?.activeId === runEntry.conversationId) {
-        nextState.focusRun = {
-          conversation_id: runEntry.conversationId,
-          run_id: runEntry.runId,
-          status: runEntry.status,
-          step_text: ''
-        };
-      }
-      State.set('mcp', nextState);
+      State.set('mcp', { serverRuns: nextRuns });
       this.setLiveStateWatch(Boolean(this.target));
       return result;
     }

@@ -62,5 +62,5 @@ test('ServerRun - la ejecución con error de la conversación activa se muestra 
   ChatState.set('mcp', { serverRuns: [{ conversationId: 'active', status: 'running' }] });
   assert.equal(ServerRun.isComposerBusy(), true);
   ChatState.set('mcp', { serverRuns: [{ conversationId: 'active', status: 'completed' }] });
-  assert.equal(ServerRun.getActiveRun(), null);
+  assert.equal(ServerRun.isComposerBusy(), false);
 });

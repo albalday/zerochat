@@ -18,7 +18,7 @@ from pathlib import Path
 
 from browser.options import BROWSER_CONFIG_DEFAULTS, validate_browser_config
 from core.environment import DETECTED_OS, get_data_dir
-from core.limits import MAX_PATH_LENGTH, RUN_REASONING_LEVELS, SKILL_CATALOG_LEVELS
+from core.limits import MAX_CONCURRENT_RUNS, MAX_PATH_LENGTH, RUN_REASONING_LEVELS, SKILL_CATALOG_LEVELS
 from core.live_events import notify_live_change
 from rag.store import validate_rag_id
 from storage.obfuscation import obfuscate_secret, reveal_secret
@@ -1322,27 +1322,20 @@ def list_run_states() -> list[dict]:
         return [_row_to_run_state(row) for row in rows]
 
 
-def read_run_snapshot(conn: sqlite3.Connection, focus_conversation_id: str | None) -> tuple[list[dict], dict | None]:
-    """Lee el progreso global y el detalle enfocado en una misma instantánea."""
-    with conn:
-        conn.execute("BEGIN;")
-        rows = conn.execute("""
-            SELECT runs.conversation_id, run_id, pid, pid_start, started_at, status, step_text,
-                   error, usage_json, conversations.updated_at AS conversation_updated_at
-            FROM runs LEFT JOIN conversations ON conversations.id = runs.conversation_id
-            WHERE status != 'completed'
-            ORDER BY started_at ASC, runs.conversation_id ASC;
-        """)
-        runs = [{**dict(row), "usage": _json_column(row["usage_json"])} for row in rows]
-        for run in runs:
-            del run["usage_json"]
-        row = conn.execute("""
-            SELECT runs.*, conversations.updated_at AS conversation_updated_at
-            FROM runs LEFT JOIN conversations ON conversations.id = runs.conversation_id
-            WHERE runs.conversation_id = ?;
-        """, (focus_conversation_id,)).fetchone() if focus_conversation_id is not None else None
-        focus = {**_row_to_run_state(row), "conversation_updated_at": row["conversation_updated_at"]} if row else None
-    return runs, focus
+def read_run_snapshot(conn: sqlite3.Connection) -> list[dict]:
+    """Lee el progreso de todas las ejecuciones en una consulta, con un tope para las completadas."""
+    rows = conn.execute("""
+        SELECT runs.conversation_id, run_id, pid, pid_start, status, step_text,
+               error, usage_json, conversations.updated_at AS conversation_updated_at
+        FROM runs LEFT JOIN conversations ON conversations.id = runs.conversation_id
+        WHERE status != 'completed' OR runs.conversation_id IN (
+            SELECT conversation_id FROM runs
+            WHERE status = 'completed' AND conversation_id IN (SELECT id FROM conversations)
+            ORDER BY finished_at DESC, conversation_id ASC LIMIT ?
+        )
+        ORDER BY started_at ASC, runs.conversation_id ASC;
+    """, (MAX_CONCURRENT_RUNS,))
+    return [dict(row) for row in rows]
 
 
 def delete_run_state(conversation_id: str, run_id: str | None = None) -> bool:

@@ -33,7 +33,6 @@ describe('Browser UI - ejecución en servidor', { concurrency: 2 }, () => {
     const startCalls = [];
     const cancelCalls = [];
     let currentRuns = [];
-    let currentFocusRun = null;
 
     const json = (route, body) => route.fulfill({ status: 200, headers: CORS, contentType: 'application/json', body: JSON.stringify(body) });
     await page.route(`http://127.0.0.1:${BACKEND_PORT}/**`, async route => {
@@ -47,8 +46,7 @@ describe('Browser UI - ejecución en servidor', { concurrency: 2 }, () => {
         jobs: [],
         exit_on_close: false,
         servers: [],
-        runs: currentRuns,
-        focus_run: currentFocusRun
+        runs: currentRuns
       });
       if (method === 'initialize') {
         return reply({
@@ -98,20 +96,18 @@ describe('Browser UI - ejecución en servidor', { concurrency: 2 }, () => {
       if (method === 'zerochat/run/start') {
         startCalls.push(params);
         const runId = `srv_run_${startCalls.length}`;
-        currentRuns = [{ conversation_id: params.conversation_id, run_id: runId, status: 'running' }];
-        currentFocusRun = {
+        currentRuns = [{
           conversation_id: params.conversation_id,
           run_id: runId,
           status: 'running',
           step_text: '1',
           conversation_updated_at: savedConversations.get(params.conversation_id)?.updatedAt ?? null
-        };
+        }];
         return reply({ run_id: runId, conversation_id: params.conversation_id, status: 'running' });
       }
       if (method === 'zerochat/run/cancel') {
         cancelCalls.push(params);
         currentRuns = currentRuns.filter(r => r.conversation_id !== params.conversation_id);
-        if (currentFocusRun?.conversation_id === params.conversation_id) currentFocusRun = null;
         return reply({ cancelled: true });
       }
       return json(route, { jsonrpc: '2.0', id, error: { code: -32601, message: `Unsupported ${method}` } });
@@ -153,7 +149,7 @@ describe('Browser UI - ejecución en servidor', { concurrency: 2 }, () => {
     const runningRecord = savedConversations.get(activeConvId);
     runningRecord.history.push({ id: 'srv_step_1', role: 'assistant', content: 'Analizando **código**' });
     runningRecord.updatedAt += 1000;
-    currentFocusRun = { ...currentFocusRun, conversation_updated_at: runningRecord.updatedAt };
+    currentRuns = [{ ...currentRuns[0], conversation_updated_at: runningRecord.updatedAt }];
     await page.evaluate(() => window.ChatMCP.manager.readLiveState());
     await page.waitForFunction(() => document.querySelector('.message-wrapper.assistant:not(.server-run-live-wrapper) strong')?.textContent === 'código');
     assert.deepEqual(await page.evaluate(() => ({
@@ -220,13 +216,12 @@ describe('Browser UI - ejecución en servidor', { concurrency: 2 }, () => {
         content: JSON.stringify({ success: false, awaitingApproval: true, error: 'Execution paused waiting for user authorization.' })
       }
     );
-    currentRuns = [{ conversation_id: activeConvId, run_id: 'srv_run_1', status: 'needs_input' }];
-    currentFocusRun = {
+    currentRuns = [{
       conversation_id: activeConvId,
       run_id: 'srv_run_1',
       status: 'needs_input',
       pending: { kind: 'tool_approval', text: 'write_file' }
-    };
+    }];
     await page.waitForFunction(() => document.querySelector('.tool-card-auth-prompt .btn-auth-allow-once') !== null);
 
     const pausedView = await page.evaluate(id => ({
@@ -264,13 +259,12 @@ describe('Browser UI - ejecución en servidor', { concurrency: 2 }, () => {
         content: JSON.stringify({ status: 'shown_to_user', note: 'The user\'s answer will arrive as the next user message.' })
       }
     );
-    currentRuns = [{ conversation_id: activeConvId, run_id: 'srv_run_2', status: 'needs_input' }];
-    currentFocusRun = {
+    currentRuns = [{
       conversation_id: activeConvId,
       run_id: 'srv_run_2',
       status: 'needs_input',
       pending: { kind: 'ask_user', text: '¿Qué entorno usar?' }
-    };
+    }];
     await page.evaluate(() => window.ChatMCP.manager.readLiveState());
     await page.waitForFunction(() => {
       const btn = document.querySelector('.ask-user-option[data-ask-option="Staging"]');
@@ -286,7 +280,6 @@ describe('Browser UI - ejecución en servidor', { concurrency: 2 }, () => {
 
     // Completar la ejecución en el servidor
     currentRuns = [];
-    currentFocusRun = null;
     await page.evaluate(() => window.ChatMCP.manager.readLiveState());
     await page.waitForFunction(() => document.querySelector('.server-run-live-wrapper') === null);
 
@@ -338,14 +331,13 @@ describe('Browser UI - ejecución en servidor', { concurrency: 2 }, () => {
     const updatedAt = (newConvRecord.updatedAt || 0) + 1000;
     newConvRecord.updatedAt = updatedAt;
     newConvRecord.history.push({ id: 'msg_ast_new_1', role: 'assistant', content: 'Respuesta final del servidor.' });
-    currentRuns = [];
-    currentFocusRun = {
+    currentRuns = [{
       conversation_id: newConvId,
       run_id: 'srv_run_4',
       status: 'completed',
       step_text: 'Paso final de progreso',
       conversation_updated_at: updatedAt
-    };
+    }];
     await page.evaluate(() => window.ChatMCP.manager.readLiveState());
     await page.waitForFunction(() => (
       document.querySelector('.server-run-banner.is-completed.is-collapsed') !== null

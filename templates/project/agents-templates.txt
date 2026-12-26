@@ -15,34 +15,3 @@ When you finish, your final answer is the only thing whoever launched you receiv
 <!-- prompt -->
 Run the scheduled task.
 ```
-
-Agent launcher template (agents/template.sh — set ZEROCHAT_NOTIFY to be alerted when a run pauses, hits its limit or fails):
-```bash
-#!/usr/bin/env bash
-set -euo pipefail
-cd "$(dirname "$0")/.."
-AGENT="<set>.<role>"
-# Optional alert command, called as: $ZEROCHAT_NOTIFY <agent> <needs_input|limit|error> <exit code> <conversation_id>
-# (e.g. ZEROCHAT_NOTIFY="notify-send ZeroChat" in the crontab, or a script that sends mail or a chat message).
-NOTIFY="${ZEROCHAT_NOTIFY:-}"
-err="$(mktemp)"
-trap 'rm -f "$err"' EXIT
-set +e
-zerochat --run-file "agents/<role>.md" 2>"$err"
-rc=$?
-set -e
-cat "$err" >&2
-# stderr carries "[run] conversation_id=<id> new=true|false" even with --log off.
-conv="$(sed -n 's/^\[run\] conversation_id=\([^ ]*\).*/\1/p' "$err" | head -n 1)"
-case "$rc" in
-  0) status="" ;;            # completed
-  5) status="needs_input" ;; # answer it in ZeroChat's Pending tasks view; it resumes with its stored launch
-  6) status="limit" ;;       # maxSteps or timeout reached; continue the conversation to finish
-  7) status="" ;;            # this conversation is already running (overlapping cron): nothing was launched
-  *) status="error" ;;
-esac
-if [ -n "$status" ] && [ -n "$NOTIFY" ]; then
-  $NOTIFY "$AGENT" "$status" "$rc" "$conv" || echo "[notify] the alert command failed" >&2
-fi
-exit "$rc"
-```

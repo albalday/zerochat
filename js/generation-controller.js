@@ -32,7 +32,7 @@
   const getTabAlert = () => resolveDep('ChatTabAlert', './tab-alert.js');
 
   let currentAbortController = null;
-  let pendingServerStart = null;
+  const pendingServerStarts = new Map();
   let pendingTurnNotices = [];
 
   function queueTurnNotice(text) {
@@ -60,7 +60,8 @@
    */
   function cancelPendingServerRun() {
     const activeId = getState().get('sessions')?.activeId;
-    if (!pendingServerStart || pendingServerStart.sessionId !== activeId || pendingServerStart.aborted) {
+    const pendingServerStart = pendingServerStarts.get(activeId);
+    if (!pendingServerStart || pendingServerStart.aborted) {
       return false;
     }
     pendingServerStart.aborted = true;
@@ -186,30 +187,19 @@
           conversationId: generationSessionId,
           toolDecision: options.toolDecision
         });
-        if (!writeApproval.ok) return { cancelled: true };
+        if (!writeApproval.ok || getSessionId() !== generationSessionId) return { cancelled: true };
         allowProjectWrite = writeApproval.allowProjectWrite;
       }
 
       const currentMcp = State.get('mcp') || {};
       const prevRuns = currentMcp.serverRuns || [];
-      const prevFocus = currentMcp.focusRun || null;
       const prevRunForSession = prevRuns.find(item => item.conversationId === generationSessionId) || null;
-      const prevFocusForSession = prevFocus?.conversation_id === generationSessionId ? prevFocus : null;
       const nextMcp = {
         serverRuns: [
           ...prevRuns.filter(item => item.conversationId !== generationSessionId),
           { conversationId: generationSessionId, runId: '', status: 'running', optimistic: true }
         ]
       };
-      if (getSessionId() === generationSessionId) {
-        nextMcp.focusRun = {
-          conversation_id: generationSessionId,
-          run_id: '',
-          status: 'running',
-          step_text: '',
-          optimistic: true
-        };
-      }
       State.set('mcp', nextMcp);
       rollbackServerRun = () => {
         const latestMcp = State.get('mcp') || {};
@@ -220,14 +210,10 @@
         const nextRuns = prevRunForSession && !withoutOptimistic.some(item => item.conversationId === generationSessionId)
           ? [...withoutOptimistic, prevRunForSession]
           : withoutOptimistic;
-        const restore = { serverRuns: nextRuns };
-        if (latestMcp.focusRun?.conversation_id === generationSessionId && latestMcp.focusRun?.optimistic) {
-          restore.focusRun = prevFocusForSession;
-        }
-        State.set('mcp', restore);
+        State.set('mcp', { serverRuns: nextRuns });
       };
-      pendingEntry = { sessionId: generationSessionId, aborted: false, rollback: rollbackServerRun };
-      pendingServerStart = pendingEntry;
+      pendingEntry = { aborted: false, rollback: rollbackServerRun };
+      pendingServerStarts.set(generationSessionId, pendingEntry);
     }
 
     let userMsgId = null;
@@ -236,7 +222,7 @@
         const { fullPrompt, displayText, imageAttachments } = Attachments.buildAttachmentsPayload(
           slashCommand ? inputText : rawText, slashCommand ? [] : currentFiles
         );
-        if (imageAttachments.length > 0) {
+        if (imageAttachments.length > 0 && !options.runOnServer) {
           const Storage = getStorage();
           await Promise.all(imageAttachments.map(async img => {
             if (img.blobId || !img.dataUrl) return;
@@ -251,6 +237,7 @@
               console.warn('[GenerationController] Could not pre-save image blob:', err);
             }
           }));
+          if (getSessionId() !== generationSessionId) return { cancelled: true };
         }
         userMsgId = options.appendUserMessage(displayText, slashCommand ? inputText : rawText, imageAttachments);
         State.appendMessage({ id: userMsgId, role: 'user', content: fullPrompt, ...(slashCommand ? { cliCommand: true } : {}), ...(imageAttachments.length > 0 ? { images: imageAttachments } : {}) });
@@ -281,20 +268,24 @@
         if (!pendingEntry?.aborted) rollbackServerRun();
         const errorMessage = err?.message || String(err);
         Debug.addLog('error', `[ServerRun] ${errorMessage}`);
-        UIConversation.renderErrorCard(options.createAssistantMessagePlaceholder(), {
-          title: t('notice_error'),
-          detail: errorMessage
-        });
+        if (getSessionId() === generationSessionId) {
+          UIConversation.renderErrorCard(options.createAssistantMessagePlaceholder(), {
+            title: t('notice_error'),
+            detail: errorMessage
+          });
+        }
         return { error: errorMessage };
       }
       throw err;
     } finally {
-      if (pendingEntry && pendingServerStart === pendingEntry) pendingServerStart = null;
+      if (pendingEntry && pendingServerStarts.get(generationSessionId) === pendingEntry) {
+        pendingServerStarts.delete(generationSessionId);
+      }
     }
 
     const isCurrentSession = () => getSessionId() === generationSessionId;
 
-    if ((State.get('mcp')?.serverRuns || []).some(run => run?.conversationId === generationSessionId)) {
+    if ((State.get('mcp')?.serverRuns || []).some(run => run.conversationId === generationSessionId && run.status !== 'completed')) {
       resolveDep('ChatMCP', './mcp.js').manager.cancelServerRun(generationSessionId).catch(error => console.warn('[GenerationController] Could not cancel the server run:', error));
     }
 

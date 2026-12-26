@@ -721,10 +721,9 @@ test('GenerationController - envío en modo servidor fija estado optimista antes
     sessions: [{ id: 'srv_opt_1', title: 'Server Opt' }],
     messages: [{ id: 'm1', role: 'system', content: 'sys' }]
   });
-  State.set('mcp', { serverRuns: [], focusRun: null });
+  State.set('mcp', { serverRuns: [] });
 
   let runsDuringSave = null;
-  let focusDuringSave = null;
   const elements = {
     userInput: { value: 'hola servidor' },
     generationStatus: {}
@@ -736,7 +735,6 @@ test('GenerationController - envío en modo servidor fija estado optimista antes
     createAssistantMessagePlaceholder: () => ({}),
     saveCurrentSession: async () => {
       runsDuringSave = State.get('mcp').serverRuns;
-      focusDuringSave = State.get('mcp').focusRun;
     },
     startServerRun: async () => {
       throw new Error('fallo de arranque');
@@ -748,10 +746,7 @@ test('GenerationController - envío en modo servidor fija estado optimista antes
   assert.equal(runsDuringSave[0].conversationId, 'srv_opt_1');
   assert.equal(runsDuringSave[0].status, 'running');
   assert.equal(runsDuringSave[0].optimistic, true);
-  assert.equal(focusDuringSave.conversation_id, 'srv_opt_1');
-  assert.equal(focusDuringSave.status, 'running');
   assert.deepEqual(State.get('mcp').serverRuns, []);
-  assert.equal(State.get('mcp').focusRun, null);
   assert.equal(renderedErrors.length, 1);
   assert.equal(renderedErrors[0].detail, 'fallo de arranque');
 });
@@ -820,7 +815,7 @@ test('GenerationController - rollbackServerRun conserva otras ejecuciones, cance
     sessions: [{ id: 'srv_rb_1', title: 'RB 1' }],
     messages: [{ id: 'm1', role: 'system', content: 'sys' }]
   });
-  State.set('mcp', { serverRuns: [], focusRun: null });
+  State.set('mcp', { serverRuns: [] });
   const originalSave = Storage.saveConversation;
   Storage.saveConversation = async () => {
     State.set('mcp', {
@@ -849,7 +844,7 @@ test('GenerationController - rollbackServerRun conserva otras ejecuciones, cance
 
   // 2. cancelPendingServerRun durante la fase optimista impide llamar a startServerRun y limpia la marca optimista.
   Storage.saveConversation = originalSave;
-  State.set('mcp', { serverRuns: [], focusRun: null });
+  State.set('mcp', { serverRuns: [] });
   let releaseSave;
   const saveGate = new Promise(resolve => { releaseSave = resolve; });
   const pendingPromise = GenerationController.handleSendMessage({
@@ -923,7 +918,7 @@ test('GenerationController - agy-cli pide confirmacion modal cuando falta permis
     sessions: [{ id: 'agy_w_1', title: 'Agy W' }],
     messages: [{ id: 'm1', role: 'system', content: 'sys' }]
   });
-  State.set('mcp', { serverRuns: [], focusRun: null });
+  State.set('mcp', { serverRuns: [] });
 
   const input = { value: 'edita esto' };
   const cancelledRes = await GenerationController.handleSendMessage({
@@ -970,7 +965,7 @@ test('GenerationController - agy-cli pide confirmacion modal cuando falta permis
   assert.equal(savedCalls, 1);
   assert.equal(startPayload.allowProjectWrite, true);
 
-  State.set('mcp', { serverRuns: [], focusRun: null });
+  State.set('mcp', { serverRuns: [] });
   const command = '/usage "literal"  ';
   const slash = await GenerationController.handleSendMessage({
     elements: { userInput: { value: command }, generationStatus: {} },

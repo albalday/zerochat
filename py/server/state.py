@@ -150,14 +150,14 @@ def _live_state_rev(state: dict) -> str:
     return hashlib.sha256(encoded).hexdigest()[:16]
 
 
-def live_state(ctx: SecurityContext, focus_conversation_id: str | None = None, log_seq: int | None = None) -> dict:
+def live_state(ctx: SecurityContext, log_seq: int | None = None) -> dict:
     """
     Estado del servidor que la interfaz sigue en vivo, en initialize y en cada zerochat/heartbeat:
     cwd, el proyecto de la pestaña que pregunta (su cabecera X-ZeroChat-Project); jobs, los comandos en
     marcha con su última línea de salida, para mostrarlos y avisar antes de cerrar si se detendrían; exit_on_close; playwright, si
     se puede navegar aunque se haya instalado o quitado durante la sesión; servers, los servicios
     MCP externos aunque otra pestaña los cambie o su proceso muera; runs, lista ligera de ejecuciones
-    en segundo plano; focus_run, estado detallado de la ejecución enfocada por el usuario; policies, los permisos del
+    en segundo plano con su progreso; policies, los permisos del
     proyecto, también los que aprueba una ejecución en servidor en su propio proceso; y server_logs
     (avisos y errores nuevos del servidor cuando se indica log_seq).
     """
@@ -165,7 +165,7 @@ def live_state(ctx: SecurityContext, focus_conversation_id: str | None = None, l
         server_id = get_server_id(conn)
         history_rev = conversations_revision(conn)
         policies = ACCESS_CONTROLLER.export_state(ctx, conn)
-        runs, focus_run = list_server_runs(focus_conversation_id, conn)
+        runs = list_server_runs(conn)
     external_tools = GLOBAL_MCP_MANAGER.tools()
     state: dict = {
         "serverId": server_id,
@@ -177,7 +177,6 @@ def live_state(ctx: SecurityContext, focus_conversation_id: str | None = None, l
         "externalTools": external_tools,
         "externalToolsRev": _external_tools_rev(external_tools),
         "runs": runs,
-        "focus_run": focus_run,
         "conversations_rev": history_rev,
         "server_log_seq": latest_server_log_seq(),
         "policies": policies,
@@ -208,7 +207,6 @@ def _trim_live_state(state: dict, since_rev: str | None, since_tools_rev: str | 
 
 def wait_live_state(
     ctx: SecurityContext,
-    focus_conversation_id: str | None = None,
     since_rev: str | None = None,
     wait_ms: int = 0,
     log_seq: int | None = None,
@@ -219,7 +217,7 @@ def wait_live_state(
     while True:
         with _LIVE_STATE_COND:
             seq = _LIVE_STATE_SEQ
-        state = live_state(ctx, focus_conversation_id, log_seq=log_seq)
+        state = live_state(ctx, log_seq=log_seq)
         if not since_rev or state["rev"] != since_rev or state.get("server_logs") or _SERVER_SHUTTING_DOWN.is_set():
             return _trim_live_state(state, since_rev, since_tools_rev)
         remaining = deadline - time.monotonic()
@@ -232,11 +230,8 @@ def wait_live_state(
 
 
 def _rereads_runs(state: dict) -> bool:
-    """Si el latido en espera debe releer SQLite cada _EXTERNAL_RUN_POLL_SECONDS (ver arriba)."""
-    focus = state.get("focus_run")
-    if isinstance(focus, dict) and focus.get("status") == "running":
-        return True
-    return not pid_exit_waitable() and any(r.get("status") == "running" for r in state["runs"])
+    """Relee el progreso de los procesos en marcha."""
+    return any(run["status"] == "running" for run in state["runs"])
 
 
 def stop_zerochat_server(server: ThreadingHTTPServer):
@@ -298,7 +293,7 @@ def heartbeat_watchdog(server: ThreadingHTTPServer, initial_grace_seconds: float
         if HEARTBEAT_INITIALIZED:
             with _LIVE_STATE_COND:
                 seq = _LIVE_STATE_SEQ
-            runs, _ = list_server_runs()
+            runs = list_server_runs()
             if any(r.get("status") == "running" for r in runs):
                 # Hasta que termine alguna (lo avisa watch_run_exit, que list_server_runs pone en marcha) o vuelva el navegador.
                 with _WATCHDOG_COND:

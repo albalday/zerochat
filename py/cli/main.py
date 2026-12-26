@@ -62,7 +62,6 @@ from run_mode.state import (
     ZEROCHAT_RUN_REASONING_ENV,
     ZEROCHAT_RUN_SUBAGENTS_ENV,
     RunSession,
-    announce_run_conversation,
     current_run_session,
     discard_unstarted_run,
     run_error,
@@ -663,11 +662,8 @@ def _prepare_run_environment(parser: ZeroChatArgumentParser, args, session: RunS
         set_browser_project(project_context().key)
     if session and session.browser_session:
         set_active_browser_session(project_context().key, session.browser_session)
-    if args.run_file is not None:
-        if session and session.conversation_id:
-            mark_conversation_server_run(session.conversation_id, used_profile_id(session))
-        if session:
-            announce_run_conversation(session)
+    if args.run_file is not None and session and session.conversation_id:
+        mark_conversation_server_run(session.conversation_id, used_profile_id(session))
 
 
 def main():

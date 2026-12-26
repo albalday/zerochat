@@ -836,15 +836,13 @@ test('MCP - applyLiveState publica el estado vivo del servidor y solo escribe lo
 
     // Un estado optimista en vuelo no se borra cuando el latido aún no trae esa ejecución.
     ChatState.set('mcp', {
-      serverRuns: [{ conversationId: 'opt_1', runId: '', status: 'running', optimistic: true }],
-      focusRun: { conversation_id: 'opt_1', run_id: '', status: 'running', step_text: '', optimistic: true }
+      serverRuns: [{ conversationId: 'opt_1', runId: '', status: 'running', optimistic: true }]
     });
-    await manager.applyLiveState({ runs: [{ conversation_id: 'other_1', run_id: 'r_other', status: 'running' }], focus_run: null });
+    await manager.applyLiveState({ runs: [{ conversation_id: 'other_1', run_id: 'r_other', status: 'running' }] });
     assert.deepEqual(ChatState.get('mcp').serverRuns, [
-      { conversationId: 'other_1', runId: 'r_other', status: 'running' },
+      { conversationId: 'other_1', runId: 'r_other', status: 'running', stepText: '', error: '', usage: null, conversationUpdatedAt: null },
       { conversationId: 'opt_1', runId: '', status: 'running', optimistic: true }
     ]);
-    assert.equal(ChatState.get('mcp').focusRun?.optimistic, true);
 
     ChatState.set('mcp', { ...ChatState.get('mcp'), status: 'disconnected' });
     assert.equal(await manager.applyLiveState(heartbeat), false, 'sin conexión no se publica');
@@ -895,7 +893,7 @@ test('MCP - buildCommandNotes redacta en inglés los comandos en segundo plano t
   assert.equal(await manager.buildCommandNotes(messages), '');
 });
 
-test('MCP - startServerRun, cancelServerRun y readLiveState con focus_conversation_id y long-poll sin sondeo de 2 s', async () => {
+test('MCP - startServerRun, cancelServerRun y readLiveState', async () => {
   const previousMcp = ChatState.get('mcp');
   const previousSessions = ChatState.get('sessions');
   const manager = new MCP.McpManager();
@@ -906,8 +904,7 @@ test('MCP - startServerRun, cancelServerRun y readLiveState con focus_conversati
     rev: 'rev_1',
     externalToolsRev: 'tools_1',
     exit_on_close: false,
-    runs: [{ conversation_id: 'conv_srv_1', run_id: 'run_srv_1', status: 'running' }],
-    focus_run: { conversation_id: 'conv_srv_1', run_id: 'run_srv_1', status: 'running', step_text: 'step 1' }
+    runs: [{ conversation_id: 'conv_srv_1', run_id: 'run_srv_1', status: 'running', step_text: 'step 1' }]
   };
   manager.client = ({
     request: async (method, params) => {
@@ -920,8 +917,7 @@ test('MCP - startServerRun, cancelServerRun y readLiveState con focus_conversati
           ok: true,
           rev: 'rev_3',
           exit_on_close: false,
-          runs: [],
-          focus_run: null
+          runs: []
         };
         return { ok: true, cancelled: true };
       }
@@ -933,7 +929,7 @@ test('MCP - startServerRun, cancelServerRun y readLiveState con focus_conversati
   });
 
   try {
-    ChatState.set('mcp', { ...previousMcp, status: 'connected', serverRuns: [], focusRun: null });
+    ChatState.set('mcp', { ...previousMcp, status: 'connected', serverRuns: [] });
     ChatState.set('sessions', { activeId: 'conv_srv_1', list: [] });
 
     // 1. startServerRun publica el estado 'running' y activa el seguimiento de latido sin temporizador de 2 s
@@ -948,19 +944,19 @@ test('MCP - startServerRun, cancelServerRun y readLiveState con focus_conversati
     ]);
     assert.notEqual(manager.liveWatchAbort, null);
 
-    // 2. readLiveState envía focus_conversation_id y publica focusRun y liveStateRev
+    // 2. readLiveState publica el progreso y la revisión del servidor.
     await manager.readLiveState();
     assert.deepEqual(calls[1], {
       method: 'zerochat/heartbeat',
-      params: { log_seq: 0, focus_conversation_id: 'conv_srv_1' }
+      params: { log_seq: 0 }
     });
-    assert.equal(ChatState.get('mcp').focusRun?.step_text, 'step 1');
+    assert.equal(ChatState.get('mcp').serverRuns[0]?.stepText, 'step 1');
     assert.equal(manager.liveStateRev, 'rev_1');
 
     // Al cambiar de conversación y volver, sigue manteniendo el seguimiento activo único.
     ChatState.set('sessions', { activeId: 'conv_otra', list: [] });
     await manager.readLiveState();
-    assert.deepEqual(calls[2].params, { log_seq: 0, focus_conversation_id: 'conv_otra', since_tools_rev: 'tools_1' });
+    assert.deepEqual(calls[2].params, { log_seq: 0, since_tools_rev: 'tools_1' });
     assert.notEqual(manager.liveWatchAbort, null);
     ChatState.set('sessions', { activeId: 'conv_srv_1', list: [] });
     await manager.readLiveState();
@@ -971,8 +967,7 @@ test('MCP - startServerRun, cancelServerRun y readLiveState con focus_conversati
       ok: true,
       rev: 'rev_2',
       exit_on_close: true,
-      runs: [{ conversation_id: 'conv_srv_1', run_id: 'run_srv_1', status: 'needs_input' }],
-      focus_run: { conversation_id: 'conv_srv_1', run_id: 'run_srv_1', status: 'needs_input', pending_reason: 'ask_user' }
+      runs: [{ conversation_id: 'conv_srv_1', run_id: 'run_srv_1', status: 'needs_input' }]
     };
     await manager.readLiveState();
     assert.equal(ChatState.get('mcp').serverRuns[0].status, 'needs_input');
@@ -986,7 +981,6 @@ test('MCP - startServerRun, cancelServerRun y readLiveState con focus_conversati
     });
     await manager.readLiveState();
     assert.deepEqual(ChatState.get('mcp').serverRuns, []);
-    assert.equal(ChatState.get('mcp').focusRun, null);
     assert.equal(manager.liveStateRev, 'rev_3');
     assert.notEqual(manager.liveWatchAbort, null);
   } finally {
