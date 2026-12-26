@@ -92,7 +92,7 @@ El backend opera de forma idéntica provenga del paquete PyPI o de la descarga c
   * `policies`: `export_state` del proyecto, para que la interfaz vea también lo que aprueba una ejecución en servidor en su propio proceso (la tarjeta pausada se contesta allí, `apply_tool_decision`).
   * `conversations_rev`: firma ligera de la tabla `conversations` en SQLite para refrescar el historial ante cambios de `--prompt` u otras pestañas.
   * `rev`: firma del estado vivo excluyendo campos volátiles de comandos (`elapsed_s`, `output_bytes`, `last_line`), de modo que la salida continua por stdout no despierte todos los latidos.
-* **Long-poll sin sondeo:** el cliente mantiene un long-poll sobre `zerochat/heartbeat` (`since_rev` y `wait_ms` de 10 s, tope `LONG_POLL_MAX_WAIT_MS`) mientras está conectado, además de releer al volver a la pestaña (`visibilitychange`), y solo sondea cada 10 s cuando pierde la conexión para reconectar. Las respuestas de controles (`jobs/list`, `jobs/stop`, `project/set_directory`, `external/servers/*`) también actualizan `McpManager.applyLiveState`.
+* **Long-poll sin sondeo:** el cliente mantiene un long-poll sobre `zerochat/heartbeat` (`since_rev` y `wait_ms` de 10 s, tope `LONG_POLL_MAX_WAIT_MS`) mientras está conectado y la pestaña es visible. Si el servidor usa `exit_on_close`, el seguimiento continúa también en segundo plano. Al volver a la pestaña, se relee el latido o se comprueba la conexión. Con la pestaña visible, los reintentos de reconexión se hacen cada 10 s. Las respuestas de controles (`jobs/list`, `jobs/stop`, `project/set_directory`, `external/servers/*`) también actualizan `McpManager.applyLiveState`.
 
 ### 3.3. Autenticación, `zerochat/login` y `TokenGrant`
 

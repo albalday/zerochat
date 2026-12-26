@@ -22,6 +22,7 @@
 
   const getState = () => resolveDep('ChatState', './state.js');
   const getStorage = () => resolveDep('ChatStorage', './storage.js');
+  const getBackendClient = () => resolveDep('ChatMCP', './mcp.js').manager.client;
   const getDialogs = () => resolveDep('ChatDialogs', './ui-dialogs.js');
   const getEngine = () => resolveDep('ChatEngine', './chat-engine.js');
   const getConfig = () => resolveDep('ChatConfig', './config-store.js');
@@ -74,16 +75,27 @@
   }
 
   let loadSessionsSeq = 0;
+  let sessionsRead = null;
+
+  function readSessionsList() {
+    const client = getBackendClient();
+    const revision = client ? getState().get('mcp').conversationsRev : JSON.stringify(getSavedSessions());
+    const key = [client, revision];
+    if (sessionsRead && key.every((part, index) => part === sessionsRead.key[index])) return sessionsRead.promise;
+    const promise = getStorage().getConversationsList().catch(async error => {
+      console.warn('[ConversationService] Could not load saved conversations:', error);
+      await getDialogs().alert(t('chat_storage_read_error'), { type: 'error' });
+      return [];
+    }).finally(() => {
+      if (sessionsRead?.promise === promise) sessionsRead = null;
+    });
+    sessionsRead = { key, promise };
+    return promise;
+  }
 
   async function loadSessionsFromStorage(options) {
     const seq = ++loadSessionsSeq;
-    let sessions = [];
-    try {
-      sessions = await getStorage().getConversationsList();
-    } catch (error) {
-      console.warn('[ConversationService] Could not load saved conversations:', error);
-      await getDialogs().alert(t('chat_storage_read_error'), { type: 'error' });
-    }
+    const sessions = await readSessionsList();
     if (seq !== loadSessionsSeq) return;
     if (getHistory().length > 0) {
       getState().set('sessions', { activeId: getActiveSessionId(), list: sessions });
@@ -136,6 +148,7 @@
   // Dos guardados del mismo chat pueden empezar en el mismo milisegundo.
   const pendingSaves = new Map();
   let reloadSessionSeq = 0;
+  let conversationRead = null;
 
   const historySignature = history => JSON.stringify(history);
   const isSessionServerRunning = sessionId => getState().get('mcp').serverRuns.some(
@@ -257,6 +270,18 @@
     getState().saveSessionMetadata({ ...header, messageCount: history.length });
   }
 
+  function readActiveConversation(sessionId) {
+    const { focusRun, conversationsRev } = getState().get('mcp');
+    const key = [getBackendClient(), sessionId, conversationsRev,
+      focusRun?.conversation_id === sessionId ? focusRun.conversation_updated_at : null];
+    if (conversationRead && key.every((part, index) => part === conversationRead.key[index])) return conversationRead.promise;
+    const promise = readConversation(sessionId).finally(() => {
+      if (conversationRead?.promise === promise) conversationRead = null;
+    });
+    conversationRead = { key, promise };
+    return promise;
+  }
+
   /**
    * Trae lo que una ejecución en el servidor grabó en la conversación abierta. Es la misma conversación,
    * no un cambio: solo se sustituyen los mensajes y la cabecera, y siguen abiertos los diálogos, paneles y
@@ -265,7 +290,7 @@
   async function reloadActiveSession(options, { force = false } = {}) {
     const sessionId = getActiveSessionId();
     const seq = ++reloadSessionSeq;
-    const loaded = await readConversation(sessionId);
+    const loaded = await readActiveConversation(sessionId);
     if (!loaded) return false;
     // Mientras se leía pudo cambiarse de conversación, empezar una inferencia o llegar una recarga más reciente.
     if (seq !== reloadSessionSeq || getActiveSessionId() !== sessionId || getState().isConversationBusy()) return false;

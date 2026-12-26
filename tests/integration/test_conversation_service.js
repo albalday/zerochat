@@ -197,6 +197,9 @@ test('ConversationService - reloadActiveSession descarta lecturas atrasadas fuer
     };
   });
   const slow = ConversationService.reloadActiveSession(appOptions());
+  const same = ConversationService.reloadActiveSession(appOptions());
+  assert.equal(calls, 1);
+  State.set('mcp', { conversationsRev: 'nueva-version' });
   const fast = ConversationService.reloadActiveSession(appOptions());
   assert.equal(await fast, true);
   resolveSlow({
@@ -204,6 +207,7 @@ test('ConversationService - reloadActiveSession descarta lecturas atrasadas fuer
     history: [{ id: 's', role: 'system', content: 'sys' }, { id: 'u', role: 'user', content: 'paso 1' }]
   });
   assert.equal(await slow, false);
+  assert.equal(await same, false);
   assert.equal(State.get('messages')[1].content, 'paso 2');
 });
 
@@ -411,7 +415,12 @@ test('ConversationService - loadSessionsFromStorage inicializa al arrancar, cons
     renderSidebarChats() { renderedSidebar++; }
   });
 
-  await ConversationService.loadSessionsFromStorage(options);
+  const readList = t.mock.method(Storage, 'getConversationsList');
+  await Promise.all([
+    ConversationService.loadSessionsFromStorage(options),
+    ConversationService.loadSessionsFromStorage(options)
+  ]);
+  assert.equal(readList.mock.callCount(), 1);
   const initialActiveId = State.get('sessions').activeId;
   assert.ok(initialActiveId);
   assert.equal(State.get('messages')[0].id, 'system_root');
@@ -439,7 +448,7 @@ test('ConversationService - loadSessionsFromStorage inicializa al arrancar, cons
   // 3. Error de lectura o conexión: muestra alerta al usuario
   const { alerts } = useDialogs(t, []);
   t.mock.method(console, 'warn', () => {});
-  t.mock.method(Storage, 'getConversationsList', async () => { throw new Error('Storage failure'); });
+  readList.mock.mockImplementation(async () => { throw new Error('Storage failure'); });
 
   await ConversationService.loadSessionsFromStorage(options);
   assert.equal(alerts.length, 1);

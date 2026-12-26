@@ -521,6 +521,8 @@
       // solo esa espera, para releer enseguida (cambio de proyecto o desconexión).
       this.liveWatchAbort = null;
       this.heartbeatLoop = null;
+      this.heartbeatRefresh = null;
+      this.pageHidden = false;
       this.heartbeatRequestAbort = null;
       this.reconnectTimer = null;
       this.heartbeatCheckInFlight = false;
@@ -836,11 +838,16 @@
       this.liveStateRev = '';
       this.liveToolsRev = '';
       this.heartbeatRequestAbort?.abort();
+      if (this.liveWatchAbort) {
+        this.liveWatchAbort.abort();
+        this.liveWatchAbort = new AbortController();
+      }
+      this.scheduleLiveWatch();
     }
 
     scheduleLiveWatch() {
       const watch = this.liveWatchAbort;
-      if (!watch) return;
+      if (!watch || this.heartbeatRefresh || (this.pageHidden && !getState().get('mcp').exitOnClose)) return;
       if (this.isConnected()) {
         clearTimeout(this.reconnectTimer);
         this.reconnectTimer = null;
@@ -905,7 +912,17 @@
 
     /** Al volver a la pestaña se relee enseguida el estado vivo o se reconecta, en cualquier modo de servidor. */
     async onPageVisible() {
+      this.pageHidden = false;
       if (this.isConnected() || this.target) await this.sendHeartbeat();
+      this.scheduleLiveWatch();
+    }
+
+    onPageHidden() {
+      this.pageHidden = true;
+      if (getState().get('mcp').exitOnClose) return;
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+      this.restartLiveWait();
     }
 
     /** Sondea el destino de la conexión con el token de la sesión. */
@@ -1050,19 +1067,34 @@
      * Lee de inmediato el latido (zerochat/heartbeat) y publica su estado vivo; devuelve lo leído o falla
      * si el servidor no responde.
      */
-    async readLiveState() {
-      const seq = ++this.liveStateSeq;
-      const focusId = getState().get('sessions')?.activeId || null;
-      const params = {
-        log_seq: this.serverLogSeq,
-        ...(focusId ? { focus_conversation_id: focusId } : {}),
-        ...(this.liveToolsRev ? { since_tools_rev: this.liveToolsRev } : {})
-      };
-      const payload = await this.request('zerochat/heartbeat', params, { timeoutMs: HEARTBEAT_TIMEOUT_MS });
-      if (seq !== this.liveStateSeq) return payload;
-      // Otra pestaña, el modelo o una instalación pueden haber cambiado el estado del servidor.
-      await this.applyLiveState(payload);
-      return payload;
+    readLiveState() {
+      if (this.heartbeatRefresh && !this.heartbeatRequestAbort?.signal.aborted) return this.heartbeatRefresh;
+      const previous = this.heartbeatRefresh || this.heartbeatLoop;
+      const refresh = Promise.resolve(previous).catch(() => null).then(async () => {
+        const request = new AbortController();
+        const seq = ++this.liveStateSeq;
+        this.heartbeatRequestAbort = request;
+        const focusId = getState().get('sessions')?.activeId || null;
+        const params = {
+          log_seq: this.serverLogSeq,
+          ...(focusId ? { focus_conversation_id: focusId } : {})
+        };
+        try {
+          const payload = await this.request('zerochat/heartbeat', params, { timeoutMs: HEARTBEAT_TIMEOUT_MS, signal: request.signal });
+          if (seq === this.liveStateSeq && !request.signal.aborted) await this.applyLiveState(payload);
+          return payload;
+        } finally {
+          if (this.heartbeatRequestAbort === request) this.heartbeatRequestAbort = null;
+        }
+      }).finally(() => {
+        if (this.heartbeatRefresh === refresh) {
+          this.heartbeatRefresh = null;
+          this.scheduleLiveWatch();
+        }
+      });
+      this.heartbeatRefresh = refresh;
+      this.restartLiveWait();
+      return refresh;
     }
 
     /**
@@ -1317,7 +1349,7 @@
     /** Cancela una ejecución de conversación en marcha en el servidor local (`zerochat/run/cancel`). */
     async cancelServerRun(conversationId) {
       const result = await this.request('zerochat/run/cancel', { conversation_id: conversationId });
-      await this.readLiveState().catch(() => { /* la espera del estado vivo lo trae en cuanto el servidor responda */ });
+      this.restartLiveWait();
       return result;
     }
 

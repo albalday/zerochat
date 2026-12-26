@@ -113,16 +113,10 @@
     return getMcpManager().cancelServerRun(getActiveId());
   }
 
-  /**
-   * Al cambiar de conversación, relee el estado vivo si hay ejecuciones o la abierta es de servidor: así
-   * se reanuda la consulta frecuente al volver a una en marcha y se detiene al salir de ella.
-   */
+  /** Actualiza el foco del latido al cambiar de conversación. */
   function refreshLiveState() {
     const mcp = getMcpManager();
-    if (!mcp.isConnected()) return Promise.resolve();
-    const active = getState().get('sessions').list.find(session => session.id === getActiveId());
-    if (getRuns().length === 0 && !isServerConversation(active)) return Promise.resolve();
-    return mcp.readLiveState();
+    if (mcp.isConnected()) mcp.restartLiveWait();
   }
 
   /**

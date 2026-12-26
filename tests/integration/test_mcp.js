@@ -508,6 +508,11 @@ test('MCP - el latido periódico y la vuelta a la pestaña funcionan igual con y
   try {
     assert.equal((await manager.connect({ url: 'http://127.0.0.1:6388', token: 'tok' })).success, true);
     assert.notEqual(manager.liveWatchAbort, null, 'sin auto-cierre también hay seguimiento activo');
+    const visibleWatch = manager.liveWatchAbort;
+    manager.onPageHidden();
+    assert.equal(visibleWatch.signal.aborted, true);
+    await manager.heartbeatLoop;
+    assert.equal(manager.heartbeatLoop, null);
 
     // Otra pestaña cambia el directorio: se ve al volver a esta sin esperar al siguiente tick.
     state.live = { ...state.live, cwd: '/otro' };
@@ -525,10 +530,13 @@ test('MCP - el latido periódico y la vuelta a la pestaña funcionan igual con y
     await manager.onPageVisible();
     assert.equal(ChatState.get('mcp').status, 'connected');
 
-    // Con auto-cierre también relee enseguida al volver a la pestaña.
+    // Con auto-cierre mantiene el latido en segundo plano y también relee al volver a la pestaña.
     state.live = { ...state.live, exit_on_close: true };
     await manager.connect({ url: 'http://127.0.0.1:6388' });
     assert.notEqual(manager.liveWatchAbort, null);
+    const watchdog = manager.liveWatchAbort;
+    manager.onPageHidden();
+    assert.equal(watchdog.signal.aborted, false);
     const beats = state.beats || 0;
     await manager.onPageVisible();
     assert.ok(state.beats > beats);
@@ -983,6 +991,7 @@ test('MCP - startServerRun, cancelServerRun y readLiveState con focus_conversati
       method: 'zerochat/run/cancel',
       params: { conversation_id: 'conv_srv_1' }
     });
+    await manager.readLiveState();
     assert.deepEqual(ChatState.get('mcp').serverRuns, []);
     assert.equal(ChatState.get('mcp').focusRun, null);
     assert.equal(manager.liveStateRev, 'rev_3');
