@@ -50,6 +50,7 @@ Done when: las refactorizaciones del hito están aplicadas, las pruebas aplicabl
 - [x] M123-T19 Compartir el guardado incremental conversations/append y sincronización de blobs de js/storage.js con el runner de Node en js/headless-adapters.js, autorizando zerochat/conversations/append (acotado a conversation_id) y zerochat/blobs/has en TokenGrant.allows (py/auth/tokens.py) (2026-12-26)
 - [x] M123-T20 Unificar refrescos del latido con restartLiveWait evitando peticiones zerochat/heartbeat paralelas con focus_conversation_id obsoleto en js/mcp.js y js/server-run.js, pausar el long-poll en pestañas ocultas respetando exit_on_close y reutilizar promesas equivalentes en vuelo en loadSessionsFromStorage y reloadActiveSession (js/conversation-service.js) (2026-12-26)
 - [x] M123-T21 Añadir sincronización incremental compatible hacia atrás en zerochat/conversations/list (sinceUpdatedAt y control de recuento/IDs vivos para detectar borrados sin migración) en py/storage/ y js/storage.js para no reenviar todas las cabeceras a otras pestañas en cada paso de un agente (2026-12-26)
+- [x] M123-T22 Validar la calidad de los cambios de M122 y M123 y reproducir regresiones (2026-12-26)
 
 ## M124 Auditoría de simplificación de ZeroChat: closed 2026-12-25
 
