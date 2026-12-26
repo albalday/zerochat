@@ -527,9 +527,9 @@
   }
 
   /** Repone el dataUrl de las imágenes de una conversación del servidor, que la guarda como blobs (para quien no usa IndexedDB). */
-  function hydrateRemoteImages(backend, messages) {
+  async function hydrateRemoteImages(backend, messages, sessionId) {
     ensureBlobSyncCache(blobCacheKeyFor(backend));
-    return hydrateImagesWith(messages, async blobId => {
+    const hydrated = await hydrateImagesWith(messages, async blobId => {
       try {
         const blob = (await backend('zerochat/blobs/get', { id: blobId }))?.blob;
         if (!blob?.data) return null;
@@ -540,24 +540,25 @@
         return null;
       }
     });
+    if (sessionId) recordSyncedPrefix(sessionId, hydrated, { backend, clearIfInvalid: true });
+    return hydrated;
   }
 
-  function recordSyncedPrefix(sessionId, messages, { clearIfInvalid = false } = {}) {
-    ensureBlobSyncCache();
+  function recordSyncedPrefix(sessionId, messages, { backend = requestBackend, clearIfInvalid = false } = {}) {
+    ensureBlobSyncCache(blobCacheKeyFor(backend));
     const prefix = buildSyncedPrefix(messages || []);
     if (prefix) syncedPrefixByConv.set(sessionId, prefix);
     else if (clearIfInvalid) syncedPrefixByConv.delete(sessionId);
   }
 
-  /** Guarda en el servidor una conversación con sus imágenes ya subidas como blobs. */
-  async function saveRemoteConversation(requestBackend, sessionMeta, messages = []) {
-    const list = await externalizeInlineImages(requestBackend, Array.isArray(messages) ? messages : []);
-    return requestBackend('zerochat/conversations/save', { conversation: sessionMeta, messages: list });
-  }
-
-  /** Sube al servidor una conversación (usando append si el prefijo ya sincronizado no cambió). */
-  async function uploadConversation(sessionMeta, preparedMessages) {
-    ensureBlobSyncCache();
+  /** Guarda solo la cola nueva cuando coincide el prefijo confirmado, también en el runner. */
+  async function saveRemoteConversation(backend, sessionMeta, preparedMessages = []) {
+    ensureBlobSyncCache(blobCacheKeyFor(backend));
+    const prepare = async messages => {
+      const list = await externalizeInlineImages(backend, messages);
+      await syncPendingBlobs(backend, list);
+      return list;
+    };
     const prev = syncedPrefixByConv.get(sessionMeta.id);
     const canAppend = Boolean(
       prev && prev.count > 0 && preparedMessages.length > prev.count
@@ -566,10 +567,9 @@
     let saved = null;
     if (canAppend) {
       const tail = preparedMessages.slice(prev.count);
-      await syncPendingBlobs(tail);
-      const list = await externalizeInlineImages(requestBackend, tail);
+      const list = await prepare(tail);
       try {
-        saved = await requestBackend('zerochat/conversations/append', {
+        saved = await backend('zerochat/conversations/append', {
           conversation: sessionMeta,
           messages: list,
           appendFrom: prev.count,
@@ -577,15 +577,20 @@
         });
       } catch (error) {
         // Si el backend es anterior y no implementa append (-32601), caemos al guardado completo sin perder datos.
-        if (error?.rpcError?.code !== -32601) throw error;
+        if (error?.rpcError?.code !== -32601 && !(backend !== requestBackend && error?.status === 403)) throw error;
       }
     }
     if (!saved || saved.fullSaveRequired) {
-      await syncPendingBlobs(preparedMessages);
-      saved = await saveRemoteConversation(requestBackend, sessionMeta, preparedMessages);
+      const messages = await prepare(preparedMessages);
+      saved = await backend('zerochat/conversations/save', { conversation: sessionMeta, messages });
     }
+    recordSyncedPrefix(sessionMeta.id, preparedMessages, { backend, clearIfInvalid: true });
+    return saved;
+  }
+
+  async function uploadConversation(sessionMeta, preparedMessages) {
+    const saved = await saveRemoteConversation(requestBackend, sessionMeta, preparedMessages);
     ackConversationsRev(saved);
-    recordSyncedPrefix(sessionMeta.id, preparedMessages, { clearIfInvalid: true });
     return saved?.conversation || null;
   }
 
@@ -767,21 +772,27 @@
   }
 
   /** Sube al backend los blobs pendientes antes de guardar la conversación. */
-  async function syncPendingBlobs(messages) {
+  async function syncPendingBlobs(backend, messages) {
     const blobIds = blobIdsOf(messages);
     if (blobIds.length === 0) return;
-    ensureBlobSyncCache();
     const uniqueIds = Array.from(new Set(blobIds)).filter(id => !syncedBlobIds.has(id));
     if (uniqueIds.length === 0) return;
     const missing = [];
     for (let start = 0; start < uniqueIds.length; start += MAX_BLOB_IDS_PER_CHECK) {
-      const batch = await requestBackend('zerochat/blobs/has', { ids: uniqueIds.slice(start, start + MAX_BLOB_IDS_PER_CHECK) });
-      missing.push(...(batch.missing || []));
+      try {
+        const batch = await backend('zerochat/blobs/has', { ids: uniqueIds.slice(start, start + MAX_BLOB_IDS_PER_CHECK) });
+        missing.push(...(batch.missing || []));
+      } catch (error) {
+        // Un runner con un backend antiguo conserva las referencias remotas que ya usaba al guardar.
+        if (backend !== requestBackend && (error?.status === 403 || error?.rpcError?.code === -32601)) return;
+        throw error;
+      }
     }
     const missingSet = new Set(missing);
     for (const id of uniqueIds) {
       if (!missingSet.has(id)) syncedBlobIds.add(id);
     }
+    if (backend !== requestBackend) return;
     await runBounded(missing, BLOB_TRANSFER_CONCURRENCY, async blobId => {
       const blob = await getBlob(blobId);
       if (blob?.dataUrl) {

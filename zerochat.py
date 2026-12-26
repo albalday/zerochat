@@ -703,10 +703,10 @@ class TokenGrant:
         if self.conversation_id and isinstance(params, dict):
             if method == "zerochat/conversations/get":
                 return params.get("id") == self.conversation_id
-            if method == "zerochat/conversations/save":
+            if method in ("zerochat/conversations/save", "zerochat/conversations/append"):
                 conv = params.get("conversation")
                 return isinstance(conv, dict) and conv.get("id") == self.conversation_id
-            if method in ("zerochat/blobs/put", "zerochat/blobs/get"):
+            if method in ("zerochat/blobs/put", "zerochat/blobs/get", "zerochat/blobs/has"):
                 return True
         return False
 

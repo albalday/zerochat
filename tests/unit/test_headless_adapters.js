@@ -81,3 +81,32 @@ test('HeadlessAdapters - createHeadlessConversationStore interactúa con el back
   const loaded = await HeadlessAdapters.createHeadlessConversationStore(loadBackend).getConversation('conv_img');
   assert.equal(loaded.history[0].images[0].dataUrl, dataUrl);
 });
+
+test('HeadlessAdapters guarda la cola confirmada y conserva el historial con un servidor anterior', async () => {
+  const calls = [];
+  const previous = { id: 'm1', role: 'user', content: 'primero' };
+  const next = { id: 'm2', role: 'assistant', content: 'segundo' };
+  const last = { id: 'm3', role: 'user', content: 'tercero' };
+  const meta = { id: 'conv_incremental' };
+  let legacy = false;
+  const store = HeadlessAdapters.createHeadlessConversationStore(async (method, params) => {
+    calls.push({ method, params });
+    if (method === 'zerochat/conversations/get') return { conversation: { ...meta, history: [previous] } };
+    if (method === 'zerochat/conversations/append' && legacy) {
+      throw Object.assign(new Error('Forbidden'), { status: 403 });
+    }
+    return { conversation: meta };
+  });
+
+  const { history } = await store.getConversation(meta.id);
+  await store.saveConversation(meta, [...history, next]);
+  assert.deepEqual(calls[1], {
+    method: 'zerochat/conversations/append',
+    params: { conversation: meta, messages: [next], appendFrom: 1, prevMessageId: previous.id }
+  });
+
+  legacy = true;
+  await store.saveConversation(meta, [...history, next, last]);
+  assert.deepEqual(calls.slice(2).map(call => call.method), ['zerochat/conversations/append', 'zerochat/conversations/save']);
+  assert.deepEqual(calls[3].params.messages, [previous, next, last]);
+});
