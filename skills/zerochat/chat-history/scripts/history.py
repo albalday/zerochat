@@ -1,4 +1,4 @@
-"""Consulta el historial de ZeroChat desde la raíz del proyecto."""
+"""Consulta el historial de ZeroChat de todos los proyectos."""
 import argparse
 from contextlib import closing
 import json
@@ -9,13 +9,14 @@ import sqlite3
 PAGE = 20
 CHARS = 2000
 
-SCOPE = """
+PROJECT = "coalesce(nullif(json_extract(c.extra_json, '$.project'), ''), 'general')"
+SCOPE = f"""
 FROM conversations c
-WHERE coalesce(json_extract(c.extra_json, '$.project'), '') = :project
+WHERE (:project IS NULL OR {PROJECT} = :project)
   AND (:agent IS NULL OR json_extract(c.extra_json, '$.agent') = :agent)
 """
-HEADERS = """
-SELECT c.id, c.title, c.updated_at, c.message_count,
+HEADERS = f"""
+SELECT c.id, c.title, c.updated_at, c.message_count, {PROJECT} AS project,
        json_extract(c.extra_json, '$.agent') AS agent
 """ + SCOPE + """
   AND (:q IS NULL OR matches(c.title) OR EXISTS (
@@ -39,19 +40,23 @@ def main():
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument('--search', type=str.strip)
     mode.add_argument('--read', dest='id')
+    parser.add_argument('--project', help='Ruta del proyecto o general')
     parser.add_argument('--agent')
     parser.add_argument('--offset', type=int, default=0)
     parser.add_argument('--char', type=int, default=0)
     parser.add_argument('--export', type=Path, help='Diálogo en JSONL en un fichero nuevo')
     args = parser.parse_args()
-    if args.search == '' or args.id == '' or args.agent == '':
+    if '' in (args.search, args.id, args.agent, args.project):
         parser.error('Se requiere un valor no vacío')
     if min(args.offset, args.char) < 0 or (args.char and not args.id):
         parser.error('Usa índices no negativos y --char solo con --read')
     if args.export and (not args.id or args.offset or args.char):
         parser.error('--export requiere --read sin paginación')
     base = Path(os.getenv('ZEROCHAT_DATA_DIR', '').strip() or '~/zerochat').expanduser().resolve()
-    project = '' if Path.cwd() == (base / 'general').resolve() else Path.cwd().as_posix()
+    project = args.project
+    if project not in (None, 'general'):
+        path = Path(project).expanduser().resolve()
+        project = 'general' if path == (base / 'general').resolve() else path.as_posix()
     uri = (base / 'storage' / 'zerochat.db').as_uri() + '?mode=ro'
     needle = (args.search or '').casefold()
     params = dict(project=project, agent=args.agent, q=args.search, id=args.id, offset=args.offset)

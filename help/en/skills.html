@@ -28,7 +28,8 @@
       <h2>What skills are</h2>
       <p>A skill gives the model instructions for a task. A catalog groups related skills. For example, <strong>ntfy</strong> belongs to the official ZeroChat catalog and can send notifications to your phone.</p>
       <p>The <strong>semaphore</strong> skill protects the part of a turn you specify. For example, “Wait for exclusive access to <code>index</code>, read the file, query the API, save the changes and release the slot.” Use <code>gpu:3</code> to allow up to three simultaneous holders. All participants must use the same name and limit. If the turn is interrupted before release, stop the command holding the slot if still active.</p>
-      <p>With <strong>chat-history</strong>, ask “Find chats in this project that mention synchronization” or “Summarize the latest conversation with the informes.diario agent.” It opens SQLite in read-only mode and can export saved text to a new JSONL file. The working directory determines the project filter. Browser-only chats are excluded.</p>
+      <p>With <strong>chat-history</strong>, ask “Find chats in this project that mention synchronization” or “Summarize the latest conversation with the informes.diario agent.” It opens SQLite in read-only mode and can export saved text to a new JSONL file. By default it searches all projects, including General. You can limit the search to one project. Browser-only chats are excluded.</p>
+      <p>With <strong>learn</strong>, ask “Learn from my last 10 chats” or “Learn from my conversations in this project.” It only checks past chats when you ask. Saved preferences apply across projects.</p>
     </div>
 
     <div class="card">

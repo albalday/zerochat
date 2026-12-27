@@ -27,14 +27,20 @@ class ChatHistoryTest(unittest.TestCase):
         return [json.loads(line) for line in result.stdout.splitlines()]
 
     def test_scope_and_search(self):
-        for cid, meta in [("general", {}), ("chat", {"project": self.project}),
+        other = (self.root / "otro proyecto").as_posix()
+        for cid, meta in [("general", {}), ("other", {"project": other}), ("chat", {"project": self.project}),
                           ("agent", {"project": self.project, "agent": "demo"})]:
             zerochat.save_conversation({"id": cid, "title": "Título", **meta},
                                        [{"id": "m", "role": "user", "content": "Árbol 100%"}])
-        self.assertEqual({r["id"] for r in self.query("--search", "título")[:-1]}, {"chat", "agent"})
+        self.assertEqual({r["id"]: r["project"] for r in self.query("--search", "título")[:-1]},
+                         {"general": "general", "chat": self.project, "agent": self.project, "other": other})
+        self.assertEqual({r["id"] for r in self.query("--project", ".")[:-1]}, {"chat", "agent"})
+        self.assertEqual([r["id"] for r in self.query("--project", "general")[:-1]], ["general"])
+        self.assertEqual(self.query("--read", "other")[0]["content"], "Árbol 100%")
+        self.assertEqual(self.query("--project", other, "--search", "árbol")[0]["id"], "other")
         self.assertEqual([r["id"] for r in self.query("--search", "árbol", "--agent", "demo")[:-1]], ["agent"])
         self.assertEqual(self.query("--search", "' OR 1=1 --"), [{"next_offset": None}])
-        self.query("--read", "general", error=True)
+        self.query("--read", "other", "--project", ".", error=True)
         self.query("--read", "chat", "--agent", "demo", error=True)
 
     def test_pages_and_full_export(self):
