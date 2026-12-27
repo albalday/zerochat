@@ -220,27 +220,24 @@ describe('Browser UI - generación, estado y paneles auxiliares', { concurrency:
       assert.ok(baseFavicon.startsWith('data:image/svg+xml,'));
       assert.ok(!decodeURIComponent(baseFavicon).includes('<circle'));
 
-      // 1. Fin de turno en segundo plano: el título lleva el nombre del chat, avisa al terminar y añade punto verde en el favicon.
+      // 1. Fin de turno en segundo plano: añade un aviso al título de la aplicación y un punto verde al favicon.
       await page.evaluate(() => {
         window.ChatAPI.streamChatCompletion = () => new Promise(resolve => { window.__resolveTurn = resolve; });
       });
       await page.fill('#user-input', 'Segundo plano');
       await page.click('#btn-send');
       await page.waitForFunction(() => window.ChatState.get('streaming').isGenerating);
-      const chatTitle = 'Segundo plano';
-
       await setHidden(true);
       await page.evaluate(() => window.__resolveTurn({ accumulatedText: 'Hecho', toolCalls: null, stats: null }));
       await page.waitForFunction(() => !window.ChatState.get('streaming').isGenerating);
-      const expectedDoneTitle = await page.evaluate(title => window.ChatI18n.t('tab_alert_done', { title }), chatTitle);
+      const expectedDoneTitle = await page.evaluate(title => window.ChatI18n.t('tab_alert_done', { title }), appTitle);
       await page.waitForFunction(expected => document.title === expected, expectedDoneTitle);
-      assert.equal(await page.title(), expectedDoneTitle);
       const doneFavicon = decodeURIComponent(await page.getAttribute('#app-favicon', 'href'));
       assert.ok(doneFavicon.includes('<circle'));
 
-      // Al volver a la pestaña, título y favicon recuperan el del chat activo.
+      // Al volver a la pestaña, se restaura el título de la aplicación y su favicon.
       await setHidden(false);
-      assert.equal(await page.title(), chatTitle);
+      assert.equal(await page.title(), appTitle);
       assert.ok(!decodeURIComponent(await page.getAttribute('#app-favicon', 'href')).includes('<circle'));
 
       // 2. Cancelar en segundo plano no muestra aviso de turno terminado.
@@ -253,7 +250,7 @@ describe('Browser UI - generación, estado y paneles auxiliares', { concurrency:
       await setHidden(true);
       await page.evaluate(() => window.ChatGenerationController.handleStopGeneration());
       await page.waitForFunction(() => !window.ChatState.get('streaming').isGenerating);
-      assert.equal(await page.title(), chatTitle);
+      assert.equal(await page.title(), appTitle);
 
       // 3. Petición de permiso en segundo plano prevalece sobre "Listo" y se limpia al volver o al responder.
       await page.evaluate(() => {
@@ -263,24 +260,26 @@ describe('Browser UI - generación, estado y paneles auxiliares', { concurrency:
         window.__pendingAuth = window.ChatToolCards.promptToolAuthorization(card, { function: { name: 'run_command' } }, { args: { command: 'ls' } });
         window.ChatTabAlert.notifyDone();
       });
-      assert.equal(await page.title(), await page.evaluate(title => window.ChatI18n.t('tab_alert_permission', { title }), chatTitle));
+      assert.equal(await page.title(), await page.evaluate(title => window.ChatI18n.t('tab_alert_permission', { title }), appTitle));
       assert.ok(decodeURIComponent(await page.getAttribute('#app-favicon', 'href')).includes('<circle'));
 
       await setHidden(false);
-      assert.equal(await page.title(), chatTitle);
+      assert.equal(await page.title(), appTitle);
       assert.ok(!decodeURIComponent(await page.getAttribute('#app-favicon', 'href')).includes('<circle'));
       await page.evaluate(() => {
         window.__authCard.querySelector('.btn-auth-deny').click();
         return window.__pendingAuth;
       });
 
-      // Conversación nueva vuelve a mostrar el título con la versión; abrir otro chat muestra el suyo.
+      // Abrir una conversación guardada conserva el título de la aplicación.
+      const chatId = await page.evaluate(() => window.ChatState.get('sessions').activeId);
       await page.click('#btn-sidebar-new-chat');
-      await page.waitForFunction(expected => document.title === expected, appTitle);
-      await page.click(`.sidebar-chat-item:has-text("${chatTitle}")`);
-      await page.waitForFunction(expected => document.title === expected, chatTitle);
+      await page.waitForFunction(id => window.ChatState.get('sessions').activeId !== id, chatId);
+      await page.click(`.sidebar-chat-item[data-session-id="${chatId}"]`);
+      await page.waitForFunction(id => window.ChatState.get('sessions').activeId === id, chatId);
+      assert.equal(await page.title(), appTitle);
       await page.click('#btn-sidebar-new-chat');
-      await page.waitForFunction(expected => document.title === expected, appTitle);
+      await page.waitForFunction(id => window.ChatState.get('sessions').activeId !== id, chatId);
       const baseTitle = appTitle;
 
       // 4. Conversaciones de cualquier proyecto que necesitan atención: tarjeta sobre el compositor, número en el título
