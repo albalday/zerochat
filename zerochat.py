@@ -3231,20 +3231,17 @@ def matches_directory_pattern(path: str, pattern: str) -> bool:
 WRAPPER_SHELLS = ("bash", "sh", "zsh", "dash")
 
 
-def _find_heredoc_in_line(line: str) -> re.Match | None:
-    """Encuentra el primer operador `<<` fuera de comillas en una línea POSIX."""
-    quote = ""
+def _find_heredoc_in_line(line: str, quote: str = "") -> tuple[re.Match | None, str]:
+    """Encuentra el primer operador `<<` fuera de comillas en una línea POSIX y devuelve el estado de comillas final."""
+    match: re.Match | None = None
     i = 0
     while i < len(line):
         ch = line[i]
-        if quote == _SINGLE:
-            if ch == _SINGLE:
-                quote = ""
-        elif quote == _DOUBLE:
-            if ch == "\\" and i + 1 < len(line):
+        if quote:
+            if quote == _DOUBLE and ch == "\\" and i + 1 < len(line):
                 i += 2
                 continue
-            if ch == _DOUBLE:
+            if ch == quote:
                 quote = ""
         elif ch == "\\" and i + 1 < len(line):
             i += 2
@@ -3253,12 +3250,14 @@ def _find_heredoc_in_line(line: str) -> re.Match | None:
             quote = ch
         elif ch == "#":
             break
-        elif line.startswith("<<", i) and not line.startswith("<<<", i):
-            match = _HEREDOC_OP.match(line, i)
-            if match:
-                return match
+        elif match is None and line.startswith("<<", i) and not line.startswith("<<<", i):
+            found = _HEREDOC_OP.match(line, i)
+            if found:
+                match = found
+                i = found.end()
+                continue
         i += 1
-    return None
+    return match, quote
 
 
 def _extract_substs_from_text(text: str) -> list[str]:
@@ -3277,9 +3276,10 @@ def _extract_heredocs_posix(cmd: str) -> tuple[str, list[str]]:
     out_lines: list[str] = []
     extra_substs: list[str] = []
     idx = 0
+    quote = ""
     while idx < len(lines):
         line = lines[idx]
-        match = _find_heredoc_in_line(line)
+        match, quote = _find_heredoc_in_line(line, quote)
         if not match:
             out_lines.append(line)
             idx += 1
@@ -3300,6 +3300,7 @@ def _extract_heredocs_posix(cmd: str) -> tuple[str, list[str]]:
             extra_substs.extend(_extract_substs_from_text("\n".join(body_lines)))
         # Si la línea tras el delimitador cierra un `"$(cat <<'EOF'...)"` (empieza por `)`), unirla a la misma línea.
         if idx < len(lines) and lines[idx].startswith(")"):
+            _, quote = _find_heredoc_in_line(lines[idx], quote)
             cleaned_line += lines[idx]
             idx += 1
         out_lines.append(cleaned_line)
