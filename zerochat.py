@@ -3234,6 +3234,7 @@ WRAPPER_SHELLS = ("bash", "sh", "zsh", "dash")
 def _find_heredoc_in_line(line: str, quote: str = "") -> tuple[re.Match | None, str]:
     """Encuentra el primer operador `<<` fuera de comillas en una línea POSIX y devuelve el estado de comillas final."""
     match: re.Match | None = None
+    in_word = bool(quote)
     i = 0
     while i < len(line):
         ch = line[i]
@@ -3244,18 +3245,26 @@ def _find_heredoc_in_line(line: str, quote: str = "") -> tuple[re.Match | None, 
             if ch == quote:
                 quote = ""
         elif ch == "\\" and i + 1 < len(line):
+            in_word = True
             i += 2
             continue
         elif ch in (_SINGLE, _DOUBLE):
             quote = ch
-        elif ch == "#":
+            in_word = True
+        elif ch == "#" and not in_word:
             break
         elif match is None and line.startswith("<<", i) and not line.startswith("<<<", i):
             found = _HEREDOC_OP.match(line, i)
             if found:
                 match = found
+                in_word = False
                 i = found.end()
                 continue
+            in_word = False
+        elif ch in " \t;&|()<>":
+            in_word = False
+        else:
+            in_word = True
         i += 1
     return match, quote
 

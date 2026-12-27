@@ -478,6 +478,10 @@ class PolicyEvaluationTest(ControllerTestCase):
             self.assertTrue(self.evaluate("run_command", {"command": multiline_single}).allowed)
             multiline_unsafe = '/bin/bash -lc "echo ok\ncat <<EOF\n\\$(sudo rm x)\nEOF"'
             self.assertEqual(self.evaluate("run_command", {"command": multiline_unsafe}).status, "ask")
+            midword_hash = 'echo foo#bar "\ncat <<EOF\n"\nsudo rm x\necho "\nEOF\n"'
+            self.assertEqual([pc.raw for pc in zerochat.parse_shell_commands(midword_hash)],
+                             ['echo foo#bar \ncat <<EOF\n', "sudo rm x", 'echo \nEOF\n'])
+            self.assertEqual(self.evaluate("run_command", {"command": midword_hash}).status, "ask")
             # Comentarios, saltos de línea, &, wrappers, env vars iniciales, basename, if/for y subshells con cd aislado
             self.assertTrue(self.evaluate("run_command", {"command": "PYTHONPATH=. env -u DEBUG time timeout 30 .venv/bin/pytest -q > out.log 2>&1 # ok"}).allowed)
             self.assertTrue(self.evaluate("run_command", {"command": "if test -f a.txt; then cat a.txt; fi\nfor f in a.py b.py; do echo ok; done"}).allowed)
