@@ -43,6 +43,7 @@ Done when: la interfaz web no mantiene ninguna conexión HTTP retenida (`runLong
 - [x] M125-T25 Restringir el aprendizaje global de learn a preferencias personales útiles y transversales. (2026-12-27)
 - [x] M125-T26 Usar Solo nombres por defecto en los catálogos de skills sin preferencia guardada (2026-12-27)
 - [x] M125-T27 Trasladar inicialización, actualización y compactación de proyectos a skills oficiales invocadas desde el panel (2026-12-27)
+- [x] M125-T28 Publicar la versión 12.8.0 en dev, master y PyPI (2026-12-27)
   - Tras T9, repetir sus tres escenarios y capturar avisos de consola. Basta una ejecución terminada en serverRuns para reproducir "[ChatState] Max re-entrant notification passes reached". La lista vacía sirve de control. Conservar las ejecuciones recientes.
   - Seguir el ciclo en js/state.js (notifyListeners, subscribe, isShallowEqual). Al clonar cada instantánea, los objetos de serverRuns cambian de identidad aunque solo se actualice ui. El suscriptor de js/app.js repinta la barra y ejecuta syncTurnControls. En js/ui-composer.js, syncGenerationControls vuelve a llamar a clearGenerationStatus, que escribe otro objeto idle y reinicia el ciclo.
   - Corregir la detección de cambios para que las copias defensivas no provoquen avisos falsos. Preservar el aislamiento de los datos y las notificaciones reentrantes legítimas. Hacer que clearGenerationStatus omita la escritura si todos los campos ya están restablecidos. Mantener el límite de diez pasadas. Evitar comparaciones profundas de todo el estado en cada actualización.
