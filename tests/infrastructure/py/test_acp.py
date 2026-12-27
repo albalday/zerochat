@@ -780,7 +780,7 @@ class AcpRunTest(unittest.TestCase):
         names_dir.mkdir(parents=True)
         (names_dir / "SKILL.md").write_text("---\nname: rapida\ndescription: Solo nombre\n---\n", encoding="utf-8")
         zerochat.save_project_environment(self.ctx.key, {
-            "skillCatalogLevels": {"oculto": "hidden", "solo-nombres": "names"},
+            "skillCatalogLevels": {"oculto": "hidden", "general": "active"},
         })
 
         zerochat.run_acp(self.session(prompt="Tarea con skill", new_id="session_cli_skills", project_mode=False))

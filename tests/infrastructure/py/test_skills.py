@@ -203,6 +203,7 @@ class SkillsDiscoveryTest(unittest.TestCase):
         _write_skill(self.skills_dir, "guion-doble", "---\nname: a--b\ndescription: Mal guion\n---\n")
         _write_skill(self.skills_dir, "sin-desc", "---\nname: sin-desc\ndescription:   \n---\n")
 
+        zerochat.save_project_environment(self.ctx.key, {"skillCatalogLevels": {"general": "active"}})
         result = zerochat.discover_skills(self.ctx)
         self.assertFalse(result["truncated"])
         self.assertEqual([item["name"] for item in result["skills"]], ["alfa", "beta", "zeta-1"])
@@ -242,6 +243,7 @@ class SkillsDiscoveryTest(unittest.TestCase):
         _write_skill(self.skills_dir, "blk-exact", f"---\nname: blk-exact\ndescription: {block_exact}\n---\n")
         _write_skill(self.skills_dir, "blk-over", f"---\nname: blk-over\ndescription: {block_over}\n---\n")
 
+        zerochat.save_project_environment(self.ctx.key, {"skillCatalogLevels": {"general": "active"}})
         res = zerochat.discover_skills(self.ctx)
         by_name = {item["name"]: item for item in res["skills"]}
         self.assertIn("borde-ok", by_name)
@@ -263,6 +265,7 @@ class SkillsDiscoveryTest(unittest.TestCase):
             _write_skill(self.skills_dir / "alfa", f"a-{idx:02d}", f"---\nname: a-{idx:02d}\ndescription: {'a' * 120}\n---\n")
         for idx in range(33):
             _write_skill(self.skills_dir / "beta", f"b-{idx:02d}", f"---\nname: b-{idx:02d}\ndescription: {'b' * 120}\n---\n")
+        zerochat.save_project_environment(self.ctx.key, {"skillCatalogLevels": dict.fromkeys(("general", "alfa", "beta"), "active")})
         probe = zerochat.discover_skills(self.ctx)
         self.assertEqual({c["id"]: c["effectiveMode"] for c in probe["catalogs"]},
                          {"general": "active", "alfa": "active", "beta": "active"})
@@ -483,8 +486,7 @@ class SkillsDiscoveryTest(unittest.TestCase):
         # general agrupa sueltas (<name>) y subcarpeta general/ ([general/<name>]), exponiendo label en skills.
         self.assertEqual(by_name["whatsapp"]["label"], "whatsapp")
         self.assertEqual(by_name["ntfy"]["label"], "ntfy [general/ntfy]")
-        self.assertIn("- whatsapp: Mensajes de WhatsApp", result["block"])
-        self.assertIn("- ntfy [general/ntfy]: Avisos push", result["block"])
+        self.assertIn("`ntfy [general/ntfy]`, `whatsapp`", result["block"])
 
     def test_niveles_por_proyecto_y_colision_con_catalogo_oculto(self):
         _write_skill(self.skills_dir, "personal", "---\nname: personal\ndescription: Skill personal\n---\n")
@@ -493,11 +495,11 @@ class SkillsDiscoveryTest(unittest.TestCase):
         _write_skill(self.skills_dir / "cat-ag", "compartida", "---\nname: compartida\ndescription: Oculta\n---\n")
         _write_skill(self.skills_dir / "cat-sw", "compartida", "---\nname: compartida\ndescription: Visible\n---\n")
 
-        zerochat.save_project_environment(self.ctx.key, {"skillCatalogLevels": {"cat-ag": "hidden", "cat-gen": "names"}})
+        zerochat.save_project_environment(self.ctx.key, {"skillCatalogLevels": {"cat-ag": "hidden", "cat-sw": "active"}})
         sw_res = zerochat.discover_skills(self.ctx)
         sw_cats = {c["id"]: c for c in sw_res["catalogs"]}
         self.assertEqual({k: v["effectiveMode"] for k, v in sw_cats.items()},
-                         {"general": "active", "cat-gen": "names", "cat-sw": "active", "cat-ag": "hidden"})
+                         {"general": "names", "cat-gen": "names", "cat-sw": "active", "cat-ag": "hidden"})
         self.assertEqual(sw_cats["cat-ag"]["skillCount"], 2)
         self.assertNotIn("s-ag", [s["name"] for s in sw_res["skills"]])
         self.assertNotIn("cat-ag", sw_res["block"])
@@ -514,14 +516,14 @@ class SkillsDiscoveryTest(unittest.TestCase):
         updated = set_res["skills"]
         upd_cats = {c["id"]: c for c in updated["catalogs"]}
         self.assertEqual({k: v["level"] for k, v in upd_cats.items()},
-                         {"general": "names", "cat-gen": "active", "cat-sw": "hidden", "cat-ag": "active"})
+                         {"general": "names", "cat-gen": "names", "cat-sw": "hidden", "cat-ag": "active"})
         self.assertIn("- s-ag: Desc cat-ag", updated["block"])
         self.assertIn("**General**\n`personal`", updated["block"])
         self.assertNotIn("cat-sw", updated["block"])
         self.assertNotIn("s-sw", [s["name"] for s in updated["skills"]])
         other = zerochat.SecurityContext(workspace_dir=zerochat.get_no_project_dir().resolve())
         self.assertEqual({c["id"]: c["level"] for c in zerochat.discover_skills(other)["catalogs"]},
-                         dict.fromkeys(upd_cats, "active"))
+                         dict.fromkeys(upd_cats, "names"))
 
     @unittest.skipIf(os.name == "nt", "Windows normaliza los espacios finales")
     def test_ocultar_catalogo_con_espacio_no_cambia_otro(self):
@@ -529,7 +531,7 @@ class SkillsDiscoveryTest(unittest.TestCase):
             _write_skill(self.skills_dir, f"{catalog}/{name}", f"---\nname: {name}\ndescription: Skill\n---\n")
         zerochat.save_project_environment(self.ctx.key, {"skillCatalogLevels": {"ops ": "hidden"}})
         data = zerochat.discover_skills(self.ctx)
-        self.assertEqual({cat["id"]: cat["level"] for cat in data["catalogs"]}, {"ops": "active", "ops ": "hidden"})
+        self.assertEqual({cat["id"]: cat["level"] for cat in data["catalogs"]}, {"ops": "names", "ops ": "hidden"})
         self.assertEqual([skill["name"] for skill in data["skills"]], ["first"])
 
     def test_escaneo_acotado_antes_de_filtrar_y_consulta_aislada(self):
