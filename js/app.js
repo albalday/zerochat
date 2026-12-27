@@ -9,6 +9,7 @@
 
   const {
     ChatStorage: Storage, ChatI18n: I18n, ChatDebug: Debug, ChatState: State,
+    ChatUtils: Utils,
     ChatEngine: Engine, ChatDialogs: Dialogs, ChatConfig: Config,
     ChatProfileRepository: ProfileRepo, ChatProviders: Providers, ChatMCP: MCP,
     ChatUIProject: UIProject, ChatMessageTurns: MessageTurns,
@@ -655,7 +656,13 @@
     );
 
     // La barra muestra las conversaciones del proyecto actual: se repinta al conectar o cambiar de proyecto.
+    const syncTabProject = () => {
+      const mcp = State.get('mcp');
+      const project = mcp.status === 'connected' ? MCP.projectOfDirectory(mcp.serverInfo?.cwd) : '';
+      TabAlert.setProject(Utils.projectName(project));
+    };
     State.subscribe(state => ({ status: state.mcp.status, cwd: state.mcp.status === 'connected' ? state.mcp.serverInfo?.cwd || '' : '' }), () => {
+      syncTabProject();
       renderSidebarChats();
       updateNewTabLink();
       UISettings.syncProjectScopeLabels(elements);
@@ -663,6 +670,7 @@
       UISettings.refreshVisibleSkills(elements);
       UISettings.refreshVisibleInstructions(elements);
     });
+    syncTabProject();
     // Cambios en SQLite fuera de esta pestaña (p. ej. zerochat --prompt u otra pestaña) refrescan el historial.
     State.subscribe(state => state.mcp.conversationsRev, (rev, previousRev) => {
       if (rev && previousRev && rev !== previousRev && !MCP.manager.consumeLocalConversationsRev(rev)) {

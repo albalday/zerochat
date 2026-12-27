@@ -475,14 +475,21 @@ test('Browser UI - abrir nueva pestaña desde el icono usa el proyecto actual', 
     }
   }, async page => {
     await page.waitForFunction(() => window.ChatState.get('mcp').status === 'connected');
+    const appTitle = await page.evaluate(() => window.ChatI18n.t('app_title'));
+    assert.equal(await page.title(), 'a');
     await page.evaluate(() => window.ChatMCP.manager.setProjectDirectory('/repo/b'));
     await page.waitForFunction(() => window.ChatState.get('mcp').serverInfo?.cwd === '/repo/b');
+    assert.equal(await page.title(), 'b');
     assert.match(await page.getAttribute('#btn-sidebar-new-tab', 'href'), /\?project=%2Frepo%2Fb$/);
 
     const [newPage] = await Promise.all([page.context().waitForEvent('page'), page.click('#btn-sidebar-new-tab')]);
     await newPage.waitForFunction(() => window.ChatState?.get('mcp')?.status === 'connected');
     assert.deepEqual(initHeaders, ['/repo/a', '/repo/b']);
     assert.equal(await newPage.evaluate(() => window.ChatState.get('mcp').serverInfo.cwd), '/repo/b');
+    assert.equal(await newPage.title(), 'b');
+    await page.evaluate(() => window.ChatMCP.manager.setProjectDirectory('/home/u/zerochat/general'));
+    await page.waitForFunction(() => window.ChatState.get('mcp').serverInfo?.cwd === '/home/u/zerochat/general');
+    assert.equal(await page.title(), appTitle);
   });
 });
 
