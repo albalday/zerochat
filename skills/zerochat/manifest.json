@@ -1,4 +1,6 @@
 {
+  "chat-history/scripts/history.py": "a550a0f9e78cf405421c9dd216f1533066b41d3a60ee68a67fe447f2cfa4951c",
+  "chat-history/SKILL.md": "2391db671f1b6fd7d6580585f2a88f81b7a42d5695047235d935c7379d5a77a0",
   "learn/SKILL.md": "38456af0b2a0cca36227d7dec0da3ff59c7dfe92321ea9c30144d0d51e7b18e6",
   "ntfy/SKILL.md": "920fe3f73d3afcf08c96b345e10c0c40b021997e75491f53a0b3fd6122c4bc3a",
   "semaphore/scripts/semaphore.py": "4423f30f713833e47242963942595e0da8d03c8d73a927420d350476db888e58",
