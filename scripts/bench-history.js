@@ -14,7 +14,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
-const { createTokenDataDir, waitForServer, freePort } = require('../tests/helpers/backend-env.js');
+const { createTokenDataDir, startServer } = require('../tests/helpers/backend-env.js');
 const { getBrowser, closeGlobalBrowser } = require('../tests/helpers/browser-env.js');
 
 const [conversations = 2000, messagesPerConversation = 20, messageChars = 400] = process.argv.slice(2).map(Number);
@@ -26,16 +26,17 @@ const mb = bytes => `${(bytes / 1048576).toFixed(1)} MB`;
 
 async function main() {
   const dataDir = createTokenDataDir(token);
-  const port = await freePort();
-  const baseUrl = `http://127.0.0.1:${port}`;
-  const server = spawn('python3', [path.join(repoRoot, 'zerochat.py'), '--port', String(port), '--no-browser', '--no-venv'], {
-    cwd: repoRoot,
-    env: { ...process.env, ZEROCHAT_DATA_DIR: dataDir },
-    stdio: ['ignore', 'pipe', 'pipe']
-  });
+  const { baseUrl, serverProc: server } = await startServer(
+    port => spawn('python3', [path.join(repoRoot, 'zerochat.py'), '--port', String(port), '--no-browser', '--no-venv'], {
+      cwd: repoRoot,
+      env: { ...process.env, ZEROCHAT_DATA_DIR: dataDir },
+      stdio: ['ignore', 'pipe', 'pipe']
+    }),
+    token
+  );
+  const port = new URL(baseUrl).port;
   const results = {};
   try {
-    await waitForServer(baseUrl, token, server);
     const rpc = async (method, params = {}) => {
       const response = await fetch(baseUrl, {
         method: 'POST',
@@ -103,7 +104,9 @@ async function main() {
       const elements = {
         sidebarChatsList: document.getElementById('sidebar-chats-list'),
         sidebarSearchInput: document.getElementById('sidebar-search-input'),
-        sidebarProjectFilter: document.getElementById('sidebar-project-filter')
+        sidebarProjectFilter: document.getElementById('sidebar-project-filter'),
+        sidebarHistorySwitch: document.getElementById('sidebar-history-switch'),
+        btnDeleteAllChats: document.getElementById('btn-delete-all-chats')
       };
       const sessions = window.ChatState.get('sessions').list;
       const measure = (view, search) => {
