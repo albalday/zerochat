@@ -1,5 +1,3 @@
-Agent run-file template (agents/template.md — omit conversation_id for a fresh conversation per run; add "controller: true" for a controller agent that launches and supervises others with launch_agent and check_agents):
-```markdown
 ---
 agent: <set>.<role>
 conversation_id: <set>.<role>
@@ -14,4 +12,3 @@ When you finish, your final answer is the only thing whoever launched you receiv
 
 <!-- prompt -->
 Run the scheduled task.
-```

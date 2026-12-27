@@ -32,20 +32,16 @@ function contextResponse(files, cwd, decide) {
   return { status: 'ok', block: 'Bloque devuelto por el servidor' };
 }
 
-function mockTemplateFetch() {
-  const templatesDir = path.resolve(__dirname, '../../templates/project');
-  mock.method(globalThis, 'fetch', async url => {
-    const prefix = 'templates/project/';
-    if (!String(url).startsWith(prefix)) return { ok: false, status: 404, text: async () => '' };
-    const filePath = path.join(templatesDir, String(url).slice(prefix.length));
-    return { ok: true, status: 200, text: async () => fs.readFileSync(filePath, 'utf-8') };
-  });
+function assertProjectSkill(prompt, name) {
+  const relative = `skills/zerochat/${name}/SKILL.md`;
+  assert.ok(prompt.includes(`~/zerochat/${relative}`));
+  assert.ok(fs.existsSync(path.resolve(__dirname, '../..', relative)));
+  assert.match(prompt, /Project root: "\/repo"/);
 }
 
 function createHarness({ config = {}, connected = true, cwd = '/repo', files = {}, approval = false, readTool = true, writeTool = true, directoryError = null, authorize = null, realSecurity = false, snapshot = null } = {}) {
   // Un caso puede crear varios arneses: se restaura antes para no apilar sustituciones.
   mock.restoreAll();
-  mockTemplateFetch();
   ChatState.set('mcp', connected ? { status: 'connected', serverInfo: { cwd } } : { status: 'disconnected', serverInfo: null });
   ChatState.setProjectContext({ cwd: '', status: 'disabled' });
   MCP.manager.projectSnapshot = snapshot ? { cwd, data: snapshot } : null;
@@ -215,9 +211,8 @@ test('ProjectContext.initialize - tras confirmar concede solo .zerochat y envía
   assert.deepEqual(log.confirms, [{ cwd: '/repo', rule: 'RW:./.zerochat' }]);
   assert.equal(log.conversations, 1);
   assert.equal(log.prompts.length, 1);
-  assert.match(log.prompts[0], /^Use (Spanish|English) for all messages to the user/);
-  assert.match(log.prompts[0], /git init/);
-  assert.match(log.prompts[0], /directory at \/repo/);
+  assertProjectSkill(log.prompts[0], 'project-init');
+  assert.match(log.prompts[0], /type software/);
 
   const agentHarness = createHarness();
   await agentHarness.context.refresh();
@@ -225,12 +220,8 @@ test('ProjectContext.initialize - tras confirmar concede solo .zerochat y envía
   const agentResult = await agentHarness.context.initialize({ ...agentInit.callbacks, template: 'agent' });
   assert.deepEqual(agentResult, { ok: true, rule: 'RW:./.zerochat' });
   assert.equal(agentInit.log.prompts.length, 1);
-  assert.match(agentInit.log.prompts[0], /^Use (Spanish|English) for all messages to the user/);
-  assert.match(agentInit.log.prompts[0], /Initialize project mode for the directory at \/repo/);
-  assert.match(agentInit.log.prompts[0], /zerochat --run-file/);
-  // La base de normas es la misma en los dos modos: remitir los ficheros de otros agentes a AGENTS.md.
-  assert.match(agentInit.log.prompts[0], /in CLAUDE\.md use the line `@AGENTS\.md`/);
-  assert.match(agentInit.log.prompts[0], /agents\/README\.md/);
+  assertProjectSkill(agentInit.log.prompts[0], 'project-init');
+  assert.match(agentInit.log.prompts[0], /type agent/);
 });
 
 test('ProjectContext.initialize - cancelar, cambiar de estado o sin herramientas/missing no concede permisos', async () => {
@@ -325,18 +316,7 @@ test('ProjectContext.updateRules - tras confirmar pide sincronizar task.py, AGEN
   assert.deepEqual(result, { ok: true });
   assert.deepEqual(confirmations, [{ cwd: '/repo', name: 'repo' }]);
   assert.equal(conversationStarted, true);
-  const prompt = prompts[0];
-  assert.match(prompt, /Update the ZeroChat project rules of the repository at \/repo/);
-  // Lleva lo actual de ZeroChat: el script, la sección de memoria, la referencia del modo agentes y sus plantillas.
-  const taskScript = fs.readFileSync(path.join(__dirname, '../../templates/project/task.py'), 'utf8');
-  assert.ok(prompt.includes(taskScript.trim().split('\n')[0]), 'Incluye el task.py actual');
-  assert.ok(prompt.includes(ProjectContext.MEMORY_SECTION_TEMPLATE.trim().split('\n')[0]), 'Incluye la sección de memoria actual');
-  assert.match(prompt, /launch_agent/);
-  // Un proyecto sin agents/ puede añadir la extensión de agentes, con la misma base que el arranque.
-  assert.match(prompt, /ask the user whether this project should also run ZeroChat agents/);
-  assert.match(prompt, /agents\/README\.md`: create it with exactly the agents reference below/);
-  assert.doesNotMatch(prompt, /\{\{[A-Z_]+\}\}/, 'Sin marcadores sin rellenar');
-  assert.match(prompt, /Nothing is written until the user approves/);
+  assertProjectSkill(prompts[0], 'project-update');
 
   assert.deepEqual(await context.updateRules({ askConfirmation: () => false, sendPrompt: () => { throw new Error('no debe enviar'); } }), { ok: false, reason: 'cancelled' });
   let busy = false;
@@ -366,7 +346,7 @@ test('ProjectContext.compact - lanza el prompt tras confirmación y respeta canc
   assert.deepEqual(result, { ok: true });
   assert.deepEqual(confirmations, [{ cwd: '/repo', name: 'repo' }]);
   assert.equal(conversationStarted, true);
-  assert.match(prompts[0], /Perform project memory housekeeping/);
+  assertProjectSkill(prompts[0], 'project-compact');
 
   assert.deepEqual(await context.compact({ askConfirmation: () => false, sendPrompt: () => { throw new Error('no debe enviar'); } }), { ok: false, reason: 'cancelled' });
   let busy = false;

@@ -1,7 +1,6 @@
 import io
 import json
 import os
-import re
 import shutil
 import sqlite3
 import stat
@@ -278,9 +277,7 @@ class ServerRunsInfrastructureTest(unittest.TestCase):
         self.assertFalse(zerochat._rpc_prompt({}, prompt_only)[0]["subagents"])
 
     def test_la_plantilla_de_agente_del_modo_agentes_es_un_run_file_valido(self):
-        # agents/template.md de templates/project/agents-templates.txt, con sus marcadores rellenos como haría el modelo.
-        templates = (ZEROCHAT_PY.parent / "templates" / "project" / "agents-templates.txt").read_text(encoding="utf-8")
-        block = re.search(r"agents/template\.md[^\n]*\n```markdown\n(.*?)```", templates, re.S).group(1)
+        block = (ZEROCHAT_PY.parent / "skills/zerochat/project-init/template.md").read_text(encoding="utf-8")
         request = zerochat.parse_run_request(block.replace("<set>.<role>", "informes.diario").replace("<role>", "diario").encode())
         self.assertEqual((request["agent"], request["conversation_id"], request["prompt"]), ("informes.diario", "informes.diario", "Run the scheduled task."))
         self.assertTrue(request["systemDataPrompt"].startswith("You are the diario agent"), "El manual va tras la cabecera, sin marca")

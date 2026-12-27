@@ -19,9 +19,9 @@ test('ProjectContext.computeStatus - resuelve cada estado según configuración,
   assert.equal(ProjectContext.computeStatus(), 'disabled');
 });
 
-test('ProjectContext - templates/project/task.py mantiene paridad exacta con .zerochat/task.py', () => {
+test('ProjectContext - skills/zerochat/project-init/task.py mantiene paridad exacta con .zerochat/task.py', () => {
   const diskPath = path.resolve(__dirname, '../../.zerochat/task.py');
-  const templatePath = path.resolve(__dirname, '../../templates/project/task.py');
+  const templatePath = path.resolve(__dirname, '../../skills/zerochat/project-init/task.py');
   assert.equal(fs.readFileSync(templatePath, 'utf-8').trim(), fs.readFileSync(diskPath, 'utf-8').trim());
 });
 

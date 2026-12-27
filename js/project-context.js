@@ -18,175 +18,25 @@
 
   const { resolveDep, projectName } = Utils;
 
-  const RULES_FILE = 'AGENTS.md';
   const MEMORY_DIR = '.zerochat';
   const STATE_FILE = `${MEMORY_DIR}/state.md`;
   const PLAN_FILE = `${MEMORY_DIR}/plan.md`;
   const LOG_FILE = `${MEMORY_DIR}/log.md`;
-  const ARCHIVE_DIR = `${MEMORY_DIR}/archive`;
-  const TASK_HELPER_FILE = `${MEMORY_DIR}/task.py`;
-  const MEMORY_SECTION_TITLE = 'Project memory';
   const READ_TOOL = 'read_file';
   const WRITE_TOOL = 'write_file';
-
-  // Sección de AGENTS.md: la leen todos los agentes, así que no nombra herramientas de ZeroChat.
-  const MEMORY_SECTION_TEMPLATE = `## ${MEMORY_SECTION_TITLE}
-
-Rules for agents go in this file; if details live in other docs, link them from here.
-
-Every agent working in this repository keeps the project memory up to date:
-
-- \`${STATE_FILE}\`: current milestone and next task. Read it before starting work. Keep it under 30 lines.
-- \`${PLAN_FILE}\`: active milestones and their tasks, plus the last 2–3 closed milestone headers. Read the current milestone section before starting its next task.
-- \`${LOG_FILE}\`: active architectural invariants and system truths, one line each. Read it before designing changes or touching a subsystem so you do not break active contracts.
-- \`${ARCHIVE_DIR}/\` (\`M<n>.md\` and \`log_M<a>-M<b>.md\`): plan sections of closed milestones and rotated decision logs. Search them; do not read them in full.
-
-Use \`python3 ${TASK_HELPER_FILE}\` for daily updates instead of editing these files by hand:
-- \`python3 ${TASK_HELPER_FILE} status\`: print \`${STATE_FILE}\`.
-- \`python3 ${TASK_HELPER_FILE} add-task M<n> "Short description"\`: append the next numbered task to milestone \`M<n>\` before starting unscheduled work.
-- \`python3 ${TASK_HELPER_FILE} done <TASK_ID> [-d "Decision text"] [-n <NEXT_TASK>] [--drop "reason"]\`: mark \`<TASK_ID>\` done (or dropped), optionally append a decision (\`YYYY-MM-DD Mn-Dm ...\`) to \`${LOG_FILE}\`, and update \`${STATE_FILE}\` (auto-detecting the next pending task if \`-n\` is omitted).
-- \`python3 ${TASK_HELPER_FILE} next <TASK>\`: manually set the next task in \`${STATE_FILE}\`.
-
-Only edit files by hand if Python is unavailable, and never rewrite ${PLAN_FILE} or ${LOG_FILE} as a whole (edit or append single lines: \`- [ ] M2-T3 Short description\` / \`- [x] M2-T3 Short description (YYYY-MM-DD)\` / \`(dropped: reason)\`). Never renumber or reuse an ID.
-
-Right after finishing each task, before starting the next one, run \`task.py done\`. Omit \`-d\` by default: routine code changes, bugfixes, refactors, test updates, or opening/closing milestones do not go in ${LOG_FILE}. Pass \`-d\` only when the task establishes a system invariant, a cross-layer or security contract, an explicitly accepted risk, or why an alternative was rejected ("why not X"); if it replaces an older decision, start with \`Supersedes Mn-Dm: ...\` (keep \`Mn-Dm\` until the next compaction).
-
-Ask the user before closing a milestone or adding a new one. Every milestone has a Goal and a Done when line.
-When the user confirms a milestone is closed: move its section from ${PLAN_FILE} to \`${ARCHIVE_DIR}/M<n>.md\` (move, never delete), leave \`## M<n> Title: closed YYYY-MM-DD\` in ${PLAN_FILE} and update ${STATE_FILE}.
-Compact ${LOG_FILE} and older closed milestone headers in ${PLAN_FILE} only when asked by the user: archive closed-milestone decisions verbatim to \`${ARCHIVE_DIR}/log_M<a>-M<b>.md\` before removing superseded or routine ones from ${LOG_FILE}, and keep open-milestone decisions in ${LOG_FILE}.
-`;
-
-  const PLAN_TEMPLATE = `# Plan
-
-## M1 <Milestone title>
-Goal: <one line>
-Done when: <acceptance criteria>
-- [ ] M1-T1 <task>
-
-## M2 <Next milestone title>
-Goal: <one line>
-`;
-
-  const LOG_TEMPLATE = `# Decision log
-
-`;
-
-  const STATE_TEMPLATE = `# Current state
-- Milestone: M1 <title>
-- Next task: M1-T1 <task>
-- Last updated: YYYY-MM-DD
-`;
 
   const SUMMARIZER_PROJECT_ADDENDUM = `Project mode is active. Add a final section "Pending project records" listing task status changes (by task ID), plan changes and decisions from the dialogue that were not confirmed as written to ${PLAN_FILE}, ${LOG_FILE} or ${STATE_FILE}. Write "none" if there are none.`;
 
   const getI18n = () => resolveDep('ChatI18n', './i18n.js');
 
-  function formatLanguageInstruction(language) {
-    const code = String(language || getI18n().getLanguage() || 'en').toLowerCase();
-    const label = code.startsWith('es') ? 'Spanish' : 'English';
-    return `Use ${label} for all messages to the user and for all project files you create or update (titles, objectives, rules, agent definitions, milestones, and tasks; keep the "## ${MEMORY_SECTION_TITLE}" heading and commands intact).`;
-  }
-
-  async function loadTemplate(name) {
-    const response = await fetch(`templates/project/${name}`);
-    if (!response.ok) throw new Error(`Could not load project template ${name} (HTTP ${response.status}).`);
-    return response.text();
-  }
-
-  function renderTemplate(template, vars) {
-    return String(template).replace(/\{\{([A-Z0-9_]+)\}\}/g, (match, key) => (
-      Object.prototype.hasOwnProperty.call(vars, key) ? vars[key] : match
-    ));
-  }
-
-  // Línea de la sección «Agents» de AGENTS.md que remite al contrato de agents/README.md (arranque y actualización).
-  const AGENTS_RULES_LINE = 'The ZeroChat run contract, the credential and browser rules and the conventions of this project\'s agents are in `agents/README.md`: read it before creating, changing or launching an agent.';
-
-  function baseTemplateVars(cwd, language) {
-    return {
-      CWD: cwd,
-      AGENTS_RULES_LINE,
-      LANGUAGE_INSTRUCTION: formatLanguageInstruction(language),
-      RULES_FILE,
-      MEMORY_DIR,
-      STATE_FILE,
-      PLAN_FILE,
-      LOG_FILE,
-      ARCHIVE_DIR,
-      TASK_HELPER_FILE,
-      MEMORY_SECTION_TITLE,
-      WRITE_TOOL,
-      MEMORY_SECTION_TEMPLATE,
-      PLAN_TEMPLATE,
-      LOG_TEMPLATE,
-      STATE_TEMPLATE
-    };
-  }
-
-  /**
-   * Extensión de agentes de las normas: qué pedir (crear agents/README.md, sus plantillas y la sección «Agents» de
-   * AGENTS.md) y el material que se copia (el contrato de agents/README.md y las plantillas agents/template.*).
-   */
-  async function agentExtension(vars) {
-    const [setupRaw, readmeRaw, templatesRaw] = await Promise.all([
-      loadTemplate('agents-setup.txt'),
-      loadTemplate('agents-readme.md'),
-      loadTemplate('agents-templates.txt')
-    ]);
-    return {
-      instructions: renderTemplate(setupRaw, vars).trimEnd(),
-      material: `Agents reference (agents/README.md):\n\`\`\`markdown\n${renderTemplate(readmeRaw, vars)}\`\`\`\n\n${renderTemplate(templatesRaw, vars).trim()}`
-    };
-  }
-
-  /** Prompt de arranque: la base de normas de todo proyecto y, en uno de agentes, su extensión. */
-  async function composeBootstrapPrompt(cwd, mode, language) {
-    const vars = baseTemplateVars(cwd, language);
-    const [commonRaw, baseRaw, agents, taskScript] = await Promise.all([
-      loadTemplate('bootstrap-common.txt'),
-      loadTemplate('rules-base.txt'),
-      mode === 'agent' ? agentExtension(vars) : null,
-      loadTemplate('task.py')
-    ]);
-    const base = renderTemplate(baseRaw, vars).trimEnd();
-    return renderTemplate(commonRaw, {
-      ...vars,
-      MODE_INSTRUCTIONS: agents ? `${base}\n${agents.instructions}` : base,
-      MODE_TEMPLATES: agents ? agents.material : '',
-      TASK_SCRIPT_TEMPLATE: taskScript
-    }).trim();
-  }
-
-  function buildBootstrapPrompt(cwd, language) {
-    return composeBootstrapPrompt(cwd, 'default', language);
-  }
-
-  function buildAgentBootstrapPrompt(cwd, language) {
-    return composeBootstrapPrompt(cwd, 'agent', language);
-  }
-
-  /**
-   * Prompt de «Actualizar normas»: task.py, la sección estándar de AGENTS.md y, en proyectos de agentes, agents/README.md
-   * y sus plantillas; en uno sin agents/, ofrece añadir la extensión de agentes.
-   */
-  async function buildUpdateRulesPrompt(cwd, language) {
-    const vars = baseTemplateVars(cwd, language);
-    const [raw, agents, taskScript] = await Promise.all([
-      loadTemplate('update-rules.txt'),
-      agentExtension(vars),
-      loadTemplate('task.py')
-    ]);
-    return renderTemplate(raw, {
-      ...vars,
-      AGENT_SETUP: agents.instructions,
-      MODE_TEMPLATES: agents.material,
-      TASK_SCRIPT_TEMPLATE: taskScript
-    }).trim();
-  }
-
-  async function buildCompactPrompt(cwd) {
-    const raw = await loadTemplate('compact.txt');
-    return renderTemplate(raw, baseTemplateVars(cwd)).trim();
+  function projectSkillPrompt(skill, cwd, task) {
+    const language = getI18n().getLanguage().toLowerCase().startsWith('es') ? 'Spanish' : 'English';
+    return [
+      `Read ~/zerochat/skills/zerochat/${skill}/SKILL.md with read_file and follow it to ${task}.`,
+      `Project root: ${JSON.stringify(cwd)}.`,
+      `Use ${language} for replies and project text. Keep the "## Project memory" heading and commands intact.`,
+      'If the skill is unavailable, stop and explain. Wait for my approval of the proposal before writing.'
+    ].join('\n');
   }
 
   function buildPromptBlock(project) {
@@ -309,8 +159,8 @@ Goal: <one line>
       }
       await getSecurity().addDirectoryRule(rule);
       if (typeof startConversation === 'function') await startConversation();
-      const prompt = await (template === 'agent' ? buildAgentBootstrapPrompt(cwd) : buildBootstrapPrompt(cwd));
-      await sendPrompt(prompt);
+      const mode = template === 'agent' ? 'agent' : 'software';
+      await sendPrompt(projectSkillPrompt('project-init', cwd, `initialize project mode for a project of type ${mode}`));
       return { ok: true, rule };
     }
 
@@ -365,8 +215,7 @@ Goal: <one line>
         return { ok: false, reason: 'state-changed' };
       }
       if (typeof startConversation === 'function') await startConversation();
-      const prompt = await buildCompactPrompt(cwd);
-      await sendPrompt(prompt);
+      await sendPrompt(projectSkillPrompt('project-compact', cwd, 'simplify project memory'));
       return { ok: true };
     }
 
@@ -386,7 +235,7 @@ Goal: <one line>
         return { ok: false, reason: 'state-changed' };
       }
       if (typeof startConversation === 'function') await startConversation();
-      await sendPrompt(await buildUpdateRulesPrompt(cwd));
+      await sendPrompt(projectSkillPrompt('project-update', cwd, 'update project rules'));
       return { ok: true };
     }
 
@@ -497,17 +346,9 @@ Goal: <one line>
   const defaultContext = createProjectContext();
 
   return {
-    MEMORY_SECTION_TEMPLATE,
-    PLAN_TEMPLATE,
-    LOG_TEMPLATE,
-    STATE_TEMPLATE,
     SUMMARIZER_PROJECT_ADDENDUM,
     computeStatus,
     buildPromptBlock,
-    buildBootstrapPrompt,
-    buildAgentBootstrapPrompt,
-    buildCompactPrompt,
-    buildUpdateRulesPrompt,
     refresh: defaultContext.refresh,
     refreshSkills: defaultContext.refreshSkills,
     turnContext: defaultContext.turnContext,

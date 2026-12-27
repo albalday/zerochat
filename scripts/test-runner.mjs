@@ -231,7 +231,7 @@ export function selectChangedFiles(changed) {
     if (f === 'zerochat.py' || f.startsWith('py/')) {
       levelsToRun.add('architecture');
     }
-    if (f.startsWith('templates/')) {
+    if (f.startsWith('skills/zerochat/project-')) {
       levelsToRun.add('unit');
       levelsToRun.add('integration');
       levelsToRun.add('infrastructure');
