@@ -786,7 +786,7 @@
       syncServerRunBannerToggle(bannerEl, toggleBtn, stepEl, entry.stepText, entry.collapsed);
     };
 
-    if (!ended) scrollToBottom(messagesList);
+    scrollToBottom(messagesList);
     return wrapper;
   }
 
