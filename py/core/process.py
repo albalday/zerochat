@@ -23,19 +23,27 @@ replace_path = sys.path and sys.path[0] == ""
 if replace_path:
     sys.path.pop(0)
 
-from importlib.util import module_from_spec, spec_from_file_location
+from importlib.machinery import SourceFileLoader
+from importlib.util import cache_from_source, module_from_spec, spec_from_loader
+from os import unlink
 from os.path import dirname
 
 path = sys.argv[1]
 sys.argv[:2] = [path]
 if replace_path:
     sys.path.insert(0, dirname(path))
-spec = spec_from_file_location("__main__", path)
+loader = SourceFileLoader("__main__", path)
+spec = spec_from_loader("__main__", loader)
 try:
-    code = spec.loader.get_code(spec.name)
-except (EOFError, ImportError, ValueError):
+    code = loader.get_code(spec.name)
+except (EOFError, ImportError, ValueError, TypeError, SystemError):
     # Una caché con cabecera válida pero bytecode dañado puede fallar al deserializar.
-    code = compile(spec.loader.get_data(path), path, "exec", dont_inherit=True)
+    try:
+        unlink(cache_from_source(path))
+    except (NotImplementedError, OSError):
+        code = compile(loader.get_data(path), path, "exec", dont_inherit=True)
+    else:
+        code = loader.get_code(spec.name)
 module = module_from_spec(spec)
 sys.modules[spec.name] = module
 exec(code, vars(module))

@@ -16,3 +16,4 @@ Goal: Reducir el pico de RAM y el tiempo de arranque de los procesos hijos de Ze
 
 Done when: Conversaciones, run-file y MCP reutilizan la caché de CPython y arrancan desde el fuente cuando no es usable.
 - [x] M126-T1 Reuse cached backend bytecode for conversation, run-file and MCP subprocesses (2026-12-28)
+- [x] M126-T2 Harden child bytecode bootstrap fallback and extensionless paths (2026-12-28)
