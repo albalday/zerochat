@@ -599,6 +599,67 @@ def search_conversations(query: str) -> list[str]:
         return sorted(matches)
 
 
+def get_conversation_header(session_id: str) -> dict | None:
+    """Cabecera de una conversación sin leer sus mensajes; None si no existe."""
+    clean_id = _validate_conversation_id(session_id)
+    with open_storage() as conn:
+        row = conn.execute("SELECT * FROM conversations WHERE id = ?;", (clean_id,)).fetchone()
+        return _row_to_conversation_header(row) if row else None
+
+
+def conversation_has_continuable_turn(session_id: str) -> bool:
+    """True si la conversación tiene al menos un mensaje user o tool que continuar sin prompt nuevo."""
+    clean_id = _validate_conversation_id(session_id)
+    with open_storage() as conn:
+        row = conn.execute(
+            "SELECT 1 FROM messages WHERE conversation_id = ? AND role IN ('user', 'tool') LIMIT 1;",
+            (clean_id,),
+        ).fetchone()
+        return row is not None
+
+
+def get_conversation_last_message(session_id: str) -> dict | None:
+    """El último mensaje guardado de una conversación, o None si no existe o no tiene mensajes."""
+    clean_id = _validate_conversation_id(session_id)
+    with open_storage() as conn:
+        row = conn.execute(
+            "SELECT * FROM messages WHERE conversation_id = ? ORDER BY position DESC LIMIT 1;",
+            (clean_id,),
+        ).fetchone()
+        return _row_to_message(row) if row else None
+
+
+def get_conversation_first_user_content(session_id: str) -> str:
+    """Contenido del primer mensaje user de la conversación, o cadena vacía si no hay ninguno."""
+    clean_id = _validate_conversation_id(session_id)
+    with open_storage() as conn:
+        row = conn.execute(
+            "SELECT content FROM messages WHERE conversation_id = ? AND role = 'user' ORDER BY position ASC LIMIT 1;",
+            (clean_id,),
+        ).fetchone()
+        return str(row["content"]) if row and isinstance(row["content"], str) else ""
+
+
+@contextlib.contextmanager
+def iter_conversation_messages_reversed(
+    session_id: str,
+    *,
+    start_pos: int = 0,
+    end_pos: int | None = None,
+):
+    """Itera sobre los mensajes en [start_pos, end_pos) del más reciente al más antiguo sin cargar todo el historial."""
+    clean_id = _validate_conversation_id(session_id)
+    clauses = ["conversation_id = ?", "position >= ?"]
+    params: list[object] = [clean_id, max(0, start_pos)]
+    if end_pos is not None:
+        clauses.append("position < ?")
+        params.append(end_pos)
+    query = f"SELECT * FROM messages WHERE {' AND '.join(clauses)} ORDER BY position DESC;"  # noqa: S608
+    with open_storage() as conn:
+        cursor = conn.execute(query, tuple(params))
+        yield (_row_to_message(row) for row in cursor)
+
+
 def get_conversation(session_id: str, after_position: int | None = None, expected_prev_id: str | None = None) -> dict | None:
     """Recupera una conversación con sus mensajes ordenados por posición.
     Con after_position > 0 y expected_prev_id coincidente con el mensaje en after_position - 1,

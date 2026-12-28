@@ -26,7 +26,7 @@ from storage.db import (
     _validate_conversation_id,
     get_conversation_launch,
     delete_orphan_run_states,
-    get_conversation,
+    get_conversation_header,
     get_general_profile,
     get_general_profile_by_name,
     get_run_state,
@@ -161,7 +161,7 @@ def _run_target(params: dict) -> tuple[str, dict, str, str]:
     if not isinstance(conv_id, str) or not conv_id.strip():
         raise ValueError("conversation_id requerido.")
     clean_conv_id = _validate_conversation_id(conv_id)
-    conv = get_conversation(clean_conv_id)
+    conv = get_conversation_header(clean_conv_id)
     if conv is None:
         raise ValueError(f"Conversación '{clean_conv_id}' no encontrada.")
     # Una conversación de agente se reanuda con el perfil de su lanzamiento, no con el que pida la interfaz.

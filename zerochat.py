@@ -62,7 +62,7 @@ import venv
 import webbrowser
 import zlib
 from collections import deque
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, field
 from email.header import Header
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -5328,6 +5328,67 @@ def search_conversations(query: str) -> list[str]:
         return sorted(matches)
 
 
+def get_conversation_header(session_id: str) -> dict | None:
+    """Cabecera de una conversación sin leer sus mensajes; None si no existe."""
+    clean_id = _validate_conversation_id(session_id)
+    with open_storage() as conn:
+        row = conn.execute("SELECT * FROM conversations WHERE id = ?;", (clean_id,)).fetchone()
+        return _row_to_conversation_header(row) if row else None
+
+
+def conversation_has_continuable_turn(session_id: str) -> bool:
+    """True si la conversación tiene al menos un mensaje user o tool que continuar sin prompt nuevo."""
+    clean_id = _validate_conversation_id(session_id)
+    with open_storage() as conn:
+        row = conn.execute(
+            "SELECT 1 FROM messages WHERE conversation_id = ? AND role IN ('user', 'tool') LIMIT 1;",
+            (clean_id,),
+        ).fetchone()
+        return row is not None
+
+
+def get_conversation_last_message(session_id: str) -> dict | None:
+    """El último mensaje guardado de una conversación, o None si no existe o no tiene mensajes."""
+    clean_id = _validate_conversation_id(session_id)
+    with open_storage() as conn:
+        row = conn.execute(
+            "SELECT * FROM messages WHERE conversation_id = ? ORDER BY position DESC LIMIT 1;",
+            (clean_id,),
+        ).fetchone()
+        return _row_to_message(row) if row else None
+
+
+def get_conversation_first_user_content(session_id: str) -> str:
+    """Contenido del primer mensaje user de la conversación, o cadena vacía si no hay ninguno."""
+    clean_id = _validate_conversation_id(session_id)
+    with open_storage() as conn:
+        row = conn.execute(
+            "SELECT content FROM messages WHERE conversation_id = ? AND role = 'user' ORDER BY position ASC LIMIT 1;",
+            (clean_id,),
+        ).fetchone()
+        return str(row["content"]) if row and isinstance(row["content"], str) else ""
+
+
+@contextlib.contextmanager
+def iter_conversation_messages_reversed(
+    session_id: str,
+    *,
+    start_pos: int = 0,
+    end_pos: int | None = None,
+):
+    """Itera sobre los mensajes en [start_pos, end_pos) del más reciente al más antiguo sin cargar todo el historial."""
+    clean_id = _validate_conversation_id(session_id)
+    clauses = ["conversation_id = ?", "position >= ?"]
+    params: list[object] = [clean_id, max(0, start_pos)]
+    if end_pos is not None:
+        clauses.append("position < ?")
+        params.append(end_pos)
+    query = f"SELECT * FROM messages WHERE {' AND '.join(clauses)} ORDER BY position DESC;"  # noqa: S608
+    with open_storage() as conn:
+        cursor = conn.execute(query, tuple(params))
+        yield (_row_to_message(row) for row in cursor)
+
+
 def get_conversation(session_id: str, after_position: int | None = None, expected_prev_id: str | None = None) -> dict | None:
     """Recupera una conversación con sus mensajes ordenados por posición.
     Con after_position > 0 y expected_prev_id coincidente con el mensaje en after_position - 1,
@@ -9414,9 +9475,8 @@ def take_fallback(session: RunSession) -> bool:
     if profile_data is None:
         return False
     target = session.conversation_id or session.new_conversation_id
-    stored = get_conversation(target) if target else None
-    history = stored.get("history") if isinstance(stored, dict) else None
-    saved_turn = bool(history) and history[-1].get("role") == "user"
+    last_message = get_conversation_last_message(target) if target else None
+    saved_turn = bool(last_message and last_message.get("role") == "user")
     with session.lock:
         session.profile = session.used_profile = profile_data["name"]
         session.profile_data = profile_data
@@ -14355,7 +14415,7 @@ def _run_target(params: dict) -> tuple[str, dict, str, str]:
     if not isinstance(conv_id, str) or not conv_id.strip():
         raise ValueError("conversation_id requerido.")
     clean_conv_id = _validate_conversation_id(conv_id)
-    conv = get_conversation(clean_conv_id)
+    conv = get_conversation_header(clean_conv_id)
     if conv is None:
         raise ValueError(f"Conversación '{clean_conv_id}' no encontrada.")
     # Una conversación de agente se reanuda con el perfil de su lanzamiento, no con el que pida la interfaz.
@@ -16038,7 +16098,7 @@ def _inline_request(fields: dict, prompt: str | None) -> dict:
 def _default_agent(conversation_id: str | None) -> str:
     """El agente de un lanzamiento en línea sin agent: el de la conversación que continúa o, si es nueva, sub.<fecha y
     hora> para que cada subagente suelto quede con un nombre propio en el historial."""
-    conv = get_conversation(conversation_id) if isinstance(conversation_id, str) and conversation_id.strip() else None
+    conv = get_conversation_header(conversation_id) if isinstance(conversation_id, str) and conversation_id.strip() else None
     return conv["agent"] if conv and conv.get("agent") else time.strftime("sub.%Y%m%d-%H%M%S")
 
 
@@ -16101,7 +16161,7 @@ def _target_conversation(conv_id: str | None, agent: str, target: SecurityContex
         return None
     if conv_id == own_id:
         raise ValueError("A controller cannot launch its own conversation.")
-    conv = get_conversation(conv_id)
+    conv = get_conversation_header(conv_id)
     if conv is None:
         return None
     if (conv.get("project") or "") != conversation_project(target) or conv.get("agent") != agent:
@@ -16143,7 +16203,7 @@ def _launch(request: dict, prompt: str | None, target: SecurityContext, own_id: 
     if "prompt" not in request and conv is None:
         raise ValueError("The conversation does not exist yet: give prompt to start it.")
     # Lo mismo que comprobaría --run-file al arrancar, pero antes de lanzar: el controlador lo sabe al momento.
-    if "prompt" not in request and not any(m.get("role") in ("user", "tool") for m in conv.get("history") or []):
+    if "prompt" not in request and not conversation_has_continuable_turn(conv_id):
         raise ValueError(f"The conversation {conv_id} has no turn to continue: give prompt.")
     # Continuar en línea una conversación existente conserva el lanzamiento guardado (manual, perfil,
     # razonamiento y límites) salvo lo que la llamada sobreescriba de forma explícita.
@@ -18437,9 +18497,9 @@ def _describe(tool: str, args: dict) -> str:
     return f"{tool} {detail}".strip()
 
 
-def _task(session: RunSession, history: list[dict], pending: dict | None) -> tuple[str | None, bool, bool]:
+def _task(session: RunSession, last_message: dict | None, pending: dict | None) -> tuple[str | None, bool, bool]:
     """(lo que se le pide al agente, si es un mensaje nuevo del usuario que hay que añadir al historial, si viene del
-    último mensaje de history). Tras una pausa, la decisión de la persona; sin prompt, el último mensaje del usuario,
+    último mensaje guardado). Tras una pausa, la decisión de la persona; sin prompt, el último mensaje del usuario,
     que la interfaz ya guardó."""
     if isinstance(session.prompt, str) and session.prompt.strip():
         return session.prompt, True, False
@@ -18449,35 +18509,41 @@ def _task(session: RunSession, history: list[dict], pending: dict | None) -> tup
             return f"The user approved this action: {call}. Run it now and carry on with the task.", False, False
         return f"The user denied this action: {call}. Do not run it; carry on with the rest of the task or explain what you could not do.", False, False
     # Sin prompt, la tarea es el mensaje del usuario que la interfaz guardó al final; uno ya respondido no se repite.
-    last = history[-1] if history else None
-    if (last and last.get("role") == "user" and not last.get("_toolEvidence")
-            and isinstance(last.get("content"), str) and last["content"].strip()):
-        return last["content"], False, True
+    if (last_message and last_message.get("role") == "user" and not last_message.get("_toolEvidence")
+            and isinstance(last_message.get("content"), str) and last_message["content"].strip()):
+        return last_message["content"], False, True
     return None, False, False
 
 
-def history_transcript(messages: list[dict]) -> str:
-    """La conversación que el agente no vio, como texto: los mensajes del usuario y las respuestas finales del
-    asistente (sin herramientas, resultados ni razonamiento), los más recientes hasta ACP_HISTORY_MAX_CHARS."""
-    entries = []
-    for message in messages:
-        content = message.get("content")
-        if (message.get("role") not in ("user", "assistant") or message.get("_toolEvidence") or message.get("cliCommand")
-                or not isinstance(content, str) or not content.strip()):
+def _transcript_entry(message: dict) -> str | None:
+    content = message.get("content")
+    if (message.get("role") not in ("user", "assistant") or message.get("_toolEvidence") or message.get("cliCommand")
+            or not isinstance(content, str) or not content.strip()):
+        return None
+    text = content.strip()
+    if len(text) > ACP_HISTORY_MESSAGE_MAX_CHARS:
+        text = text[:ACP_HISTORY_MESSAGE_MAX_CHARS] + " […]"
+    return f"{'User' if message['role'] == 'user' else 'Assistant'}: {text}"
+
+
+def history_transcript(reversed_messages: Iterable[dict]) -> str:
+    """La conversación que el agente no vio, como texto: recorre `reversed_messages` del más reciente al más antiguo
+    y conserva solo mensajes del usuario y respuestas finales del asistente hasta ACP_HISTORY_MAX_CHARS."""
+    kept: list[str] = []
+    size = 0
+    omitted_any = False
+    for message in reversed_messages:
+        entry = _transcript_entry(message)
+        if entry is None:
             continue
-        text = content.strip()
-        if len(text) > ACP_HISTORY_MESSAGE_MAX_CHARS:
-            text = text[:ACP_HISTORY_MESSAGE_MAX_CHARS] + " […]"
-        entries.append(f"{'User' if message['role'] == 'user' else 'Assistant'}: {text}")
-    kept, size = [], 0
-    for entry in reversed(entries):
         if size + len(entry) > ACP_HISTORY_MAX_CHARS:
+            omitted_any = True
             break
         kept.append(entry)
         size += len(entry)
     if not kept:
         return ""
-    omitted = "[Earlier messages left out.]\n\n" if len(kept) < len(entries) else ""
+    omitted = "[Earlier messages left out.]\n\n" if omitted_any else ""
     return ("Earlier in this conversation, without you (user messages and final answers only; tool calls and results "
             "left out):\n\n" + omitted + "\n\n".join(reversed(kept)))
 
@@ -18508,18 +18574,20 @@ def _system_instructions(session: RunSession, ctx, adapter: CliAdapter) -> tuple
     ), bool(project_block)
 
 
-def _preamble(history: list[dict], from_history: bool, state: dict,
+def _preamble(conversation_id: str, previous_count: int, state: dict,
               *, instructions: str = "", include_instructions: bool = True):
     """Lo que va delante de la tarea: con una sesión nueva, el manual, el modo proyecto si aplica y toda la conversación
     previa; con una recargada, lo que otro modelo habló desde el último turno del agente (`seen`)."""
-    # Copia: el historial recibe después el mensaje de la tarea y los pasos del turno; solo se quita el último si
-    # `_task` lo acaba de tomar para enviarlo como prompt (no al reanudar un pending).
-    previous = list(history[:-1] if from_history else history)
     seen = state.get("seen")
-    seen = min(seen, len(previous)) if isinstance(seen, int) and seen >= 0 else len(previous)
+    seen = min(seen, previous_count) if isinstance(seen, int) and seen >= 0 else previous_count
 
     def preamble(loaded: bool) -> str:
-        parts = [history_transcript(previous[seen:] if loaded else previous)]
+        start = seen if loaded else 0
+        transcript = ""
+        if conversation_id and start < previous_count:
+            with iter_conversation_messages_reversed(conversation_id, start_pos=start, end_pos=previous_count) as messages:
+                transcript = history_transcript(messages)
+        parts = [transcript]
         if not loaded and include_instructions and instructions:
             parts.insert(0, instructions)
         return "\n\n---\n\n".join(part for part in parts if part)
@@ -18560,25 +18628,74 @@ def _step_messages(steps: list[dict]) -> list[dict]:
     return [_message("assistant", "", tool_calls=calls), *results]
 
 
-def _save(session: RunSession, stored: dict | None, history: list[dict]) -> str:
-    """Guarda la conversación (nueva o existente) con su historial y devuelve su id."""
-    conversation_id = session.conversation_id or session.new_conversation_id or ""
-    ctx = project_context()
-    project = (stored or {}).get("project")
-    if project is None:
-        project = conversation_project(ctx)
-    first_user = next((m["content"] for m in history if m.get("role") == "user" and isinstance(m.get("content"), str)), "")
-    title = (stored or {}).get("title") or next((line for line in first_user.splitlines() if line.strip()), "").strip()
-    profile_id = used_profile_id(session)
-    valid_reasoning = session.reasoning if session.reasoning in RUN_REASONING_LEVELS else None
-    reasoning_effort = None if session.agent else (valid_reasoning or (stored or {}).get("reasoningEffort"))
-    meta = run_conversation_meta({
-        "id": conversation_id, "title": title[:MAX_CONVERSATION_TITLE_LENGTH], "project": project,
-        "serverRun": True, "profileId": profile_id,
-        **({"reasoningEffort": reasoning_effort} if reasoning_effort else {}),
-    }, session)
-    save_conversation(meta, history)
-    return conversation_id
+class _CliConversation:
+    """Estado ligero de la conversación durante un turno CLI: conserva la cabecera y los mensajes nuevos del turno,
+    guarda de forma incremental con `append_conversation_messages` y cae a guardado completo solo al crear o truncar."""
+
+    def __init__(self, session: RunSession, stored: dict | None, last_message: dict | None,
+                 *, truncate_to: int | None = None):
+        self.session = session
+        self.conversation_id = session.conversation_id or session.new_conversation_id or ""
+        self.stored = stored
+        self.base_count = int((stored or {}).get("messageCount") or 0)
+        self.last_id = str(last_message.get("id") or "") if isinstance(last_message, dict) else ""
+        self.truncate_to = truncate_to
+        self.pending: list[dict] = []
+        self.saved = False
+
+    def add(self, *messages: dict) -> None:
+        self.pending.extend(messages)
+
+    def _title(self) -> str:
+        existing = (self.stored or {}).get("title") or ""
+        if existing:
+            return existing
+        first_user = next(
+            (m["content"] for m in self.pending if m.get("role") == "user" and isinstance(m.get("content"), str)),
+            "",
+        )
+        if not first_user and self.stored and self.base_count > 0:
+            first_user = get_conversation_first_user_content(self.conversation_id)
+        return next((line for line in first_user.splitlines() if line.strip()), "").strip()
+
+    def _meta(self) -> dict:
+        ctx = project_context()
+        project = (self.stored or {}).get("project")
+        if project is None:
+            project = conversation_project(ctx)
+        profile_id = used_profile_id(self.session)
+        valid_reasoning = self.session.reasoning if self.session.reasoning in RUN_REASONING_LEVELS else None
+        reasoning_effort = None if self.session.agent else (valid_reasoning or (self.stored or {}).get("reasoningEffort"))
+        return run_conversation_meta({
+            "id": self.conversation_id, "title": self._title()[:MAX_CONVERSATION_TITLE_LENGTH], "project": project,
+            "serverRun": True, "profileId": profile_id,
+            **({"reasoningEffort": reasoning_effort} if reasoning_effort else {}),
+        }, self.session)
+
+    def _full_prefix(self) -> list[dict]:
+        if self.truncate_to is not None:
+            if self.truncate_to <= 0:
+                return []
+            return ((get_conversation(self.conversation_id) or {}).get("history") or [])[:self.truncate_to]
+        if self.base_count > 0:
+            return (get_conversation(self.conversation_id) or {}).get("history") or []
+        return []
+
+    def save(self) -> dict:
+        meta = self._meta()
+        saved = None
+        if self.truncate_to is None and self.base_count > 0 and self.last_id:
+            saved = append_conversation_messages(meta, self.pending, self.base_count, self.last_id)
+        if saved is None:
+            saved = save_conversation(meta, [*self._full_prefix(), *self.pending])
+        self.stored = saved
+        self.base_count = int(saved["messageCount"])
+        if self.pending:
+            self.last_id = str(self.pending[-1].get("id") or "")
+        self.truncate_to = None
+        self.pending = []
+        self.saved = True
+        return saved
 
 
 class _CliProgressBuffer:
@@ -18693,7 +18810,7 @@ def _resumes_project_write(session: RunSession, pending: dict | None) -> bool:
                 and isinstance(pending.get("base"), int) and not (isinstance(session.prompt, str) and session.prompt.strip()))
 
 
-def _project_write_allowed(session: RunSession, ctx, stored: dict | None, history: list[dict], state: dict, task: str,
+def _project_write_allowed(session: RunSession, ctx, conv: _CliConversation, state: dict, task: str,
                            *, is_new_message: bool, from_history: bool, resume_write: bool) -> bool:
     """Algunos agentes (agy) no piden permiso para editar dentro del proyecto, así que las reglas no pueden decidir cada
     edición: si prohíben W sobre su carpeta la ejecución falla; si no lo deciden, se pregunta una vez antes de lanzar el
@@ -18709,14 +18826,14 @@ def _project_write_allowed(session: RunSession, ctx, stored: dict | None, histor
     if resume_write:
         session.fail(ACP_WRITE_DENIED_ERROR)
         return False
-    base = len(history) - (1 if from_history else 0)
+    base = conv.base_count - (1 if from_history else 0)
     if is_new_message:
-        history.append(_message("user", task))
+        conv.add(_message("user", task))
     payload = awaiting_approval_payload("write_file", write_args, "mcp-proxy", "", decision)
-    history.extend(_pending_messages("", "write_file", write_args, payload))
-    saved_id = _save(session, stored, history)
+    conv.add(*_pending_messages("", "write_file", write_args, payload))
+    saved = conv.save()
     agent_session = state.get("session") if isinstance(state.get("session"), str) else None
-    set_conversation_acp(saved_id, {
+    set_conversation_acp(saved["id"], {
         "session": agent_session, **({"seen": state["seen"]} if isinstance(state.get("seen"), int) else {}),
         "pending": {"tool": "write_file", "args": write_args, "projectWrite": True, "task": task, "base": base}})
     session.pause({"kind": "tool_approval", "text": "write_file"})
@@ -18759,6 +18876,21 @@ def _slash_output(session: RunSession, ctx: SecurityContext, adapter: CliAdapter
     return f"CLI exited with code {job.exit_code}." if job.exit_code else "The CLI returned no output."
 
 
+def _run_slash_command(session: RunSession, ctx: SecurityContext, adapter: CliAdapter,
+                       conv: _CliConversation, last_message: dict | None) -> bool:
+    """Si el último mensaje es un comando /slash desde la interfaz, lo ejecuta y guarda la salida."""
+    last = last_message or {}
+    command = last.get("content")
+    if not (session.prompt is None and last.get("role") == "user" and last.get("cliCommand") is True
+            and isinstance(command, str) and command.startswith("/") and os.environ.get(ZEROCHAT_RUN_CHAT_ENV) == "1"):
+        return False
+    output = _slash_output(session, ctx, adapter, command)
+    conv.add(_message("assistant", output, cliCommand=True))
+    conv.save()
+    session.complete(output)
+    return True
+
+
 def run_acp(session: RunSession) -> None:
     """Hace el turno de la ejecución con el adaptador CLI del perfil y deja en la sesión su resultado: la respuesta, el
     motivo del fallo, el plazo agotado como límite o la pausa por un permiso."""
@@ -18768,16 +18900,10 @@ def run_acp(session: RunSession) -> None:
         return
     ctx = project_context()
     conversation_id = session.conversation_id or session.new_conversation_id or ""
-    stored = get_conversation(conversation_id) if session.conversation_id else None
-    history = list((stored or {}).get("history") or [])
-    last = history[-1] if history else {}
-    command = last.get("content")
-    if (session.prompt is None and last.get("role") == "user" and last.get("cliCommand") is True
-            and isinstance(command, str) and command.startswith("/") and os.environ.get(ZEROCHAT_RUN_CHAT_ENV) == "1"):
-        output = _slash_output(session, ctx, adapter, command)
-        history.append(_message("assistant", output, cliCommand=True))
-        _save(session, stored, history)
-        session.complete(output)
+    stored = get_conversation_header(conversation_id) if session.conversation_id else None
+    last_message = get_conversation_last_message(conversation_id) if stored else None
+    conv = _CliConversation(session, stored, last_message)
+    if _run_slash_command(session, ctx, adapter, conv, last_message):
         return
     state = get_conversation_acp(conversation_id) if stored else {}
     agent_session = state.get("session") if isinstance(state.get("session"), str) else None
@@ -18786,27 +18912,30 @@ def run_acp(session: RunSession) -> None:
     if resume_write and pending_state is not None:
         # Reanudación de la pausa por la escritura en el proyecto: la tarea es la que quedó guardada y la conversación
         # vuelve a lo anterior a ella (la tarjeta de aprobación se retira).
-        del history[pending_state["base"]:]
+        conv.truncate_to = pending_state["base"]
+        previous_count = pending_state["base"]
         task, is_new_message, from_history = pending_state["task"], True, False
     else:
-        task, is_new_message, from_history = _task(session, history, pending_state)
+        task, is_new_message, from_history = _task(session, last_message, pending_state)
+        previous_count = conv.base_count - (1 if from_history else 0)
     if not task:
         session.fail(ACP_NO_TASK_ERROR)
         return
     project_write = bool(state.get("projectWrite") is True or (adapter.requires_project_write and session.allow_project_write))
     if adapter.requires_project_write and not _project_write_allowed(
-            session, ctx, stored, history, state, task, is_new_message=is_new_message, from_history=from_history,
+            session, ctx, conv, state, task, is_new_message=is_new_message, from_history=from_history,
             resume_write=resume_write):
         return
     allow_acp_work_dir(adapter.work_dir(), ctx)
     instructions, project_rules = _system_instructions(session, ctx, adapter)
-    preamble = _preamble(history, from_history, state,
+    preamble = _preamble(conversation_id if stored else "", previous_count, state,
                          instructions=instructions, include_instructions=not adapter.uses_developer_instructions)
     if is_new_message:
-        history.append(_message("user", task))
+        conv.add(_message("user", task))
 
     # La lista de agentes se construye a partir del historial persistido, incluso durante el primer turno.
-    saved_id = _save(session, stored, history) if session.agent and not stored else None
+    if session.agent and not stored:
+        conv.save()
     cancel = threading.Event()
     blocked: dict = {}
     activity = {"events": 0}
@@ -18823,7 +18952,7 @@ def run_acp(session: RunSession) -> None:
                                           tool_security=session.tool_security,
                                           browser_session=session.browser_session)]))
     except AcpError as exc:
-        saved_id = saved_id or _save(session, stored, history)
+        saved_id = conv.conversation_id if conv.saved and not conv.pending else conv.save()["id"]
         if project_write:
             set_conversation_acp(saved_id, {**state, "projectWrite": True})
         # El agente que no arrancó, no abrió sesión o falló antes de hacer nada: el modelo no estuvo disponible.
@@ -18834,7 +18963,7 @@ def run_acp(session: RunSession) -> None:
 
     for warning in turn.warnings:
         session.add_warning(warning)
-    _record_turn(session, stored, history, turn, blocked, project_write=project_write)
+    _record_turn(session, conv, turn, blocked, project_write=project_write)
 
 
 def _turn_stats(turn: AcpTurn) -> dict:
@@ -18851,38 +18980,38 @@ def _turn_stats(turn: AcpTurn) -> dict:
     return stats
 
 
-def _record_turn(session: RunSession, stored: dict | None, history: list[dict], turn: AcpTurn, blocked: dict,
+def _record_turn(session: RunSession, conv: _CliConversation, turn: AcpTurn, blocked: dict,
                  *, project_write: bool = False) -> None:
     """Guarda el turno en la conversación (gráficos render_chart, la respuesta o la llamada a la espera de la persona)
     y deja su resultado en la sesión."""
     with session.lock:
         session.usage = turn.usage
-    turn_start = len(history)
-    history.extend(_step_messages([step for step in turn.steps if step["id"] != blocked.get("id")]))
+    turn_messages = _step_messages([step for step in turn.steps if step["id"] != blocked.get("id")])
     pending = None
     pause_info = None
     if blocked:
         if blocked.get("kind") == "ask_user":
-            history.extend(_pending_messages(turn.text, ASK_USER_TOOL, blocked["args"], blocked["payload"]))
+            turn_messages.extend(_pending_messages(turn.text, ASK_USER_TOOL, blocked["args"], blocked["payload"]))
             pause_info = {"kind": "ask_user", "text": blocked["args"]["question"]}
         else:
             payload = blocked.get("payload") or awaiting_approval_payload(
                 blocked["tool"], blocked["args"], "mcp-proxy", "", blocked["decision"]
             )
-            history.extend(_pending_messages(turn.text, blocked["tool"], blocked["args"], payload))
+            turn_messages.extend(_pending_messages(turn.text, blocked["tool"], blocked["args"], payload))
             pending = {"tool": blocked["tool"], "args": blocked["args"]}
             pause_info = {"kind": "tool_approval", "text": pending["tool"]}
     elif turn.text:
-        history.append(_message("assistant", turn.text))
+        turn_messages.append(_message("assistant", turn.text))
     # Las estadísticas van en el último mensaje del asistente de este turno (la respuesta o la llamada que espera).
-    turn_assistant = [message for message in history[turn_start:] if message.get("role") == "assistant"]
+    turn_assistant = [message for message in turn_messages if message.get("role") == "assistant"]
     if turn_assistant:
         turn_assistant[-1]["stats"] = _turn_stats(turn)
-    saved_id = _save(session, stored, history)
+    conv.add(*turn_messages)
+    saved = conv.save()
     # seen: hasta dónde vio el agente la conversación, para pasarle solo lo nuevo si otro modelo sigue antes que él.
-    set_conversation_acp(saved_id, {
+    set_conversation_acp(saved["id"], {
         "session": turn.session_id,
-        "seen": len(history),
+        "seen": saved["messageCount"],
         **({"pending": pending} if pending else {}),
         **({"projectWrite": True} if project_write else {}),
     })
@@ -19932,14 +20061,14 @@ def _run_conversation(parser: ZeroChatArgumentParser, raw_id: str | None, prompt
         conversation_id = _validate_conversation_id(raw_conv)
     except ValueError as exc:
         parser.error(str(exc))
-    conv = get_conversation(conversation_id)
+    conv = get_conversation_header(conversation_id)
     if conv is None:
         if not allow_new:
             parser.error(f"no existe la conversación '{conversation_id}'")
         if prompt is None:
             parser.error(f"la conversación '{conversation_id}' no existe y no hay prompt para empezarla")
         return None, None, conversation_id
-    if prompt is None and not any(m.get("role") in ("user", "tool") for m in conv.get("history") or []):
+    if prompt is None and not conversation_has_continuable_turn(conversation_id):
         parser.error(f"la conversación '{conversation_id}' no tiene turnos para continuar")
     return conversation_id, conv, None
 
@@ -20397,7 +20526,7 @@ def _apply_conversation_project(parser: ZeroChatArgumentParser, session: RunSess
     """Fija el proyecto por defecto al de la conversación indicada en --conversation."""
     if not session or not session.conversation_id:
         return
-    conv = get_conversation(session.conversation_id)
+    conv = get_conversation_header(session.conversation_id)
     if not isinstance(conv, dict):
         return
     conv_project = conv.get("project")

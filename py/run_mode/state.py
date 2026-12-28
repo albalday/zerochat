@@ -16,7 +16,7 @@ from core.process import _process_start_token
 from security.rules import AUTHORIZE_DECISIONS
 from storage.db import (
     delete_run_state,
-    get_conversation,
+    get_conversation_last_message,
     get_general_profile_by_name,
     get_general_profile_with_key,
     upsert_run_state,
@@ -428,9 +428,8 @@ def take_fallback(session: RunSession) -> bool:
     if profile_data is None:
         return False
     target = session.conversation_id or session.new_conversation_id
-    stored = get_conversation(target) if target else None
-    history = stored.get("history") if isinstance(stored, dict) else None
-    saved_turn = bool(history) and history[-1].get("role") == "user"
+    last_message = get_conversation_last_message(target) if target else None
+    saved_turn = bool(last_message and last_message.get("role") == "user")
     with session.lock:
         session.profile = session.used_profile = profile_data["name"]
         session.profile_data = profile_data

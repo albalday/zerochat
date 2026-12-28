@@ -85,7 +85,8 @@ from server.state import (
 )
 from storage.db import (
     _validate_conversation_id,
-    get_conversation,
+    conversation_has_continuable_turn,
+    get_conversation_header,
     get_conversation_launch,
     get_general_profile_with_key,
     list_general_profiles,
@@ -179,14 +180,14 @@ def _run_conversation(parser: ZeroChatArgumentParser, raw_id: str | None, prompt
         conversation_id = _validate_conversation_id(raw_conv)
     except ValueError as exc:
         parser.error(str(exc))
-    conv = get_conversation(conversation_id)
+    conv = get_conversation_header(conversation_id)
     if conv is None:
         if not allow_new:
             parser.error(f"no existe la conversación '{conversation_id}'")
         if prompt is None:
             parser.error(f"la conversación '{conversation_id}' no existe y no hay prompt para empezarla")
         return None, None, conversation_id
-    if prompt is None and not any(m.get("role") in ("user", "tool") for m in conv.get("history") or []):
+    if prompt is None and not conversation_has_continuable_turn(conversation_id):
         parser.error(f"la conversación '{conversation_id}' no tiene turnos para continuar")
     return conversation_id, conv, None
 
@@ -644,7 +645,7 @@ def _apply_conversation_project(parser: ZeroChatArgumentParser, session: RunSess
     """Fija el proyecto por defecto al de la conversación indicada en --conversation."""
     if not session or not session.conversation_id:
         return
-    conv = get_conversation(session.conversation_id)
+    conv = get_conversation_header(session.conversation_id)
     if not isinstance(conv, dict):
         return
     conv_project = conv.get("project")

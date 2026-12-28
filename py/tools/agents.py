@@ -54,7 +54,9 @@ from storage.db import (
     MAX_PROJECT_PROMPT_LENGTH,
     delete_conversation,
     delete_run_state,
+    conversation_has_continuable_turn,
     get_conversation,
+    get_conversation_header,
     get_conversation_launch,
     get_run_state,
     list_conversations,
@@ -538,7 +540,7 @@ def _inline_request(fields: dict, prompt: str | None) -> dict:
 def _default_agent(conversation_id: str | None) -> str:
     """El agente de un lanzamiento en línea sin agent: el de la conversación que continúa o, si es nueva, sub.<fecha y
     hora> para que cada subagente suelto quede con un nombre propio en el historial."""
-    conv = get_conversation(conversation_id) if isinstance(conversation_id, str) and conversation_id.strip() else None
+    conv = get_conversation_header(conversation_id) if isinstance(conversation_id, str) and conversation_id.strip() else None
     return conv["agent"] if conv and conv.get("agent") else time.strftime("sub.%Y%m%d-%H%M%S")
 
 
@@ -601,7 +603,7 @@ def _target_conversation(conv_id: str | None, agent: str, target: SecurityContex
         return None
     if conv_id == own_id:
         raise ValueError("A controller cannot launch its own conversation.")
-    conv = get_conversation(conv_id)
+    conv = get_conversation_header(conv_id)
     if conv is None:
         return None
     if (conv.get("project") or "") != conversation_project(target) or conv.get("agent") != agent:
@@ -643,7 +645,7 @@ def _launch(request: dict, prompt: str | None, target: SecurityContext, own_id: 
     if "prompt" not in request and conv is None:
         raise ValueError("The conversation does not exist yet: give prompt to start it.")
     # Lo mismo que comprobaría --run-file al arrancar, pero antes de lanzar: el controlador lo sabe al momento.
-    if "prompt" not in request and not any(m.get("role") in ("user", "tool") for m in conv.get("history") or []):
+    if "prompt" not in request and not conversation_has_continuable_turn(conv_id):
         raise ValueError(f"The conversation {conv_id} has no turn to continue: give prompt.")
     # Continuar en línea una conversación existente conserva el lanzamiento guardado (manual, perfil,
     # razonamiento y límites) salvo lo que la llamada sobreescriba de forma explícita.

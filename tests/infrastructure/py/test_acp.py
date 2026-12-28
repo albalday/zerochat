@@ -363,7 +363,7 @@ class AcpRunTest(unittest.TestCase):
                     self.assertEqual(errors, "stderr <output>\n")
                     self.assertFalse((self.ctx.workspace_dir / "injected").exists())
                     self.assertEqual(zerochat.get_conversation_acp(conversation_id), previous)
-                    self.assertEqual(zerochat.history_transcript(zerochat.get_conversation(conversation_id)["history"]), "")
+                    self.assertEqual(zerochat.history_transcript(reversed(zerochat.get_conversation(conversation_id)["history"])), "")
 
             zerochat.ACCESS_CONTROLLER.import_state({"directoryRules": ["R:./**"]}, self.ctx)
             zerochat.save_conversation({"id": "session_slash_denied"}, [
@@ -670,7 +670,7 @@ class AcpRunTest(unittest.TestCase):
         messages = [{"role": "system", "content": "formato"}, {"role": "user", "content": "Hola"},
                     {"role": "assistant", "content": "", "tool_calls": [{"id": "c"}]}, {"role": "tool", "content": "{...}"},
                     {"role": "assistant", "content": "Respuesta"}]
-        text = zerochat.history_transcript(messages)
+        text = zerochat.history_transcript(reversed(messages))
         self.assertIn("User: Hola\n\nAssistant: Respuesta", text)
         self.assertNotIn("formato", text)
         self.assertNotIn("{...}", text)
@@ -682,14 +682,29 @@ class AcpRunTest(unittest.TestCase):
         # "User: " (6) + 3994 == 4000 por entrada; 5 entradas == 20000 exactos, y la sexta lo rebasa.
         unit_len = 4000 - len("User: ")
         five = [{"role": "user", "content": f"m{i}_" + "x" * (unit_len - 3)} for i in range(5)]
-        exact_total = zerochat.history_transcript(five)
+        exact_total = zerochat.history_transcript(reversed(five))
         self.assertNotIn("[Earlier messages left out.]", exact_total)
         self.assertIn("m0_", exact_total)
+        # Mensajes ignorados (tool/system) delante del límite exacto no disparan la marca de omisión.
+        exact_with_noise = zerochat.history_transcript(reversed([{"role": "tool", "content": "x"}, {"role": "system", "content": "y"}, *five]))
+        self.assertEqual(exact_with_noise, exact_total)
         six = [{"role": "user", "content": "older"}, *five]
-        cut = zerochat.history_transcript(six)
+        cut = zerochat.history_transcript(reversed(six))
         self.assertIn("[Earlier messages left out.]", cut)
         self.assertNotIn("older", cut)
         self.assertIn("m4_", cut, "Se quedan los más recientes")
+        # El recorrido inverso se detiene al primer mensaje válido que excede el tope sin leer los más antiguos.
+        consumed = 0
+
+        def reversed_stream():
+            nonlocal consumed
+            for item in reversed([{"role": "user", "content": "unread"}, *six]):
+                consumed += 1
+                yield item
+
+        streamed = zerochat.history_transcript(reversed_stream())
+        self.assertEqual(streamed, cut)
+        self.assertEqual(consumed, 6)
 
     def prompts(self):
         return [item["params"]["prompt"][0]["text"] for item in self.log_items() if item["method"] == "session/prompt"]
@@ -732,6 +747,48 @@ class AcpRunTest(unittest.TestCase):
         prompt = self.prompts()[-1]
         self.assertIn("User: Primera", prompt)
         self.assertTrue(prompt.endswith("Segunda"))
+
+    def test_continuar_turno_cli_guarda_incrementalmente_sin_cargar_historial_y_respalda_si_cambia_prefijo(self):
+        with unittest.mock.patch.dict(os.environ, {"FAKE_ACP_CMD": "ls"}):
+            zerochat.run_acp(self.session(prompt="Primera"))
+            # Turno 2 con sesión activa: ni lee la conversación entera ni reescribe con save_conversation.
+            with unittest.mock.patch.object(zerochat, "get_conversation", side_effect=AssertionError("lectura completa")), \
+                    unittest.mock.patch.object(zerochat, "save_conversation", side_effect=AssertionError("guardado completo")), \
+                    unittest.mock.patch.object(zerochat, "append_conversation_messages", wraps=zerochat.append_conversation_messages) as appended:
+                resumed = self.session(conversation_id="session_acp_1", prompt="Segunda")
+                zerochat.run_acp(resumed)
+            self.assertEqual(resumed.status, "completed")
+            appended.assert_called_once()
+            # Si append_conversation_messages detecta un desajuste (devuelve None), cae a save_conversation sin perder datos.
+            with unittest.mock.patch.object(zerochat, "append_conversation_messages", return_value=None), \
+                    unittest.mock.patch.object(zerochat, "save_conversation", wraps=zerochat.save_conversation) as saved:
+                fallback = self.session(conversation_id="session_acp_1", prompt="Tercera")
+                zerochat.run_acp(fallback)
+            self.assertEqual(fallback.status, "completed")
+            saved.assert_called_once()
+        history = zerochat.get_conversation("session_acp_1")["history"]
+        self.assertEqual([(m["role"], m["content"]) for m in history], [
+            ("user", "Primera"), ("assistant", "hecho fin"),
+            ("user", "Segunda"), ("assistant", "hecho fin"),
+            ("user", "Tercera"), ("assistant", "hecho fin"),
+        ])
+        self.assertEqual(zerochat.get_conversation_acp("session_acp_1")["seen"], 6)
+
+        # Reanudar projectWrite con turnos previos (base > 0) conserva el prefijo y sustituye la pausa.
+        zerochat.ACCESS_CONTROLLER.import_state({"directoryRules": [f"RX:{self.ctx.workspace_dir}/**"]}, self.ctx)
+        paused = self.session(conversation_id="session_acp_1", prompt="Cuarta")
+        zerochat.run_acp(paused)
+        self.assertEqual(paused.status, "needs_input")
+        pending = zerochat.get_conversation_acp("session_acp_1")["pending"]
+        self.assertEqual((pending["projectWrite"], pending["base"]), (True, 6))
+        security = {"tool_decision": {"toolName": "write_file", "args": pending["args"], "decision": "allow_once"}}
+        with unittest.mock.patch.dict(os.environ, {"FAKE_ACP_CMD": "ls"}):
+            continued = self.session(conversation_id="session_acp_1", tool_security=security)
+            zerochat.run_acp(continued)
+        self.assertEqual(continued.status, "completed")
+        after = zerochat.get_conversation("session_acp_1")["history"]
+        self.assertEqual([m["role"] for m in after], ["user", "assistant", "user", "assistant", "user", "assistant", "user", "assistant"])
+        self.assertEqual(after[-2]["content"], "Cuarta")
 
     def test_instrucciones_humanas_project_mode_y_cancelled_sin_timeout(self):
         for key, value in (("global", "Preferencia global"), ("learned", "Preferencia aprendida")):

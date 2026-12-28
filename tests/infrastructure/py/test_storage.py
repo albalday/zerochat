@@ -955,3 +955,50 @@ class ConversationTrafficRpcTest(unittest.TestCase):
         self.assertIsNone(err)
         self.assertNotIn("incremental", full_get["conversation"])
         self.assertEqual([m["id"] for m in full_get["conversation"]["history"]], ["m1", "m2", "m3"])
+
+    def test_consultas_ligeras_de_cabecera_turno_y_ultimo_mensaje_sin_cargar_historial(self):
+        zerochat.save_general_profile({"name": "P1", "settings": {"apiUrl": "http://localhost:1/v1", "model": "m"}})
+        self.assertIsNone(zerochat.get_conversation_header("no_existe"))
+        self.assertFalse(zerochat.conversation_has_continuable_turn("no_existe"))
+        self.assertIsNone(zerochat.get_conversation_last_message("no_existe"))
+
+        zerochat.save_conversation({"id": "c_vacia", "title": "Vacía", "profileId": "profile:P1"}, [])
+        self.assertEqual(zerochat.get_conversation_header("c_vacia")["messageCount"], 0)
+        self.assertFalse(zerochat.conversation_has_continuable_turn("c_vacia"))
+        self.assertIsNone(zerochat.get_conversation_last_message("c_vacia"))
+
+        zerochat.save_conversation({"id": "c_sys", "title": "Solo sistema"}, [
+            {"id": "s1", "role": "system", "content": "x"},
+            {"id": "a1", "role": "assistant", "content": "y"},
+        ])
+        self.assertFalse(zerochat.conversation_has_continuable_turn("c_sys"))
+        self.assertEqual(zerochat.get_conversation_last_message("c_sys")["id"], "a1")
+
+        zerochat.save_conversation({"id": "c_tool", "title": "Con tool", "profileId": "profile:P1"}, [
+            {"id": "a1", "role": "assistant", "content": "hola"},
+            {"id": "t1", "role": "tool", "content": "ok"},
+            {"id": "u1", "role": "user", "content": "sigue", "extraFlag": True},
+        ])
+        header = zerochat.get_conversation_header("c_tool")
+        self.assertNotIn("history", header)
+        self.assertEqual((header["id"], header["messageCount"], header["profileId"]), ("c_tool", 3, "profile:P1"))
+        self.assertTrue(zerochat.conversation_has_continuable_turn("c_tool"))
+        last = zerochat.get_conversation_last_message("c_tool")
+        self.assertEqual((last["id"], last["role"], last["extraFlag"]), ("u1", "user", True))
+
+        # Las rutas de arranque y respaldo no deben cargar el historial completo.
+        with mock.patch.object(zerochat, "get_conversation", side_effect=AssertionError("lectura completa innecesaria")):
+            conv_id, conv, profile_name, _ = zerochat._run_target({"conversation_id": "c_tool"})
+            self.assertEqual((conv_id, conv["id"], profile_name), ("c_tool", "c_tool", "P1"))
+            parser = zerochat.build_parser()
+            args = parser.parse_args(["--conversation", "c_tool"])
+            session = zerochat.run_session_from_args(parser, args)
+            self.assertEqual(session.conversation_id, "c_tool")
+            zerochat._apply_conversation_project(parser, session)
+            zerochat.save_general_profile({"name": "P2", "settings": {"apiUrl": "http://localhost:2/v1", "model": "m2"}})
+            fb_session = zerochat.RunSession(prompt="original", profile="P1", fallback_profile="P2",
+                                             conversation_id="c_tool")
+            fb_session.error = "down"
+            fb_session.error_kind = zerochat.RUN_ERROR_MODEL_UNAVAILABLE
+            self.assertTrue(zerochat.take_fallback(fb_session))
+            self.assertIsNone(fb_session.prompt)
