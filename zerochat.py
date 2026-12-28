@@ -1069,6 +1069,38 @@ def _unlock_file(fd: int) -> None:
 
 
 
+_ZEROCHAT_CHILD_BOOTSTRAP = """\
+import sys
+
+# python -c antepone el cwd. El arranque por fichero anteponía la carpeta del backend.
+replace_path = sys.path and sys.path[0] == ""
+if replace_path:
+    sys.path.pop(0)
+
+from importlib.util import module_from_spec, spec_from_file_location
+from os.path import dirname
+
+path = sys.argv[1]
+sys.argv[:2] = [path]
+if replace_path:
+    sys.path.insert(0, dirname(path))
+spec = spec_from_file_location("__main__", path)
+try:
+    code = spec.loader.get_code(spec.name)
+except (EOFError, ImportError, ValueError):
+    # Una caché con cabecera válida pero bytecode dañado puede fallar al deserializar.
+    code = compile(spec.loader.get_data(path), path, "exec", dont_inherit=True)
+module = module_from_spec(spec)
+sys.modules[spec.name] = module
+exec(code, vars(module))
+"""
+
+
+def zerochat_child_command(*args: str) -> list[str]:
+    """Carga el backend de esta instalación con la caché normal de CPython."""
+    return [sys.executable, "-c", _ZEROCHAT_CHILD_BOOTSTRAP, str(Path(__file__).resolve()), *args]
+
+
 def _kill_process_tree(target: subprocess.Popen | int, *, grace_seconds: float = 0.0) -> None:
     """
     Termina un proceso y sus descendientes: su grupo POSIX si lo encabeza (los hijos de zerochat arrancan
@@ -14392,7 +14424,7 @@ def start_server_run(params: dict) -> dict:
         raise ValueError(f"La carpeta del proyecto de la conversación ya no existe: {project}")
     run_cwd = Path(project) if project else get_no_project_dir()
     run_id = secrets.token_urlsafe(24)
-    cmd = [sys.executable, str(Path(__file__).resolve()), "--conversation", clean_conv_id, f"--profile={profile_name}"]
+    cmd = zerochat_child_command("--conversation", clean_conv_id, f"--profile={profile_name}")
     if prompt:
         cmd.append(f"--prompt={prompt}")
 
@@ -14461,7 +14493,7 @@ def launch_run_file(request: dict, cwd: Path) -> dict:
     env = {key: value for key, value in os.environ.items() if key != "ZEROCHAT_ACP_TOOLS" and not key.startswith("ZEROCHAT_RUN_")}
     env["ZEROCHAT_RUN_ID"] = run_id
     proc = subprocess.Popen(
-        [sys.executable, str(Path(__file__).resolve()), "--run-file", "-"],
+        zerochat_child_command("--run-file", "-"),
         stdin=subprocess.PIPE,
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
@@ -16913,7 +16945,8 @@ def acp_tools_server(project: str, *, controller: bool = False, own_id: str = ""
     env = [{"name": ACP_TOOLS_ENV, "value": json.dumps(config, ensure_ascii=False)},
            # El entorno de agy no lleva las variables de ZeroChat: el hijo necesita la misma carpeta de datos.
            {"name": "ZEROCHAT_DATA_DIR", "value": str(get_data_dir())}]
-    return {"name": ACP_TOOLS_SERVER, "command": sys.executable, "args": [str(Path(__file__).resolve())], "env": env}
+    command, *args = zerochat_child_command()
+    return {"name": ACP_TOOLS_SERVER, "command": command, "args": args, "env": env}
 
 
 def acp_tool_name(name: str) -> str | None:

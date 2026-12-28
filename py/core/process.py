@@ -15,6 +15,38 @@ from pathlib import Path
 from core.environment import DETECTED_OS
 
 
+_ZEROCHAT_CHILD_BOOTSTRAP = """\
+import sys
+
+# python -c antepone el cwd. El arranque por fichero anteponía la carpeta del backend.
+replace_path = sys.path and sys.path[0] == ""
+if replace_path:
+    sys.path.pop(0)
+
+from importlib.util import module_from_spec, spec_from_file_location
+from os.path import dirname
+
+path = sys.argv[1]
+sys.argv[:2] = [path]
+if replace_path:
+    sys.path.insert(0, dirname(path))
+spec = spec_from_file_location("__main__", path)
+try:
+    code = spec.loader.get_code(spec.name)
+except (EOFError, ImportError, ValueError):
+    # Una caché con cabecera válida pero bytecode dañado puede fallar al deserializar.
+    code = compile(spec.loader.get_data(path), path, "exec", dont_inherit=True)
+module = module_from_spec(spec)
+sys.modules[spec.name] = module
+exec(code, vars(module))
+"""
+
+
+def zerochat_child_command(*args: str) -> list[str]:
+    """Carga el backend de esta instalación con la caché normal de CPython."""
+    return [sys.executable, "-c", _ZEROCHAT_CHILD_BOOTSTRAP, str(Path(__file__).resolve()), *args]
+
+
 def _kill_process_tree(target: subprocess.Popen | int, *, grace_seconds: float = 0.0) -> None:
     """
     Termina un proceso y sus descendientes: su grupo POSIX si lo encabeza (los hijos de zerochat arrancan

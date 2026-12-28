@@ -8,7 +8,6 @@ import os
 import secrets
 import sqlite3
 import subprocess
-import sys
 import threading
 import time
 from pathlib import Path
@@ -17,7 +16,7 @@ from core.environment import DETECTED_OS, get_no_project_dir
 from core.limits import MAX_CONCURRENT_RUNS, RUN_REASONING_LEVELS
 from core.logging import log_event
 from core.live_events import notify_live_change
-from core.process import _kill_process_tree, _pid_alive, _process_start_token, wait_pid_exit
+from core.process import _kill_process_tree, _pid_alive, _process_start_token, wait_pid_exit, zerochat_child_command
 from run_mode.run_file import run_request_bytes
 from run_mode.run_profiles import require_run_executable, resolve_run_profiles
 from security.context import SecurityContext
@@ -239,7 +238,7 @@ def start_server_run(params: dict) -> dict:
         raise ValueError(f"La carpeta del proyecto de la conversación ya no existe: {project}")
     run_cwd = Path(project) if project else get_no_project_dir()
     run_id = secrets.token_urlsafe(24)
-    cmd = [sys.executable, str(Path(__file__).resolve()), "--conversation", clean_conv_id, f"--profile={profile_name}"]
+    cmd = zerochat_child_command("--conversation", clean_conv_id, f"--profile={profile_name}")
     if prompt:
         cmd.append(f"--prompt={prompt}")
 
@@ -308,7 +307,7 @@ def launch_run_file(request: dict, cwd: Path) -> dict:
     env = {key: value for key, value in os.environ.items() if key != "ZEROCHAT_ACP_TOOLS" and not key.startswith("ZEROCHAT_RUN_")}
     env["ZEROCHAT_RUN_ID"] = run_id
     proc = subprocess.Popen(
-        [sys.executable, str(Path(__file__).resolve()), "--run-file", "-"],
+        zerochat_child_command("--run-file", "-"),
         stdin=subprocess.PIPE,
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,

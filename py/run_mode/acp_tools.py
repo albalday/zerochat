@@ -20,6 +20,7 @@ from pathlib import Path
 
 from browser.config import PLAYWRIGHT_SERVER_ID, set_active_browser_session, set_browser_project
 from core.environment import get_data_dir
+from core.process import zerochat_child_command
 from mcp.manager import GLOBAL_MCP_MANAGER, project_mcp_servers
 from run_mode.acp import ACP_METHOD_NOT_FOUND, ACP_TOOLS_PREFIX, ACP_TOOLS_SERVER
 from run_mode.state import RunSession, current_run_session, set_run_session
@@ -107,7 +108,8 @@ def acp_tools_server(project: str, *, controller: bool = False, own_id: str = ""
     env = [{"name": ACP_TOOLS_ENV, "value": json.dumps(config, ensure_ascii=False)},
            # El entorno de agy no lleva las variables de ZeroChat: el hijo necesita la misma carpeta de datos.
            {"name": "ZEROCHAT_DATA_DIR", "value": str(get_data_dir())}]
-    return {"name": ACP_TOOLS_SERVER, "command": sys.executable, "args": [str(Path(__file__).resolve())], "env": env}
+    command, *args = zerochat_child_command()
+    return {"name": ACP_TOOLS_SERVER, "command": command, "args": args, "env": env}
 
 
 def acp_tool_name(name: str) -> str | None:

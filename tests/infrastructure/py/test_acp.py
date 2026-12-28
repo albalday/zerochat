@@ -9,7 +9,7 @@ import threading
 import unittest
 import unittest.mock
 from pathlib import Path
-from backend import ZEROCHAT_PY, use_data_dir, use_project, zerochat, use_patch
+from backend import use_data_dir, use_project, zerochat, use_patch
 
 
 def patch_cli_models(api_type, list_models):
@@ -1122,14 +1122,15 @@ class AcpToolServerTest(unittest.TestCase):
             # Un aviso en apply_tool_decision imprime en console_log: sin redirigir stdout rompería el JSON-RPC.
             "toolSecurity": {"tool_decision": {"toolName": "run_command", "args": {"command": "ls"}, "decision": "allow_always"}},
         }
-        env = {**os.environ, "ZEROCHAT_ACP_TOOLS": json.dumps(config), "ZEROCHAT_DATA_DIR": str(zerochat.get_data_dir())}
+        server = zerochat.acp_tools_server(config["project"], tool_security=config["toolSecurity"])
+        env = {**os.environ, **{entry["name"]: entry["value"] for entry in server["env"]}}
         lines = [{"jsonrpc": "2.0", "id": 1, "method": "server/discover", "params": {}},
                  {"jsonrpc": "2.0", "id": 2, "method": "initialize", "params": {"protocolVersion": "2025-11-25"}},
                  {"jsonrpc": "2.0", "method": "notifications/initialized"},
                  {"jsonrpc": "2.0", "id": 3, "method": "tools/list", "params": {}},
                  {"jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": {"name": "render_chart", "arguments": {
                      "type": "bar", "title": "T", "labels": ["a"], "datasets": [{"data": [2]}]}}}]
-        done = subprocess.run([sys.executable, str(ZEROCHAT_PY)], input="".join(json.dumps(line) + "\n" for line in lines),
+        done = subprocess.run([server["command"], *server["args"]], input="".join(json.dumps(line) + "\n" for line in lines),
                               capture_output=True, text=True, env=env, timeout=60)
         replies = {item["id"]: item for item in map(json.loads, done.stdout.splitlines())}
         self.assertEqual(replies[1]["error"]["code"], -32601)
