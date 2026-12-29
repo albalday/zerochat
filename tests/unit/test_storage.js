@@ -1071,7 +1071,7 @@ test('Storage.saveConversation unifica retorno inválido y con deferLocal no exp
   }
 });
 
-test('Storage.renameConversation rechaza títulos en blanco y sincroniza renombrados offline sobre cabeceras pendientes', async t => {
+test('Storage.renameConversation rechaza títulos en blanco, bloquea cabeceras sin descargar offline y sincroniza las descargadas', async t => {
   const MCP = require('../../js/mcp.js');
   await clearConversations(Storage);
   let connected = true;
@@ -1080,6 +1080,10 @@ test('Storage.renameConversation rechaza títulos en blanco y sincroniza renombr
     ['pend_ren', {
       id: 'pend_ren', title: 'Original', createdAt: 100, updatedAt: 200, messageCount: 2,
       history: [{ id: 'm1', role: 'user', content: 'uno' }, { id: 'm2', role: 'assistant', content: 'dos' }]
+    }],
+    ['dl_ren', {
+      id: 'dl_ren', title: 'Descargada', createdAt: 100, updatedAt: 200, messageCount: 1,
+      history: [{ id: 'm1', role: 'user', content: 'hola' }]
     }]
   ]);
   t.mock.method(MCP.manager, 'isConnected', () => connected);
@@ -1094,6 +1098,10 @@ test('Storage.renameConversation rechaza títulos en blanco y sincroniza renombr
       conv.updatedAt = 500;
       return { renamed: true, updatedAt: 500 };
     }
+    if (method === 'zerochat/conversations/save') {
+      serverConvs.set(params.conversation.id, { ...params.conversation, history: params.messages, updatedAt: 500 });
+      return { conversation: { ...params.conversation, updatedAt: 500 } };
+    }
     if (method === 'zerochat/conversations/get') return { conversation: serverConvs.get(params.id) || null };
     throw new Error(`Unexpected RPC ${method}`);
   });
@@ -1101,6 +1109,7 @@ test('Storage.renameConversation rechaza títulos en blanco y sincroniza renombr
   try {
     // 1. Títulos vacíos, solo espacios, no string o que superan MAX_CONVERSATION_TITLE_LENGTH (N+1) no llaman al servidor ni tocan IndexedDB.
     await Storage.getConversationsList();
+    await Storage.getConversation('dl_ren');
     rpcCalls.length = 0;
     assert.equal(await Storage.renameConversation('pend_ren', '   '), false);
     assert.equal(await Storage.renameConversation('pend_ren', null), false);
@@ -1110,27 +1119,28 @@ test('Storage.renameConversation rechaza títulos en blanco y sincroniza renombr
     );
     assert.deepEqual(rpcCalls, []);
 
-    // 2. Sin conexión, también rechaza N+1 y acepta el borde exacto N, conservando renombrados sobre cabeceras messagesPending.
+    // 2. Sin conexión, una cabecera no descargada rechaza con CONVERSATION_NOT_DOWNLOADED; una descargada acepta N, rechaza N+1 y se sube al conectar.
     connected = false;
     t.mock.method(Date, 'now', () => 300);
     await assert.rejects(
-      Storage.renameConversation('pend_ren', 't'.repeat(Storage.MAX_CONVERSATION_TITLE_LENGTH + 1)),
+      Storage.renameConversation('pend_ren', 'Offline'),
+      error => error?.code === Storage.CONVERSATION_NOT_DOWNLOADED
+    );
+    await assert.rejects(
+      Storage.renameConversation('dl_ren', 't'.repeat(Storage.MAX_CONVERSATION_TITLE_LENGTH + 1)),
       /cannot exceed 256 characters/
     );
     const maxTitle = 'a'.repeat(Storage.MAX_CONVERSATION_TITLE_LENGTH);
-    assert.equal(await Storage.renameConversation('pend_ren', maxTitle), true);
-    assert.equal((await Storage.getConversationsList()).find(c => c.id === 'pend_ren')?.title, maxTitle);
-    assert.equal(await Storage.renameConversation('pend_ren', '  Renombrada offline  '), true);
+    assert.equal(await Storage.renameConversation('dl_ren', maxTitle), true);
+    assert.equal((await Storage.getConversationsList()).find(c => c.id === 'dl_ren')?.title, maxTitle);
+    assert.equal(await Storage.renameConversation('dl_ren', '  Renombrada offline  '), true);
     connected = true;
     rpcCalls.length = 0;
     const listed = await Storage.getConversationsList();
-    assert.deepEqual(rpcCalls.map(c => c.method), ['zerochat/conversations/list', 'zerochat/conversations/rename']);
-    assert.equal(serverConvs.get('pend_ren').title, 'Renombrada offline');
-    assert.equal(listed.find(c => c.id === 'pend_ren')?.title, 'Renombrada offline');
-    assert.equal(listed.find(c => c.id === 'pend_ren')?.updatedAt, 500);
-    // Los mensajes remotos siguen intactos al abrirla.
-    const opened = await Storage.getConversation('pend_ren');
-    assert.equal(opened.history.length, 2);
+    assert.deepEqual(rpcCalls.map(c => c.method), ['zerochat/conversations/list', 'zerochat/conversations/save']);
+    assert.equal(serverConvs.get('dl_ren').title, 'Renombrada offline');
+    assert.equal(listed.find(c => c.id === 'dl_ren')?.title, 'Renombrada offline');
+    assert.equal(listed.find(c => c.id === 'dl_ren')?.updatedAt, 500);
   } finally {
     connected = false;
     await clearConversations(Storage);

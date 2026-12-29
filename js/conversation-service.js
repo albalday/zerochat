@@ -615,12 +615,13 @@
     // La sesión pudo borrarse mientras el diálogo estaba abierto.
     const session = getSavedSessions().find(item => item.id === sessionId);
     if (!session) return;
-    getState().saveSessionMetadata({ ...session, title: newTitle, updatedAt: Date.now() });
     try {
       await getStorage().renameConversation(sessionId, newTitle);
+      getState().saveSessionMetadata({ ...session, title: newTitle, updatedAt: Date.now() });
     } catch (error) {
       console.warn('[ConversationService] Could not rename conversation:', error);
-      await getDialogs().alert(t('chat_storage_save_error'), { type: 'error' });
+      const notDownloaded = error?.code === getStorage().CONVERSATION_NOT_DOWNLOADED;
+      await getDialogs().alert(t(notDownloaded ? 'chat_not_downloaded' : 'chat_storage_save_error'), { type: 'error' });
     }
     options.renderSidebarChats();
   }
