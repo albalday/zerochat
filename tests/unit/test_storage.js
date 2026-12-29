@@ -613,9 +613,7 @@ test('Storage.searchConversations busca en servidor sin descargar pendientes y c
   // Con servidor conectado consulta zerochat/conversations/search sin descargar conversaciones pendientes
   // y combina las coincidencias locales aún sin sincronizar (`s_text`).
   connected = true;
-  const phases = [];
-  assert.deepEqual(Array.from(await Storage.searchConversations('caddyfile', { onProgress: p => phases.push(p) })).sort(), ['s_remote', 's_text']);
-  assert.deepEqual(phases, [{ phase: 'searching' }]);
+  assert.deepEqual(Array.from(await Storage.searchConversations('caddyfile')).sort(), ['s_remote', 's_text']);
   assert.equal(getCalls, 0);
 
   // Al abrir una conversación ya sincronizada envía knownUpdatedAt y reutiliza la copia local ante unchanged.

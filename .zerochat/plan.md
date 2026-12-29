@@ -22,5 +22,5 @@ Done when: los seis bloques de simplificación están aplicados con sus pruebas 
 - [x] M128-T3 Simplificar mcp.js: retirar verifyConnection redundante y máquina asíncrona liveRunning/externalToolsSeq (2026-12-29)
 - [x] M128-T4 Simplificar paneles de proyecto y navegador: cerrar diálogo de proyecto al perder conexión y reiniciar ui-browser en attach (2026-12-29)
 - [x] M128-T5 Simplificar sincronización en storage.js: reducir a synced/messagesPending y unificar guardado conectado (2026-12-29)
-- [ ] M128-T6 Simplificar tarjetas y conversación: colocación directa sin setTimeout, callback de autorización por turno y limpieza de código redundante
+- [x] M128-T6 Simplificar tarjetas y conversación: colocación directa sin setTimeout, callback de autorización por turno y limpieza de código redundante (2026-12-29)
 

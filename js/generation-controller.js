@@ -268,16 +268,16 @@
     }
 
     // Al reanudar un paso pausado, la decisión del usuario contesta el reto del backend de esa misma
-    // llamada; el backend la registra al resolver el reto (salvo «solo esta vez», que no guarda nada).
-    const toolDecision = options.toolDecision;
-    if (toolDecision) {
-      const ToolCards = resolveDep('ChatToolCards', './tool-cards.js');
-      ToolCards.setAuthorizationResponder((toolName, args) => {
-        if (!matchesToolDecision(toolDecision, toolName, args)) return null;
-        ToolCards.setAuthorizationResponder(null);
-        return toolDecision.decision;
-      });
-    }
+    // llamada sin construir el formulario DOM de permisos.
+    let pendingToolDecision = options.toolDecision || null;
+    const authorizeToolCall = pendingToolDecision
+      ? (toolName, args) => {
+          if (!pendingToolDecision || !matchesToolDecision(pendingToolDecision, toolName, args)) return null;
+          const decision = pendingToolDecision.decision;
+          pendingToolDecision = null;
+          return decision;
+        }
+      : null;
 
     State.set('streaming', { isGenerating: true });
     status.setStatus(elements.generationStatus, { phase: 'generating' });
@@ -349,7 +349,7 @@
         skills,
         signal: currentAbortController.signal,
         consumeTurnNotices,
-        view: UIConversation.createTurnView(content, { scrollToBottom }),
+        view: UIConversation.createTurnView(content, { scrollToBottom, authorizeToolCall }),
         onBeforeRequest: config.enableDebugMessages ? options.openDebugInterceptorModal : null,
         onReasoningChunk: chunk => {
           if (!isCurrentSession()) return;
@@ -447,7 +447,6 @@
       return { error: generationError };
     } finally {
       pendingTurnNotices = [];
-      if (toolDecision) resolveDep('ChatToolCards', './tool-cards.js').setAuthorizationResponder(null);
       await stepSave;
       await finishGeneration(elements, {
         skipSave: !isCurrentSession(),

@@ -34,7 +34,6 @@
   const controllers = new WeakMap();
 
   const getToolCards = () => resolveDep('ChatToolCards', './tool-cards.js');
-  const getConversation = () => resolveDep('ChatUIConversation', './ui-conversation.js');
   const getDialogs = () => resolveDep('ChatDialogs', './ui-dialogs.js');
   const getMcp = () => resolveDep('ChatMCP', './mcp.js').manager;
   const getState = () => resolveDep('ChatState', './state.js');
@@ -69,8 +68,7 @@
       // El servidor ya conoce el comando: hasta entonces no se toca la insignia, que puede
       // estar pidiendo permiso al usuario.
       confirmed: false,
-      output: '',
-      reactivated: false
+      output: ''
     };
   }
 
@@ -420,19 +418,9 @@
       this.render();
     }
 
-    /** Un comando que sigue en segundo plano vuelve a la zona visible de su grupo de herramientas. */
-    reactivate() {
-      if (this.state.reactivated || !this.state.toolReturned || this.state.status !== 'running') return;
-      this.state.reactivated = true;
-      this.card.querySelector('.tool-execution-card').classList.remove('collapsed');
-      getToolCards().reactivateToolCard(this.card);
-      const messagesList = this.card.closest('#messages-list');
-      if (messagesList) getConversation().scrollToBottom(messagesList);
-    }
-
     finish() {
-      if (this.state.reactivated) {
-        this.state.reactivated = false;
+      if (this.card.dataset.keepActive === 'true') {
+        delete this.card.dataset.keepActive;
         getToolCards().completeToolCard(this.card, { success: !isFailure(this.state) });
       }
     }
@@ -543,26 +531,23 @@
       updateLiveCard: (card, args, result) => {
         const controller = controllers.get(card) || new CommandCardController(card);
         controller.applyResult(parseResult(result), result.error || result.content || '');
-        // La tarjeta de un comando que sigue en marcha permanece abierta y a la vista, también
-        // después de que el turno la archive con el resto de herramientas terminadas.
+        // La tarjeta de un comando que sigue en marcha permanece abierta y a la vista en su grupo.
         if (controller.state.status !== 'running') return false;
-        setTimeout(() => controller.reactivate(), 0);
+        card.dataset.keepActive = 'true';
         return true;
       },
       renderHistoricalCard: (args, message, ui) => {
         const data = parseResult(message?.content);
         const running = data?.status === 'running';
-        const card = buildCard(args, ui, { collapsed: true });
+        const card = buildCard(args, ui, { collapsed: !running });
         const controller = new CommandCardController(card);
         controller.applyResult(data, typeof message?.content === 'string' ? message.content : '');
         if (running) {
+          card.dataset.keepActive = 'true';
           // La duración real y el estado actual llegan con la primera consulta al servidor.
           controller.state = { ...controller.state, startedAt: null, elapsed: Number(data.elapsed_s) || 0 };
           controller.render();
-          setTimeout(() => {
-            controller.reactivate();
-            controller.refreshStatus();
-          }, 0);
+          queueMicrotask(() => controller.refreshStatus());
         }
         return card;
       }
@@ -646,16 +631,12 @@
     start() {
       this.render();
       if (!this.state.request.waits) return;
-      // La tarjeta entra en el historial plegado de su grupo: mientras espera pasa a la zona visible.
-      setTimeout(() => {
-        if (!this.card.isConnected || this.state.returned) return;
-        getToolCards().reactivateToolCard(this.card);
-        this.render();
-        const messagesList = this.card.closest('#messages-list');
-        if (messagesList) getConversation().scrollToBottom(messagesList);
-      }, 0);
+      this.card.dataset.keepActive = 'true';
       track(this);
-      queueMicrotask(() => this.loadLog());
+      queueMicrotask(() => {
+        this.render();
+        this.loadLog();
+      });
       getMcp().restartLiveWatch();
     }
 
@@ -732,6 +713,7 @@
 
     applyResult(data, fallbackError = '') {
       untrack(this);
+      delete this.card.dataset.keepActive;
       this.state = { ...this.state, returned: true, result: data, elapsed: (Date.now() - this.state.startedAt) / 1000 };
       const output = data ? [data.new_output || '', data.error ? `\n${data.error}` : ''].join('').trim() : String(fallbackError || '');
       if (output) this.showText(output);

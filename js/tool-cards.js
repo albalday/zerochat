@@ -33,21 +33,6 @@
 
   const groupCards = group => Array.from(group.querySelectorAll(`${GROUP_CARDS} > .tool-card-wrapper, ${GROUP_ACTIVE_CARDS} > .tool-card-wrapper`));
 
-  // Quien contesta las autorizaciones sin usuario (el modo ejecución); null, las contesta el usuario.
-  let authorizationResponder = null;
-
-  /**
-   * `responder(toolName, args)` devuelve la decisión de cada petición de autorización en vez de esperar
-   * un clic, o null para que la conteste el usuario.
-   */
-  function setAuthorizationResponder(responder) {
-    authorizationResponder = responder;
-  }
-
-  function getAuthorizationResponder() {
-    return authorizationResponder;
-  }
-
   function getToolCallGroup(container) {
     const lastChild = container.lastElementChild;
     if (!lastChild?.classList.contains('tool-call-group')) return null;
@@ -92,10 +77,11 @@
     // ocultara al terminar, el grupo crecería y encogería con cada llamada. El resumen dice cuál se ejecuta.
     const group = getToolCallGroup(container) || createToolCallGroup(container);
     const pendingAuth = card.dataset.toolCallStatus === 'pending_auth';
+    const keepActive = card.dataset.keepActive === 'true';
     if (!pendingAuth) {
-      card.dataset.toolCallStatus = options.completed ? (options.success === false ? 'error' : 'success') : 'running';
+      card.dataset.toolCallStatus = (!keepActive && options.completed) ? (options.success === false ? 'error' : 'success') : 'running';
     }
-    group.querySelector(pendingAuth ? GROUP_ACTIVE_CARDS : GROUP_CARDS).appendChild(card);
+    group.querySelector((pendingAuth || keepActive) ? GROUP_ACTIVE_CARDS : GROUP_CARDS).appendChild(card);
     if (pendingAuth) group.classList.add('tool-call-group-auth-active');
     updateToolCallGroup(group);
     return group;
@@ -109,14 +95,13 @@
   }
 
   function completeToolCard(card, result) {
+    if (card.dataset.keepActive === 'true') {
+      card.dataset.toolCallStatus = 'running';
+      updateToolCallGroup(placeCardInGroup(card, true));
+      return;
+    }
     card.dataset.toolCallStatus = result?.awaitingApproval ? 'pending_auth' : (result?.success === false || result?.error ? 'error' : 'success');
     updateToolCallGroup(placeCardInGroup(card, false));
-  }
-
-  /** Lleva a la zona visible del grupo una tarjeta cuya tarea sigue en marcha tras terminar la llamada. */
-  function reactivateToolCard(card) {
-    card.dataset.toolCallStatus = 'running';
-    updateToolCallGroup(placeCardInGroup(card, true));
   }
 
   function createCardWrapper(extraClass = '') {
@@ -556,8 +541,7 @@
       if (typeof options.onAuthorizationDecision === 'function') {
         promptToolAuthorization(card, call, {
           args,
-          ruleOffer: parsedMessage.ruleOffer,
-          interactive: true
+          ruleOffer: parsedMessage.ruleOffer
         }).then(decision => {
           options.onAuthorizationDecision?.(decision, {
             toolCall: call,
@@ -871,10 +855,6 @@
           signal.addEventListener('abort', abortHandler, { once: true });
         }
       }
-      if (authorizationResponder && !options.interactive) {
-        const autoDecision = authorizationResponder(toolName, options.args);
-        if (autoDecision) handleDecision(autoDecision);
-      }
       if (!resolved) getTabAlert().notifyPermission();
     });
   }
@@ -883,7 +863,7 @@
    * Vista de tarjetas en vivo dentro de `container` para AgentCore.dispatchToolCall: cada tarjeta
    * abierta pide en ella la autorización y se completa con el resultado.
    */
-  function createCardView(container, { attachListeners, scrollToBottom }) {
+  function createCardView(container, { attachListeners, scrollToBottom, authorizeToolCall = null }) {
     return {
       open(name, args, invocationId) {
         const element = createLiveToolCard(name, args);
@@ -893,7 +873,12 @@
         scrollToBottom();
         return {
           element,
-          requestAuthorization(toolCall, authorization) {
+          async requestAuthorization(toolCall, authorization) {
+            if (authorizeToolCall) {
+              const toolName = toolCall?.function?.name || toolCall?.name || authorization?.name || name;
+              const decision = authorizeToolCall(toolName, authorization?.args || args);
+              if (decision) return decision;
+            }
             scrollToBottom();
             return promptToolAuthorization(element, toolCall, authorization);
           },
@@ -923,9 +908,6 @@
     renderHistoricalToolCard,
     appendToolCard,
     completeToolCard,
-    reactivateToolCard,
-    promptToolAuthorization,
-    setAuthorizationResponder,
-    getAuthorizationResponder
+    promptToolAuthorization
   };
 }));

@@ -972,7 +972,6 @@
     btn_open_new_tab_title: ['Abrir ZeroChat en una nueva pestaña', 'Open ZeroChat in a new tab'],
     btn_close_sidebar_title: ['Cerrar barra lateral', 'Close sidebar'],
     sidebar_search_placeholder: ['Buscar en historial...', 'Search history...'],
-    sidebar_search_syncing: ['Sincronizando conversaciones ({done}/{total})…', 'Syncing conversations ({done}/{total})…'],
     sidebar_syncing_chats: ['Sincronizando conversaciones…', 'Syncing conversations…'],
     sidebar_search_searching: ['Buscando en el historial…', 'Searching history…'],
     sidebar_no_chats: ['No hay conversaciones guardadas', 'No saved conversations'],

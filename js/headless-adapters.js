@@ -13,7 +13,6 @@
   'use strict';
 
   const { resolveDep } = Utils;
-  const getToolCards = () => resolveDep('ChatToolCards');
   const getState = () => resolveDep('ChatState', './state.js');
   const getStorage = () => resolveDep('ChatStorage', './storage.js');
   const getMCP = () => resolveDep('ChatMCP', './mcp.js');
@@ -24,19 +23,16 @@
    * Responde a autorizaciones mediante el responder activo.
    */
   function createHeadlessTurnView(options = {}) {
-    const getResponder = typeof options.getAuthorizationResponder === 'function'
-      ? options.getAuthorizationResponder
-      : () => getToolCards()?.getAuthorizationResponder?.() || null;
+    const authorize = typeof options.authorizeToolCall === 'function' ? options.authorizeToolCall : null;
 
     const cards = {
-      open(name, args, invocationId) {
+      open(name, args, _invocationId) {
         return {
           element: null,
           async requestAuthorization(toolCall, authorization) {
-            const responder = getResponder();
-            if (responder) {
+            if (authorize) {
               const toolName = toolCall?.function?.name || toolCall?.name || authorization?.name || name;
-              const decision = responder(toolName, authorization?.args || args);
+              const decision = authorize(toolName, authorization?.args || args);
               if (decision) return decision;
             }
             return 'deny';

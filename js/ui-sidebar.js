@@ -346,14 +346,7 @@
       setSearchStatus(t('sidebar_search_searching'));
       searchState.timer = setTimeout(async () => {
         try {
-          const ids = await callbacks.searchConversations(query, progress => {
-            if (seq !== searchState.seq || elements.sidebarSearchInput.value.toLowerCase().trim() !== query) return;
-            if (progress?.phase === 'syncing') {
-              setSearchStatus(t('sidebar_search_syncing', { done: progress.done, total: progress.total }));
-            } else if (progress?.phase === 'searching') {
-              setSearchStatus(t('sidebar_search_searching'));
-            }
-          });
+          const ids = await callbacks.searchConversations(query);
           if (seq !== searchState.seq || elements.sidebarSearchInput.value.toLowerCase().trim() !== query) return;
           searchState = { seq, query, ids: ids instanceof Set ? ids : new Set(ids || []), timer: null };
           setSearchStatus('');

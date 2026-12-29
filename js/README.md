@@ -54,7 +54,7 @@ Todos los módulos de `js/` siguen el patrón de fábrica **UMD** sin bundler pa
 
 `McpManager` programa una consulta corta cada segundo con actividad y cada 25 segundos en reposo. Web Locks limita el pulso a una pestaña por destino y credenciales. BroadcastChannel difunde ejecuciones y servicios globales, y entrega a cada pestaña los comandos y permisos de su proyecto. Si falta alguna de estas API, la pestaña consulta directamente con la misma cadencia.
 
-Cambiar de conversación conserva el pulso existente. Durante el arranque optimista de una ejecución en servidor, el envío guarda su propia conversación y el botón «Nueva conversación» puede abrir otra de inmediato. `serverRuns` permite detectar los pasos recién guardados de la conversación visible. Las tarjetas MCP y de comandos y el panel de motores reaccionan a los cambios del estado compartido.
+Cambiar de conversación conserva el pulso existente. Mientras se guarda y lanza una ejecución en servidor (`mcp.pendingServerStarts`), el envío guarda su propia conversación y el botón «Nueva conversación» puede abrir otra de inmediato. `serverRuns` refleja el estado autoritativo del servidor y permite detectar los pasos recién guardados de la conversación visible. Las tarjetas MCP y de comandos y el panel de motores reaccionan a los cambios del estado compartido.
 
 ## 4. Persistencia local y sincronización (`ChatStorage`, `ChatRagStorage`, `ChatProfileRepository`)
 

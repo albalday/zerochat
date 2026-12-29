@@ -53,12 +53,7 @@
     };
     globalThis.ChatIcons = HeadlessIcons;
 
-    let authorizationResponder = null;
     const HeadlessToolCards = {
-      setAuthorizationResponder: responder => {
-        authorizationResponder = responder;
-      },
-      getAuthorizationResponder: () => authorizationResponder,
       createMcpToolView: () => null,
       createWebRequestView: () => ({ createLiveCard: () => null, updateLiveCard: () => null }),
       createTextResultView: () => ({ createLiveCard: () => null, updateLiveCard: () => null }),
@@ -173,7 +168,6 @@
       Config,
       ProfileRepository,
       MCP,
-      HeadlessToolCards,
       Engine,
       Export,
       RunMode,
@@ -186,7 +180,6 @@
       root.ChatConfig,
       root.ChatProfileRepository,
       root.ChatMCP,
-      root.ChatToolCards,
       root.ChatEngine,
       root.ChatExport,
       root.ChatRunMode,
@@ -199,7 +192,6 @@
   Config,
   ProfileRepository,
   MCP,
-  ToolCards,
   Engine,
   Export,
   RunMode,
@@ -339,9 +331,7 @@
       ]);
       const { projectContext, projectDirectory, skills } = ProjectContext.turnContext(activeConfig);
 
-      const view = createHeadlessTurnView({
-        getAuthorizationResponder: () => ToolCards.getAuthorizationResponder?.() || null
-      });
+      const view = createHeadlessTurnView();
 
       const loopResult = await Engine.executeAgentTurnLoop({
         apiKey: activeProfile?.settings?.apiKey || '',

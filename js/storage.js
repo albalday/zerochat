@@ -1176,10 +1176,9 @@
    * Con el backend conectado busca en SQLite en el servidor (sin descargar conversaciones pendientes)
    * y añade los resultados de conversaciones locales todavía sin sincronizar.
    */
-  async function searchConversations(query, { onProgress = null } = {}) {
+  async function searchConversations(query) {
     const needle = String(query || '').toLowerCase().trim();
     if (!needle) return new Set();
-    onProgress?.({ phase: 'searching' });
     if (isBackendConnected()) {
       const [remoteRes, localMatches] = await Promise.all([
         requestBackend('zerochat/conversations/search', { query: needle }),

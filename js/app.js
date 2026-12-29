@@ -461,7 +461,7 @@
       onDeleteSession: sessionId => ConversationService.deleteSession(sessionId, getConversationServiceOptions()),
       onExportSession: sessionId => UITransfer.openExportModal(sessionId),
       onNewSession: createNewSession,
-      searchConversations: (query, onProgress) => Storage.searchConversations(query, { onProgress }),
+      searchConversations: query => Storage.searchConversations(query),
       renderList: renderSidebarChats,
       onSyncSessions: () => ConversationService.loadSessionsFromStorage(getConversationServiceOptions()),
       onDeleteAllSessions: () => ConversationService.deleteAllSessions(getConversationServiceOptions()),

@@ -1,24 +1,16 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const HeadlessAdapters = require('../../js/headless-adapters.js');
-const ToolCards = require('../../js/tool-cards.js');
 
-test('HeadlessAdapters - createHeadlessTurnView delega autorizaciones al responder activo, al inyectado o deniega por defecto', async () => {
-  globalThis.ChatToolCards = ToolCards;
-  ToolCards.setAuthorizationResponder(name => (name === 'read_file' ? 'allow_session' : 'deny'));
-  try {
-    const view = HeadlessAdapters.createHeadlessTurnView();
-    const card = view.cards.open('read_file', {}, 'inv_1');
-    assert.equal(card.element, null);
-    assert.equal(typeof card.complete, 'function');
-    assert.equal(await card.requestAuthorization({ function: { name: 'read_file' } }, { name: 'read_file' }), 'allow_session');
-    assert.equal(await card.requestAuthorization({ function: { name: 'run_command' } }, { name: 'run_command' }), 'deny');
-  } finally {
-    ToolCards.setAuthorizationResponder(null);
-  }
-
-  const customView = HeadlessAdapters.createHeadlessTurnView({ getAuthorizationResponder: () => (name => (name === 'write_file' ? 'allow_once' : 'deny')) });
-  assert.equal(await customView.cards.open('write_file', {}, 'inv_2').requestAuthorization({ function: { name: 'write_file' } }, { name: 'write_file' }), 'allow_once');
+test('HeadlessAdapters - createHeadlessTurnView delega autorizaciones al callback inyectado o deniega por defecto', async () => {
+  const view = HeadlessAdapters.createHeadlessTurnView({
+    authorizeToolCall: name => (name === 'read_file' ? 'allow_session' : 'deny')
+  });
+  const card = view.cards.open('read_file', {}, 'inv_1');
+  assert.equal(card.element, null);
+  assert.equal(typeof card.complete, 'function');
+  assert.equal(await card.requestAuthorization({ function: { name: 'read_file' } }, { name: 'read_file' }), 'allow_session');
+  assert.equal(await card.requestAuthorization({ function: { name: 'run_command' } }, { name: 'run_command' }), 'deny');
 
   const noResponderView = HeadlessAdapters.createHeadlessTurnView();
   assert.equal(await noResponderView.cards.open('write_file', {}, 'inv_3').requestAuthorization({ function: { name: 'write_file' } }, { name: 'write_file' }), 'deny');
