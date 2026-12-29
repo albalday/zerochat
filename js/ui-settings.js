@@ -190,7 +190,7 @@
     syncDirectoryRulesResetButton(elements);
   }
 
-  /** Al conectar, desconectar, cambiar de proyecto o recibir políticas, refresca los controles no editados si Ajustes está abierto. */
+  /** Al recibir políticas nuevas del proyecto conectado, refresca los controles no editados si Ajustes está abierto. */
   function refreshPermissionControls(elements) {
     if (elements.settingsDialog?.open) loadPermissionControls(elements, { force: false });
   }
@@ -489,6 +489,13 @@
   }
 
   async function saveCurrentSettings(elements, appConfig, callbacks) {
+    const connected = Boolean(getToolSecurity().manager.mcpClient) && getState().get('mcp').status === 'connected';
+    if (!connected && (elements.settingsDialog.dataset.section === 'permissions'
+        || isPermissionDirty(elements, 'allowAllDirty')
+        || isPermissionDirty(elements, 'directoryRulesDirty'))) {
+      await closeSettingsPanelOnly(elements, true);
+      return false;
+    }
     const connection = getUIConnection().read();
     if (!connection) {
       openSettingsSection(elements, appConfig, 'connection');
@@ -548,6 +555,32 @@
       markModified();
     });
     onDispose(getToolSecurity().manager.subscribe(() => refreshPermissionControls(elements)));
+    onDispose(getState().subscribe(
+      state => ({
+        connected: state.mcp.status === 'connected',
+        endpoint: state.mcp.status === 'connected' ? state.mcp.endpoint || '' : '',
+        cwd: state.mcp.status === 'connected' ? state.mcp.serverInfo?.cwd || '' : ''
+      }),
+      (next, prev) => {
+        if (!dialog.open) return;
+        if (prev.connected && (!next.connected || next.endpoint !== prev.endpoint || next.cwd !== prev.cwd)
+            && dialog.dataset.section !== 'connection') {
+          closeSettingsPanelOnly(elements, true);
+          return;
+        }
+        const active = getRuntimeConfig();
+        renderAgentToolsUI(elements.agentToolsContainer, active);
+        loadPermissionControls(elements);
+        getUIMcp().syncSecurityControls();
+        const conn = getUIConnection().read();
+        const connectionModified = !conn
+          || conn.localBackend !== active.localBackend
+          || conn.backendUrl !== active.backendUrl
+          || conn.useProxy !== active.useProxy
+          || conn.proxyKey !== active.proxyKey;
+        setSettingsFormDirty(elements, connectionModified);
+      }
+    ));
     listen(elements.settingsForm, 'submit', event => {
       event.preventDefault();
       saveCurrentSettings(elements, getRuntimeConfig(), callbacks)
@@ -1042,7 +1075,6 @@ zerochat</code></pre>
     applyTheme,
     applyLanguage,
     syncProjectScopeLabels,
-    refreshPermissionControls,
     refreshVisibleInstructions,
     refreshVisibleProjectSecrets,
     refreshVisibleSkills,

@@ -338,5 +338,47 @@ describe('Browser UI - Navegación de Configuración Móvil y Sidebar', { concur
       });
       assert.equal(await page.inputValue('#mcp-directory-rules'), 'R:./**', 'No pisa la edición pendiente en reglas');
       assert.equal(await page.isChecked('#mcp-allow-all'), false, 'Sí actualiza el interruptor no editado');
+
+      // Perder la conexión con Permisos editados cierra el panel sin guardar nada.
+      await page.evaluate(() => {
+        window.ChatToolSecurity.manager.setMcpClient(null);
+        window.ChatState.set('mcp', { status: 'disconnected', serverInfo: null });
+      });
+      await page.waitForFunction(() => !document.getElementById('settings-dialog').open);
+      assert.deepEqual(await page.evaluate(() => window.__securityUpdates), [], 'Desconectar cierra sin enviar cambios');
+
+      // Editar permisos en un proyecto y cambiar de servidor/proyecto desde Conexión nunca filtra la edición al nuevo proyecto.
+      await page.evaluate(() => {
+        const makeClient = project => ({
+          async request(method, params) {
+            if (method === 'zerochat/security/update') {
+              window.__securityUpdates.push({ project, params });
+              return { policies: { ...window.ChatToolSecurity.manager.policies, ...params } };
+            }
+            return {};
+          }
+        });
+        window.__makeClient = makeClient;
+        window.ChatToolSecurity.manager.setMcpClient(makeClient('A'));
+        window.ChatToolSecurity.manager.applyPolicies({ allowAll: false, directoryRules: ['RWX:/proj-a/**'], defaultDirectoryRules: ['RWX:/proj-a/**'] });
+        window.ChatState.set('mcp', { status: 'connected', endpoint: 'http://127.0.0.1:6388', serverInfo: { name: 'ZeroChat', cwd: '/proj-a' } });
+      });
+      await openSettings(page, 'permissions');
+      await page.locator('.switch:has(#mcp-allow-all)').click();
+      assert.equal(await page.isChecked('#mcp-allow-all'), true);
+
+      await page.locator('#btn-open-connection').evaluate(button => button.click());
+      await page.waitForFunction(() => document.getElementById('settings-connection')?.classList.contains('active'));
+      await page.evaluate(() => {
+        window.ChatToolSecurity.manager.setMcpClient(null);
+        window.ChatState.set('mcp', { status: 'disconnected', serverInfo: null });
+        window.ChatToolSecurity.manager.setMcpClient(window.__makeClient('B'));
+        window.ChatToolSecurity.manager.applyPolicies({ allowAll: false, directoryRules: ['RWX:/proj-b/**'], defaultDirectoryRules: ['RWX:/proj-b/**'] });
+        window.ChatState.set('mcp', { status: 'connected', endpoint: 'http://127.0.0.1:6388', serverInfo: { name: 'ZeroChat', cwd: '/proj-b' } });
+      });
+      assert.equal(await page.isChecked('#mcp-allow-all'), false, 'La edición pendiente de A se descarta al cambiar a B');
+      await page.click('#btn-save-settings');
+      await page.waitForFunction(() => !document.getElementById('settings-dialog').open);
+      assert.deepEqual(await page.evaluate(() => window.__securityUpdates), [], 'El proyecto B no recibe los permisos editados en A');
   }));
 });
