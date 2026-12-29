@@ -461,6 +461,18 @@ def get_data_dir() -> Path:
 NO_PROJECT_DIR_NAME = "general"
 SKILLS_DIR_NAME = "skills"
 LOCKS_DIR_NAME = "locks"
+EXTRA_CA_BUNDLE_NAME = "ca.pem"
+
+
+def get_extra_ca_bundle() -> Path | None:
+    """Certificado CA adicional del usuario (~/zerochat/config/ca.pem), o None si no existe."""
+    candidate = get_data_dir() / "config" / EXTRA_CA_BUNDLE_NAME
+    try:
+        if candidate.is_file():
+            return candidate
+    except OSError:
+        pass
+    return None
 
 
 def get_no_project_dir() -> Path:
@@ -15451,6 +15463,10 @@ def launch_node_runner(url: str) -> tuple[subprocess.Popen, IO[bytes]] | None:
     cmd = [node, "--permission", *node_allow_net_args(), f"--allow-fs-read={cache_dir}", f"--allow-fs-write={cache_dir}",
            "-e", RUNNER_LOADER_SCRIPT, str(cache_file), cache_policy]
     env = {**os.environ, RUNNER_URL_ENV: url}
+    if not env.get("NODE_EXTRA_CA_CERTS"):
+        ca_bundle = get_extra_ca_bundle()
+        if ca_bundle is not None:
+            env["NODE_EXTRA_CA_CERTS"] = str(ca_bundle)
     try:
         stderr_log = tempfile.TemporaryFile()  # noqa: SIM115 - vive lo que la ejecución; se cierra al salir
         proc = subprocess.Popen(
@@ -20804,7 +20820,8 @@ def _start(parser: ZeroChatArgumentParser, args, session: RunSession | None):
 
     ui_url = interface_url(args, static_root)
     # El modo ejecución (que rechaza --keep-server) detecta con el latido que el runner se cerró sin devolver resultado.
-    exit_on_close = not args.keep_server
+    # En Termux (Android), Chrome congela pestañas en segundo plano: mantener el servidor vivo por defecto en modo servidor.
+    exit_on_close = not (args.keep_server or (session is None and is_termux_environment()))
     set_exit_on_close(exit_on_close)
     print_header(dev_root, ui_url, exposure_warning, exit_on_close)
     # La sincronización de skills y MCP oficiales se reserva al servidor interactivo.

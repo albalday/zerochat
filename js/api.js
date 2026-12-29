@@ -111,7 +111,7 @@
 
     return {
       success: false,
-      error: lastError ? (lastError.message || String(lastError)) : 'Could not get the model list from the queried endpoints.'
+      error: lastError ? formatNetworkError(lastError) : 'Could not get the model list from the queried endpoints.'
     };
   }
 
@@ -226,12 +226,25 @@
     return error;
   }
 
+  /** Incluye el código o motivo de error.cause en fallos genéricos como "fetch failed" de Node.js/Undici. */
+  function formatNetworkError(error) {
+    const base = error?.message || String(error);
+    const detail = error?.cause?.code || error?.cause?.message;
+    if (!detail || base.includes(detail)) return base;
+    return `${base} (${detail})`;
+  }
+
   /** POST de la petición: un fallo de red (no una cancelación) es un fallo de conexión con el modelo. */
   async function postStream(endpoint, headers, payload, signal) {
     try {
       return await fetch(endpoint, { method: 'POST', headers, body: JSON.stringify(payload), signal });
     } catch (error) {
-      throw error?.name === 'AbortError' ? error : markModelUnavailable(error);
+      if (error?.name === 'AbortError') throw error;
+      const detailed = formatNetworkError(error);
+      const wrapped = detailed === error?.message
+        ? error
+        : Object.assign(new Error(detailed, { cause: error }), { name: error?.name || 'Error' });
+      throw markModelUnavailable(wrapped);
     }
   }
 

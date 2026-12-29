@@ -1553,6 +1553,26 @@ class ServerRunsInfrastructureTest(unittest.TestCase):
         if os.name != "nt":
             self.assertEqual(stat.S_IMODE(cache_dir.stat().st_mode), 0o700)
 
+        # Certificado CA adicional en ~/zerochat/config/ca.pem: se inyecta solo si el usuario no fijó NODE_EXTRA_CA_CERTS.
+        ca_pem = self.data_dir / "config" / "ca.pem"
+        ca_pem.parent.mkdir(parents=True, exist_ok=True)
+        ca_pem.write_text("-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n", encoding="utf-8")
+        clean_env = {k: v for k, v in os.environ.items() if k != "NODE_EXTRA_CA_CERTS"}
+        with mock.patch.dict(os.environ, clean_env, clear=True), \
+                mock.patch.object(zerochat, "find_node_executable", return_value="/usr/bin/node"), \
+                mock.patch.object(zerochat, "node_allow_net_args", return_value=[]), \
+                mock.patch("subprocess.Popen", return_value=mock.Mock()) as popen:
+            _proc, stderr_log = zerochat.launch_node_runner(url)
+            self.addCleanup(stderr_log.close)
+            self.assertEqual(popen.call_args.kwargs["env"]["NODE_EXTRA_CA_CERTS"], str(ca_pem))
+        with mock.patch.dict(os.environ, {**clean_env, "NODE_EXTRA_CA_CERTS": "/custom/ca.pem"}, clear=True), \
+                mock.patch.object(zerochat, "find_node_executable", return_value="/usr/bin/node"), \
+                mock.patch.object(zerochat, "node_allow_net_args", return_value=[]), \
+                mock.patch("subprocess.Popen", return_value=mock.Mock()) as popen:
+            _proc, stderr_log = zerochat.launch_node_runner(url)
+            self.addCleanup(stderr_log.close)
+            self.assertEqual(popen.call_args.kwargs["env"]["NODE_EXTRA_CA_CERTS"], "/custom/ca.pem")
+
     def test_list_server_runs_progreso_proceso_muerto_y_aislamiento_worker(self):
         self.assertEqual(zerochat.list_server_runs(), [])
 

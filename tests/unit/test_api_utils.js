@@ -134,6 +134,11 @@ test('Api - corta en límite de salida, ignora chunks ilegibles, reintenta pará
     assert.deepEqual([error.modelUnavailable, error.status], [true, status], `HTTP ${status}`);
   }
   assert.equal((await failure(async () => { throw new TypeError('fetch failed'); })).modelUnavailable, true);
+  const tlsErr = await failure(async () => {
+    const cause = Object.assign(new Error('unable to verify'), { code: 'UNABLE_TO_VERIFY_LEAF_SIGNATURE' });
+    throw new TypeError('fetch failed', { cause });
+  });
+  assert.deepEqual([tlsErr.modelUnavailable, tlsErr.message], [true, 'fetch failed (UNABLE_TO_VERIFY_LEAF_SIGNATURE)']);
   assert.equal((await failure(async () => new Response('{}', { status: 400 }))).modelUnavailable, undefined);
   const abort = new AbortController();
   abort.abort();

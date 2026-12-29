@@ -151,6 +151,18 @@ def get_data_dir() -> Path:
 NO_PROJECT_DIR_NAME = "general"
 SKILLS_DIR_NAME = "skills"
 LOCKS_DIR_NAME = "locks"
+EXTRA_CA_BUNDLE_NAME = "ca.pem"
+
+
+def get_extra_ca_bundle() -> Path | None:
+    """Certificado CA adicional del usuario (~/zerochat/config/ca.pem), o None si no existe."""
+    candidate = get_data_dir() / "config" / EXTRA_CA_BUNDLE_NAME
+    try:
+        if candidate.is_file():
+            return candidate
+    except OSError:
+        pass
+    return None
 
 
 def get_no_project_dir() -> Path:

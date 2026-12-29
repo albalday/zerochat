@@ -2151,3 +2151,23 @@ class TermuxCliSupportTest(unittest.TestCase):
         with unittest.mock.patch.object(zerochat, "run_acp_turn", side_effect=fake_run_acp_turn):
             zerochat.run_agy_turn(req_obj)
         self.assertEqual(captured_env.get(zerochat.AGY_ZEROCHAT_ACP_ENV), "1")
+
+    def test_servidor_interactivo_en_termux_activa_keep_server_por_defecto_y_run_mode_no(self):
+        args = zerochat.build_parser().parse_args(["--no-browser"])
+        dummy_server = unittest.mock.Mock()
+        for session, expected_exit_on_close in ((None, False), (zerochat.RunSession(prompt="hola"), True)):
+            with self.subTest(run_mode=session is not None), \
+                    unittest.mock.patch.object(zerochat, "is_termux_environment", return_value=True), \
+                    unittest.mock.patch.object(zerochat, "prepare_environment"), \
+                    unittest.mock.patch.object(zerochat, "current_session_token", return_value="tok"), \
+                    unittest.mock.patch.object(zerochat, "open_server", return_value=dummy_server), \
+                    unittest.mock.patch.object(zerochat, "print_header"), \
+                    unittest.mock.patch.object(zerochat.GLOBAL_MCP_MANAGER, "start_catalog_refresh"), \
+                    unittest.mock.patch.object(zerochat, "start_interface"), \
+                    unittest.mock.patch.object(zerochat, "start_heartbeat_watchdog") as watchdog, \
+                    unittest.mock.patch.object(zerochat, "install_signal_handlers"), \
+                    unittest.mock.patch.object(zerochat, "serve"), \
+                    unittest.mock.patch.object(zerochat, "set_exit_on_close") as set_exit:
+                zerochat._start(zerochat.build_parser(), args, session)
+                set_exit.assert_called_once_with(expected_exit_on_close)
+                self.assertEqual(watchdog.called, expected_exit_on_close)

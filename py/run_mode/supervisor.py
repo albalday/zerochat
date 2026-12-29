@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import IO, Callable
 
 from auth.tokens import revoke_token
-from core.environment import get_data_dir, get_dev_root
+from core.environment import get_data_dir, get_dev_root, get_extra_ca_bundle
 from core.logging import log_event
 from core.process import _kill_process_tree
 from run_mode.runner_loader import (
@@ -150,6 +150,10 @@ def launch_node_runner(url: str) -> tuple[subprocess.Popen, IO[bytes]] | None:
     cmd = [node, "--permission", *node_allow_net_args(), f"--allow-fs-read={cache_dir}", f"--allow-fs-write={cache_dir}",
            "-e", RUNNER_LOADER_SCRIPT, str(cache_file), cache_policy]
     env = {**os.environ, RUNNER_URL_ENV: url}
+    if not env.get("NODE_EXTRA_CA_CERTS"):
+        ca_bundle = get_extra_ca_bundle()
+        if ca_bundle is not None:
+            env["NODE_EXTRA_CA_CERTS"] = str(ca_bundle)
     try:
         stderr_log = tempfile.TemporaryFile()  # noqa: SIM115 - vive lo que la ejecución; se cierra al salir
         proc = subprocess.Popen(

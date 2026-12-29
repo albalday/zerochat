@@ -26,6 +26,7 @@ from core.environment import (
     get_no_project_dir,
     get_static_root,
     is_loopback_host,
+    is_termux_environment,
     get_venv_dir,
     reset_notices,
     set_active_address,
@@ -763,7 +764,8 @@ def _start(parser: ZeroChatArgumentParser, args, session: RunSession | None):
 
     ui_url = interface_url(args, static_root)
     # El modo ejecución (que rechaza --keep-server) detecta con el latido que el runner se cerró sin devolver resultado.
-    exit_on_close = not args.keep_server
+    # En Termux (Android), Chrome congela pestañas en segundo plano: mantener el servidor vivo por defecto en modo servidor.
+    exit_on_close = not (args.keep_server or (session is None and is_termux_environment()))
     set_exit_on_close(exit_on_close)
     print_header(dev_root, ui_url, exposure_warning, exit_on_close)
     # La sincronización de skills y MCP oficiales se reserva al servidor interactivo.
