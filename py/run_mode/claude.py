@@ -10,8 +10,8 @@ import tempfile
 import threading
 import time
 import uuid
-from pathlib import Path
 
+from core.environment import cli_executable, get_user_home
 from core.limits import RUN_USAGE_MAX
 from run_mode.acp import (
     ACP_CANCEL_GRACE_SECONDS,
@@ -52,7 +52,7 @@ _CLAUDE_READ_TOOLS = {"Read": "file_path", "Glob": "path", "Grep": "path", "LS":
 
 def claude_work_dir() -> str:
     """Carpeta raíz propia de Claude Code (~/.claude)."""
-    return str(Path.home() / ".claude")
+    return str(get_user_home() / ".claude")
 
 
 def claude_environment() -> dict[str, str]:
@@ -71,7 +71,7 @@ def claude_command(mcp_servers: list[dict] | None = None, *, model: str | None =
                    session_id: str | None = None, instructions: str = "") -> list[str]:
     """`claude -p` por stream-json, aislado de los ajustes, hooks y MCPs del usuario (conserva su sesión de claude.ai),
     con los permisos por stdin/stdout y solo las herramientas de CLAUDE_TOOLS más las de ZeroChat."""
-    command = [CLAUDE_EXECUTABLE, "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
+    command = [cli_executable(CLAUDE_EXECUTABLE), "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
                "--permission-prompt-tool", "stdio", "--permission-mode", "default", "--setting-sources", "",
                "--strict-mcp-config", "--mcp-config", _claude_mcp_config(mcp_servers), "--tools", ",".join(CLAUDE_TOOLS)]
     if model:

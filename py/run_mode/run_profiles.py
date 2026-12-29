@@ -6,6 +6,7 @@ import re
 import shutil
 import subprocess
 
+from core.environment import resolve_executable
 from storage.db import CLI_PROFILE_SPECS, get_general_profile, get_general_profile_by_name, get_general_profile_with_key
 
 
@@ -116,7 +117,7 @@ def require_run_executable(profile_name: str | None, *, for_model: bool) -> None
     spec = cli_profile_spec(profile_name)
     if spec is not None:
         executable = spec["executable"]
-        if not shutil.which(executable):
+        if not resolve_executable(executable):
             raise ValueError(f"{executable} is not installed or not in the PATH." if for_model
                              else f"{executable} no está instalado o no está en el PATH.")
     elif not find_node_executable():

@@ -261,7 +261,7 @@ class AcpClientTest(unittest.TestCase):
         home = self.dir / "home"
         with unittest.mock.patch.object(Path, "home", return_value=home):
             command = zerochat.agy_command()
-            self.assertEqual(command, ["agy", "acp", "--stdio", "--cli_dir_name", "zerochat-acp"])
+            self.assertEqual(command, [zerochat.cli_executable("agy"), "acp", "--stdio", "--cli_dir_name", "zerochat-acp"])
             settings = json.loads((home / ".gemini" / "zerochat-acp" / "settings.json").read_text())
             self.assertEqual((settings["toolPermission"], settings["permissions"]["allow"]), ("request-review", []))
             (home / ".gemini" / "zerochat-acp" / "settings.json").write_text("{}")
@@ -2017,3 +2017,137 @@ class CopilotAdapterTest(unittest.TestCase):
                          ("mcp_zerochat_ask_user", "mcp_zerochat_ask_user"))
         self.assertIsNone(name({"kind": "other", "title": "Lo que describe el modelo"}))
         self.assertIsNone(name({"kind": "execute", "title": "zerochat-run_command"}), "Un comando nunca pasa por herramienta de ZeroChat")
+
+
+class TermuxCliSupportTest(unittest.TestCase):
+    """Detección de Termux/HOME, respaldo ~/.local/bin y puente de agy en Termux de Google Play (M127)."""
+
+    def setUp(self):
+        use_data_dir(self)
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.dir = Path(folder.name).resolve()
+        (self.dir / "proj").mkdir()
+        self.ctx = use_project(self, self.dir / "proj")
+
+    def test_termux_home_deriva_de_prefix_si_home_falta_o_es_raiz(self):
+        multi_prefix = "/data/user/10/com.termux/files/usr"
+        with unittest.mock.patch.dict(os.environ, {"PREFIX": multi_prefix, "HOME": "/"}, clear=False):
+            self.assertEqual(zerochat.get_termux_prefix(), multi_prefix)
+            self.assertTrue(zerochat.is_termux_environment())
+            self.assertEqual(zerochat.get_user_home(), Path("/data/user/10/com.termux/files/home"))
+        with unittest.mock.patch.dict(os.environ, {"PREFIX": multi_prefix, "HOME": ""}, clear=False):
+            self.assertEqual(zerochat.get_user_home(), Path("/data/user/10/com.termux/files/home"))
+        with unittest.mock.patch.dict(os.environ, {"PREFIX": multi_prefix, "HOME": "/data/user/10/com.termux/files/home"}, clear=False):
+            self.assertEqual(zerochat.get_user_home(), Path("/data/user/10/com.termux/files/home"))
+
+    @unittest.skipIf(os.name == "nt", "Respaldo ~/.local/bin específico de POSIX")
+    def test_resolve_executable_y_path_incluyen_local_bin_para_todos_los_perfiles_cli(self):
+        fake_home = self.dir / "home"
+        local_bin = fake_home / ".local" / "bin"
+        local_bin.mkdir(parents=True)
+        for exe in ("agy", "codex", "claude", "copilot"):
+            binary = local_bin / exe
+            binary.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+            binary.chmod(0o755)
+        empty_bin = self.dir / "empty-bin"
+        empty_bin.mkdir()
+        with unittest.mock.patch.dict(os.environ, {"HOME": str(fake_home), "PATH": str(empty_bin)}, clear=False), \
+                unittest.mock.patch.object(zerochat, "get_termux_prefix", return_value=None):
+            for exe in ("agy", "codex", "claude", "copilot"):
+                self.assertEqual(zerochat.resolve_executable(exe), str(local_bin / exe))
+            self.assertIn(str(local_bin), zerochat.with_user_local_bin(str(empty_bin)).split(os.pathsep))
+            self.assertEqual(zerochat.acp_environment()["PATH"].split(os.pathsep)[-1], str(local_bin))
+            zerochat.save_general_profile({"name": "AgyLocal", "settings": {"apiType": "agy-cli", "apiUrl": "agy-cli://local"}})
+            zerochat.require_run_executable("AgyLocal", for_model=False)
+            self.assertEqual(zerochat.agy_command()[0], str(local_bin / "agy"))
+            self.assertEqual(zerochat.codex_command()[0], str(local_bin / "codex"))
+            self.assertEqual(zerochat.claude_command()[0], str(local_bin / "claude"))
+            self.assertEqual(zerochat.copilot_command()[0], str(local_bin / "copilot"))
+
+    @unittest.skipIf(os.name == "nt", "Puente linker64 específico de Android/Termux")
+    def test_acp_tools_server_en_termux_usa_linker_y_sanea_entorno_bionic(self):
+        termux_root = self.dir / "termux"
+        prefix = termux_root / "usr"
+        lib_dir = prefix / "lib"
+        home_dir = termux_root / "home"
+        local_bin = home_dir / ".local" / "bin"
+        for folder in (lib_dir, prefix / "bin", local_bin):
+            folder.mkdir(parents=True)
+        (lib_dir / "libtermux-exec.so").write_bytes(b"\x7fELF")
+        fake_linker = self.dir / "linker64"
+        fake_linker.write_bytes(b"\x7fELF")
+        fake_python = self.dir / "python3"
+        fake_python.write_bytes(b"\x7fELF")
+
+        with unittest.mock.patch.dict(os.environ, {
+            "TERMUX_VERSION": "0.118",
+            "PREFIX": str(prefix),
+            "HOME": str(home_dir),
+            "LD_PRELOAD": "",
+            "LD_LIBRARY_PATH": f"{prefix}/glibc/lib:/extra/lib",
+            "PATH": "/usr/bin",
+        }, clear=False), \
+                unittest.mock.patch.object(zerochat, "zerochat_child_command", return_value=[str(fake_python), "-c", "pass"]), \
+                unittest.mock.patch.object(zerochat, "_ANDROID_LINKERS_64", (str(fake_linker),)), \
+                unittest.mock.patch.object(zerochat, "_termux_system_linker", return_value=str(fake_linker)):
+            server = zerochat.acp_tools_server(str(self.ctx.workspace_dir), shell_tools=True)
+
+        self.assertEqual(server["command"], str(fake_linker))
+        self.assertEqual(server["args"][:2], [str(fake_python), "-c"])
+        env_map = {item["name"]: item["value"] for item in server["env"]}
+        self.assertEqual(env_map["LD_PRELOAD"], f"{lib_dir}/libtermux-exec.so")
+        self.assertEqual(env_map["LD_LIBRARY_PATH"], f"{lib_dir}:/extra/lib")
+        self.assertNotIn("glibc", env_map["LD_LIBRARY_PATH"])
+        self.assertEqual(env_map["TERMUX_EXEC__PROC_SELF_EXE"], str(fake_python))
+        self.assertIn(str(local_bin), env_map["PATH"].split(os.pathsep))
+        cfg = json.loads(env_map[zerochat.ACP_TOOLS_ENV])
+        self.assertTrue(cfg["shellTools"])
+
+    def test_agy_en_termux_ofrece_run_command_bajo_permisos_y_marca_entorno_acp(self):
+        server = zerochat.AcpToolServer({"project": str(self.ctx.workspace_dir), "shellTools": True})
+        names = [tool["name"] for tool in server.tools()]
+        self.assertIn("run_command", names)
+        self.assertIn("check_command", names)
+        # Sigue gobernado por ACCESS_CONTROLLER: un comando fuera de reglas devuelve awaitingApproval.
+        out = io.StringIO()
+        server.out = out
+        req = {"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+               "params": {"name": "run_command", "arguments": {"command": "sudo ls"}}}
+        server.serve(io.StringIO(json.dumps(req) + "\n"))
+        waiting = zerochat.awaiting_approval_of(json.loads(out.getvalue())["result"]["content"][0]["text"])
+        self.assertEqual(waiting["toolName"], "run_command")
+
+        # Si run_command se desactiva en el proyecto, ni se ofrece ni se añade la nota.
+        zerochat.save_project_environment(self.ctx.key, {"enabledTools": {"run_command": False}})
+        self.assertNotIn("run_command", [tool["name"] for tool in zerochat.AcpToolServer(
+            {"project": str(self.ctx.workspace_dir), "shellTools": True}).tools()])
+
+        session = zerochat.RunSession(
+            profile="Agy",
+            profile_data={"settings": {"apiType": "agy-cli", "apiUrl": "agy-cli://local"}},
+            new_conversation_id="session_termux_note",
+            project_mode=False,
+        )
+        with unittest.mock.patch.object(zerochat, "is_termux_environment", return_value=True):
+            inst_off, _ = zerochat._system_instructions(session, self.ctx, zerochat.CLI_ADAPTERS[zerochat.AGY_CLI_TYPE])
+            self.assertNotIn(zerochat.AGY_TERMUX_COMMAND_NOTE, inst_off)
+            zerochat.save_project_environment(self.ctx.key, {"enabledTools": {}})
+            inst_on, _ = zerochat._system_instructions(session, self.ctx, zerochat.CLI_ADAPTERS[zerochat.AGY_CLI_TYPE])
+            self.assertIn(zerochat.AGY_TERMUX_COMMAND_NOTE, inst_on)
+            inst_claude, _ = zerochat._system_instructions(session, self.ctx, zerochat.CLI_ADAPTERS[zerochat.CLAUDE_CLI_TYPE])
+            self.assertNotIn(zerochat.AGY_TERMUX_COMMAND_NOTE, inst_claude)
+
+        captured_env = {}
+        def fake_run_acp_turn(_cmd, _req, *, env, **_kw):
+            captured_env.update(env)
+            return zerochat.AcpTurn(text="ok", stop_reason="end_turn", session_id="s1")
+
+        req_obj = zerochat.CliTurnRequest(
+            task="hi", cwd=str(self.ctx.workspace_dir), model=None, reasoning=None, reasoning_explicit=False,
+            session_id=None, preamble=None, instructions="", project_rules=False, timeout=None, cancel=None,
+            on_permission=None, on_step=None, mcp_servers=[],
+        )
+        with unittest.mock.patch.object(zerochat, "run_acp_turn", side_effect=fake_run_acp_turn):
+            zerochat.run_agy_turn(req_obj)
+        self.assertEqual(captured_env.get(zerochat.AGY_ZEROCHAT_ACP_ENV), "1")

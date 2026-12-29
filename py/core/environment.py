@@ -5,6 +5,7 @@ from __future__ import annotations
 import functools
 import ipaddress
 import os
+import shutil
 import sys
 import threading
 import venv
@@ -15,8 +16,88 @@ from core.logging import log_event
 DETECTED_OS = "windows" if sys.platform.startswith("win") else ("macos" if sys.platform == "darwin" else ("android" if "ANDROID_ROOT" in os.environ else "linux"))
 DEFAULT_PORT = 6388
 DEFAULT_HOST = "127.0.0.1"
+TERMUX_DEFAULT_PREFIX = "/data/data/com.termux/files/usr"
+TERMUX_DEFAULT_HOME = "/data/data/com.termux/files/home"
 NOTICES: list[str] = []
 NOTICES_LOCK = threading.Lock()
+
+
+def _is_termux_prefix_path(value: str) -> bool:
+    return value.startswith(TERMUX_DEFAULT_PREFIX) or (value.startswith("/data/user/") and "/com.termux/files/usr" in value)
+
+
+def get_termux_prefix() -> str | None:
+    """Devuelve el prefijo de Termux si el proceso corre en Termux (incluye /data/user/<n>/com.termux/...), o None."""
+    env_prefix = os.environ.get("PREFIX", "").strip()
+    if _is_termux_prefix_path(env_prefix):
+        return env_prefix
+    if os.environ.get("TERMUX_VERSION"):
+        return env_prefix or TERMUX_DEFAULT_PREFIX
+    if _is_termux_prefix_path(sys.prefix):
+        return env_prefix or TERMUX_DEFAULT_PREFIX
+    return None
+
+
+def is_termux_environment() -> bool:
+    """Devuelve si el proceso se ejecuta dentro de la instalación de Termux."""
+    return get_termux_prefix() is not None
+
+
+def get_user_home() -> Path:
+    """Directorio personal del usuario; en Termux deriva <PREFIX>/../home si HOME falta o vale '/' (pwd en Android)."""
+    prefix = get_termux_prefix()
+    if prefix is not None:
+        raw_home = os.environ.get("HOME", "").strip()
+        if raw_home and raw_home != "/" and Path(raw_home).is_absolute():
+            return Path(raw_home)
+        derived = Path(prefix).parent / "home"
+        if str(derived) != "/home":
+            return derived
+        return Path(TERMUX_DEFAULT_HOME)
+    return Path.home()
+
+
+def user_local_bin_dir() -> Path:
+    """Carpeta XDG de ejecutables de usuario (~/.local/bin)."""
+    return get_user_home() / ".local" / "bin"
+
+
+def with_user_local_bin(path_value: str | None = None) -> str:
+    """Añade al final de PATH ~/.local/bin (y $PREFIX/bin en Termux) en POSIX si existen y faltan."""
+    raw = os.environ.get("PATH", "") if path_value is None else path_value
+    if DETECTED_OS == "windows":
+        return raw
+    parts = [part for part in raw.split(os.pathsep) if part]
+    candidates: list[str] = []
+    prefix = get_termux_prefix()
+    if prefix:
+        prefix_bin = str(Path(prefix) / "bin")
+        if Path(prefix_bin).is_dir():
+            candidates.append(prefix_bin)
+    local_bin = user_local_bin_dir()
+    if local_bin.is_dir():
+        candidates.append(str(local_bin))
+    for folder in candidates:
+        if folder not in parts:
+            parts.append(folder)
+    return os.pathsep.join(parts)
+
+
+def resolve_executable(name: str) -> str | None:
+    """Localiza un ejecutable en PATH con respaldo en ~/.local/bin (y $PREFIX/bin en Termux) en POSIX."""
+    found = shutil.which(name)
+    if found or DETECTED_OS == "windows" or os.path.sep in name:
+        return found
+    extra_dirs = [str(user_local_bin_dir())]
+    prefix = get_termux_prefix()
+    if prefix:
+        extra_dirs.append(str(Path(prefix) / "bin"))
+    return shutil.which(name, path=os.pathsep.join(extra_dirs))
+
+
+def cli_executable(name: str) -> str:
+    """Ruta resuelta de un ejecutable CLI, o su nombre original si no se localizó."""
+    return resolve_executable(name) or name
 
 
 @functools.lru_cache(maxsize=1)
@@ -62,7 +143,7 @@ def get_data_dir() -> Path:
     configured = os.environ.get("ZEROCHAT_DATA_DIR", "").strip()
     if configured:
         return Path(configured).expanduser().resolve()
-    return (Path.home() / "zerochat").resolve()
+    return (get_user_home() / "zerochat").resolve()
 
 
 # Carpeta de los chats sin proyecto (los hechos sin conexión o fuera de un proyecto): el cliente guarda

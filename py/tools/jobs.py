@@ -16,7 +16,7 @@ import threading
 import time
 from pathlib import Path
 
-from core.environment import DETECTED_OS
+from core.environment import DETECTED_OS, with_user_local_bin
 from core.limits import TOOL_LONG_WAIT_MAX_SECONDS, TOOL_WAIT_MAX_SECONDS
 from core.live_events import notify_live_change
 from core.process import _kill_process_tree, _pid_alive, _process_start_token
@@ -513,6 +513,7 @@ class JobManager:
 
     def _launch(self, job: CommandJob, invocation: tuple[list[str], dict[str, str]] | None):
         env = {**{k: v for k, v in os.environ.items() if not k.startswith("ZEROCHAT_RUN_")}, "PYTHONUNBUFFERED": "1"}
+        env["PATH"] = with_user_local_bin(env.get("PATH"))
         env["ZEROCHAT_BACKEND_FILE"] = str(Path(__file__).resolve())
         if invocation is not None:
             argv, env = invocation
@@ -521,7 +522,7 @@ class JobManager:
             job.runner_path.write_text(_powershell_runner(job.command), encoding="utf-8")
             argv = [_powershell_executable(), "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", str(job.runner_path)]
         else:
-            argv = [shutil.which("bash") or shutil.which("sh") or "/bin/sh", "-c", job.command]
+            argv = [shutil.which("bash", path=env["PATH"]) or shutil.which("sh", path=env["PATH"]) or "/bin/sh", "-c", job.command]
         job.proc = subprocess.Popen(
             argv,
             cwd=job.cwd,

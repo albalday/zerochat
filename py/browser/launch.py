@@ -11,17 +11,8 @@ import traceback
 import webbrowser
 from pathlib import Path
 
+from core.environment import TERMUX_DEFAULT_PREFIX, get_termux_prefix, is_termux_environment
 from core.logging import console_log, log_event
-
-
-def is_termux_environment() -> bool:
-    """Devuelve si el proceso se ejecuta dentro de la instalación de Termux."""
-    termux_prefix = "/data/data/com.termux/files/usr"
-    return bool(
-        os.environ.get("TERMUX_VERSION")
-        or os.environ.get("PREFIX", "").startswith(termux_prefix)
-        or sys.prefix.startswith(termux_prefix)
-    )
 
 
 def get_manual_browser_command(url: str) -> str | None:
@@ -36,7 +27,7 @@ def get_termux_open_url_executable() -> str | None:
     if shutil.which("termux-open-url"):
         return "termux-open-url"
 
-    prefix = os.environ.get("PREFIX", "/data/data/com.termux/files/usr")
+    prefix = get_termux_prefix() or TERMUX_DEFAULT_PREFIX
     executable = Path(prefix) / "bin" / "termux-open-url"
     if executable.is_file():
         return str(executable)

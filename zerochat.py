@@ -317,161 +317,6 @@ def get_server_logs(since_seq: int = 0) -> tuple[list[dict], int]:
         entries = [dict(entry) for entry in _SERVER_LOGS if entry["seq"] > since_seq]
         return entries, _SERVER_LOG_SEQ
 
-# --- browser.launch ---
-"""Apertura de la interfaz en el navegador del usuario o en Termux."""
-
-
-
-
-
-def is_termux_environment() -> bool:
-    """Devuelve si el proceso se ejecuta dentro de la instalación de Termux."""
-    termux_prefix = "/data/data/com.termux/files/usr"
-    return bool(
-        os.environ.get("TERMUX_VERSION")
-        or os.environ.get("PREFIX", "").startswith(termux_prefix)
-        or sys.prefix.startswith(termux_prefix)
-    )
-
-
-def get_manual_browser_command(url: str) -> str | None:
-    """Devuelve un comando pegable para abrir la sesión cuando Termux no pudo hacerlo."""
-    if is_termux_environment():
-        return shlex.join(["termux-open-url", url])
-    return None
-
-
-def get_termux_open_url_executable() -> str | None:
-    """Localiza termux-open-url incluso si el venv recibió un PATH incompleto."""
-    if shutil.which("termux-open-url"):
-        return "termux-open-url"
-
-    prefix = os.environ.get("PREFIX", "/data/data/com.termux/files/usr")
-    executable = Path(prefix) / "bin" / "termux-open-url"
-    if executable.is_file():
-        return str(executable)
-    return None
-
-
-def browser_launch_diagnostics(attempts: list[str]) -> str:
-    """Resume el entorno y los lanzadores comprobados sin exponer la URL de sesión."""
-    termux_prefix = os.environ.get("PREFIX", "(no definido)")
-    configured_path = os.environ.get("PATH", "(no definido)")
-    termux_binary = Path(termux_prefix) / "bin" / "termux-open-url" if termux_prefix != "(no definido)" else None
-    lines = [
-        f"plataforma={sys.platform}",
-        f"termux_detectado={is_termux_environment()}",
-        f"TERMUX_VERSION={'definido' if os.environ.get('TERMUX_VERSION') else 'no definido'}",
-        f"PREFIX={termux_prefix}",
-        f"PATH={configured_path}",
-        f"termux-open-url_en_PATH={shutil.which('termux-open-url') or 'no encontrado'}",
-        f"termux-open-url_en_PREFIX={str(termux_binary) if termux_binary and termux_binary.is_file() else 'no encontrado'}",
-        f"xdg-open={shutil.which('xdg-open') or 'no encontrado'}",
-        f"gio={shutil.which('gio') or 'no encontrado'}",
-        "intentos=" + ("; ".join(attempts) if attempts else "ninguno"),
-    ]
-    return "\n  ".join(lines)
-
-
-def _spawn_detached(args: list[str]):
-    """Lanza el abridor sin atarlo a la terminal; OSError si no se puede iniciar."""
-    subprocess.Popen(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
-
-
-def _open_in_termux(url: str):
-    termux_open_url = get_termux_open_url_executable()
-    if not termux_open_url:
-        raise FileNotFoundError(
-            "Termux fue detectado, pero no se encontró termux-open-url.\n  "
-            + browser_launch_diagnostics(["termux-open-url: no localizado"])
-        )
-    try:
-        _spawn_detached([termux_open_url, url])
-    except OSError as error:
-        raise RuntimeError(
-            f"termux-open-url no pudo iniciarse: {type(error).__name__}: {error}\n  "
-            + browser_launch_diagnostics(["termux-open-url: error al iniciar"])
-        ) from error
-
-
-def _system_openers(url: str) -> list[tuple[str, list[str] | None]]:
-    """Abridores del sistema por orden: (nombre, orden). Una orden None es os.startfile."""
-    if sys.platform.startswith("linux"):
-        return [("xdg-open", ["xdg-open", url]), ("gio", ["gio", "open", url])]
-    if sys.platform == "darwin":
-        return [("open", ["open", url])] if shutil.which("open") else []
-    if sys.platform == "win32":
-        return [("os.startfile", None)]
-    return []
-
-
-def _open_with_system(url: str, attempts: list[str]) -> bool:
-    """Prueba los abridores del sistema y anota en attempts por qué falla cada uno."""
-    for name, args in _system_openers(url):
-        if args is not None and not shutil.which(args[0]):
-            attempts.append(f"{name}: no encontrado")
-            continue
-        try:
-            if args is None:
-                os.startfile(url)  # pyright: ignore[reportAttributeAccessIssue] - solo existe en Windows
-            else:
-                _spawn_detached(args)
-            return True
-        except OSError as error:
-            attempts.append(f"{name}: {type(error).__name__}: {error}")
-    return False
-
-
-def open_browser(url: str) -> bool:
-    """
-    Abre la URL en el navegador predeterminado del usuario respetando el entorno del sistema.
-    En Termux usa termux-open-url para delegar la apertura en Android. En el resto de
-    Linux prioriza xdg-open o gio para respetar el gestor de ventanas y mimeapps.list,
-    desacoplando el proceso hijo para evitar ruidos en la terminal.
-    """
-    if is_termux_environment():
-        _open_in_termux(url)
-        return True
-    attempts: list[str] = []
-    if _open_with_system(url, attempts):
-        return True
-
-    try:
-        if webbrowser.open(url):
-            return True
-    except Exception as error:
-        attempts.append(f"webbrowser: {type(error).__name__}: {error}")
-        raise RuntimeError(
-            "El navegador predeterminado rechazó la URL de ZeroChat.\n  "
-            + browser_launch_diagnostics(attempts)
-        ) from error
-    attempts.append("webbrowser: devolvió False")
-    raise RuntimeError(
-        "Ningún lanzador de navegador aceptó la URL de ZeroChat.\n  "
-        + browser_launch_diagnostics(attempts)
-    )
-
-
-def launch_browser(url: str) -> bool:
-    """Abre el navegador en la URL de la sesión y muestra información o diagnóstico en consola."""
-    termux_detected = is_termux_environment()
-    if termux_detected:
-        log_event("Termux detectado; se abrirá mediante termux-open-url.")
-    log_event("Abriendo navegador en la interfaz configurada...")
-    try:
-        if not open_browser(url):
-            raise RuntimeError("El lanzador de navegador devolvió un resultado sin éxito.")
-        return True
-    except Exception as e:
-        log_event(f"No se pudo abrir el navegador automáticamente: {e}")
-        console_log("  Traza de diagnóstico:", flush=True)
-        traceback.print_exc()
-        manual_command = get_manual_browser_command(url)
-        if manual_command:
-            console_log("  Termux detectado. Prueba este comando exacto:", flush=True)
-            console_log(f"  {manual_command}", flush=True)
-        return False
-
 # --- core.environment ---
 """Entorno de ejecución: sistema operativo, directorios de datos y de desarrollo y entorno virtual."""
 
@@ -481,8 +326,88 @@ def launch_browser(url: str) -> bool:
 DETECTED_OS = "windows" if sys.platform.startswith("win") else ("macos" if sys.platform == "darwin" else ("android" if "ANDROID_ROOT" in os.environ else "linux"))
 DEFAULT_PORT = 6388
 DEFAULT_HOST = "127.0.0.1"
+TERMUX_DEFAULT_PREFIX = "/data/data/com.termux/files/usr"
+TERMUX_DEFAULT_HOME = "/data/data/com.termux/files/home"
 NOTICES: list[str] = []
 NOTICES_LOCK = threading.Lock()
+
+
+def _is_termux_prefix_path(value: str) -> bool:
+    return value.startswith(TERMUX_DEFAULT_PREFIX) or (value.startswith("/data/user/") and "/com.termux/files/usr" in value)
+
+
+def get_termux_prefix() -> str | None:
+    """Devuelve el prefijo de Termux si el proceso corre en Termux (incluye /data/user/<n>/com.termux/...), o None."""
+    env_prefix = os.environ.get("PREFIX", "").strip()
+    if _is_termux_prefix_path(env_prefix):
+        return env_prefix
+    if os.environ.get("TERMUX_VERSION"):
+        return env_prefix or TERMUX_DEFAULT_PREFIX
+    if _is_termux_prefix_path(sys.prefix):
+        return env_prefix or TERMUX_DEFAULT_PREFIX
+    return None
+
+
+def is_termux_environment() -> bool:
+    """Devuelve si el proceso se ejecuta dentro de la instalación de Termux."""
+    return get_termux_prefix() is not None
+
+
+def get_user_home() -> Path:
+    """Directorio personal del usuario; en Termux deriva <PREFIX>/../home si HOME falta o vale '/' (pwd en Android)."""
+    prefix = get_termux_prefix()
+    if prefix is not None:
+        raw_home = os.environ.get("HOME", "").strip()
+        if raw_home and raw_home != "/" and Path(raw_home).is_absolute():
+            return Path(raw_home)
+        derived = Path(prefix).parent / "home"
+        if str(derived) != "/home":
+            return derived
+        return Path(TERMUX_DEFAULT_HOME)
+    return Path.home()
+
+
+def user_local_bin_dir() -> Path:
+    """Carpeta XDG de ejecutables de usuario (~/.local/bin)."""
+    return get_user_home() / ".local" / "bin"
+
+
+def with_user_local_bin(path_value: str | None = None) -> str:
+    """Añade al final de PATH ~/.local/bin (y $PREFIX/bin en Termux) en POSIX si existen y faltan."""
+    raw = os.environ.get("PATH", "") if path_value is None else path_value
+    if DETECTED_OS == "windows":
+        return raw
+    parts = [part for part in raw.split(os.pathsep) if part]
+    candidates: list[str] = []
+    prefix = get_termux_prefix()
+    if prefix:
+        prefix_bin = str(Path(prefix) / "bin")
+        if Path(prefix_bin).is_dir():
+            candidates.append(prefix_bin)
+    local_bin = user_local_bin_dir()
+    if local_bin.is_dir():
+        candidates.append(str(local_bin))
+    for folder in candidates:
+        if folder not in parts:
+            parts.append(folder)
+    return os.pathsep.join(parts)
+
+
+def resolve_executable(name: str) -> str | None:
+    """Localiza un ejecutable en PATH con respaldo en ~/.local/bin (y $PREFIX/bin en Termux) en POSIX."""
+    found = shutil.which(name)
+    if found or DETECTED_OS == "windows" or os.path.sep in name:
+        return found
+    extra_dirs = [str(user_local_bin_dir())]
+    prefix = get_termux_prefix()
+    if prefix:
+        extra_dirs.append(str(Path(prefix) / "bin"))
+    return shutil.which(name, path=os.pathsep.join(extra_dirs))
+
+
+def cli_executable(name: str) -> str:
+    """Ruta resuelta de un ejecutable CLI, o su nombre original si no se localizó."""
+    return resolve_executable(name) or name
 
 
 @functools.lru_cache(maxsize=1)
@@ -528,7 +453,7 @@ def get_data_dir() -> Path:
     configured = os.environ.get("ZEROCHAT_DATA_DIR", "").strip()
     if configured:
         return Path(configured).expanduser().resolve()
-    return (Path.home() / "zerochat").resolve()
+    return (get_user_home() / "zerochat").resolve()
 
 
 # Carpeta de los chats sin proyecto (los hechos sin conexión o fuera de un proyecto): el cliente guarda
@@ -1010,6 +935,151 @@ def login(params: dict) -> dict:
             raise LoginError(LOGIN_FAILED_CODE, "Usuario o contraseña incorrectos.")
         LOGIN_FAILURES = 0
     return {"token": issue_login_token()}
+
+# --- browser.launch ---
+"""Apertura de la interfaz en el navegador del usuario o en Termux."""
+
+
+
+
+
+def get_manual_browser_command(url: str) -> str | None:
+    """Devuelve un comando pegable para abrir la sesión cuando Termux no pudo hacerlo."""
+    if is_termux_environment():
+        return shlex.join(["termux-open-url", url])
+    return None
+
+
+def get_termux_open_url_executable() -> str | None:
+    """Localiza termux-open-url incluso si el venv recibió un PATH incompleto."""
+    if shutil.which("termux-open-url"):
+        return "termux-open-url"
+
+    prefix = get_termux_prefix() or TERMUX_DEFAULT_PREFIX
+    executable = Path(prefix) / "bin" / "termux-open-url"
+    if executable.is_file():
+        return str(executable)
+    return None
+
+
+def browser_launch_diagnostics(attempts: list[str]) -> str:
+    """Resume el entorno y los lanzadores comprobados sin exponer la URL de sesión."""
+    termux_prefix = os.environ.get("PREFIX", "(no definido)")
+    configured_path = os.environ.get("PATH", "(no definido)")
+    termux_binary = Path(termux_prefix) / "bin" / "termux-open-url" if termux_prefix != "(no definido)" else None
+    lines = [
+        f"plataforma={sys.platform}",
+        f"termux_detectado={is_termux_environment()}",
+        f"TERMUX_VERSION={'definido' if os.environ.get('TERMUX_VERSION') else 'no definido'}",
+        f"PREFIX={termux_prefix}",
+        f"PATH={configured_path}",
+        f"termux-open-url_en_PATH={shutil.which('termux-open-url') or 'no encontrado'}",
+        f"termux-open-url_en_PREFIX={str(termux_binary) if termux_binary and termux_binary.is_file() else 'no encontrado'}",
+        f"xdg-open={shutil.which('xdg-open') or 'no encontrado'}",
+        f"gio={shutil.which('gio') or 'no encontrado'}",
+        "intentos=" + ("; ".join(attempts) if attempts else "ninguno"),
+    ]
+    return "\n  ".join(lines)
+
+
+def _spawn_detached(args: list[str]):
+    """Lanza el abridor sin atarlo a la terminal; OSError si no se puede iniciar."""
+    subprocess.Popen(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+
+
+def _open_in_termux(url: str):
+    termux_open_url = get_termux_open_url_executable()
+    if not termux_open_url:
+        raise FileNotFoundError(
+            "Termux fue detectado, pero no se encontró termux-open-url.\n  "
+            + browser_launch_diagnostics(["termux-open-url: no localizado"])
+        )
+    try:
+        _spawn_detached([termux_open_url, url])
+    except OSError as error:
+        raise RuntimeError(
+            f"termux-open-url no pudo iniciarse: {type(error).__name__}: {error}\n  "
+            + browser_launch_diagnostics(["termux-open-url: error al iniciar"])
+        ) from error
+
+
+def _system_openers(url: str) -> list[tuple[str, list[str] | None]]:
+    """Abridores del sistema por orden: (nombre, orden). Una orden None es os.startfile."""
+    if sys.platform.startswith("linux"):
+        return [("xdg-open", ["xdg-open", url]), ("gio", ["gio", "open", url])]
+    if sys.platform == "darwin":
+        return [("open", ["open", url])] if shutil.which("open") else []
+    if sys.platform == "win32":
+        return [("os.startfile", None)]
+    return []
+
+
+def _open_with_system(url: str, attempts: list[str]) -> bool:
+    """Prueba los abridores del sistema y anota en attempts por qué falla cada uno."""
+    for name, args in _system_openers(url):
+        if args is not None and not shutil.which(args[0]):
+            attempts.append(f"{name}: no encontrado")
+            continue
+        try:
+            if args is None:
+                os.startfile(url)  # pyright: ignore[reportAttributeAccessIssue] - solo existe en Windows
+            else:
+                _spawn_detached(args)
+            return True
+        except OSError as error:
+            attempts.append(f"{name}: {type(error).__name__}: {error}")
+    return False
+
+
+def open_browser(url: str) -> bool:
+    """
+    Abre la URL en el navegador predeterminado del usuario respetando el entorno del sistema.
+    En Termux usa termux-open-url para delegar la apertura en Android. En el resto de
+    Linux prioriza xdg-open o gio para respetar el gestor de ventanas y mimeapps.list,
+    desacoplando el proceso hijo para evitar ruidos en la terminal.
+    """
+    if is_termux_environment():
+        _open_in_termux(url)
+        return True
+    attempts: list[str] = []
+    if _open_with_system(url, attempts):
+        return True
+
+    try:
+        if webbrowser.open(url):
+            return True
+    except Exception as error:
+        attempts.append(f"webbrowser: {type(error).__name__}: {error}")
+        raise RuntimeError(
+            "El navegador predeterminado rechazó la URL de ZeroChat.\n  "
+            + browser_launch_diagnostics(attempts)
+        ) from error
+    attempts.append("webbrowser: devolvió False")
+    raise RuntimeError(
+        "Ningún lanzador de navegador aceptó la URL de ZeroChat.\n  "
+        + browser_launch_diagnostics(attempts)
+    )
+
+
+def launch_browser(url: str) -> bool:
+    """Abre el navegador en la URL de la sesión y muestra información o diagnóstico en consola."""
+    termux_detected = is_termux_environment()
+    if termux_detected:
+        log_event("Termux detectado; se abrirá mediante termux-open-url.")
+    log_event("Abriendo navegador en la interfaz configurada...")
+    try:
+        if not open_browser(url):
+            raise RuntimeError("El lanzador de navegador devolvió un resultado sin éxito.")
+        return True
+    except Exception as e:
+        log_event(f"No se pudo abrir el navegador automáticamente: {e}")
+        console_log("  Traza de diagnóstico:", flush=True)
+        traceback.print_exc()
+        manual_command = get_manual_browser_command(url)
+        if manual_command:
+            console_log("  Termux detectado. Prueba este comando exacto:", flush=True)
+            console_log(f"  {manual_command}", flush=True)
+        return False
 
 # --- core.file_lock ---
 """Cerrojos exclusivos de fichero en Windows y POSIX."""
@@ -8007,6 +8077,8 @@ ACP_AGY_SETTINGS = {"toolPermission": "request-review", "permissions": {"allow":
 # Variables que agy lee para decidir dónde guarda su token (con SSH_* usa un fichero en vez del llavero) y las propias
 # de ZeroChat, que un agente externo no debe heredar.
 ACP_REMOVED_ENV_PREFIXES = ("SSH_", "ZEROCHAT_")
+# Marca de sesión ACP de ZeroChat: desactiva plugins externos redundantes (como termuxrun) sin tocar la config global.
+AGY_ZEROCHAT_ACP_ENV = "AGY_ZEROCHAT_ACP"
 ACP_METHOD_NOT_FOUND = -32601
 ACP_INTERNAL_ERROR = -32603
 # Nombre del servidor en session/new: sus herramientas son pasos mcp_<servidor>_<herramienta>.
@@ -8292,15 +8364,19 @@ class AcpClient:
 
 def acp_environment() -> dict[str, str]:
     """El entorno del agente: el del servidor sin SSH_* (agy buscaría su token en un fichero y no en el llavero) ni
-    ZEROCHAT_* (token, run_id y permisos de la ejecución)."""
-    return {key: value for key, value in os.environ.items() if not key.startswith(ACP_REMOVED_ENV_PREFIXES)}
+    ZEROCHAT_* (token, run_id y permisos de la ejecución), con ~/.local/bin en PATH y HOME válido en Termux."""
+    env = {key: value for key, value in os.environ.items() if not key.startswith(ACP_REMOVED_ENV_PREFIXES)}
+    env["PATH"] = with_user_local_bin(env.get("PATH"))
+    if is_termux_environment():
+        env["HOME"] = str(get_user_home())
+    return env
 
 
 def ensure_agy_settings() -> str:
     """Escribe, si hace falta, los ajustes propios de ZeroChat para agy y devuelve el nombre de su carpeta bajo ~/.gemini
     (el valor de `--cli_dir_name`). La escritura es atómica: otra ejecución no lee un fichero a medias. AcpError si no
     se puede escribir."""
-    folder = Path.home() / ".gemini" / ACP_AGY_SETTINGS_DIR
+    folder = get_user_home() / ".gemini" / ACP_AGY_SETTINGS_DIR
     path = folder / "settings.json"
     wanted = json.dumps(ACP_AGY_SETTINGS, indent=2) + "\n"
     try:
@@ -8325,12 +8401,12 @@ def ensure_agy_settings() -> str:
 
 def agy_work_dir() -> str:
     """Carpeta raíz propia de agy (~/.gemini)."""
-    return str(Path.home() / ".gemini")
+    return str(get_user_home() / ".gemini")
 
 
 def agy_command() -> list[str]:
     """`agy acp` con la carpeta de ajustes de ZeroChat; sin --sandbox, que no aporta con un permiso por llamada."""
-    return [ACP_AGY_EXECUTABLE, "acp", "--stdio", "--cli_dir_name", ensure_agy_settings()]
+    return [cli_executable(ACP_AGY_EXECUTABLE), "acp", "--stdio", "--cli_dir_name", ensure_agy_settings()]
 
 
 def _split_agy_model(model_id: str) -> tuple[str, str | None]:
@@ -8373,7 +8449,7 @@ def parse_agy_models(output: str) -> list[dict]:
 def list_agy_models() -> list[dict]:
     """Los modelos que ofrece agy a este usuario (`agy models`). AcpError si no está instalado, falla o no responde."""
     try:
-        done = subprocess.run([ACP_AGY_EXECUTABLE, "models"], capture_output=True, text=True,
+        done = subprocess.run([cli_executable(ACP_AGY_EXECUTABLE), "models"], capture_output=True, text=True,
                               timeout=ACP_MODELS_TIMEOUT_SECONDS, env=acp_environment(), stdin=subprocess.DEVNULL)
     except (OSError, subprocess.TimeoutExpired) as exc:
         raise AcpError(f"{ACP_AGY_EXECUTABLE} models failed: {exc}") from exc
@@ -8684,7 +8760,8 @@ def resolve_agy_turn_model(request: CliTurnRequest, available_models: list[str])
 def run_agy_turn(request: CliTurnRequest) -> AcpTurn:
     """Un turno de agy: el manual y lo previo van en el preámbulo (agy carga además AGENTS.md y GEMINI.md por su cuenta,
     sin forma de evitarlo, así que `project_rules` no cambia nada)."""
-    return run_acp_turn(agy_command(), request, env=acp_environment(), resolve_model=resolve_agy_turn_model)
+    env = {**acp_environment(), AGY_ZEROCHAT_ACP_ENV: "1"}
+    return run_acp_turn(agy_command(), request, env=env, resolve_model=resolve_agy_turn_model)
 
 
 def _open_session(client: AcpClient, cwd: str, session_id: str | None, mcp_servers: list[dict]) -> tuple[str, bool, list[str]]:
@@ -8768,7 +8845,7 @@ def _read_copilot_config(path: Path) -> dict:
 
 def prepare_copilot_home(home: Path) -> None:
     """Copia a `home` la cuenta con la que el usuario inició sesión en su Copilot, sin tocar el resto del estado."""
-    user_home = Path(os.environ.get("COPILOT_HOME") or Path.home() / ".copilot")
+    user_home = Path(os.environ.get("COPILOT_HOME") or get_user_home() / ".copilot")
     login = {key: value for key, value in _read_copilot_config(user_home / "config.json").items() if key in COPILOT_LOGIN_KEYS}
     path = home / "config.json"
     current = _read_copilot_config(path)
@@ -8797,7 +8874,7 @@ def copilot_environment(home: str) -> dict[str, str]:
 def copilot_command(*, effort: str | None = None, repo_instructions: bool = True) -> list[str]:
     """`copilot --acp` aislado; sin las instrucciones del repositorio (AGENTS.md y afines) cuando ZeroChat ya le pasa
     las normas del proyecto en el bloque de modo proyecto, para no dárselas dos veces."""
-    command = [COPILOT_EXECUTABLE, "--acp", *COPILOT_ISOLATION_FLAGS]
+    command = [cli_executable(COPILOT_EXECUTABLE), "--acp", *COPILOT_ISOLATION_FLAGS]
     if not repo_instructions:
         command.append("--no-custom-instructions")
     if effort:
@@ -9012,7 +9089,7 @@ def require_run_executable(profile_name: str | None, *, for_model: bool) -> None
     spec = cli_profile_spec(profile_name)
     if spec is not None:
         executable = spec["executable"]
-        if not shutil.which(executable):
+        if not resolve_executable(executable):
             raise ValueError(f"{executable} is not installed or not in the PATH." if for_model
                              else f"{executable} no está instalado o no está en el PATH.")
     elif not find_node_executable():
@@ -10566,6 +10643,7 @@ class JobManager:
 
     def _launch(self, job: CommandJob, invocation: tuple[list[str], dict[str, str]] | None):
         env = {**{k: v for k, v in os.environ.items() if not k.startswith("ZEROCHAT_RUN_")}, "PYTHONUNBUFFERED": "1"}
+        env["PATH"] = with_user_local_bin(env.get("PATH"))
         env["ZEROCHAT_BACKEND_FILE"] = str(Path(__file__).resolve())
         if invocation is not None:
             argv, env = invocation
@@ -10574,7 +10652,7 @@ class JobManager:
             job.runner_path.write_text(_powershell_runner(job.command), encoding="utf-8")
             argv = [_powershell_executable(), "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", str(job.runner_path)]
         else:
-            argv = [shutil.which("bash") or shutil.which("sh") or "/bin/sh", "-c", job.command]
+            argv = [shutil.which("bash", path=env["PATH"]) or shutil.which("sh", path=env["PATH"]) or "/bin/sh", "-c", job.command]
         job.proc = subprocess.Popen(
             argv,
             cwd=job.cwd,
@@ -16937,6 +17015,10 @@ reanudar se ejecuta una vez.
 
 
 ACP_TOOLS_ENV = "ZEROCHAT_ACP_TOOLS"
+ACP_SHELL_TOOLS = ("run_command", "check_command")
+_ANDROID_LINKERS_64 = ("/system/bin/linker64", "/apex/com.android.runtime/bin/linker64")
+_ANDROID_LINKERS_32 = ("/system/bin/linker",)
+_TERMUX_PASSTHROUGH_ENV = ("TERMUX_VERSION", "ANDROID_ROOT", "ANDROID_DATA")
 CHART_TOOL = "render_chart"
 CHART_TYPES = ("bar", "line", "pie", "doughnut")
 ASK_USER_TOOL = "ask_user"
@@ -17005,15 +17087,71 @@ ASK_USER_TOOL_DEFINITION = {
 }
 
 
+def _is_elf_file(path: Path) -> bool:
+    try:
+        with open(path, "rb") as handle:
+            return handle.read(4) == b"\x7fELF"
+    except OSError:
+        return False
+
+
+def _termux_system_linker(executable: str) -> str | None:
+    """En Termux (Google Play), Go no puede hacer execve directo en /data/data/...: el enlazador del sistema carga el ELF."""
+    if not is_termux_environment():
+        return None
+    try:
+        real = Path(executable).resolve()
+    except OSError:
+        return None
+    if not str(real).startswith("/data/") or not _is_elf_file(real):
+        return None
+    candidates = _ANDROID_LINKERS_64 if sys.maxsize > 2**32 else _ANDROID_LINKERS_32
+    return next((candidate for candidate in candidates if Path(candidate).is_file()), None)
+
+
+def _termux_bionic_env(executable: str) -> list[dict[str, str]]:
+    """Entorno Bionic de Termux para el servidor MCP hijo, inmune a wrappers glibc que borran LD_PRELOAD/LD_LIBRARY_PATH."""
+    prefix = get_termux_prefix()
+    if not prefix:
+        return []
+    lib_dir = f"{prefix}/lib"
+    preload = f"{lib_dir}/libtermux-exec.so"
+    raw_preload = os.environ.get("LD_PRELOAD", "")
+    if Path(preload).is_file() and preload not in raw_preload.replace(" ", ":").split(":"):
+        raw_preload = f"{preload}:{raw_preload}" if raw_preload else preload
+    old_libs = [p for p in os.environ.get("LD_LIBRARY_PATH", "").split(":") if p and "/glibc" not in p and p != lib_dir]
+    values: dict[str, str] = {
+        "PREFIX": prefix,
+        "HOME": str(get_user_home()),
+        "TMPDIR": os.environ.get("TMPDIR") or str(Path(prefix) / "tmp"),
+        "LD_LIBRARY_PATH": ":".join([lib_dir, *old_libs]),
+        "PATH": with_user_local_bin(os.environ.get("PATH")),
+        "TERMUX_EXEC__PROC_SELF_EXE": executable,
+    }
+    if raw_preload:
+        values["LD_PRELOAD"] = raw_preload
+    for key in _TERMUX_PASSTHROUGH_ENV:
+        if os.environ.get(key):
+            values[key] = os.environ[key]
+    return [{"name": key, "value": value} for key, value in values.items()]
+
+
 def acp_tools_server(project: str, *, controller: bool = False, own_id: str = "",
-                     tool_security: dict | None = None, browser_session: str | None = None) -> dict:
+                     tool_security: dict | None = None, browser_session: str | None = None,
+                     shell_tools: bool = False) -> dict:
     """La entrada de `mcpServers` de session/new: este zerochat.py como servidor MCP stdio del proyecto."""
     config = {"project": project, "controller": controller, "ownId": own_id, "toolSecurity": tool_security,
-              "browserSession": browser_session}
+              "browserSession": browser_session, **({"shellTools": True} if shell_tools else {})}
+    command, *args = zerochat_child_command()
+    raw_executable = command
+    linker = _termux_system_linker(command)
+    if linker:
+        args = [command, *args]
+        command = linker
     env = [{"name": ACP_TOOLS_ENV, "value": json.dumps(config, ensure_ascii=False)},
            # El entorno de agy no lleva las variables de ZeroChat: el hijo necesita la misma carpeta de datos.
-           {"name": "ZEROCHAT_DATA_DIR", "value": str(get_data_dir())}]
-    command, *args = zerochat_child_command()
+           {"name": "ZEROCHAT_DATA_DIR", "value": str(get_data_dir())},
+           *_termux_bionic_env(raw_executable)]
     return {"name": ACP_TOOLS_SERVER, "command": command, "args": args, "env": env}
 
 
@@ -17067,6 +17205,7 @@ class AcpToolServer:
     def __init__(self, config: dict, *, out=None):
         self.ctx = project_context()
         self.controller = config.get("controller") is True
+        self.shell_tools = config.get("shellTools") is True
         self.own_id = str(config.get("ownId") or "")
         self.out = out
         self.write_lock = threading.Lock()
@@ -17102,12 +17241,19 @@ class AcpToolServer:
                 tools.append({key: value for key, value in tool.items() if key != "metadata"})
         return tools
 
+    def _shell_tool_definitions(self, enabled: dict) -> list[dict]:
+        if not self.shell_tools:
+            return []
+        return [_mcp_definition(item) for item in LOCAL_TOOLS_DEFINITIONS
+                if item["name"] in ACP_SHELL_TOOLS and _is_tool_enabled(enabled, item["name"])]
+
     def tools(self) -> list[dict]:
         enabled = self.environment.get("enabledTools") or {}
         servers = project_mcp_servers(self.environment)
         tools = [CHART_TOOL_DEFINITION] if _is_tool_enabled(enabled, CHART_TOOL) else []
         if _is_tool_enabled(enabled, ASK_USER_TOOL):
             tools.append(ASK_USER_TOOL_DEFINITION)
+        tools += self._shell_tool_definitions(enabled)
         if PLAYWRIGHT_SERVER_ID in servers:
             tools += [_mcp_definition(item) for item in LOCAL_TOOLS_DEFINITIONS
                       if item["name"] in PLAYWRIGHT_LOCAL_TOOLS and _is_tool_enabled(enabled, item["name"])]
@@ -17399,7 +17545,7 @@ _CLAUDE_READ_TOOLS = {"Read": "file_path", "Glob": "path", "Grep": "path", "LS":
 
 def claude_work_dir() -> str:
     """Carpeta raíz propia de Claude Code (~/.claude)."""
-    return str(Path.home() / ".claude")
+    return str(get_user_home() / ".claude")
 
 
 def claude_environment() -> dict[str, str]:
@@ -17418,7 +17564,7 @@ def claude_command(mcp_servers: list[dict] | None = None, *, model: str | None =
                    session_id: str | None = None, instructions: str = "") -> list[str]:
     """`claude -p` por stream-json, aislado de los ajustes, hooks y MCPs del usuario (conserva su sesión de claude.ai),
     con los permisos por stdin/stdout y solo las herramientas de CLAUDE_TOOLS más las de ZeroChat."""
-    command = [CLAUDE_EXECUTABLE, "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
+    command = [cli_executable(CLAUDE_EXECUTABLE), "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
                "--permission-prompt-tool", "stdio", "--permission-mode", "default", "--setting-sources", "",
                "--strict-mcp-config", "--mcp-config", _claude_mcp_config(mcp_servers), "--tools", ",".join(CLAUDE_TOOLS)]
     if model:
@@ -17855,13 +18001,13 @@ def _codex_mcp_override(mcp_servers: list[dict] | None) -> str:
 
 def codex_work_dir() -> str:
     """Carpeta raíz propia de Codex CLI (~/.codex)."""
-    return str(Path.home() / ".codex")
+    return str(get_user_home() / ".codex")
 
 
 def codex_command(mcp_servers: list[dict] | None = None, *, repo_instructions: bool = True) -> list[str]:
     """Comando de `codex app-server --stdio` aislado de los MCPs personales del usuario; sin el AGENTS.md del
     repositorio (`project_doc_max_bytes=0`) cuando ZeroChat ya le pasa las normas en el bloque de modo proyecto."""
-    command = [CODEX_EXECUTABLE, "app-server", "--stdio", "-c", f"mcp_servers={_codex_mcp_override(mcp_servers)}"]
+    command = [cli_executable(CODEX_EXECUTABLE), "app-server", "--stdio", "-c", f"mcp_servers={_codex_mcp_override(mcp_servers)}"]
     return command if repo_instructions else [*command, "-c", "project_doc_max_bytes=0"]
 
 
@@ -18408,6 +18554,13 @@ AGY_ASK_USER_NOTE = (
     "When you need to ask the user a multiple-choice question (e.g., to approve a plan or pick an option), "
     "call the `zerochat` MCP tool `ask_user` (via `call_mcp_tool`), never the built-in `ask_question` tool."
 )
+# En Termux (Google Play), Go invoca SYS_execve directamente saltándose libtermux-exec.so y falla con permission denied
+# al abrir bash: los comandos se ejecutan mediante las herramientas MCP de ZeroChat (Python Bionic con libtermux-exec).
+AGY_TERMUX_COMMAND_NOTE = (
+    "On Android/Termux, your built-in `run_command` and `manage_task` tools fail with "
+    "`fork/exec ...: permission denied`; always run and check shell commands via the `zerochat` "
+    "MCP tools `run_command` and `check_command` (using `call_mcp_tool`) instead."
+)
 
 
 def cli_profile_model(session: RunSession) -> str | None:
@@ -18428,6 +18581,7 @@ class CliAdapter:
     slash_mode: tuple[str, ...]
     uses_developer_instructions: bool = False
     ask_user_note: str = ""
+    termux_shell_note: str = ""
 
 
 CLI_ADAPTERS: dict[str, CliAdapter] = {
@@ -18440,6 +18594,7 @@ CLI_ADAPTERS: dict[str, CliAdapter] = {
         run_turn=run_agy_turn,
         slash_mode=("-p",),
         ask_user_note=AGY_ASK_USER_NOTE,
+        termux_shell_note=AGY_TERMUX_COMMAND_NOTE,
     ),
     CODEX_CLI_TYPE: CliAdapter(
         requires_project_write=False,
@@ -18569,8 +18724,10 @@ def _system_instructions(session: RunSession, ctx, adapter: CliAdapter) -> tuple
     enabled = env.get("enabledTools") or {}
     skills_block = "" if enabled.get("read_file") is False else discover_skills(ctx)["block"]
     ask_user_note = adapter.ask_user_note if adapter.ask_user_note and enabled.get(ASK_USER_TOOL) is not False else ""
+    termux_note = (adapter.termux_shell_note if adapter.termux_shell_note and is_termux_environment()
+                   and enabled.get(COMMAND_TOOL) is not False else "")
     return "\n\n---\n\n".join(
-        part for part in (*pieces, project_block, skills_block, ask_user_note) if part
+        part for part in (*pieces, project_block, skills_block, ask_user_note, termux_note) if part
     ), bool(project_block)
 
 
@@ -18853,7 +19010,9 @@ def _slash_output(session: RunSession, ctx: SecurityContext, adapter: CliAdapter
         invocation = [native, *args[1:]]
         command = " ".join("'" + re.sub(r"['‘’‚‛]", lambda match: match[0] * 2, arg) + "'" for arg in args)
     else:
-        invocation = ["/bin/sh", "-c", 'exec "$@"', "zerochat", *args]
+        resolved_args = [cli_executable(executable), *adapter.slash_mode, task]
+        shell_bin = shutil.which("sh") or "/bin/sh"
+        invocation = [shell_bin, "-c", 'exec "$@"', "zerochat", *resolved_args]
         command = shlex.join(args)
     apply_run_security(session.tool_security, ctx)
     decision = ACCESS_CONTROLLER.evaluate_authorization(COMMAND_TOOL, {"command": command}, ctx)
@@ -18950,7 +19109,8 @@ def run_acp(session: RunSession) -> None:
             mcp_servers=[acp_tools_server(str(ctx.workspace_dir), controller=session.controller,
                                           own_id=conversation_id,
                                           tool_security=session.tool_security,
-                                          browser_session=session.browser_session)]))
+                                          browser_session=session.browser_session,
+                                          shell_tools=bool(adapter.termux_shell_note and is_termux_environment()))]))
     except AcpError as exc:
         saved_id = conv.conversation_id if conv.saved and not conv.pending else conv.save()["id"]
         if project_write:

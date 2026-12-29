@@ -16,7 +16,7 @@ import uuid
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 
-from core.environment import DETECTED_OS
+from core.environment import DETECTED_OS, cli_executable, is_termux_environment
 from core.limits import RUN_REASONING_LEVELS
 from run_mode.acp import AcpError, AcpTurn, CliTurnRequest, acp_environment, agy_work_dir, list_agy_models, run_agy_turn
 from run_mode.acp_permissions import ACP_ALLOW, ACP_DENY, allow_acp_work_dir, decide_acp_permission
@@ -82,6 +82,13 @@ AGY_ASK_USER_NOTE = (
     "When you need to ask the user a multiple-choice question (e.g., to approve a plan or pick an option), "
     "call the `zerochat` MCP tool `ask_user` (via `call_mcp_tool`), never the built-in `ask_question` tool."
 )
+# En Termux (Google Play), Go invoca SYS_execve directamente saltándose libtermux-exec.so y falla con permission denied
+# al abrir bash: los comandos se ejecutan mediante las herramientas MCP de ZeroChat (Python Bionic con libtermux-exec).
+AGY_TERMUX_COMMAND_NOTE = (
+    "On Android/Termux, your built-in `run_command` and `manage_task` tools fail with "
+    "`fork/exec ...: permission denied`; always run and check shell commands via the `zerochat` "
+    "MCP tools `run_command` and `check_command` (using `call_mcp_tool`) instead."
+)
 
 
 def cli_profile_model(session: RunSession) -> str | None:
@@ -102,6 +109,7 @@ class CliAdapter:
     slash_mode: tuple[str, ...]
     uses_developer_instructions: bool = False
     ask_user_note: str = ""
+    termux_shell_note: str = ""
 
 
 CLI_ADAPTERS: dict[str, CliAdapter] = {
@@ -114,6 +122,7 @@ CLI_ADAPTERS: dict[str, CliAdapter] = {
         run_turn=run_agy_turn,
         slash_mode=("-p",),
         ask_user_note=AGY_ASK_USER_NOTE,
+        termux_shell_note=AGY_TERMUX_COMMAND_NOTE,
     ),
     CODEX_CLI_TYPE: CliAdapter(
         requires_project_write=False,
@@ -243,8 +252,10 @@ def _system_instructions(session: RunSession, ctx, adapter: CliAdapter) -> tuple
     enabled = env.get("enabledTools") or {}
     skills_block = "" if enabled.get("read_file") is False else discover_skills(ctx)["block"]
     ask_user_note = adapter.ask_user_note if adapter.ask_user_note and enabled.get(ASK_USER_TOOL) is not False else ""
+    termux_note = (adapter.termux_shell_note if adapter.termux_shell_note and is_termux_environment()
+                   and enabled.get(COMMAND_TOOL) is not False else "")
     return "\n\n---\n\n".join(
-        part for part in (*pieces, project_block, skills_block, ask_user_note) if part
+        part for part in (*pieces, project_block, skills_block, ask_user_note, termux_note) if part
     ), bool(project_block)
 
 
@@ -527,7 +538,9 @@ def _slash_output(session: RunSession, ctx: SecurityContext, adapter: CliAdapter
         invocation = [native, *args[1:]]
         command = " ".join("'" + re.sub(r"['‘’‚‛]", lambda match: match[0] * 2, arg) + "'" for arg in args)
     else:
-        invocation = ["/bin/sh", "-c", 'exec "$@"', "zerochat", *args]
+        resolved_args = [cli_executable(executable), *adapter.slash_mode, task]
+        shell_bin = shutil.which("sh") or "/bin/sh"
+        invocation = [shell_bin, "-c", 'exec "$@"', "zerochat", *resolved_args]
         command = shlex.join(args)
     apply_run_security(session.tool_security, ctx)
     decision = ACCESS_CONTROLLER.evaluate_authorization(COMMAND_TOOL, {"command": command}, ctx)
@@ -624,7 +637,8 @@ def run_acp(session: RunSession) -> None:
             mcp_servers=[acp_tools_server(str(ctx.workspace_dir), controller=session.controller,
                                           own_id=conversation_id,
                                           tool_security=session.tool_security,
-                                          browser_session=session.browser_session)]))
+                                          browser_session=session.browser_session,
+                                          shell_tools=bool(adapter.termux_shell_note and is_termux_environment()))]))
     except AcpError as exc:
         saved_id = conv.conversation_id if conv.saved and not conv.pending else conv.save()["id"]
         if project_write:

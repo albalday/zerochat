@@ -11,3 +11,5 @@
 ## M125 Sincronización centralizada sin long-polls: closed 2026-12-27
 
 ## M126 Arranque de procesos con bytecode: closed 2026-12-28
+
+## M127 Soporte completo en Termux de Google Play: closed 2026-12-29

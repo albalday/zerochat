@@ -16,7 +16,7 @@ import re
 import tempfile
 from pathlib import Path
 
-from core.environment import get_data_dir
+from core.environment import cli_executable, get_data_dir, get_user_home
 from run_mode.acp import (
     ACP_PROTOCOL_VERSION,
     ACP_TOOLS_SERVER,
@@ -56,7 +56,7 @@ def _read_copilot_config(path: Path) -> dict:
 
 def prepare_copilot_home(home: Path) -> None:
     """Copia a `home` la cuenta con la que el usuario inició sesión en su Copilot, sin tocar el resto del estado."""
-    user_home = Path(os.environ.get("COPILOT_HOME") or Path.home() / ".copilot")
+    user_home = Path(os.environ.get("COPILOT_HOME") or get_user_home() / ".copilot")
     login = {key: value for key, value in _read_copilot_config(user_home / "config.json").items() if key in COPILOT_LOGIN_KEYS}
     path = home / "config.json"
     current = _read_copilot_config(path)
@@ -85,7 +85,7 @@ def copilot_environment(home: str) -> dict[str, str]:
 def copilot_command(*, effort: str | None = None, repo_instructions: bool = True) -> list[str]:
     """`copilot --acp` aislado; sin las instrucciones del repositorio (AGENTS.md y afines) cuando ZeroChat ya le pasa
     las normas del proyecto en el bloque de modo proyecto, para no dárselas dos veces."""
-    command = [COPILOT_EXECUTABLE, "--acp", *COPILOT_ISOLATION_FLAGS]
+    command = [cli_executable(COPILOT_EXECUTABLE), "--acp", *COPILOT_ISOLATION_FLAGS]
     if not repo_instructions:
         command.append("--no-custom-instructions")
     if effort:

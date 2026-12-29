@@ -19,7 +19,7 @@ import time
 from pathlib import Path
 
 from browser.config import PLAYWRIGHT_SERVER_ID, set_active_browser_session, set_browser_project
-from core.environment import get_data_dir
+from core.environment import get_data_dir, get_termux_prefix, get_user_home, is_termux_environment, with_user_local_bin
 from core.process import zerochat_child_command
 from mcp.manager import GLOBAL_MCP_MANAGER, project_mcp_servers
 from run_mode.acp import ACP_METHOD_NOT_FOUND, ACP_TOOLS_PREFIX, ACP_TOOLS_SERVER
@@ -32,6 +32,10 @@ from tools.knowledge import KNOWLEDGE_TOOLS, active_knowledge_branches, format_k
 from tools.registry import CONTROLLER_TOOL_DEFINITIONS, LOCAL_TOOLS_DEFINITIONS
 
 ACP_TOOLS_ENV = "ZEROCHAT_ACP_TOOLS"
+ACP_SHELL_TOOLS = ("run_command", "check_command")
+_ANDROID_LINKERS_64 = ("/system/bin/linker64", "/apex/com.android.runtime/bin/linker64")
+_ANDROID_LINKERS_32 = ("/system/bin/linker",)
+_TERMUX_PASSTHROUGH_ENV = ("TERMUX_VERSION", "ANDROID_ROOT", "ANDROID_DATA")
 CHART_TOOL = "render_chart"
 CHART_TYPES = ("bar", "line", "pie", "doughnut")
 ASK_USER_TOOL = "ask_user"
@@ -100,15 +104,71 @@ ASK_USER_TOOL_DEFINITION = {
 }
 
 
+def _is_elf_file(path: Path) -> bool:
+    try:
+        with open(path, "rb") as handle:
+            return handle.read(4) == b"\x7fELF"
+    except OSError:
+        return False
+
+
+def _termux_system_linker(executable: str) -> str | None:
+    """En Termux (Google Play), Go no puede hacer execve directo en /data/data/...: el enlazador del sistema carga el ELF."""
+    if not is_termux_environment():
+        return None
+    try:
+        real = Path(executable).resolve()
+    except OSError:
+        return None
+    if not str(real).startswith("/data/") or not _is_elf_file(real):
+        return None
+    candidates = _ANDROID_LINKERS_64 if sys.maxsize > 2**32 else _ANDROID_LINKERS_32
+    return next((candidate for candidate in candidates if Path(candidate).is_file()), None)
+
+
+def _termux_bionic_env(executable: str) -> list[dict[str, str]]:
+    """Entorno Bionic de Termux para el servidor MCP hijo, inmune a wrappers glibc que borran LD_PRELOAD/LD_LIBRARY_PATH."""
+    prefix = get_termux_prefix()
+    if not prefix:
+        return []
+    lib_dir = f"{prefix}/lib"
+    preload = f"{lib_dir}/libtermux-exec.so"
+    raw_preload = os.environ.get("LD_PRELOAD", "")
+    if Path(preload).is_file() and preload not in raw_preload.replace(" ", ":").split(":"):
+        raw_preload = f"{preload}:{raw_preload}" if raw_preload else preload
+    old_libs = [p for p in os.environ.get("LD_LIBRARY_PATH", "").split(":") if p and "/glibc" not in p and p != lib_dir]
+    values: dict[str, str] = {
+        "PREFIX": prefix,
+        "HOME": str(get_user_home()),
+        "TMPDIR": os.environ.get("TMPDIR") or str(Path(prefix) / "tmp"),
+        "LD_LIBRARY_PATH": ":".join([lib_dir, *old_libs]),
+        "PATH": with_user_local_bin(os.environ.get("PATH")),
+        "TERMUX_EXEC__PROC_SELF_EXE": executable,
+    }
+    if raw_preload:
+        values["LD_PRELOAD"] = raw_preload
+    for key in _TERMUX_PASSTHROUGH_ENV:
+        if os.environ.get(key):
+            values[key] = os.environ[key]
+    return [{"name": key, "value": value} for key, value in values.items()]
+
+
 def acp_tools_server(project: str, *, controller: bool = False, own_id: str = "",
-                     tool_security: dict | None = None, browser_session: str | None = None) -> dict:
+                     tool_security: dict | None = None, browser_session: str | None = None,
+                     shell_tools: bool = False) -> dict:
     """La entrada de `mcpServers` de session/new: este zerochat.py como servidor MCP stdio del proyecto."""
     config = {"project": project, "controller": controller, "ownId": own_id, "toolSecurity": tool_security,
-              "browserSession": browser_session}
+              "browserSession": browser_session, **({"shellTools": True} if shell_tools else {})}
+    command, *args = zerochat_child_command()
+    raw_executable = command
+    linker = _termux_system_linker(command)
+    if linker:
+        args = [command, *args]
+        command = linker
     env = [{"name": ACP_TOOLS_ENV, "value": json.dumps(config, ensure_ascii=False)},
            # El entorno de agy no lleva las variables de ZeroChat: el hijo necesita la misma carpeta de datos.
-           {"name": "ZEROCHAT_DATA_DIR", "value": str(get_data_dir())}]
-    command, *args = zerochat_child_command()
+           {"name": "ZEROCHAT_DATA_DIR", "value": str(get_data_dir())},
+           *_termux_bionic_env(raw_executable)]
     return {"name": ACP_TOOLS_SERVER, "command": command, "args": args, "env": env}
 
 
@@ -162,6 +222,7 @@ class AcpToolServer:
     def __init__(self, config: dict, *, out=None):
         self.ctx = project_context()
         self.controller = config.get("controller") is True
+        self.shell_tools = config.get("shellTools") is True
         self.own_id = str(config.get("ownId") or "")
         self.out = out
         self.write_lock = threading.Lock()
@@ -197,12 +258,19 @@ class AcpToolServer:
                 tools.append({key: value for key, value in tool.items() if key != "metadata"})
         return tools
 
+    def _shell_tool_definitions(self, enabled: dict) -> list[dict]:
+        if not self.shell_tools:
+            return []
+        return [_mcp_definition(item) for item in LOCAL_TOOLS_DEFINITIONS
+                if item["name"] in ACP_SHELL_TOOLS and _is_tool_enabled(enabled, item["name"])]
+
     def tools(self) -> list[dict]:
         enabled = self.environment.get("enabledTools") or {}
         servers = project_mcp_servers(self.environment)
         tools = [CHART_TOOL_DEFINITION] if _is_tool_enabled(enabled, CHART_TOOL) else []
         if _is_tool_enabled(enabled, ASK_USER_TOOL):
             tools.append(ASK_USER_TOOL_DEFINITION)
+        tools += self._shell_tool_definitions(enabled)
         if PLAYWRIGHT_SERVER_ID in servers:
             tools += [_mcp_definition(item) for item in LOCAL_TOOLS_DEFINITIONS
                       if item["name"] in PLAYWRIGHT_LOCAL_TOOLS and _is_tool_enabled(enabled, item["name"])]

@@ -18,6 +18,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from core.environment import cli_executable, get_user_home, is_termux_environment, with_user_local_bin
 from core.limits import RUN_USAGE_MAX
 from core.process import _kill_process_tree
 from storage.db import ACP_AGY_EXECUTABLE
@@ -39,6 +40,8 @@ ACP_AGY_SETTINGS = {"toolPermission": "request-review", "permissions": {"allow":
 # Variables que agy lee para decidir dónde guarda su token (con SSH_* usa un fichero en vez del llavero) y las propias
 # de ZeroChat, que un agente externo no debe heredar.
 ACP_REMOVED_ENV_PREFIXES = ("SSH_", "ZEROCHAT_")
+# Marca de sesión ACP de ZeroChat: desactiva plugins externos redundantes (como termuxrun) sin tocar la config global.
+AGY_ZEROCHAT_ACP_ENV = "AGY_ZEROCHAT_ACP"
 ACP_METHOD_NOT_FOUND = -32601
 ACP_INTERNAL_ERROR = -32603
 # Nombre del servidor en session/new: sus herramientas son pasos mcp_<servidor>_<herramienta>.
@@ -324,15 +327,19 @@ class AcpClient:
 
 def acp_environment() -> dict[str, str]:
     """El entorno del agente: el del servidor sin SSH_* (agy buscaría su token en un fichero y no en el llavero) ni
-    ZEROCHAT_* (token, run_id y permisos de la ejecución)."""
-    return {key: value for key, value in os.environ.items() if not key.startswith(ACP_REMOVED_ENV_PREFIXES)}
+    ZEROCHAT_* (token, run_id y permisos de la ejecución), con ~/.local/bin en PATH y HOME válido en Termux."""
+    env = {key: value for key, value in os.environ.items() if not key.startswith(ACP_REMOVED_ENV_PREFIXES)}
+    env["PATH"] = with_user_local_bin(env.get("PATH"))
+    if is_termux_environment():
+        env["HOME"] = str(get_user_home())
+    return env
 
 
 def ensure_agy_settings() -> str:
     """Escribe, si hace falta, los ajustes propios de ZeroChat para agy y devuelve el nombre de su carpeta bajo ~/.gemini
     (el valor de `--cli_dir_name`). La escritura es atómica: otra ejecución no lee un fichero a medias. AcpError si no
     se puede escribir."""
-    folder = Path.home() / ".gemini" / ACP_AGY_SETTINGS_DIR
+    folder = get_user_home() / ".gemini" / ACP_AGY_SETTINGS_DIR
     path = folder / "settings.json"
     wanted = json.dumps(ACP_AGY_SETTINGS, indent=2) + "\n"
     try:
@@ -357,12 +364,12 @@ def ensure_agy_settings() -> str:
 
 def agy_work_dir() -> str:
     """Carpeta raíz propia de agy (~/.gemini)."""
-    return str(Path.home() / ".gemini")
+    return str(get_user_home() / ".gemini")
 
 
 def agy_command() -> list[str]:
     """`agy acp` con la carpeta de ajustes de ZeroChat; sin --sandbox, que no aporta con un permiso por llamada."""
-    return [ACP_AGY_EXECUTABLE, "acp", "--stdio", "--cli_dir_name", ensure_agy_settings()]
+    return [cli_executable(ACP_AGY_EXECUTABLE), "acp", "--stdio", "--cli_dir_name", ensure_agy_settings()]
 
 
 def _split_agy_model(model_id: str) -> tuple[str, str | None]:
@@ -405,7 +412,7 @@ def parse_agy_models(output: str) -> list[dict]:
 def list_agy_models() -> list[dict]:
     """Los modelos que ofrece agy a este usuario (`agy models`). AcpError si no está instalado, falla o no responde."""
     try:
-        done = subprocess.run([ACP_AGY_EXECUTABLE, "models"], capture_output=True, text=True,
+        done = subprocess.run([cli_executable(ACP_AGY_EXECUTABLE), "models"], capture_output=True, text=True,
                               timeout=ACP_MODELS_TIMEOUT_SECONDS, env=acp_environment(), stdin=subprocess.DEVNULL)
     except (OSError, subprocess.TimeoutExpired) as exc:
         raise AcpError(f"{ACP_AGY_EXECUTABLE} models failed: {exc}") from exc
@@ -716,7 +723,8 @@ def resolve_agy_turn_model(request: CliTurnRequest, available_models: list[str])
 def run_agy_turn(request: CliTurnRequest) -> AcpTurn:
     """Un turno de agy: el manual y lo previo van en el preámbulo (agy carga además AGENTS.md y GEMINI.md por su cuenta,
     sin forma de evitarlo, así que `project_rules` no cambia nada)."""
-    return run_acp_turn(agy_command(), request, env=acp_environment(), resolve_model=resolve_agy_turn_model)
+    env = {**acp_environment(), AGY_ZEROCHAT_ACP_ENV: "1"}
+    return run_acp_turn(agy_command(), request, env=env, resolve_model=resolve_agy_turn_model)
 
 
 def _open_session(client: AcpClient, cwd: str, session_id: str | None, mcp_servers: list[dict]) -> tuple[str, bool, list[str]]:

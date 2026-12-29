@@ -9,8 +9,8 @@ import tempfile
 import threading
 import time
 from collections.abc import Callable
-from pathlib import Path
 
+from core.environment import cli_executable, get_user_home
 from core.limits import RUN_USAGE_MAX
 from core.version import SOURCE_BACKEND_VERSION
 from run_mode.acp import (
@@ -69,13 +69,13 @@ def _codex_mcp_override(mcp_servers: list[dict] | None) -> str:
 
 def codex_work_dir() -> str:
     """Carpeta raíz propia de Codex CLI (~/.codex)."""
-    return str(Path.home() / ".codex")
+    return str(get_user_home() / ".codex")
 
 
 def codex_command(mcp_servers: list[dict] | None = None, *, repo_instructions: bool = True) -> list[str]:
     """Comando de `codex app-server --stdio` aislado de los MCPs personales del usuario; sin el AGENTS.md del
     repositorio (`project_doc_max_bytes=0`) cuando ZeroChat ya le pasa las normas en el bloque de modo proyecto."""
-    command = [CODEX_EXECUTABLE, "app-server", "--stdio", "-c", f"mcp_servers={_codex_mcp_override(mcp_servers)}"]
+    command = [cli_executable(CODEX_EXECUTABLE), "app-server", "--stdio", "-c", f"mcp_servers={_codex_mcp_override(mcp_servers)}"]
     return command if repo_instructions else [*command, "-c", "project_doc_max_bytes=0"]
 
 

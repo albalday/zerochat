@@ -52,7 +52,7 @@ py zerochat.py</code></pre></div>
           <ul>
             <li><strong>Linux:</strong> standard distributions (x86_64 and ARM) with Python 3.10+. Command execution uses <code>bash</code>.</li>
             <li><strong>Windows:</strong> Windows 10 and Windows 11 with PowerShell and the <code>py</code> launcher. Command execution natively uses PowerShell.</li>
-            <li><strong>Android + Termux:</strong> Termux environment with the <code>python</code> package. Opens URLs with <code>termux-open-url</code>. Playwright cannot currently be used on Termux, so Playwright MCP is not available.</li>
+            <li><strong>Android + Termux:</strong> Termux (standard Google Play or F-Droid edition) with the <code>python</code> package (and <code>nodejs</code> if you use background runs or Node-based MCP services). Opens URLs with <code>termux-open-url</code>. ZeroChat automatically resolves executables in <code>~/.local/bin</code> even though Termux does not include that folder in <code>PATH</code> by default; if you also want to run them directly from the Termux shell, create <code>~/.bashrc</code> with <code>echo 'export PATH="$HOME/.local/bin:$PATH"' &gt;&gt; ~/.bashrc</code>. Playwright cannot currently be used on Termux, so Playwright MCP is not available.</li>
           </ul>
         </li>
         <li><strong>Browser compatibility:</strong>
