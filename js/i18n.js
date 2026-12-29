@@ -812,7 +812,6 @@
     msg_profile_deleted: ['Perfil "{name}" eliminado correctamente.', 'Profile "{name}" deleted successfully.'],
     profile_save_changes_required: ['No hay cambios pendientes: Guardar cierra el panel.', 'No pending changes: Save closes the panel.'],
     profile_save_pending: ['Hay cambios pendientes. Guarda el perfil para conservarlos.', 'There are pending changes. Save the profile to keep them.'],
-    confirm_profile_query_not_saved: ['La consulta se ha completado, pero el perfil no se ha guardado. ¿Deseas descartar los cambios y cerrar?', 'The query completed, but the profile has not been saved. Do you want to discard changes and close?'],
     confirm_profile_unsaved_changes: ['Hay cambios sin guardar en el perfil. ¿Deseas descartarlos y cerrar?', 'There are unsaved changes in the profile. Do you want to discard them and close?'],
     confirm_settings_unsaved_changes: ['Hay cambios sin guardar en la configuración. ¿Deseas descartarlos y cerrar?', 'There are unsaved configuration changes. Do you want to discard them and close?'],
     confirm_rag_branch_unsaved_changes: ['Hay cambios sin guardar en la rama. ¿Deseas descartarlos y cerrar?', 'There are unsaved branch changes. Do you want to discard them and close?'],

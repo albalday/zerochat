@@ -326,8 +326,8 @@
 
   function loadCachedModels() {
     return UIModels.loadCachedModels(elements, {
-      apiUrl: elements.settingApiUrl.value || getRuntimeConfig().apiUrl,
-      apiType: elements.settingApiType.value || getRuntimeConfig().apiType
+      apiUrl: elements.settingApiUrl.value,
+      apiType: elements.settingApiType.value
     });
   }
 
@@ -385,7 +385,7 @@
 
   function updateUIFromConfig() {
     const config = getRuntimeConfig();
-    UIProfiles.syncFromConfig(elements, config);
+    UIProfiles.syncFromConfig(elements);
     syncServerRunControl();
     applyTheme(config.theme);
     applyLanguage(config.language);
@@ -528,11 +528,7 @@
     // Modal de Configuración & Perfiles
     UISettings.mount({
       elements,
-      getRuntimeConfig,
-      callbacks: {
-        loadCachedModels,
-        populateProfileSelector: id => UIProfiles.populateProfileSelector(id)
-      }
+      getRuntimeConfig
     });
     UIProfileTest.mount();
     UIProfiles.mount({
@@ -557,8 +553,11 @@
 
     elements.btnQueryServer.addEventListener('click', async event => {
       event.preventDefault();
-      if (await UIModels.handleQueryServer(elements, getRuntimeConfig())) {
-        UIProfiles.setProfileQueryState(true);
+      const beforeUrl = elements.settingApiUrl.value;
+      const beforeModel = elements.settingModel.value;
+      if (await UIModels.handleQueryServer(elements, getRuntimeConfig())
+          && (elements.settingApiUrl.value !== beforeUrl || elements.settingModel.value !== beforeModel)) {
+        UIProfiles.markEditorDirty();
       }
     });
 
@@ -708,7 +707,6 @@
     TabAlert.mount();
 
     subscribeToState();
-    loadCachedModels();
     updateUIFromConfig();
     const initialSessionsLoad = ConversationService.loadSessionsFromStorage(getConversationServiceOptions())
       .catch(error => console.warn('[App] Could not load initial sessions:', error));

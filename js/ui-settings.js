@@ -488,7 +488,7 @@
     return true;
   }
 
-  async function saveCurrentSettings(elements, appConfig, callbacks) {
+  async function saveCurrentSettings(elements, appConfig) {
     const connected = Boolean(getToolSecurity().manager.mcpClient) && getState().get('mcp').status === 'connected';
     if (!connected && (elements.settingsDialog.dataset.section === 'permissions'
         || isPermissionDirty(elements, 'allowAllDirty')
@@ -513,8 +513,6 @@
         .catch(err => console.warn('[Settings] Could not reconcile project MCP servers:', err));
     }
     setSettingsFormDirty(elements, false);
-    callbacks.loadCachedModels();
-    callbacks.populateProfileSelector(savedConfig.activeProfile?.id || '');
     await closeSettingsPanelOnly(elements, true);
     return true;
   }
@@ -523,9 +521,8 @@
 
   /**
    * Conecta el diálogo de ajustes.
-   * `callbacks` aporta loadCachedModels y populateProfileSelector.
    */
-  function mount({ elements, getRuntimeConfig, callbacks }) {
+  function mount({ elements, getRuntimeConfig }) {
     listeners.dispose();
     const { listen, onDispose } = listeners;
     const dialog = elements.settingsDialog;
@@ -583,7 +580,7 @@
     ));
     listen(elements.settingsForm, 'submit', event => {
       event.preventDefault();
-      saveCurrentSettings(elements, getRuntimeConfig(), callbacks)
+      saveCurrentSettings(elements, getRuntimeConfig())
         .catch(error => getDialogs().alert(t('settings_save_error', { err: error?.message || error }), { type: 'error' }));
     });
     listen(dialog, 'input', markFormModified);

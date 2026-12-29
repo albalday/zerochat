@@ -12,17 +12,13 @@ test('UIProfiles - avisos de estado, cierre y decisión de guardado del editor',
     [editorWith({ dirty: true }), { name: '' }, 'Nombre del perfil (ej: LM Studio, Ollama, OpenRouter...)'],
     [editorWith(), {}, 'No hay cambios pendientes: Guardar cierra el panel.'],
     [editorWith({ dirty: true }), {}, 'Hay cambios pendientes. Guarda el perfil para conservarlos.'],
-    [editorWith({ queryReady: true }), {}, 'Hay cambios pendientes. Guarda el perfil para conservarlos.'],
-    [editorWith({ queryReady: true }), { webllmModelReady: true }, 'Modelo descargado listo. La consulta al servidor es opcional.']
+    [editorWith({ dirty: true }), { webllmModelReady: true }, 'Modelo descargado listo. La consulta al servidor es opcional.']
   ]) {
     assert.equal(UIProfiles.getSaveHint(editor, { ...form, ...changes }), expected, JSON.stringify({ editor, changes }));
   }
 
   assert.equal(UIProfiles.getCloseConfirmation(editorWith()), null);
   assert.match(UIProfiles.getCloseConfirmation(editorWith({ dirty: true })), /^Hay cambios sin guardar en el perfil/);
-  for (const editor of [editorWith({ queryReady: true }), editorWith({ queryReady: true, dirty: true })]) {
-    assert.match(UIProfiles.getCloseConfirmation(editor), /no se ha guardado/);
-  }
 
   const save = (editor, name, selected, sameName) => UIProfiles.getSaveDecision(editor, { name, selected, sameName });
   const pending = editorWith({ dirty: true });
@@ -32,7 +28,7 @@ test('UIProfiles - avisos de estado, cierre y decisión de guardado del editor',
   assert.deepEqual(save(pending, '', LOCAL, null), { action: 'error', message: 'Nombre del perfil (ej: LM Studio, Ollama, OpenRouter...)' });
   assert.deepEqual(save(pending, 'Local chat', undefined, LOCAL), { action: 'error', message: 'Ya existe un perfil llamado "Local chat".' });
   assert.deepEqual(save(pending, 'Local chat', LOCAL, LOCAL), { action: 'save' });
-  assert.deepEqual(save(editorWith({ queryReady: true }), 'Nuevo', undefined, null), { action: 'save' });
+  assert.deepEqual(save(pending, 'Nuevo', undefined, null), { action: 'save' });
 });
 
 test('UIProfiles - la ejecución en segundo plano requiere conexión y un perfil activo que no sea WebLLM', () => {

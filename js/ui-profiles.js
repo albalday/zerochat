@@ -46,14 +46,10 @@
   const showProfileFeedback = (message, type) => showTimedStatus(els.profileActionFeedback, message, type);
 
   /**
-   * Estado del editor de perfiles que no está en sus campos: un cambio sin guardar (`dirty`), una
-   * consulta al servidor lista para guardar (`queryReady`), el bloqueo del perfil cargado (`locked`)
-   * y su API key descifrada (`loadedApiKey`), undefined mientras se descifra.
+   * Estado del editor de perfiles que no está en sus campos: un cambio sin guardar (`dirty`), el
+   * bloqueo del perfil cargado (`locked`) y su API key descifrada (`loadedApiKey`), undefined mientras se descifra.
    */
-  const initialEditorState = () => ({ dirty: false, queryReady: false, locked: false, loadedApiKey: undefined });
-
-  // Un cambio en el formulario o una consulta lista quedan pendientes hasta guardar, descartar o cambiar de perfil.
-  const hasPendingChanges = editor => editor.dirty || editor.queryReady;
+  const initialEditorState = () => ({ dirty: false, locked: false, loadedApiKey: undefined });
 
   /**
    * Aviso del editor sobre el guardado. `form` aporta el nombre escrito y si el modelo de WebLLM
@@ -61,7 +57,7 @@
    */
   function getSaveHint(editor, { name, webllmModelReady }) {
     if (!name) return t('field_profile_placeholder');
-    if (!hasPendingChanges(editor)) return t('profile_save_changes_required');
+    if (!editor.dirty) return t('profile_save_changes_required');
     return t(webllmModelReady ? 'webllm_query_optional' : 'profile_save_pending');
   }
 
@@ -72,7 +68,7 @@
    */
   function getSaveDecision(editor, { name, selected, sameName }) {
     if (editor.loadedApiKey === undefined) return { action: 'none' };
-    if (!hasPendingChanges(editor)) return { action: 'close' };
+    if (!editor.dirty) return { action: 'close' };
     if (editor.locked) return { action: 'none' };
     const error = message => ({ action: 'error', message });
     if (!name) return error(t('field_profile_placeholder'));
@@ -80,9 +76,8 @@
     return { action: 'save' };
   }
 
-  /** Pregunta antes de cerrar el editor con algo pendiente; null si se cierra sin preguntar. */
+  /** Pregunta antes de cerrar el editor con cambios pendientes; null si se cierra sin preguntar. */
   function getCloseConfirmation(editor) {
-    if (editor.queryReady) return t('confirm_profile_query_not_saved');
     return editor.dirty ? t('confirm_profile_unsaved_changes') : null;
   }
 
@@ -131,8 +126,8 @@
     els.settingProfileDescription.value = profile?.description || '';
   }
 
-  function setProfileQueryState(ready) {
-    updateEditor({ queryReady: Boolean(ready) });
+  function markEditorDirty() {
+    updateEditor({ dirty: true });
     syncProfileSaveState();
   }
 
@@ -257,11 +252,10 @@
     syncProfileSaveState();
   }
 
-  /** Activa un perfil de conexión en ChatConfig y actualiza modelo y telemetría. */
+  /** Activa un perfil de conexión en ChatConfig y actualiza telemetría. */
   function activateConnectionProfile(profileId, activationOptions) {
     getWebLLM().adapter.disposeActiveEngine().catch(error => console.warn('[UIProfiles] Could not release the WebLLM engine:', error));
     getConfig().activateProfile(profileId, activationOptions);
-    options.loadCachedModels();
     options.resetTelemetryDisplay();
   }
 
@@ -558,7 +552,7 @@
 
     populateProfileSelector(saved.id);
     updateEditor({ dirty: false, loadedApiKey: settings.apiKey });
-    setProfileQueryState(false);
+    syncProfileSaveState();
     const displayName = formatProfileDisplayName(saved);
     // Un perfil solo de servidor no se activa sin el servidor conectado: se avisa de cuándo se podrá elegir.
     if (isServerOnlyProfile(saved) && !getMCP().manager.isConnected()) {
@@ -591,10 +585,6 @@
     }
     if (!Profiles.remove(profile.id)) return false;
     if (runtimeConfig().activeProfile?.id === profile.id) getConfig().deactivateProfile();
-    const nextActiveId = runtimeConfig().activeProfile?.id || '';
-    populateProfileSelector(nextActiveId);
-    applyProfileToForm(savedSettings(nextActiveId), nextActiveId);
-    setProfileQueryState(false);
     // El control del perfil activo se actualiza también si el borrado no cambió la configuración.
     options.updateUIFromConfig();
     renderProfileMenu();
@@ -622,14 +612,12 @@
   function resetProfileFormToSelected() {
     applyProfileToForm(savedSettings(selectedProfileId()), selectedProfileId());
     hideEditorStatus();
-    setProfileQueryState(false);
   }
 
   function showProfilesDialog() {
     hideEditorStatus();
     resetProfileChapters();
     updateEditor({ dirty: false });
-    setProfileQueryState(false);
     options.loadCachedModels();
     syncProfileSaveState();
     if (!els.profilesDialog.open) els.profilesDialog.showModal();
@@ -680,31 +668,17 @@
     return true;
   }
 
-  /** Cambia al perfil guardado cuyo nombre se escribe en el editor. */
-  function switchToProfile(profile) {
-    els.profileSelectHelper.value = profile.id;
-    applyProfileToForm(profile.settings, profile.id);
-    els.settingProfileDescription.value = profile.description || '';
-    activateConnectionProfile(profile.id);
-    updateEditor({ dirty: false });
-    setProfileQueryState(false);
-  }
-
   function bindEditor() {
     listen(els.profilesDialog, 'cancel', event => {
-      if (!hasPendingChanges(editor)) {
+      if (!editor.dirty) {
         resetProfileFormToSelected();
         return;
       }
       event.preventDefault();
       closeProfilesModal(false);
     });
-    const onModify = () => {
-      updateEditor({ dirty: true });
-      syncProfileSaveState();
-    };
-    listen(els.profilesDialog, 'input', onModify);
-    listen(els.profilesDialog, 'change', onModify);
+    listen(els.profilesDialog, 'input', markEditorDirty);
+    listen(els.profilesDialog, 'change', markEditorDirty);
     // Un capítulo abierto al fondo del panel queda a la vista: entero si cabe y, si no, desde su cabecera.
     els.profilesDialog.querySelectorAll('.profile-chapter').forEach(chapter => listen(chapter, 'toggle', () => {
       if (chapter.open) {
@@ -712,11 +686,6 @@
       }
     }));
 
-    listen(els.settingProfileName, 'change', () => {
-      const profile = getProfiles().findByName(els.settingProfileName.value.trim());
-      if (profile) switchToProfile(profile);
-      syncProfileSaveState();
-    });
     listen(els.settingProfileName, 'input', syncProfileSaveState);
 
     listen(els.settingApiType, 'change', () => {
@@ -729,11 +698,8 @@
       }
       syncProviderFields();
       options.loadCachedModels();
-      setProfileQueryState(false);
+      syncProfileSaveState();
     });
-    for (const input of [els.settingApiUrl, els.settingApiKey]) {
-      listen(input, 'input', () => setProfileQueryState(false));
-    }
     listen(els.modelSelectHelper, 'change', () => {
       els.settingModel.value = els.modelSelectHelper.value;
     });
@@ -852,19 +818,11 @@
     return merge ? 'merge' : 'cancel';
   }
 
-  /** Sincroniza el disparador, el menú abierto y los campos del editor (si está cerrado) con la configuración activa. */
-  function syncFromConfig(elements, config) {
+  /** Sincroniza el disparador y el menú abierto con la configuración activa. */
+  function syncFromConfig(elements) {
     syncActiveProfileTrigger();
     if (elements.activeProfilePopover.open && !elements.activeProfilePopover.hidden) {
       renderProfileMenu();
-    }
-    // El diálogo contiene un borrador de perfil. Las notificaciones de la
-    // configuración activa (telemetría, caché, etc.) no deben sobrescribirlo.
-    if (!elements.profilesDialog.open) {
-      elements.settingApiType.value = config.apiType;
-      elements.settingApiUrl.value = config.apiUrl;
-      elements.settingModel.value = config.model;
-      if (config.model) elements.modelSelectHelper.value = config.model;
     }
   }
 
@@ -886,8 +844,7 @@
     mount,
     ensureDialogMarkup,
     renderProfileMenu,
-    populateProfileSelector,
-    setProfileQueryState,
+    markEditorDirty,
     closeProfilesModal,
     activateConnectionProfile,
     initialEditorState,

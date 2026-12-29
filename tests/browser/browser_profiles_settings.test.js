@@ -144,16 +144,31 @@ test('Browser UI - editor de perfiles: modelo libre, bloqueo, cierre con confirm
     assert.equal(await page.$eval('#profiles-dialog', d => d.open), true);
     await closeProfileEditor(page, { discard: true });
 
+    // Consultar modelos sin modificar campos no marca cambios pendientes; si rellena un modelo vacío sí avisa al cerrar, y escribir un nombre existente no pisa el borrador.
     await openProfileEditor(page, 'profile:local');
     assert.equal(await page.inputValue('#setting-model'), 'google/gemma-4-26b-a4b-qat');
     await page.evaluate(() => {
       window.ChatAPI.fetchServerModels = async () => ({ success: true, count: 1, endpoint: 'http://localhost:1234/v1', models: [{ id: 'google/gemma-4-26b-a4b-qat' }] });
     });
     await page.click('#btn-query-server');
-    await page.waitForFunction(() => document.getElementById('profile-save-query-hint').textContent === 'Hay cambios pendientes. Guarda el perfil para conservarlos.');
+    await page.waitForSelector('#server-query-status.status-success');
+    await closeProfileEditor(page);
+    assert.equal(await page.$eval('#notice-dialog', d => d.open), false);
+
+    await page.click('#active-profile-trigger');
+    await page.click('#btn-menu-new-profile');
+    await page.waitForFunction(() => document.getElementById('profiles-dialog').open);
+    await page.fill('#setting-profile-name', 'Local chat');
+    await page.locator('#setting-profile-name').blur();
+    assert.equal(await page.inputValue('#setting-model'), '', 'Teclear un nombre existente no carga ese perfil sobre el borrador');
+    await page.click('#btn-query-server');
+    await page.waitForFunction(() => document.getElementById('setting-model').value === 'google/gemma-4-26b-a4b-qat');
+    assert.equal(await page.textContent('#profile-save-query-hint'), 'Hay cambios pendientes. Guarda el perfil para conservarlos.');
+    await page.click('#btn-save-profile');
+    assert.match(await page.textContent('#profile-action-feedback'), /Ya existe un perfil llamado "Local chat"/);
     await page.mouse.click(10, 10);
     await page.waitForFunction(() => document.getElementById('notice-dialog').open);
-    assert.match(await page.textContent('#notice-message'), /no se ha guardado/);
+    assert.match(await page.textContent('#notice-message'), /cambios sin guardar/);
     await page.click('#notice-accept');
     await page.waitForFunction(() => !document.getElementById('profiles-dialog').open);
 
