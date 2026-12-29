@@ -9,7 +9,7 @@ from run_mode.acp import ACP_UNNAMED_TOOL
 from run_mode.acp_tools import acp_tool_name
 from security.context import SecurityContext, normalize_directory_path
 from security.controller import ACCESS_CONTROLLER
-from security.rules import POLICY_ALLOW, POLICY_DENY
+from security.rules import COMMAND_TOOL, POLICY_ALLOW, POLICY_DENY
 
 ACP_ALLOW = "allow"
 ACP_DENY = "deny"
@@ -56,13 +56,16 @@ def allow_acp_work_dir(work_dir: str, ctx: SecurityContext) -> None:
 
 
 def decide_acp_permission(tool_call: dict, ctx: SecurityContext, ask: AskHandler | None = None,
-                          *, on_deny: Callable[[str, str], None] | None = None) -> str:
+                          *, on_deny: Callable[[str, str], None] | None = None,
+                          deny_native_shell: bool = False) -> str:
     """'allow' o 'deny' para una petición de permiso de un agente CLI traducida a herramienta de ZeroChat."""
     # Las herramientas de ZeroChat las decide su propio servidor (acp_tools.py), que conoce sus argumentos y su servicio:
     # aquí se dejan pasar para que la decisión se tome una sola vez.
     if acp_tool_name(str(tool_call.get("name") or "")) is not None:
         return ACP_ALLOW
     tool, args = acp_tool(tool_call)
+    if deny_native_shell and tool == COMMAND_TOOL:
+        return ACP_DENY
     decision = ACCESS_CONTROLLER.evaluate_authorization(tool, args, ctx)
     if decision.status == POLICY_ALLOW:
         return ACP_ALLOW

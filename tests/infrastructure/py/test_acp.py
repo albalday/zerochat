@@ -2152,6 +2152,36 @@ class TermuxCliSupportTest(unittest.TestCase):
             zerochat.run_agy_turn(req_obj)
         self.assertEqual(captured_env.get(zerochat.AGY_ZEROCHAT_ACP_ENV), "1")
 
+    def test_decide_acp_permission_en_termux_deniega_shell_nativo_sin_preguntar(self):
+        ask = unittest.mock.Mock(return_value=zerochat.ACP_ALLOW)
+        on_deny = unittest.mock.Mock()
+        for cmd in ("git status", "sudo ls"):
+            verdict = zerochat.decide_acp_permission(
+                {"kind": "execute", "rawInput": {"CommandLine": cmd}},
+                self.ctx, ask, on_deny=on_deny, deny_native_shell=True,
+            )
+            self.assertEqual(verdict, zerochat.ACP_DENY)
+        ask.assert_not_called()
+        on_deny.assert_not_called()
+
+        # La herramienta MCP de ZeroChat sigue pasando para evaluarse dentro de acp_tools.py.
+        self.assertEqual(
+            zerochat.decide_acp_permission(
+                {"name": "mcp_zerochat_run_command", "kind": "other"},
+                self.ctx, ask, on_deny=on_deny, deny_native_shell=True,
+            ),
+            zerochat.ACP_ALLOW,
+        )
+        # Con _cli_handlers, denegar el shell nativo no pausa el turno ni añade avisos al usuario.
+        session = zerochat.RunSession(prompt="hi")
+        cancel = threading.Event()
+        blocked: dict = {}
+        on_permission, _ = zerochat._cli_handlers(session, self.ctx, cancel, blocked, {"events": 0}, deny_native_shell=True)
+        self.assertEqual(on_permission({"kind": "execute", "rawInput": {"CommandLine": "sudo ls"}}), zerochat.ACP_DENY)
+        self.assertFalse(cancel.is_set())
+        self.assertEqual(blocked, {})
+        self.assertEqual(session.warnings, [])
+
     def test_servidor_interactivo_en_termux_activa_keep_server_por_defecto_y_run_mode_no(self):
         args = zerochat.build_parser().parse_args(["--no-browser"])
         dummy_server = unittest.mock.Mock()

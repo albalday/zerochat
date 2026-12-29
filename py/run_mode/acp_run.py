@@ -17,7 +17,7 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 
 from core.environment import DETECTED_OS, cli_executable, is_termux_environment
-from core.limits import RUN_REASONING_LEVELS
+from core.limits import RUN_REASONING_LEVELS, TOOL_WAIT_MAX_SECONDS
 from run_mode.acp import AcpError, AcpTurn, CliTurnRequest, acp_environment, agy_work_dir, list_agy_models, run_agy_turn
 from run_mode.acp_permissions import ACP_ALLOW, ACP_DENY, allow_acp_work_dir, decide_acp_permission
 from run_mode.acp_tools import (
@@ -63,7 +63,7 @@ from storage.db import (
 )
 from tools.filesystem import read_project_context
 from tools.instructions import LEARNED_INSTRUCTIONS_HEADER, get_effective_instructions
-from tools.jobs import COMMAND_DEFAULT_TIMEOUT, JOBS
+from tools.jobs import COMMAND_DEFAULT_TIMEOUT, COMMAND_MAX_TIMEOUT, JOBS
 from tools.skills import discover_skills
 
 ACP_NO_TASK_ERROR = "The conversation has no task to run."
@@ -85,9 +85,16 @@ AGY_ASK_USER_NOTE = (
 # En Termux (Google Play), Go invoca SYS_execve directamente saltándose libtermux-exec.so y falla con permission denied
 # al abrir bash: los comandos se ejecutan mediante las herramientas MCP de ZeroChat (Python Bionic con libtermux-exec).
 AGY_TERMUX_COMMAND_NOTE = (
-    "On Android/Termux, your built-in `run_command` and `manage_task` tools fail with "
-    "`fork/exec ...: permission denied`; always run and check shell commands via the `zerochat` "
-    "MCP tools `run_command` and `check_command` (using `call_mcp_tool`) instead."
+    "On Android/Termux, **NEVER** call the built-in `run_command` or `manage_task` tools "
+    "(direct Go `fork/exec` fails with `permission denied` under SELinux W^X). "
+    "Immediately invoke `call_mcp_tool` with `ServerName: \"zerochat\"`. "
+    "**Do not read the MCP schema file first** — the complete parameter schema is below:\n"
+    f"- `ToolName: \"run_command\"`, `Arguments`: `{{\"command\": \"<bash line>\"}}` "
+    f"(optional: `timeout_seconds` int 1-{COMMAND_MAX_TIMEOUT} default {COMMAND_DEFAULT_TIMEOUT}, "
+    "`background` bool default false; runs in the project directory, do not pass `cwd`).\n"
+    "- `ToolName: \"check_command\"`, `Arguments`: `{\"job_id\": <int>}` "
+    f"(optional: `wait_seconds` int 0-{TOOL_WAIT_MAX_SECONDS} default 0, "
+    "`stop` bool default false, `pattern` `|`-separated case-insensitive plain-text substrings)."
 )
 
 
@@ -434,7 +441,8 @@ class _CliProgressBuffer:
         self._publish(snapshot)
 
 
-def _cli_handlers(session: RunSession, ctx, cancel: threading.Event, blocked: dict, activity: dict):
+def _cli_handlers(session: RunSession, ctx, cancel: threading.Event, blocked: dict, activity: dict,
+                  *, deny_native_shell: bool = False):
     """Callbacks de permisos y progreso en vivo de un turno CLI; `activity["events"]` cuenta lo que el agente hizo
     (pasos, texto o permisos), para saber si un fallo llegó antes de que hiciera nada."""
     progress = _CliProgressBuffer(session.set_step)
@@ -458,7 +466,9 @@ def _cli_handlers(session: RunSession, ctx, cancel: threading.Event, blocked: di
             block(id=call.get("toolCallId"), tool=tool, args=args, decision=decision)
             return ACP_DENY
         return decide_acp_permission(
-            call, ctx, ask, on_deny=lambda tool, reason: session.add_warning(f"{tool}: {reason}"),
+            call, ctx, ask,
+            on_deny=lambda tool, reason: session.add_warning(f"{tool}: {reason}"),
+            deny_native_shell=deny_native_shell,
         )
 
     def on_step(update: dict) -> None:
@@ -626,7 +636,8 @@ def run_acp(session: RunSession) -> None:
     cancel = threading.Event()
     blocked: dict = {}
     activity = {"events": 0}
-    on_permission, on_step = _cli_handlers(session, ctx, cancel, blocked, activity)
+    use_termux_shell = bool(adapter.termux_shell_note and is_termux_environment())
+    on_permission, on_step = _cli_handlers(session, ctx, cancel, blocked, activity, deny_native_shell=use_termux_shell)
     remaining = None if session.timeout_seconds is None else max(0.0, session.started_monotonic + session.timeout_seconds - time.monotonic())
     try:
         turn = adapter.run_turn(CliTurnRequest(
@@ -638,7 +649,7 @@ def run_acp(session: RunSession) -> None:
                                           own_id=conversation_id,
                                           tool_security=session.tool_security,
                                           browser_session=session.browser_session,
-                                          shell_tools=bool(adapter.termux_shell_note and is_termux_environment()))]))
+                                          shell_tools=use_termux_shell)]))
     except AcpError as exc:
         saved_id = conv.conversation_id if conv.saved and not conv.pending else conv.save()["id"]
         if project_write:
