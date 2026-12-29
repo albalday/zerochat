@@ -151,9 +151,7 @@
   let conversationRead = null;
 
   const historySignature = history => JSON.stringify(history);
-  const isSessionServerRunning = sessionId => getState().get('mcp').serverRuns.some(
-    run => run.conversationId === sessionId && run.status === 'running'
-  );
+  const isSessionServerRunning = sessionId => resolveDep('ChatServerRun', './server-run.js').isSessionRunning(sessionId);
 
   async function saveCurrentSession(options, overrides = {}) {
     const State = getState();

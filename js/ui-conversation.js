@@ -22,17 +22,15 @@
   const getToolCards = () => resolveDep('ChatToolCards', './tool-cards.js');
   const getDebug = () => resolveDep('ChatDebug', './debug.js');
 
-  // Última ejecución en servidor vista por conversación en esta sesión (en memoria, sin persistir).
-  // Permite conservar la caja de diálogo colapsada tras terminar el turno hasta que llegue otro turno o se borre.
-  const lastServerRunByConversation = new Map();
+  // Estado visual efímero del banner de ejecución en servidor (descartado al enviar nuevo turno y pliegue manual).
+  const dismissedServerRuns = new Map();
+  const toggledServerRuns = new Set();
 
   function dismissStoredServerRun(conversationId) {
     if (!conversationId) return;
-    const prev = lastServerRunByConversation.get(conversationId);
-    if (prev && prev.runId) {
-      lastServerRunByConversation.set(conversationId, { runId: prev.runId, dismissed: true });
-    } else {
-      lastServerRunByConversation.delete(conversationId);
+    const run = getState().get('mcp')?.serverRuns?.find(item => item.conversationId === conversationId);
+    if (run && run.status !== 'running') {
+      dismissedServerRuns.set(conversationId, run.runId || run.status);
     }
   }
 
@@ -695,62 +693,27 @@
    * respuesta del asistente y se minimiza automáticamente en memoria durante la sesión hasta el siguiente turno.
    */
   function renderLiveServerRun(messagesList, welcomeBanner, run) {
-    const activeSessionId = getState().get('sessions')?.activeId;
-    const conversationId = activeSessionId || '';
-    const prev = conversationId ? lastServerRunByConversation.get(conversationId) : null;
-    const hasActiveStatus = Boolean(run && ['running', 'error', 'limit'].includes(run.status));
+    const conversationId = getState().get('sessions')?.activeId || '';
+    const stepText = typeof run?.stepText === 'string' ? run.stepText.trim() : '';
+    const errorText = typeof run?.error === 'string' ? run.error.trim() : '';
+    const ended = Boolean(run && run.status !== 'running');
+    const dismissToken = run ? (run.runId || run.status) : '';
+    const show = Boolean(run) && (
+      run.status === 'running'
+      || run.status === 'error'
+      || run.status === 'limit'
+      || (run.status === 'completed' && stepText)
+    ) && !(ended && dismissedServerRuns.get(conversationId) === dismissToken);
 
-    let entry = null;
-    if (hasActiveStatus) {
-      const runId = run.runId || '';
-      const ended = run.status !== 'running';
-      const isNewRun = Boolean(
-        !prev
-        || prev.dismissed
-        || (runId && prev.runId && prev.runId !== runId)
-        || (run?.optimistic && prev.status !== 'running')
-      );
-      const liveStep = typeof run?.stepText === 'string' ? run.stepText.trim() : '';
-      const stepText = liveStep || (!isNewRun && !run?.optimistic ? (prev?.stepText || '') : '');
-      const errorText = typeof run?.error === 'string' && run.error.trim()
-        ? run.error.trim()
-        : (!isNewRun ? (prev?.error || '') : '');
-      let collapsed = !isNewRun ? Boolean(prev?.collapsed) : false;
-      if (ended && stepText && (!prev || prev.status === 'running' || isNewRun)) collapsed = true;
-      entry = { runId, status: run.status, stepText, error: errorText, collapsed, dismissed: false };
-      if (conversationId) lastServerRunByConversation.set(conversationId, entry);
-    } else {
-      const liveStep = typeof run?.stepText === 'string' ? run.stepText.trim() : '';
-      const runId = run?.runId || '';
-      const isNeedsInput = run?.status === 'needs_input';
-      const runEnded = Boolean(run && ['completed', 'error', 'limit'].includes(run.status));
-      const sameStoredRun = Boolean(prev && (!runId || !prev.runId || prev.runId === runId));
-      const wasDismissed = Boolean(prev?.dismissed && (!runId || prev.runId === runId));
-      const stepText = isNeedsInput
-        ? ''
-        : (runEnded && liveStep
-          ? liveStep
-          : (sameStoredRun && !wasDismissed ? (prev?.stepText || '') : ''));
-
-      if (!wasDismissed && stepText) {
-        const status = runEnded ? run.status : 'completed';
-        const errorText = typeof run?.error === 'string' && run.error.trim()
-          ? run.error.trim()
-          : (sameStoredRun ? (prev?.error || '') : '');
-        const collapsed = sameStoredRun && prev && prev.status !== 'running'
-          ? Boolean(prev.collapsed)
-          : true;
-        entry = { runId: runId || prev?.runId || '', status, stepText, error: errorText, collapsed, dismissed: false };
-        if (conversationId) lastServerRunByConversation.set(conversationId, entry);
-      } else {
-        if (conversationId && !wasDismissed) lastServerRunByConversation.delete(conversationId);
-        messagesList.querySelector('.server-run-live-wrapper')?.remove();
-        return null;
-      }
+    if (!show) {
+      messagesList.querySelector('.server-run-live-wrapper')?.remove();
+      return null;
+    }
+    if (!ended && dismissedServerRuns.get(conversationId) === dismissToken) {
+      dismissedServerRuns.delete(conversationId);
     }
 
-    const ended = entry.status !== 'running';
-    const isError = entry.status === 'error' || entry.status === 'limit';
+    const isError = run.status === 'error' || run.status === 'limit';
     welcomeBanner.hidden = true;
     let wrapper = messagesList.querySelector('.server-run-live-wrapper');
     if (!wrapper) {
@@ -764,14 +727,14 @@
 
     const bannerEl = wrapper.querySelector('.server-run-banner');
     bannerEl.classList.toggle('is-error', isError);
-    bannerEl.classList.toggle('is-completed', entry.status === 'completed');
+    bannerEl.classList.toggle('is-completed', run.status === 'completed');
 
     const titleEl = wrapper.querySelector('.server-run-banner-title');
-    if (entry.status === 'limit') {
-      titleEl.textContent = t('server_run_limit_banner', { reason: entry.error || t('notice_error') });
-    } else if (entry.status === 'error') {
-      titleEl.textContent = t('server_run_error_banner', { error: entry.error || t('notice_error') });
-    } else if (entry.status === 'completed') {
+    if (run.status === 'limit') {
+      titleEl.textContent = t('server_run_limit_banner', { reason: errorText || t('notice_error') });
+    } else if (run.status === 'error') {
+      titleEl.textContent = t('server_run_error_banner', { error: errorText || t('notice_error') });
+    } else if (run.status === 'completed') {
       titleEl.textContent = t('server_run_completed_banner');
     } else {
       titleEl.textContent = t('server_run_active_banner');
@@ -779,11 +742,14 @@
 
     const stepEl = wrapper.querySelector('.server-run-step');
     const toggleBtn = wrapper.querySelector('.server-run-toggle-btn');
-    stepEl.textContent = entry.stepText;
-    syncServerRunBannerToggle(bannerEl, toggleBtn, stepEl, entry.stepText, entry.collapsed);
+    const toggleKey = `${conversationId}:${run.runId || ''}:${ended ? 'end' : 'live'}`;
+    const isCollapsed = () => (ended ? !toggledServerRuns.has(toggleKey) : toggledServerRuns.has(toggleKey));
+    stepEl.textContent = stepText;
+    syncServerRunBannerToggle(bannerEl, toggleBtn, stepEl, stepText, isCollapsed());
     toggleBtn.onclick = () => {
-      entry.collapsed = !entry.collapsed;
-      syncServerRunBannerToggle(bannerEl, toggleBtn, stepEl, entry.stepText, entry.collapsed);
+      if (toggledServerRuns.has(toggleKey)) toggledServerRuns.delete(toggleKey);
+      else toggledServerRuns.add(toggleKey);
+      syncServerRunBannerToggle(bannerEl, toggleBtn, stepEl, stepText, isCollapsed());
     };
 
     scrollToBottom(messagesList);

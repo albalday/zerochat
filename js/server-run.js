@@ -24,7 +24,21 @@
   const ATTENTION_STATUSES = Object.freeze(['needs_input', 'error']);
 
   const getRuns = () => getState().get('mcp').serverRuns;
+  const getPendingStarts = () => getState().get('mcp').pendingServerStarts || [];
   const getActiveId = () => getState().get('sessions').activeId;
+
+  function isPendingStart(conversationId) {
+    return Boolean(conversationId) && getPendingStarts().includes(conversationId);
+  }
+
+  function setPendingStart(conversationId, active) {
+    if (!conversationId) return;
+    const current = getPendingStarts();
+    const has = current.includes(conversationId);
+    if (Boolean(active) === has) return;
+    const next = active ? [...current, conversationId] : current.filter(id => id !== conversationId);
+    getState().set('mcp', { pendingServerStarts: next });
+  }
 
   /** La ejecución en servidor exige el servidor local conectado. */
   function isAvailable() {
@@ -38,15 +52,33 @@
     return getRuns().some(run => run.conversationId === conversation.id);
   }
 
-  /** Última ejecución publicada de la conversación activa. */
+  /** Ejecuciones visibles en la interfaz, añadiendo las conversaciones que están guardando antes de `run/start`. */
+  function getVisibleRuns() {
+    const runs = getRuns();
+    const pending = getPendingStarts().filter(id => !runs.some(run => run.conversationId === id && run.status === 'running'));
+    if (!pending.length) return runs;
+    return [
+      ...runs.filter(run => !pending.includes(run.conversationId)),
+      ...pending.map(conversationId => ({ conversationId, runId: '', status: 'running' }))
+    ];
+  }
+
+  /** Última ejecución publicada (o en arranque) de la conversación activa. */
   function getActiveRun() {
     const activeId = getActiveId();
-    return getRuns().find(run => run.conversationId === activeId) || null;
+    const live = getRuns().find(run => run.conversationId === activeId) || null;
+    if (live?.status === 'running') return live;
+    if (isPendingStart(activeId)) return { conversationId: activeId, runId: '', status: 'running' };
+    return live;
+  }
+
+  function isSessionRunning(conversationId) {
+    return isPendingStart(conversationId)
+      || getRuns().some(run => run.conversationId === conversationId && run.status === 'running');
   }
 
   function isActiveSessionRunning() {
-    const activeId = getActiveId();
-    return getRuns().some(run => run.conversationId === activeId && run.status === 'running');
+    return isSessionRunning(getActiveId());
   }
 
   /** El compositor está ocupado mientras genera la página o el servidor para la conversación activa. */
@@ -56,7 +88,7 @@
 
   /** Conversaciones que estaban en curso en `previousRuns` y ya no lo están en `runs`. */
   function finishedRunIds(previousRuns, runs) {
-    const running = list => new Set(list.filter(run => run.status === 'running' && !run.optimistic).map(run => run.conversationId));
+    const running = list => new Set(list.filter(run => run.status === 'running').map(run => run.conversationId));
     const current = running(runs);
     return [...running(previousRuns)].filter(id => !current.has(id));
   }
@@ -127,8 +159,12 @@
 
   return {
     isAvailable,
+    isPendingStart,
+    setPendingStart,
     isServerConversation,
+    getVisibleRuns,
     getActiveRun,
+    isSessionRunning,
     isActiveSessionRunning,
     isComposerBusy,
     finishedRunIds,

@@ -97,7 +97,7 @@
   // Plazo de los sondeos al servidor local (conexión, comprobación y reconexión), holgado para túneles y redes lentas.
   const PROBE_TIMEOUT_MS = 4500;
   // Lo que el servidor local informa en vivo, vacío mientras no hay conexión.
-  const LIVE_RESET = Object.freeze({ serverInfo: null, tools: [], externalServers: [], externalTools: [], commandJobs: [], exitOnClose: false, playwright: null, serverRuns: [], conversationsRev: '' });
+  const LIVE_RESET = Object.freeze({ serverInfo: null, tools: [], externalServers: [], externalTools: [], commandJobs: [], exitOnClose: false, playwright: null, serverRuns: [], pendingServerStarts: [], conversationsRev: '' });
   const UNREACHABLE_SERVER_ERROR = 'Cannot reach the local server at that address and port. Make sure zerochat is running in your terminal.';
 
   const getAgentCore = () => resolveDep('ChatAgentCore', './agent-core.js');
@@ -747,12 +747,7 @@
             usage: run.usage ?? null,
             conversationUpdatedAt: run.conversation_updated_at ?? null
           }));
-        const incomingIds = new Set(incoming.map(run => run.conversationId));
-        const optimisticRuns = (current.serverRuns || []).filter(
-          run => run?.optimistic && !incomingIds.has(run.conversationId)
-        );
-        const serverRuns = [...incoming, ...optimisticRuns];
-        if (JSON.stringify(serverRuns) !== JSON.stringify(current.serverRuns)) next.serverRuns = serverRuns;
+        if (JSON.stringify(incoming) !== JSON.stringify(current.serverRuns)) next.serverRuns = incoming;
       }
       if (typeof payload.conversations_rev === 'string' && payload.conversations_rev !== current.conversationsRev) {
         next.conversationsRev = payload.conversations_rev;

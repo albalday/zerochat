@@ -65,7 +65,7 @@
       return false;
     }
     pendingServerStart.aborted = true;
-    pendingServerStart.rollback();
+    resolveDep('ChatServerRun', './server-run.js').setPendingStart(activeId, false);
     return true;
   }
 
@@ -158,11 +158,10 @@
     const inputText = elements.userInput.value;
     const rawText = inputText.trim();
     const currentFiles = Attachments.getFiles();
+    const ServerRun = resolveDep('ChatServerRun', './server-run.js');
     const getSessionId = () => State.get('sessions').activeId;
     const generationSessionId = getSessionId();
-    const isServerRunning = (State.get('mcp')?.serverRuns || []).some(
-      run => run?.conversationId === generationSessionId && run.status === 'running'
-    );
+    const isServerRunning = ServerRun.isSessionRunning(generationSessionId);
     if (!resume && ((!rawText && currentFiles.length === 0) || State.isConversationBusy() || isServerRunning)) {
       return { error: 'There is nothing to send or a generation is already running.' };
     }
@@ -174,7 +173,6 @@
     let serverTargetProfile = '';
     let allowProjectWrite = false;
     let slashCommand = false;
-    let rollbackServerRun = null;
     let pendingEntry = null;
     if (options.runOnServer) {
       const savedSession = State.get('sessions')?.list?.find(s => s.id === generationSessionId);
@@ -191,29 +189,9 @@
         allowProjectWrite = writeApproval.allowProjectWrite;
       }
 
-      const currentMcp = State.get('mcp') || {};
-      const prevRuns = currentMcp.serverRuns || [];
-      const prevRunForSession = prevRuns.find(item => item.conversationId === generationSessionId) || null;
-      const nextMcp = {
-        serverRuns: [
-          ...prevRuns.filter(item => item.conversationId !== generationSessionId),
-          { conversationId: generationSessionId, runId: '', status: 'running', optimistic: true }
-        ]
-      };
-      State.set('mcp', nextMcp);
-      rollbackServerRun = () => {
-        const latestMcp = State.get('mcp') || {};
-        const latestRuns = latestMcp.serverRuns || [];
-        const withoutOptimistic = latestRuns.filter(
-          item => !(item.conversationId === generationSessionId && item.optimistic)
-        );
-        const nextRuns = prevRunForSession && !withoutOptimistic.some(item => item.conversationId === generationSessionId)
-          ? [...withoutOptimistic, prevRunForSession]
-          : withoutOptimistic;
-        State.set('mcp', { serverRuns: nextRuns });
-      };
-      pendingEntry = { aborted: false, rollback: rollbackServerRun };
+      pendingEntry = { aborted: false };
       pendingServerStarts.set(generationSessionId, pendingEntry);
+      ServerRun.setPendingStart(generationSessionId, true);
     }
 
     let userMsgId = null;
@@ -264,8 +242,7 @@
         return { serverRun: true, conversationId: generationSessionId, runId: result?.run_id || '' };
       }
     } catch (err) {
-      if (rollbackServerRun) {
-        if (!pendingEntry?.aborted) rollbackServerRun();
+      if (options.runOnServer) {
         const errorMessage = err?.message || String(err);
         Debug.addLog('error', `[ServerRun] ${errorMessage}`);
         if (getSessionId() === generationSessionId) {
@@ -280,6 +257,7 @@
     } finally {
       if (pendingEntry && pendingServerStarts.get(generationSessionId) === pendingEntry) {
         pendingServerStarts.delete(generationSessionId);
+        ServerRun.setPendingStart(generationSessionId, false);
       }
     }
 

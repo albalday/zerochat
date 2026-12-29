@@ -120,7 +120,7 @@
     onSummarizing: active => (active ? UIConversation.showBranchLoadingIndicator(wrapper) : UIConversation.hideBranchLoadingIndicator(wrapper))
   });
 
-  const renderSidebarChats = () => UISidebar.renderSidebarChats(elements, State.get('sessions').list, getCurrentSessionId(), State.get('mcp').serverRuns, MCP.currentProject());
+  const renderSidebarChats = () => UISidebar.renderSidebarChats(elements, State.get('sessions').list, getCurrentSessionId(), ServerRun.getVisibleRuns(), MCP.currentProject());
 
   const getActiveProfileId = () => getRuntimeConfig().activeProfile?.id || '';
 
@@ -628,6 +628,11 @@
     State.subscribe(state => state.ui.profileCheck, () => UIProfiles.syncActiveProfileTrigger());
     State.subscribe(state => state.ui.generationStatus, status => UIComposer.generationStatus.render(elements.generationStatus, status));
 
+    State.subscribe(state => state.mcp.pendingServerStarts, () => {
+      renderSidebarChats();
+      syncTurnControls();
+      syncLiveServerRun();
+    });
     State.subscribe(
       state => state.mcp.serverRuns,
       (serverRuns, previousRuns) => {

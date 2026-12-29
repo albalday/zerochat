@@ -699,7 +699,7 @@ test('ConversationService - crea un chat vacío mientras está pendiente el guar
     sessionId,
     messages: [{ id: 'm1', role: 'user', content: 'Ejecuta la tarea' }]
   });
-  State.set('mcp', { serverRuns: [{ conversationId: sessionId, status: 'running', optimistic: true }] });
+  State.set('mcp', { pendingServerStarts: [sessionId] });
   let release;
   const gate = new Promise(resolve => { release = resolve; });
   const save = t.mock.method(Storage, 'saveConversation', () => gate);
@@ -710,7 +710,7 @@ test('ConversationService - crea un chat vacío mientras está pendiente el guar
     assert.notEqual(State.get('sessions').activeId, sessionId);
     assert.equal(save.mock.callCount(), 1);
     assert.equal(save.mock.calls[0].arguments[0].id, sessionId);
-    assert.equal(State.get('mcp').serverRuns[0].conversationId, sessionId);
+    assert.deepEqual(State.get('mcp').pendingServerStarts, [sessionId]);
   } finally {
     release({ saved: true });
     await starting;
@@ -755,7 +755,7 @@ test('GenerationController - envío en modo servidor fija estado optimista antes
   });
   State.set('mcp', { serverRuns: [] });
 
-  let runsDuringSave = null;
+  let pendingDuringSave = null;
   const elements = {
     userInput: { value: 'hola servidor' },
     generationStatus: {}
@@ -766,7 +766,7 @@ test('GenerationController - envío en modo servidor fija estado optimista antes
     appendUserMessage: () => 'u1',
     createAssistantMessagePlaceholder: () => ({}),
     saveCurrentSession: async () => {
-      runsDuringSave = State.get('mcp').serverRuns;
+      pendingDuringSave = State.get('mcp').pendingServerStarts;
     },
     startServerRun: async () => {
       throw new Error('fallo de arranque');
@@ -774,10 +774,8 @@ test('GenerationController - envío en modo servidor fija estado optimista antes
   });
 
   assert.equal(result.error, 'fallo de arranque');
-  assert.equal(runsDuringSave.length, 1);
-  assert.equal(runsDuringSave[0].conversationId, 'srv_opt_1');
-  assert.equal(runsDuringSave[0].status, 'running');
-  assert.equal(runsDuringSave[0].optimistic, true);
+  assert.deepEqual(pendingDuringSave, ['srv_opt_1']);
+  assert.deepEqual(State.get('mcp').pendingServerStarts, []);
   assert.deepEqual(State.get('mcp').serverRuns, []);
   assert.equal(renderedErrors.length, 1);
   assert.equal(renderedErrors[0].detail, 'fallo de arranque');
@@ -802,7 +800,7 @@ test('ConversationService - saveCurrentSession con serverRun no bloquea en el re
   });
   State.set('mcp', {
     ...previousMcp,
-    serverRuns: [{ conversationId: 'srv_decouple_1', runId: '', status: 'running', optimistic: true }]
+    pendingServerStarts: ['srv_decouple_1']
   });
 
   t.mock.timers.enable({ apis: ['setTimeout'] });
