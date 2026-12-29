@@ -37,8 +37,8 @@
   const TOKEN_ENV_PREFIX = /^PLAYWRIGHT_MCP_EXTENSION_TOKEN\s*=\s*/;
   const TOKEN_PATTERN = /^[A-Za-z0-9_-]{1,256}$/;
 
-  // Lo que muestra el bloque: la configuración del proyecto en edición, la guardada y los motores.
-  let section = { config: null, savedConfig: null, engines: null, notice: null };
+  // Lo que muestra el bloque: el alcance (servidor + proyecto), la configuración en edición, la guardada y los motores.
+  let section = { scope: '', config: null, savedConfig: null, engines: null, notice: null };
   let readingEngines = false;
   let enginesSubscribed = false;
   // El contenedor que se pinta: lo crea la tarjeta de Playwright en cada repintado de la lista MCP.
@@ -46,6 +46,10 @@
 
   const request = (method, params = {}, options = {}) => getMCP().manager.request(method, params, options);
   const isConnected = () => getState().get('mcp').status === 'connected';
+  const currentScope = () => {
+    const mcp = getState().get('mcp');
+    return mcp.status === 'connected' ? `${mcp.endpoint || ''}|${mcp.serverInfo?.cwd || ''}` : '';
+  };
 
   /** Playwright en el servidor local según el estado global de MCP: 'disconnected', 'loading', 'missing' o 'installed'. */
   function playwrightState() {
@@ -237,8 +241,10 @@
    */
   function attach(element) {
     container = element;
+    const scope = currentScope();
     const projectConfig = getConfig().getActive().browserConfig;
-    if (projectConfig && (!section.savedConfig || !sameConfig(projectConfig, section.savedConfig))) {
+    if (projectConfig && (scope !== section.scope || !section.savedConfig || !sameConfig(projectConfig, section.savedConfig))) {
+      section.scope = scope;
       section.savedConfig = { ...projectConfig };
       section.config = { ...projectConfig };
       section.notice = null;

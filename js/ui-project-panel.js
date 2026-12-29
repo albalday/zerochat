@@ -403,9 +403,6 @@
 
   function renderCurrentView(elements) {
     if (!panelState.props) return;
-    if (!panelState.props.project?.cwd && panelState.view !== 'overview') {
-      panelState.view = 'overview';
-    }
     syncTabs(elements);
     let html;
     if (panelState.view === 'browse') html = buildBrowseHtml(panelState.props);
@@ -414,14 +411,13 @@
     elements.projectModePanel.innerHTML = html;
   }
 
-  /** Actualiza los datos del diálogo y repinta la vista activa sin interrumpir la exploración en curso. */
+  /** Actualiza los datos del diálogo; si pierde la conexión en exploración o ficheros, cierra el modal. */
   function renderProjectPanel(elements, props) {
     const prevCwd = panelState.props?.project?.cwd || '';
     const nextCwd = props?.project?.cwd || '';
     panelState.props = props;
     if (!nextCwd && panelState.view !== 'overview') {
-      panelState.view = 'overview';
-      renderCurrentView(elements);
+      close(elements);
       return;
     }
     if (panelState.view === 'overview') {

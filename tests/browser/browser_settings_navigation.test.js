@@ -258,6 +258,21 @@ describe('Browser UI - Navegación de Configuración Móvil y Sidebar', { concur
       await page.click('[data-browser-action="token-delete"]');
       await page.waitForFunction(() => !document.querySelector('[data-browser-action="token-delete"]'));
       assert.deepEqual(await page.evaluate(() => window.__tokenCalls), ['tok_1', null]);
+
+      // Un borrador inválido (User-Agent vacío) no se arrastra a otro proyecto aunque comparta browserConfig guardado.
+      await page.locator('input[name="browser-mode"][value="own"]').check();
+      await page.selectOption('#browser-user-agent-mode', 'custom');
+      await page.waitForSelector('#browser-user-agent-error');
+      await page.evaluate(() => {
+        window.ChatState.set('mcp', {
+          status: 'connected', serverInfo: { name: 'ZeroChat', cwd: '/otro-proyecto' }, playwright: { installed: true },
+          externalServers: [{ id: 'playwright', status: 'stopped', displayName: { es: 'Playwright' } }]
+        });
+      });
+      await page.waitForFunction(() => !document.getElementById('settings-dialog').open);
+      await openSettings(page, 'mcp');
+      await page.evaluate(() => { document.querySelector('details.mcp-server-item[data-server-id="playwright"]').open = true; });
+      assert.equal(await page.locator('#browser-user-agent-error').count(), 0, 'El nuevo proyecto no hereda el User-Agent inválido');
   }));
 
   test('Browser UI - un fallo al guardar en MCP revierte el interruptor', appPage({ viewport: { width: 1280, height: 800 } }, async page => {

@@ -765,6 +765,7 @@
   function bindDetailView() {
     $('btn-close-rag').addEventListener('click', closeDialog);
     $('btn-rag-back').addEventListener('click', () => backToList().catch(reportError));
+    $('rag-modal').addEventListener('close', () => currentIngestionController?.abort());
     $('rag-modal').addEventListener('cancel', event => {
       if (!hasPendingChanges(readBranchFields())) return;
       event.preventDefault();
@@ -797,6 +798,14 @@
     if (nextScope !== shownScope) {
       shownScope = nextScope;
       cachedBranches = [];
+      if (!isConnected() && activeView === 'detail' && !isLocal(editor.id)) {
+        currentIngestionController?.abort();
+        if ($('rag-modal').open) {
+          $('rag-modal').close();
+          updateToolbarStatus();
+          return;
+        }
+      }
       activeView = 'list';
     }
     refresh().catch(reportError);
