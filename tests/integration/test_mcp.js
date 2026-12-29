@@ -155,10 +155,10 @@ test('MCP - probeConnection, degradación por salud fallida y conexión silencio
   assert.match(failRes.error, /Cannot reach the local server/);
 
   const manager = new MCP.McpManager();
+  manager.client = new MCP.McpClient({ url: 'http://127.0.0.1:6388', timeoutMs: 500 });
   ChatState.set('mcp', { ...previousState, status: 'connected', endpoint: 'http://127.0.0.1:6388', tools: [{ id: 'mcp_test_tool' }] });
   manager.target = { url: 'http://127.0.0.1:6388', proxyKey: null };
-  const degraded = await manager.verifyConnection({ timeoutMs: 500 });
-  assert.equal(degraded.success, false);
+  await manager.sendHeartbeat();
   assert.equal(ChatState.get('mcp').status, 'error');
   assert.equal(ChatState.get('mcp').tools.length, 0);
 
@@ -703,25 +703,26 @@ test('MCP - applyLiveState publica el estado vivo del servidor y solo escribe lo
     assert.equal(MCP.playwrightInstalled(), false);
     assert.equal(await manager.applyLiveState({ playwright: {} }), false, 'Playwright sin installed no se publica');
 
-    // Los servicios externos: solo se escriben si cambia lo que informa el servidor, y sus
-    // herramientas se vuelven a registrar solo si cambian los que están en marcha.
-    const refresh = t.mock.method(manager, 'refreshExternalTools', async () => {});
-    const servers = [{ id: 'mail', status: 'running', toolCount: 3 }, { id: 'ejemplo', status: 'stopped', toolCount: 0 }];
-    assert.equal(await manager.applyLiveState({ servers }), true);
+    // Los servicios externos: solo se escriben si cambia lo que informa el servidor, y las
+    // herramientas externas se registran de forma síncrona solo cuando llega externalTools y cambia.
+    const mailTool = { name: 'mail_send', description: 'Send', inputSchema: { type: 'object', properties: {} }, metadata: { mcpServerId: 'mail', originalName: 'send' } };
+    const servers = [{ id: 'mail', status: 'running', toolCount: 1 }, { id: 'ejemplo', status: 'stopped', toolCount: 0 }];
+    assert.equal(await manager.applyLiveState({ servers, externalTools: [mailTool] }), true);
     assert.deepEqual(ChatState.get('mcp').externalServers, servers);
-    assert.deepEqual(refresh.mock.calls.map(call => call.arguments[0]), [true]);
+    assert.deepEqual(ChatState.get('mcp').externalTools.map(tool => tool.name), ['mail_send']);
     // Lo que muestra la interfaz de una acción en curso sigue mientras el servidor no cambie.
     ChatState.set('mcp', { externalServers: [servers[0], { ...servers[1], status: 'starting' }] });
     assert.equal(await manager.applyLiveState({ servers }), false);
     assert.equal(ChatState.get('mcp').externalServers[1].status, 'starting');
-    // Uno empieza a arrancar: cambia la lista pero no las herramientas.
+    // Un pulso con since_tools_rev igual (sin externalTools) no pisa ni re-consulta las herramientas registradas.
     const starting = [servers[0], { ...servers[1], status: 'starting' }];
     assert.equal(await manager.applyLiveState({ servers: starting }), true);
     assert.deepEqual(ChatState.get('mcp').externalServers, starting);
-    assert.equal(refresh.mock.callCount(), 1);
-    // El que estaba en marcha muere: se retiran sus herramientas.
-    await manager.applyLiveState({ servers: [{ ...servers[0], status: 'error', toolCount: 0 }, starting[1]] });
-    assert.deepEqual(refresh.mock.calls.map(call => call.arguments[0]), [true, false]);
+    assert.deepEqual(ChatState.get('mcp').externalTools.map(tool => tool.name), ['mail_send']);
+    // El que estaba en marcha muere y el servidor envía externalTools vacío: se retiran sus herramientas.
+    await manager.applyLiveState({ servers: [{ ...servers[0], status: 'error', toolCount: 0 }, starting[1]], externalTools: [] });
+    assert.deepEqual(ChatState.get('mcp').externalTools, []);
+    AgentCore.registry.unregisterProvider('mcp_external');
     unsubscribe?.();
 
     ChatState.set('mcp', { ...ChatState.get('mcp'), status: 'disconnected' });
@@ -999,7 +1000,6 @@ test('MCP - servicios lazy registran herramientas cacheadas sin arrancarse en re
   });
   ChatState.set('mcp', { ...previousMcp, status: 'connected', externalServers: [], externalTools: [] });
   manager.liveServers = null;
-  manager.liveRunning = null;
   manager.liveExternalTools = null;
   t.after(() => {
     AgentCore.registry.unregisterProvider('mcp_external');
@@ -1073,7 +1073,7 @@ test('MCP - mantiene el proyecto de la pestaña tras desconectar y reconectar al
   assert.deepEqual(initProjects, [{ url: 'http://127.0.0.1:7777', project: null }]);
 });
 
-test('MCP - connect y refreshExternalTools descartan respuestas obsoletas en llamadas concurrentes', async (t) => {
+test('MCP - connect descarta respuestas obsoletas en llamadas concurrentes', async (t) => {
   const previousMcp = ChatState.get('mcp');
   const manager = new MCP.McpManager();
 
@@ -1106,22 +1106,4 @@ test('MCP - connect y refreshExternalTools descartan respuestas obsoletas en lla
   assert.equal((await firstPromise).superseded, true);
   assert.equal(ChatState.get('mcp').serverInfo.name, 'Second');
   assert.equal(manager.client.url, 'http://127.0.0.1:7777');
-
-  let resolveSlow;
-  let calls = 0;
-  t.mock.method(manager.client, 'listTools', async () => {
-    calls += 1;
-    if (calls === 1) {
-      await new Promise(resolve => { resolveSlow = resolve; });
-      return [{ name: 'srv_old_tool', description: 'Old', inputSchema: { type: 'object', properties: {} }, metadata: { mcpServerId: 'srv', originalName: 'old_tool' } }];
-    }
-    return [{ name: 'srv_new_tool', description: 'New', inputSchema: { type: 'object', properties: {} }, metadata: { mcpServerId: 'srv', originalName: 'new_tool' } }];
-  });
-
-  const slowRefresh = manager.refreshExternalTools(true);
-  await manager.refreshExternalTools(true);
-  resolveSlow();
-  await slowRefresh;
-  assert.deepEqual(ChatState.get('mcp').externalTools.map(tool => tool.name), ['srv_new_tool']);
-  assert.equal(AgentCore.registry.getTool('srv_old_tool'), null);
 });

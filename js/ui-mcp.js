@@ -784,10 +784,6 @@
     };
   }
 
-  function verifyActiveConnection() {
-    return getMCP().manager.verifyConnection();
-  }
-
   return {
     generateTerminalCommand,
     getServiceHelp,
@@ -797,7 +793,6 @@
     renderSavedAuthorizations,
     reconcileProjectServices,
     syncSecurityControls,
-    initMcpUI,
-    verifyActiveConnection
+    initMcpUI
   };
 });

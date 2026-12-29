@@ -12,11 +12,11 @@
 
 (function (root, factory) {
   if (typeof exports === 'object' && typeof module !== 'undefined') {
-    module.exports = factory(require('./utils.js'), require('./icons.js'), require('./defaults.js'), require('./mcp-external.js'), require('./mcp-results.js'));
+    module.exports = factory(require('./utils.js'), require('./icons.js'), require('./defaults.js'), require('./mcp-results.js'));
   } else {
-    root.ChatMCP = factory(root.ChatUtils, root.ChatIcons, root.ChatDefaults, root.ChatMcpExternal, root.ChatMcpResults);
+    root.ChatMCP = factory(root.ChatUtils, root.ChatIcons, root.ChatDefaults, root.ChatMcpResults);
   }
-})(typeof self !== 'undefined' ? self : this, function (Utils, Icons, Defaults, McpStatus, McpResults) {
+})(typeof self !== 'undefined' ? self : this, function (Utils, Icons, Defaults, McpResults) {
   'use strict';
 
   const { fetchWithTimeout, resolveDep } = Utils;
@@ -403,11 +403,10 @@
     }
 
     /**
-     * Descubre las herramientas remotas del servidor MCP y las transforma en instancias Tool.
+     * Transforma definiciones crudas de herramientas MCP en instancias Tool.
      */
-    async discoverTools(options = {}) {
+    buildTools(rawTools = [], options = {}) {
       const { Tool } = getAgentCore();
-      const rawTools = Array.isArray(options.tools) ? options.tools : await this.client.listTools(options);
       const toolInstances = [];
       const seenNames = new Set();
 
@@ -499,6 +498,14 @@
     }
 
     /**
+     * Descubre las herramientas remotas del servidor MCP y las transforma en instancias Tool.
+     */
+    async discoverTools(options = {}) {
+      const rawTools = Array.isArray(options.tools) ? options.tools : await this.client.listTools(options);
+      return this.buildTools(rawTools, options);
+    }
+
+    /**
      * Devuelve las herramientas descubiertas registradas en este proveedor.
      */
     getTools() {
@@ -515,7 +522,6 @@
       // Cliente del servidor local conectado, o null.
       this.client = null;
       this.sessionToken = null;
-      this.healthCheckPromise = null;
       this.projectRecovery = null;
       // Destino de la conexión ({ url, proxyKey }), que se vigila aunque la conexión falle.
       this.target = null;
@@ -535,11 +541,8 @@
       this.serverLogSeq = 0;
       this.connectSeq = 0;
       this.connectInFlight = 0;
-      this.externalToolsSeq = 0;
-      // Últimos servicios externos que informó el servidor, para no pisar en cada latido lo que la
-      // interfaz muestra de una acción en curso, y cuáles estaban en marcha.
+      // Últimos servicios y herramientas externas que informó el servidor, para no pisar en cada latido lo que no cambió.
       this.liveServers = null;
-      this.liveRunning = null;
       this.liveExternalTools = null;
       this.projectSnapshot = null;
       this.skillsSnapshot = null;
@@ -661,23 +664,20 @@
       return tools.filter(tool => !tool.metadata.controller).map(summarizeTool);
     }
 
-    /** Vuelve a registrar las herramientas de los servicios externos, o las retira si no hay ninguno en marcha. */
-    async refreshExternalTools(anyRunning, rawTools) {
-      const seq = ++this.externalToolsSeq;
+    /** Registra de forma síncrona las herramientas de los servicios externos entregadas en el payload, o las retira si la lista llega vacía. */
+    applyExternalTools(rawTools) {
       const registry = getAgentCore().registry;
       registry.unregisterProvider(EXTERNAL_PROVIDER_ID);
       let tools = [];
-      if (anyRunning && this.client) {
+      if (rawTools.length > 0 && this.client) {
         try {
           const provider = new McpToolProvider(this.client, { id: EXTERNAL_PROVIDER_ID, onTransportFailure: failure => this.markUnavailable(failure) });
-          tools = (await provider.discoverTools({ tools: rawTools })).map(summarizeTool);
-          if (seq !== this.externalToolsSeq || !this.client) return;
+          tools = provider.buildTools(rawTools).map(summarizeTool);
           registry.registerProvider(provider);
         } catch (error) {
-          console.warn('[MCP] Could not list the external MCP tools:', error);
+          console.warn('[MCP] Could not register the external MCP tools:', error);
         }
       }
-      if (seq !== this.externalToolsSeq) return;
       getState().set('mcp', { externalTools: tools });
     }
 
@@ -757,22 +757,18 @@
         const playwright = { ...payload.playwright };
         if (JSON.stringify(playwright) !== JSON.stringify(current.playwright)) next.playwright = playwright;
       }
-      let running = this.liveRunning;
       const serializedServers = Array.isArray(payload.servers) ? JSON.stringify(payload.servers) : null;
       if (serializedServers !== null && serializedServers !== this.liveServers) {
         this.liveServers = serializedServers;
         next.externalServers = payload.servers;
-        running = payload.servers.filter(server => McpStatus.isRunning(server?.status)).map(server => `${server.id}:${server.toolCount}`).join();
       }
-      const externalToolsSig = Array.isArray(payload.externalTools)
-        ? payload.externalTools.map(tool => tool?.name || '').join(',')
-        : this.liveExternalTools;
-      if (Object.keys(next).length === 0 && externalToolsSig === this.liveExternalTools) return false;
+      const serializedTools = Array.isArray(payload.externalTools) ? JSON.stringify(payload.externalTools) : null;
+      const toolsChanged = serializedTools !== null && serializedTools !== this.liveExternalTools;
+      if (Object.keys(next).length === 0 && !toolsChanged) return false;
       if (Object.keys(next).length > 0) State.set('mcp', next);
-      if (running !== this.liveRunning || externalToolsSig !== this.liveExternalTools) {
-        this.liveRunning = running;
-        this.liveExternalTools = externalToolsSig;
-        await this.refreshExternalTools(running !== '' || Boolean(externalToolsSig), payload.externalTools);
+      if (toolsChanged) {
+        this.liveExternalTools = serializedTools;
+        this.applyExternalTools(payload.externalTools);
       }
       return true;
     }
@@ -782,34 +778,6 @@
       await this.disconnect();
       getState().set('mcp', { status: failureStatus(error), error: message });
       return { success: false, error: message };
-    }
-
-    async verifyConnection({ timeoutMs = PROBE_TIMEOUT_MS } = {}) {
-      if (this.healthCheckPromise) return this.healthCheckPromise;
-      const State = getState();
-      const current = State.get('mcp');
-      if (current.status !== 'connected' || !this.target) return { success: false, skipped: true };
-      const run = (async () => {
-        const probe = await this.probeTarget(timeoutMs);
-        if (!probe.success) {
-          await this.markUnavailable(Object.assign(new Error(probe.error), { status: probe.status }));
-          return { success: false, probe };
-        }
-        this.tabProject = probe.serverInfo?.cwd || '';
-        this.restartLiveWatch();
-        if (probe.instructions) getConfig().applyInstructions(probe.instructions);
-        this.applyProjectSnapshot(probe.serverInfo?.cwd, probe, { applyEnvironment: false });
-        State.set('mcp', { status: 'connected', serverInfo: probe.serverInfo, latencyMs: probe.latencyMs, error: null });
-        await this.applyLiveState(probe.liveState);
-        await this.openLiveChannel(probe);
-        return { success: true, probe };
-      })();
-      this.healthCheckPromise = run;
-      try {
-        return await run;
-      } finally {
-        this.healthCheckPromise = null;
-      }
     }
 
     closeLiveChannel() {
@@ -1056,7 +1024,6 @@
 
         // initialize trae los servicios externos y el resto del estado vivo.
         this.liveServers = null;
-        this.liveRunning = null;
         this.liveExternalTools = null;
         await this.applyLiveState(probe.liveState);
         if (seq !== this.connectSeq) return { success: false, available: true, superseded: true };
@@ -1164,8 +1131,8 @@
           const watch = this.liveWatchAbort;
           try {
             await this.readLiveState({ incremental: true, coordinated });
-          } catch (_) {
-            if (!watch?.signal.aborted) await this.verifyConnection();
+          } catch (error) {
+            if (!watch?.signal.aborted) await this.markUnavailable(error);
           }
         } else if (this.target) {
           const probe = await this.probeTarget();
@@ -1193,7 +1160,7 @@
         const lost = getState().get('mcp').serverInfo?.cwd || '';
         const probe = await this.probeTarget();
         if (!probe.success) {
-          await this.verifyConnection();
+          await this.markUnavailable(Object.assign(new Error(probe.error), { status: probe.status }));
           return false;
         }
         this.tabProject = probe.serverInfo?.cwd || '';

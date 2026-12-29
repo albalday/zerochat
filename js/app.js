@@ -414,8 +414,8 @@
 
   function openSettingsSection(sectionId = 'instructions') {
     UISettings.openSettingsSection(elements, getRuntimeConfig(), sectionId);
-    if (sectionId === 'mcp') {
-      UIMcp.verifyActiveConnection().catch(error => console.warn('[App] Could not verify the MCP connection:', error));
+    if (sectionId === 'mcp' && MCP.manager.isConnected()) {
+      MCP.manager.sendHeartbeat().catch(error => console.warn('[App] Could not refresh MCP live state:', error));
     }
   }
 
