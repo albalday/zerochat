@@ -287,4 +287,56 @@ describe('Browser UI - Navegación de Configuración Móvil y Sidebar', { concur
       await page.locator('#mcp-tools-container .mcp-tool-card input[type="checkbox"]').first().evaluate(input => input.click());
       await page.waitForFunction(() => window.__envSetFailed && document.querySelector('#mcp-tools-container .mcp-tool-card input[type="checkbox"]')?.checked === true && window.ChatConfig.getActive().enabledTools.mcp_demo_read === undefined);
   }));
+
+  test('Browser UI - conectar y guardar otra sección no sobrescribe permisos ni pisa ediciones en curso', appPage({ viewport: { width: 1280, height: 800 } }, async page => {
+      page.setDefaultTimeout(5000);
+      await page.evaluate(() => {
+        window.__securityUpdates = [];
+        window.ChatToolSecurity.manager.setMcpClient(null);
+        window.ChatState.set('mcp', { status: 'disconnected', serverInfo: null });
+      });
+
+      // Abre Conexión desconectado, luego llega la conexión con políticas reales y pulsa Guardar.
+      await page.click('#btn-open-connection');
+      await page.waitForFunction(() => document.getElementById('settings-dialog')?.open && document.getElementById('settings-connection')?.classList.contains('active'));
+      assert.equal(await page.inputValue('#mcp-directory-rules'), '');
+
+      await page.evaluate(() => {
+        const client = {
+          async request(method, params) {
+            if (method === 'zerochat/security/update') {
+              window.__securityUpdates.push(params);
+              return { policies: { ...window.ChatToolSecurity.manager.policies, ...params } };
+            }
+            return {};
+          }
+        };
+        window.ChatToolSecurity.manager.setMcpClient(client);
+        window.ChatState.set('mcp', { status: 'connected', serverInfo: { name: 'ZeroChat', cwd: '/general', noProjectDir: '/general' } });
+        window.ChatToolSecurity.manager.applyPolicies({
+          allowAll: true,
+          directoryRules: ['RWX:./**', 'RWX:/tmp/**'],
+          defaultDirectoryRules: ['RWX:./**', 'RWX:/tmp/**']
+        });
+      });
+
+      assert.equal(await page.inputValue('#mcp-directory-rules'), 'RWX:./**\nRWX:/tmp/**', 'Al conectar con Ajustes abierto se refrescan las reglas');
+      assert.equal(await page.isChecked('#mcp-allow-all'), true, 'Al conectar con Ajustes abierto se refresca permitir todo');
+
+      await page.click('#btn-save-settings');
+      await page.waitForFunction(() => !document.getElementById('settings-dialog').open);
+      assert.deepEqual(await page.evaluate(() => window.__securityUpdates), [], 'Guardar Conexión sin tocar Permisos no envía zerochat/security/update');
+
+      // Una actualización externa de políticas respeta el campo en edición y actualiza el no editado.
+      await openSettings(page, 'permissions');
+      await page.fill('#mcp-directory-rules', 'R:./**');
+      await page.evaluate(() => {
+        window.ChatToolSecurity.manager.applyPolicies({
+          allowAll: false,
+          directoryRules: ['RWX:./**', 'RWX:/tmp/**', 'R:/extra/**']
+        });
+      });
+      assert.equal(await page.inputValue('#mcp-directory-rules'), 'R:./**', 'No pisa la edición pendiente en reglas');
+      assert.equal(await page.isChecked('#mcp-allow-all'), false, 'Sí actualiza el interruptor no editado');
+  }));
 });

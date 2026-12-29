@@ -168,15 +168,31 @@
     btn.hidden = current.length === defaults.length && current.every((rule, i) => rule === defaults[i]);
   }
 
-  /** Pinta el interruptor permitir todo del proyecto y las reglas de directorios guardadas en ChatToolSecurity. */
-  function loadPermissionControls(elements) {
+  const setPermissionDirty = (elements, key, dirty) => { elements.settingsDialog.dataset[key] = String(Boolean(dirty)); };
+  const isPermissionDirty = (elements, key) => elements.settingsDialog.dataset[key] === 'true';
+
+  /** Sincroniza el interruptor permitir todo y las reglas de directorios con ChatToolSecurity. */
+  function loadPermissionControls(elements, { force = true } = {}) {
     const security = getToolSecurity().manager;
     const toggle = elements.settingsDialog.querySelector('#mcp-allow-all');
-    if (toggle) toggle.checked = security.getAllowAll();
+    if (force) {
+      setPermissionDirty(elements, 'allowAllDirty', false);
+      setPermissionDirty(elements, 'directoryRulesDirty', false);
+    }
+    if (toggle && (force || !isPermissionDirty(elements, 'allowAllDirty'))) {
+      toggle.checked = security.getAllowAll();
+    }
     syncDirectoryRulesProject(elements);
-    elements.mcpDirectoryRules.value = security.getDirectoryRules().join('\n');
-    elements.mcpDirectoryRulesError.textContent = '';
+    if (force || !isPermissionDirty(elements, 'directoryRulesDirty')) {
+      elements.mcpDirectoryRules.value = security.getDirectoryRules().join('\n');
+      elements.mcpDirectoryRulesError.textContent = '';
+    }
     syncDirectoryRulesResetButton(elements);
+  }
+
+  /** Al conectar, desconectar, cambiar de proyecto o recibir políticas, refresca los controles no editados si Ajustes está abierto. */
+  function refreshPermissionControls(elements) {
+    if (elements.settingsDialog?.open) loadPermissionControls(elements, { force: false });
   }
 
   /** Pinta los nombres de los secretos o, si no se pueden gestionar, el motivo (`unavailable`). */
@@ -375,7 +391,13 @@
     refs.testBtn.disabled = !configured;
   }
 
-  const setSettingsFormDirty = (elements, dirty) => { elements.settingsDialog.dataset.settingsDirty = String(Boolean(dirty)); };
+  const setSettingsFormDirty = (elements, dirty) => {
+    elements.settingsDialog.dataset.settingsDirty = String(Boolean(dirty));
+    if (!dirty) {
+      setPermissionDirty(elements, 'allowAllDirty', false);
+      setPermissionDirty(elements, 'directoryRulesDirty', false);
+    }
+  };
   const isSettingsFormDirty = elements => elements.settingsDialog.dataset.settingsDirty === 'true';
 
   /**
@@ -418,14 +440,15 @@
     elements.btnSaveSettings.hidden = IMMEDIATE_SECTIONS.has(targetId) && !preservePendingChanges;
   }
 
-  /** Guarda las reglas de directorios; si alguna no es válida muestra el error y devuelve false. */
+  /** Guarda las reglas de directorios si se editaron; si alguna no es válida muestra el error y devuelve false. */
   async function saveDirectoryRulesFromSettings(elements) {
     const security = getToolSecurity().manager;
-    if (!security.mcpClient) return true;
+    if (!security.mcpClient || !isPermissionDirty(elements, 'directoryRulesDirty')) return true;
     const input = elements.mcpDirectoryRules;
     const rules = parseDirectoryRulesInput(input.value);
     try {
       await security.setDirectoryRules(rules);
+      setPermissionDirty(elements, 'directoryRulesDirty', false);
       input.value = security.getDirectoryRules().join('\n');
       elements.mcpDirectoryRulesError.textContent = '';
       syncDirectoryRulesResetButton(elements);
@@ -438,9 +461,12 @@
 
   async function saveAllowAllFromSettings(elements) {
     const security = getToolSecurity().manager;
-    if (!security.mcpClient) return;
+    if (!security.mcpClient || !isPermissionDirty(elements, 'allowAllDirty')) return;
     const toggle = elements.settingsDialog.querySelector('#mcp-allow-all');
-    if (toggle) await security.setAllowAll(toggle.checked);
+    if (toggle) {
+      await security.setAllowAll(toggle.checked);
+      setPermissionDirty(elements, 'allowAllDirty', false);
+    }
   }
 
   /** Cierra los ajustes; con cambios sin guardar pide confirmación salvo con `force`. */
@@ -494,7 +520,7 @@
    */
   function mount({ elements, getRuntimeConfig, callbacks }) {
     listeners.dispose();
-    const { listen } = listeners;
+    const { listen, onDispose } = listeners;
     const dialog = elements.settingsDialog;
     const markModified = () => setSettingsFormDirty(elements, true);
     // Los controles de aplicación directa no dejan cambios pendientes. Se mira la
@@ -504,15 +530,24 @@
     };
 
     listen(elements.btnCloseSettings, 'click', () => closeSettingsPanelOnly(elements));
-    listen(elements.mcpDirectoryRules, 'input', () => syncDirectoryRulesResetButton(elements));
+    listen(elements.mcpDirectoryRules, 'input', () => {
+      setPermissionDirty(elements, 'directoryRulesDirty', true);
+      syncDirectoryRulesResetButton(elements);
+    });
+    const allowAllToggle = dialog.querySelector('#mcp-allow-all');
+    if (allowAllToggle) {
+      listen(allowAllToggle, 'change', () => setPermissionDirty(elements, 'allowAllDirty', true));
+    }
     listen(elements.btnResetDirectoryRules, 'click', () => {
       const defaults = getToolSecurity().manager.getDefaultDirectoryRules();
       if (!defaults.length) return;
       elements.mcpDirectoryRules.value = defaults.join('\n');
       elements.mcpDirectoryRulesError.textContent = '';
+      setPermissionDirty(elements, 'directoryRulesDirty', true);
       syncDirectoryRulesResetButton(elements);
       markModified();
     });
+    onDispose(getToolSecurity().manager.subscribe(() => refreshPermissionControls(elements)));
     listen(elements.settingsForm, 'submit', event => {
       event.preventDefault();
       saveCurrentSettings(elements, getRuntimeConfig(), callbacks)
@@ -1007,6 +1042,7 @@ zerochat</code></pre>
     applyTheme,
     applyLanguage,
     syncProjectScopeLabels,
+    refreshPermissionControls,
     refreshVisibleInstructions,
     refreshVisibleProjectSecrets,
     refreshVisibleSkills,

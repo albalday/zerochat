@@ -666,6 +666,7 @@
       renderSidebarChats();
       updateNewTabLink();
       UISettings.syncProjectScopeLabels(elements);
+      UISettings.refreshPermissionControls(elements);
       UISettings.refreshVisibleProjectSecrets(elements);
       UISettings.refreshVisibleSkills(elements);
       UISettings.refreshVisibleInstructions(elements);
