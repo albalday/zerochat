@@ -20,7 +20,8 @@
   // Elementos y callbacks de la aplicación, fijados en mount().
   let els = null;
   let options = {};
-  let cleanups = [];
+  const listeners = Utils.createListenerGroup();
+  const { listen } = listeners;
 
   const targetSessionId = () => els.exportModal.dataset.sessionId || options.getActiveSessionId();
   const fileBaseName = title => `${title.replace(/[^a-zA-Z0-9_-]/g, '_')}_${new Date().toISOString().slice(0, 10)}`;
@@ -108,14 +109,9 @@
    * getSavedSessions, getHistory, getSession, getConfig, onSwitchSession, onImportSuccess e isBusy.
    */
   function mount({ elements, ...callbacks }) {
-    cleanups.forEach(cleanup => cleanup());
-    cleanups = [];
+    listeners.dispose();
     els = elements;
     options = callbacks;
-    const listen = (target, type, handler) => {
-      target.addEventListener(type, handler);
-      cleanups.push(() => target.removeEventListener(type, handler));
-    };
     listen(els.exportModal, 'close', () => { delete els.exportModal.dataset.sessionId; });
     listen(els.btnCloseExport, 'click', closeExportModal);
     listen(els.btnCancelExport, 'click', closeExportModal);

@@ -23,7 +23,8 @@
     older: 'sidebar_group_older'
   };
 
-  let cleanups = [];
+  const listeners = Utils.createListenerGroup();
+  const { listen } = listeners;
   // Conversaciones pintadas por grupo: la lista no crece con el historial; "Mostrar más" añade otra tanda.
   const GROUP_PAGE_SIZE = 50;
   let groupLimits = {};
@@ -300,29 +301,23 @@
    * navegación de ajustes (onOpenSettingsMode, onSelectSettingsSection).
    */
   function mount(elements, callbacks) {
-    cleanups.forEach(cleanup => cleanup());
-    cleanups = [];
+    listeners.dispose();
     groupLimits = {};
     expandedGroups = new Set();
     historyView = 'user';
     followedSessionId = null;
-    clearTimeout(searchState.timer);
-    searchState = { seq: searchState.seq + 1, query: '', ids: null, timer: null };
     const setSearchStatus = text => {
       if (!elements.sidebarSearchStatus) return;
       elements.sidebarSearchStatus.textContent = text;
       elements.sidebarSearchStatus.hidden = !text;
     };
-    setSearchStatus('');
-    cleanups.push(() => {
+    const resetSearch = () => {
       clearTimeout(searchState.timer);
       searchState = { seq: searchState.seq + 1, query: '', ids: null, timer: null };
       setSearchStatus('');
-    });
-    const listen = (target, type, handler) => {
-      target.addEventListener(type, handler);
-      cleanups.push(() => target.removeEventListener(type, handler));
     };
+    resetSearch();
+    listeners.onDispose(resetSearch);
     const list = elements.sidebarChatsList;
 
     listen(elements.btnToggleSidebar, 'click', () => toggleSidebar(elements));

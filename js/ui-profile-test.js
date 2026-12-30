@@ -141,26 +141,24 @@
     if (element && !element.firstElementChild) element.innerHTML = getDialogHTML();
   }
 
-  let cleanups = [];
+  const listeners = Utils.createListenerGroup();
+  const { listen } = listeners;
 
   /** Conecta los botones del panel con un listener delegado. */
   function mount() {
-    cleanups.forEach(cleanup => cleanup());
+    listeners.dispose();
     const element = dialog();
-    const onClick = event => {
+    listen(element, 'click', event => {
       const button = event.target.closest('button');
       if (button?.id === 'btn-close-profile-test') element.close();
       else if (button?.id === 'btn-profile-test-stop') running?.abort();
       else if (button?.id === 'btn-profile-test-retry' && lastRun) start(lastRun);
-    };
+    });
     // Cerrar el panel detiene la prueba en curso y olvida los ajustes, que llevan la API key.
-    const onClose = () => {
+    listen(element, 'close', () => {
       running?.abort();
       lastRun = null;
-    };
-    element.addEventListener('click', onClick);
-    element.addEventListener('close', onClose);
-    cleanups = [() => element.removeEventListener('click', onClick), () => element.removeEventListener('close', onClose)];
+    });
   }
 
   return { open, ensureDialogMarkup, mount };
