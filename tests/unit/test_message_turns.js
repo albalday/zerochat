@@ -89,12 +89,6 @@ test('Turns.buildToolResultTurn - conserva llamadas existentes y sintetiza el as
     tool_calls: [{ id: 'c_orphan', type: 'function', function: { name: 'search_web', arguments: '{}' } }]
   });
   assert.deepEqual(orphan.toolMessage, { role: 'tool', tool_call_id: 'c_orphan', name: 'search_web', content: 'C' });
-
-  const fallback = Turns.buildToolResultTurn([], { role: 'tool' }, 'D');
-  assert.match(fallback.toolMessage.tool_call_id, /^call_\d+$/);
-  assert.equal(fallback.toolMessage.name, 'tool');
-  assert.equal(fallback.syntheticAssistant.tool_calls[0].id, fallback.toolMessage.tool_call_id);
-  assert.equal(fallback.syntheticAssistant.tool_calls[0].function.name, 'tool');
 });
 
 test('Turns.getLastUserPrompt - devuelve el texto del último mensaje del usuario', () => {

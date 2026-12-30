@@ -208,6 +208,7 @@ describe('Browser UI - Navegación de Configuración Móvil y Sidebar', { concur
               return { extensionTokenConfigured: params.token !== null };
             }
             if (method === 'zerochat/project/environment/set') {
+              if (params.browserConfig.headless) throw new Error('backend save failed');
               window.__envPatches.push(params);
               return { projectEnvironment: { saved: true, mcpServers: [], enabledTools: {}, browserConfig: params.browserConfig, updatedAt: 1 } };
             }
@@ -259,10 +260,13 @@ describe('Browser UI - Navegación de Configuración Móvil y Sidebar', { concur
       await page.waitForFunction(() => !document.querySelector('[data-browser-action="token-delete"]'));
       assert.deepEqual(await page.evaluate(() => window.__tokenCalls), ['tok_1', null]);
 
-      // Un borrador inválido (User-Agent vacío) no se arrastra a otro proyecto aunque comparta browserConfig guardado.
+      // Un borrador sin guardar no se arrastra a otro proyecto con la misma configuración guardada.
       await page.locator('input[name="browser-mode"][value="own"]').check();
-      await page.selectOption('#browser-user-agent-mode', 'custom');
-      await page.waitForSelector('#browser-user-agent-error');
+      const showWindow = page.locator('[data-browser-root] input[name="browser-show-window"]');
+      await showWindow.uncheck();
+      await page.waitForSelector('[data-browser-root] .status-error');
+      assert.equal(await showWindow.isChecked(), false);
+      assert.equal(await page.evaluate(() => window.ChatConfig.getActive().browserConfig.headless), false);
       await page.evaluate(() => {
         window.ChatState.set('mcp', {
           status: 'connected', serverInfo: { name: 'ZeroChat', cwd: '/otro-proyecto' }, playwright: { installed: true },
@@ -272,7 +276,8 @@ describe('Browser UI - Navegación de Configuración Móvil y Sidebar', { concur
       await page.waitForFunction(() => !document.getElementById('settings-dialog').open);
       await openSettings(page, 'mcp');
       await page.evaluate(() => { document.querySelector('details.mcp-server-item[data-server-id="playwright"]').open = true; });
-      assert.equal(await page.locator('#browser-user-agent-error').count(), 0, 'El nuevo proyecto no hereda el User-Agent inválido');
+      await showWindow.waitFor();
+      assert.equal(await showWindow.isChecked(), true, 'El nuevo proyecto muestra la configuración guardada');
   }));
 
   test('Browser UI - un fallo al guardar en MCP revierte el interruptor', appPage({ viewport: { width: 1280, height: 800 } }, async page => {
