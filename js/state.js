@@ -623,31 +623,8 @@
   }
 
   // Instancia singleton por defecto para la aplicación
-  const defaultStore = createStore();
-
   return {
     createStore,
-    CANONICAL_SLICES,
-    getState: defaultStore.getState,
-    get: defaultStore.get,
-    setState: defaultStore.setState,
-    set: defaultStore.set,
-    subscribe: defaultStore.subscribe,
-    isConversationBusy: defaultStore.isConversationBusy,
-    replaceConversation: defaultStore.replaceConversation,
-    appendMessage: defaultStore.appendMessage,
-    replaceMessages: defaultStore.replaceMessages,
-    removeLastTurn: defaultStore.removeLastTurn,
-    saveSessionMetadata: defaultStore.saveSessionMetadata,
-    removeSession: defaultStore.removeSession,
-    importConversation: defaultStore.importConversation,
-    setAttachments: defaultStore.setAttachments,
-    clearAttachments: defaultStore.clearAttachments,
-    setGenerationStatus: defaultStore.setGenerationStatus,
-    clearGenerationStatus: defaultStore.clearGenerationStatus,
-    enqueueNotice: defaultStore.enqueueNotice,
-    dismissNotice: defaultStore.dismissNotice,
-    setProjectContext: defaultStore.setProjectContext,
-    setProfileCheck: defaultStore.setProfileCheck
+    ...createStore()
   };
 }));

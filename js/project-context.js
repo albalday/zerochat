@@ -343,24 +343,10 @@
     return { refresh, refreshSkills, turnContext, canInitialize, initialize, canCompact, compact, updateRules, canChangeDirectory, changeDirectory, canDeleteProject, deleteProject, relocateProject };
   }
 
-  const defaultContext = createProjectContext();
-
   return {
     SUMMARIZER_PROJECT_ADDENDUM,
     computeStatus,
     buildPromptBlock,
-    refresh: defaultContext.refresh,
-    refreshSkills: defaultContext.refreshSkills,
-    turnContext: defaultContext.turnContext,
-    canInitialize: defaultContext.canInitialize,
-    initialize: defaultContext.initialize,
-    canCompact: defaultContext.canCompact,
-    compact: defaultContext.compact,
-    updateRules: defaultContext.updateRules,
-    canChangeDirectory: defaultContext.canChangeDirectory,
-    changeDirectory: defaultContext.changeDirectory,
-    canDeleteProject: defaultContext.canDeleteProject,
-    deleteProject: defaultContext.deleteProject,
-    relocateProject: defaultContext.relocateProject
+    ...createProjectContext()
   };
 }));
