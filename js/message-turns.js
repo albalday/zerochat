@@ -26,6 +26,34 @@
     return false;
   }
 
+  /**
+   * Normaliza un mensaje `tool` y, si no tiene llamada coincidente en el historial ya emitido,
+   * devuelve también el turno sintético de `assistant` que la declara (sin mutar `messages`).
+   */
+  function buildToolResultTurn(messages, toolMessage, content) {
+    const toolCallId = toolMessage?.tool_call_id || `call_${Date.now()}`;
+    const toolName = toolMessage?.name || 'tool';
+    const resultMessage = {
+      role: 'tool',
+      tool_call_id: toolCallId,
+      name: toolName,
+      content
+    };
+    const syntheticAssistant = hasMatchingToolCall(messages, resultMessage) ? null : {
+      role: 'assistant',
+      content: null,
+      tool_calls: [{
+        id: toolCallId,
+        type: 'function',
+        function: {
+          name: toolName,
+          arguments: '{}'
+        }
+      }]
+    };
+    return { syntheticAssistant, toolMessage: resultMessage };
+  }
+
   function dropOrphanToolMessages(messages) {
     if (!Array.isArray(messages)) return [];
     const sanitized = [];
@@ -350,6 +378,7 @@
   return {
     extractBaseId,
     hasMatchingToolCall,
+    buildToolResultTurn,
     dropOrphanToolMessages,
     removeLastTurn,
     getLastUserPrompt,

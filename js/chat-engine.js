@@ -133,38 +133,16 @@
         }
         messages.push(item);
       } else if (m.role === 'tool') {
-        const toolCallId = m.tool_call_id || `call_${Date.now()}`;
-        const toolName = m.name || 'tool';
-        const toolContent = serializeContent(m.content);
-
-        if (!MessageTurns.hasMatchingToolCall(messages, { tool_call_id: toolCallId, name: toolName })) {
-          messages.push({
-            role: 'assistant',
-            content: null,
-            tool_calls: [{
-              id: toolCallId,
-              type: 'function',
-              function: {
-                name: toolName,
-                arguments: '{}'
-              }
-            }]
-          });
-        }
-
-        messages.push({
-          role: 'tool',
-          tool_call_id: toolCallId,
-          name: toolName,
-          content: toolContent
-        });
+        const { syntheticAssistant, toolMessage } = MessageTurns.buildToolResultTurn(messages, m, serializeContent(m.content));
+        if (syntheticAssistant) messages.push(syntheticAssistant);
+        messages.push(toolMessage);
 
         const image = Array.isArray(m.images) ? m.images.find(item => item?.dataUrl) : null;
         if (image) {
           const provenance = [image.imageRef, image.documentTitle, image.page ? `page ${image.page}` : '', image.url]
             .filter(Boolean).join(' · ');
           pendingEvidence.push(
-            { type: 'text', text: `Visual evidence returned by ${toolName}${provenance ? `: ${provenance}` : '.'}` },
+            { type: 'text', text: `Visual evidence returned by ${toolMessage.name}${provenance ? `: ${provenance}` : '.'}` },
             { type: 'image_url', image_url: { url: image.dataUrl } }
           );
         }

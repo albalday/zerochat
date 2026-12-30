@@ -884,31 +884,9 @@
             tool_calls: cleanToolCalls
           });
         } else if (m.role === 'tool') {
-          const toolCallId = m.tool_call_id || `call_${Date.now()}`;
-          const toolName = m.name || 'tool';
-          const toolContent = serializeContent(m.content);
-
-          if (!MessageTurns.hasMatchingToolCall(formatted, { tool_call_id: toolCallId, name: toolName })) {
-            appendAssistant({
-              role: 'assistant',
-              content: null,
-              tool_calls: [{
-                id: toolCallId,
-                type: 'function',
-                function: {
-                  name: toolName,
-                  arguments: '{}'
-                }
-              }]
-            });
-          }
-
-          formatted.push({
-            role: 'tool',
-            tool_call_id: toolCallId,
-            name: toolName,
-            content: toolContent
-          });
+          const { syntheticAssistant, toolMessage } = MessageTurns.buildToolResultTurn(formatted, m, serializeContent(m.content));
+          if (syntheticAssistant) appendAssistant(syntheticAssistant);
+          formatted.push(toolMessage);
         } else if (m.role === 'assistant') {
           appendAssistant(m);
         } else if (m.role === 'user') {

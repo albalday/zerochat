@@ -61,6 +61,42 @@ test('Turns.hasMatchingToolCall & dropOrphanToolMessages - emparejan llamadas pa
   assert.deepEqual(dropped.map(m => m.role), ['user', 'assistant']);
 });
 
+test('Turns.buildToolResultTurn - conserva llamadas existentes y sintetiza el asistente ante huérfanos sin mutar', () => {
+  const assistant = {
+    role: 'assistant',
+    content: null,
+    tool_calls: [
+      { id: 'c1', type: 'function', function: { name: 'read_file', arguments: '{"path":"a"}' } },
+      { id: 'c2', type: 'function', function: { name: 'read_file', arguments: '{"path":"b"}' } }
+    ]
+  };
+  const emitted = [assistant];
+
+  const first = Turns.buildToolResultTurn(emitted, { role: 'tool', tool_call_id: 'c1', name: 'read_file' }, 'A');
+  assert.equal(first.syntheticAssistant, null);
+  assert.deepEqual(first.toolMessage, { role: 'tool', tool_call_id: 'c1', name: 'read_file', content: 'A' });
+  assert.equal(emitted.length, 1);
+
+  emitted.push(first.toolMessage);
+  const second = Turns.buildToolResultTurn(emitted, { role: 'tool', tool_call_id: 'c2', name: 'read_file' }, 'B');
+  assert.equal(second.syntheticAssistant, null);
+  assert.deepEqual(second.toolMessage, { role: 'tool', tool_call_id: 'c2', name: 'read_file', content: 'B' });
+
+  const orphan = Turns.buildToolResultTurn(emitted, { role: 'tool', tool_call_id: 'c_orphan', name: 'search_web' }, 'C');
+  assert.deepEqual(orphan.syntheticAssistant, {
+    role: 'assistant',
+    content: null,
+    tool_calls: [{ id: 'c_orphan', type: 'function', function: { name: 'search_web', arguments: '{}' } }]
+  });
+  assert.deepEqual(orphan.toolMessage, { role: 'tool', tool_call_id: 'c_orphan', name: 'search_web', content: 'C' });
+
+  const fallback = Turns.buildToolResultTurn([], { role: 'tool' }, 'D');
+  assert.match(fallback.toolMessage.tool_call_id, /^call_\d+$/);
+  assert.equal(fallback.toolMessage.name, 'tool');
+  assert.equal(fallback.syntheticAssistant.tool_calls[0].id, fallback.toolMessage.tool_call_id);
+  assert.equal(fallback.syntheticAssistant.tool_calls[0].function.name, 'tool');
+});
+
 test('Turns.getLastUserPrompt - devuelve el texto del último mensaje del usuario', () => {
   assert.equal(Turns.getLastUserPrompt(null), '');
   assert.equal(Turns.getLastUserPrompt([
