@@ -24,7 +24,7 @@ Done when: los seis bloques de simplificación están aplicados con sus pruebas 
 - [x] M128-T5 Simplificar sincronización en storage.js: reducir a synced/messagesPending y unificar guardado conectado (2026-12-29)
 - [x] M128-T6 Simplificar tarjetas y conversación: colocación directa sin setTimeout, callback de autorización por turno y limpieza de código redundante (2026-12-29)
 - [x] M128-T7 Simplificar exportaciones delegadas en state.js y project-context.js (F-02) (2026-12-30)
-- [ ] M128-T8 Encapsular getActiveSessionId y getSession en ChatState y actualizar consumidores (F-01)
+- [x] M128-T8 Encapsular getActiveSessionId y getSession en ChatState y actualizar consumidores (F-01) (2026-12-30)
 - [ ] M128-T9 Unificar limpieza de eventos con createListenerGroup en ui-sidebar, ui-transfer y ui-profile-test (F-03)
 - [ ] M128-T10 Centralizar reconstrucción del par llamada/resultado de herramienta en message-turns.js (F-05)
 

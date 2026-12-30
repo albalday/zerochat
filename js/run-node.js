@@ -428,9 +428,8 @@
     };
 
     const exportConversation = async format => {
-      const activeSessionId = State.get('sessions')?.activeId;
-      const sessionsList = State.get('sessions')?.list || [];
-      const sessionMeta = sessionsList.find(s => s.id === activeSessionId) || { id: activeSessionId, title: 'Run' };
+      const activeSessionId = State.getActiveSessionId();
+      const sessionMeta = State.getSession(activeSessionId) || { id: activeSessionId, title: 'Run' };
       const history = State.get('messages');
       const activeConfig = Config.getActive();
       const result = await Export.buildConversationExport(format, sessionMeta, history, activeConfig);

@@ -219,3 +219,32 @@ test('ChatState - limpiar el progreso solo escribe si hay campos por restablecer
   store.clearGenerationStatus();
   assert.equal(notifications, 3);
 });
+
+test('ChatState - getActiveSessionId y getSession leen cabeceras aisladas sin clonar toda la lista', () => {
+  const store = ChatState.createStore();
+  assert.equal(store.getActiveSessionId(), store.get('sessions').activeId);
+  assert.equal(store.getSession(), null);
+
+  store.set('sessions', {
+    activeId: 'session_unsaved',
+    list: [
+      { id: 'session_1', title: 'Uno', project: '/repo-a' },
+      { id: 'session_2', title: 'Dos', project: '/repo-b' }
+    ]
+  });
+  assert.equal(store.getActiveSessionId(), 'session_unsaved');
+  assert.equal(store.getSession(), null);
+  assert.equal(store.getSession(''), null);
+  assert.equal(store.getSession(null), null);
+
+  const other = store.getSession('session_2');
+  assert.deepEqual(other, { id: 'session_2', title: 'Dos', project: '/repo-b' });
+  other.title = 'Mutado';
+  assert.equal(store.getSession('session_2').title, 'Dos');
+
+  store.set('sessions', { activeId: 'session_1' });
+  const active = store.getSession();
+  assert.equal(active.id, 'session_1');
+  active.project = '/otro';
+  assert.equal(store.getSession().project, '/repo-a');
+});

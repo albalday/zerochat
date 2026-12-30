@@ -59,7 +59,7 @@
    * revirtiendo de inmediato su estado optimista. Devuelve `true` si había un arranque optimista en curso.
    */
   function cancelPendingServerRun() {
-    const activeId = getState().get('sessions')?.activeId;
+    const activeId = getState().getActiveSessionId();
     const pendingServerStart = pendingServerStarts.get(activeId);
     if (!pendingServerStart || pendingServerStart.aborted) {
       return false;
@@ -159,7 +159,7 @@
     const rawText = inputText.trim();
     const currentFiles = Attachments.getFiles();
     const ServerRun = resolveDep('ChatServerRun', './server-run.js');
-    const getSessionId = () => State.get('sessions').activeId;
+    const getSessionId = () => State.getActiveSessionId();
     const generationSessionId = getSessionId();
     const isServerRunning = ServerRun.isSessionRunning(generationSessionId);
     if (!resume && ((!rawText && currentFiles.length === 0) || State.isConversationBusy() || isServerRunning)) {
@@ -175,7 +175,7 @@
     let slashCommand = false;
     let pendingEntry = null;
     if (options.runOnServer) {
-      const savedSession = State.get('sessions')?.list?.find(s => s.id === generationSessionId);
+      const savedSession = State.getSession(generationSessionId);
       const target = resolveServerRunTarget(config, options, savedSession);
       serverTargetProfile = target.targetProfile;
       slashCommand = !resume && target.capabilities.slashCommands === true && inputText.startsWith('/');

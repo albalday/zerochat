@@ -78,8 +78,7 @@
     const State = getState();
     const mcp = State.get('mcp');
     if (mcp.status !== 'connected') return false;
-    const { activeId, list } = State.get('sessions');
-    const session = list.find(item => item.id === activeId);
+    const session = State.getSession();
     return !session || directoryOfProject(session.project) === mcp.serverInfo?.cwd;
   }
   const PLAYWRIGHT_SERVER_ID = 'playwright';
@@ -464,7 +463,7 @@
           execute: async (args, context) => {
             const jobKey = isLocalCommand || isLocalWait ? context.invocationId : null;
             // Un navegador lo usa una conversación cada vez: el servidor necesita saber cuál lo pide.
-            const conversationId = usesBrowser ? getState().get('sessions').activeId : null;
+            const conversationId = usesBrowser ? getState().getActiveSessionId() : null;
             const meta = { ...(jobKey ? { zerochatJobKey: jobKey } : {}), ...(conversationId ? { zerochatConversationId: conversationId } : {}) };
             try {
               const callOptions = {

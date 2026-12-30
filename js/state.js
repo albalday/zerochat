@@ -161,6 +161,22 @@
     }
 
     /**
+     * Devuelve el identificador de la conversación activa sin clonar la lista de sesiones.
+     */
+    function getActiveSessionId() {
+      return state.sessions.activeId;
+    }
+
+    /**
+     * Devuelve una copia de la cabecera de la sesión indicada (la activa por defecto), o null si no existe.
+     */
+    function getSession(id = state.sessions.activeId) {
+      if (!id) return null;
+      const session = state.sessions.list.find(item => item.id === id);
+      return session ? clone(session) : null;
+    }
+
+    /**
      * Actualiza el estado global de forma atómica y notifica a los suscriptores si hubo cambios reales.
      * Admite un objeto parcial o una función updater `(prevState) => partialState`.
      */
@@ -599,6 +615,8 @@
     return {
       getState,
       get,
+      getActiveSessionId,
+      getSession,
       setState,
       set,
       subscribe,

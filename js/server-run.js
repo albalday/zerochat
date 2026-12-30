@@ -25,7 +25,7 @@
 
   const getRuns = () => getState().get('mcp').serverRuns;
   const getPendingStarts = () => getState().get('mcp').pendingServerStarts || [];
-  const getActiveId = () => getState().get('sessions').activeId;
+  const getActiveId = () => getState().getActiveSessionId();
 
   function isPendingStart(conversationId) {
     return Boolean(conversationId) && getPendingStarts().includes(conversationId);
@@ -152,8 +152,7 @@
   function hasNewerSavedSteps(run) {
     if (!run || run.conversationId !== getActiveId()) return false;
     const savedAt = run.conversationUpdatedAt;
-    const { list, activeId } = getState().get('sessions');
-    const shown = list.find(session => session.id === activeId);
+    const shown = getState().getSession();
     return Number.isFinite(savedAt) && savedAt > (shown?.updatedAt || 0);
   }
 

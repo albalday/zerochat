@@ -29,7 +29,8 @@
   const getGenerationController = () => resolveDep('ChatGenerationController', './generation-controller.js');
 
   const getHistory = () => getState().get('messages');
-  const getActiveSessionId = () => getState().get('sessions').activeId;
+  const getActiveSessionId = () => getState().getActiveSessionId();
+  const getSession = id => getState().getSession(id);
   const getSavedSessions = () => getState().get('sessions').list;
 
   function createInitialChatHistory() {
@@ -163,7 +164,7 @@
       return;
     }
 
-    const existing = getSavedSessions().find(session => session.id === sessionId);
+    const existing = getSession(sessionId);
     if (!history.some(message => message.role === 'user' || message._isSummaryBlock)) {
       if (existing) {
         State.removeSession(sessionId);
@@ -189,7 +190,7 @@
     State.saveSessionMetadata(session);
     try {
       const saved = await Storage.saveConversation(session, history, { deferLocal: serverRunStart });
-      const current = getSavedSessions().find(item => item.id === sessionId);
+      const current = getSession(sessionId);
       if (pendingSaves.get(sessionId) === session && current?.updatedAt === session.updatedAt && current.title === session.title) {
         if (Number.isFinite(saved?.updatedAt) && saved.updatedAt !== session.updatedAt) {
           State.saveSessionMetadata({ id: sessionId, updatedAt: saved.updatedAt });
@@ -219,7 +220,7 @@
     const onOpenNewTab = typeof options.openInNewTab === 'function' ? () => options.openInNewTab(sessionId) : null;
     if (await blockSessionTransitionIfBusy('chat_switch_blocked_generating', { onOpenNewTab })) return false;
 
-    const targetSession = getSavedSessions().find(session => session.id === sessionId);
+    const targetSession = getSession(sessionId);
     // Supervisar un agente no cambia el proyecto de la pestaña: no hay nada que confirmar.
     if (confirmProjectSwitch && targetSession && !isAgentConversation(targetSession) && getState().get('mcp').status === 'connected') {
       const currentProject = options.getProject();
@@ -292,7 +293,7 @@
     if (!loaded) return false;
     // Mientras se leía pudo cambiarse de conversación, empezar una inferencia o llegar una recarga más reciente.
     if (seq !== reloadSessionSeq || getActiveSessionId() !== sessionId || getState().isConversationBusy()) return false;
-    const current = getSavedSessions().find(session => session.id === sessionId);
+    const current = getSession(sessionId);
     if (!force && current?.updatedAt && loaded.conversation.updatedAt && loaded.conversation.updatedAt < current.updatedAt) return false;
     getState().replaceMessages(loaded.history);
     recordLoadedConversation(loaded.conversation, loaded.history);
@@ -375,7 +376,7 @@
   async function compactCurrentSession(options) {
     const State = getState();
     const sessionId = getActiveSessionId();
-    const activeSession = getSavedSessions().find(session => session.id === sessionId);
+    const activeSession = getSession(sessionId);
     // Una conversación de agente es de solo lectura y una con ejecución en servidor activa la escribe el servidor.
     if (isAgentConversation(activeSession) || isSessionServerRunning(sessionId)) return false;
     if (await blockSessionTransitionIfBusy('chat_new_blocked_generating')) return false;
@@ -474,8 +475,7 @@
     const mode = await askBranchMode(history, boundary);
     if (!mode || await blockSessionTransitionIfBusy('chat_new_blocked_generating')) return false;
 
-    const { list, activeId } = getState().get('sessions');
-    const parentSession = list.find(session => session.id === activeId);
+    const parentSession = getSession();
     const branchSessionId = createId('session');
     const branchHistory = mode.summarize
       ? await buildSummarizedBranchHistory(history, boundary, branchSessionId, options)
@@ -521,7 +521,7 @@
     if (isActive() && await blockSessionTransitionIfBusy('chat_delete_blocked_generating')) return;
 
     const activeId = getActiveSessionId();
-    const deleted = getSavedSessions().find(session => session.id === sessionId);
+    const deleted = getSession(sessionId);
     // Sale de la lista solo si se borró del almacenamiento: si falla, sigue visible y se puede reintentar.
     try {
       await getStorage().deleteConversation(sessionId);
@@ -608,12 +608,12 @@
   }
 
   async function renameSession(sessionId, options) {
-    const current = getSavedSessions().find(session => session.id === sessionId);
+    const current = getSession(sessionId);
     if (!current) return;
     const newTitle = (await getDialogs().prompt(t('prompt_rename_conversation'), current.title))?.trim();
     if (!newTitle) return;
     // La sesión pudo borrarse mientras el diálogo estaba abierto.
-    const session = getSavedSessions().find(item => item.id === sessionId);
+    const session = getSession(sessionId);
     if (!session) return;
     try {
       await getStorage().renameConversation(sessionId, newTitle);

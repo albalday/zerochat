@@ -89,10 +89,9 @@
 
     function saveActiveConversation(history) {
       const State = getState();
-      const activeSessionId = State.get('sessions')?.activeId;
+      const activeSessionId = State.getActiveSessionId();
       if (!activeSessionId) return pendingSave;
-      const list = State.get('sessions')?.list || [];
-      const existing = list.find(s => s.id === activeSessionId) || null;
+      const existing = State.getSession(activeSessionId);
       const sessionMeta = getConversationService().buildSessionMetadata({
         sessionId: activeSessionId,
         existing,

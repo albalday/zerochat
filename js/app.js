@@ -30,7 +30,7 @@
 
   const getRuntimeConfig = () => Config.getActive();
   const getChatHistory = () => State.get('messages');
-  const getCurrentSessionId = () => State.get('sessions').activeId;
+  const getCurrentSessionId = () => State.getActiveSessionId();
   const isBusy = () => State.isConversationBusy();
 
   let elements = {};
@@ -63,7 +63,7 @@
     const params = new URLSearchParams(location.search);
     params.delete('project');
     params.delete('chat');
-    const session = sessionId ? State.get('sessions').list.find(item => item.id === sessionId) : null;
+    const session = sessionId ? State.getSession(sessionId) : null;
     const mcp = State.get('mcp');
     const currentCwd = mcp.status === 'connected' ? mcp.serverInfo?.cwd : '';
     const project = session && !ConversationService.isAgentConversation(session) ? (session.project || '') : currentCwd;
@@ -124,10 +124,7 @@
 
   const getActiveProfileId = () => getRuntimeConfig().activeProfile?.id || '';
 
-  const getActiveSession = () => {
-    const { list, activeId } = State.get('sessions');
-    return list.find(session => session.id === activeId);
-  };
+  const getActiveSession = () => State.getSession();
 
   function persistActiveSessionSettings(overrides) {
     const existing = getActiveSession();

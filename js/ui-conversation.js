@@ -360,7 +360,7 @@
       for (let i = lastUserIdx; i < wrappers.length; i++) wrappers[i].remove();
     }
     syncLastTurnDeleteButtons(messagesList);
-    const activeId = getState().get('sessions')?.activeId;
+    const activeId = getState().getActiveSessionId();
     dismissStoredServerRun(activeId);
     messagesList.querySelector('.server-run-live-wrapper')?.remove();
     getDebug().addLog('system', t('msg_deleted_log', { count: result.removedCount }));
@@ -451,7 +451,7 @@
     );
 
     if (!existingMsgId) {
-      dismissStoredServerRun(getState().get('sessions')?.activeId);
+      dismissStoredServerRun(getState().getActiveSessionId());
       container.querySelector('.server-run-live-wrapper')?.remove();
     }
     insertMessage(container, wrapper, { force: true });
@@ -662,7 +662,7 @@
    * respuesta del asistente y se minimiza automáticamente en memoria durante la sesión hasta el siguiente turno.
    */
   function renderLiveServerRun(messagesList, welcomeBanner, run) {
-    const conversationId = getState().get('sessions')?.activeId || '';
+    const conversationId = getState().getActiveSessionId() || '';
     const stepText = typeof run?.stepText === 'string' ? run.stepText.trim() : '';
     const errorText = typeof run?.error === 'string' ? run.error.trim() : '';
     const ended = Boolean(run && run.status !== 'running');
