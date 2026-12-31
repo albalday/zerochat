@@ -147,15 +147,9 @@ test('ProjectContext.refresh - si la lectura de state.md falla, es denegada o qu
   assert.equal(harnessDenied.state.get('project').status, 'no_access');
   assert.equal(harnessDenied.calls.length, 1);
 
-  // Unavailable al terminar la petición
-  let availableQueries = 0;
-  const toolDynamic = {
-    name: 'read_file',
-    isAvailable: () => {
-      availableQueries++;
-      return availableQueries <= 1;
-    }
-  };
+  // Unavailable si el servidor deja de ofrecer read_file durante la petición.
+  let readToolQueries = 0;
+  const toolDynamic = { name: 'read_file', isAvailable: () => true };
   const harnessUnavail = createHarness({
     files: {
       '/repo/.zerochat/task.py': 'helper',
@@ -163,7 +157,7 @@ test('ProjectContext.refresh - si la lectura de state.md falla, es denegada o qu
       '/repo/AGENTS.md': 'rules'
     }
   });
-  mock.method(AgentCore.registry, 'getTool', name => (name === 'read_file' ? toolDynamic : null));
+  mock.method(AgentCore.registry, 'getTool', name => (name === 'read_file' && ++readToolQueries === 1 ? toolDynamic : null));
   await harnessUnavail.context.refresh();
   assert.equal(harnessUnavail.state.get('project').status, 'unavailable');
 
@@ -173,6 +167,23 @@ test('ProjectContext.refresh - si la lectura de state.md falla, es denegada o qu
     await errHarness.context.refresh();
     assert.equal(errHarness.state.get('project').status, 'error');
     assert.equal(errHarness.state.get('project').error, taskFile.error || taskFile.message);
+  }
+});
+
+test('ProjectContext.refresh - mantiene el estado de la carpeta al supervisar otro proyecto', async () => {
+  const { context, state } = createHarness({ files: { '/repo/.zerochat/task.py': 'helper' } });
+  const session = { id: 'foreign-agent', project: '/another-project' };
+  const sessions = state.get('sessions');
+  state.set('sessions', { activeId: session.id, list: [session] });
+  mock.method(AgentCore.registry, 'getTool', name => name === 'read_file'
+    ? { name, isAvailable: MCP.localToolsAvailable }
+    : null);
+  try {
+    await context.refresh();
+    assert.equal(state.get('project').status, 'ready');
+    assert.equal(context.turnContext({ projectMode: true }).projectContext, null);
+  } finally {
+    state.set('sessions', sessions);
   }
 });
 

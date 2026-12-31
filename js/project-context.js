@@ -73,8 +73,10 @@
     let skillsSequence = 0;
     let skillsState = null;
 
+    const getTool = name => getAgentCore().registry.getTool(name);
+
     function getAvailableTool(name) {
-      const tool = getAgentCore().registry.getTool(name);
+      const tool = getTool(name);
       return tool && tool.isAvailable(getConfig().getActive()) ? tool : null;
     }
 
@@ -104,7 +106,8 @@
         projectMode: config.projectMode === true,
         cwd,
         noProject: isNoProject(cwd),
-        readAvailable: Boolean(getAvailableTool(READ_TOOL))
+        // La cabecera sigue la carpeta de la pestaña, incluso al supervisar otro proyecto.
+        readAvailable: Boolean(getTool(READ_TOOL))
       };
 
       const preliminary = computeStatus({ ...base, helperRead: { status: 'ok' } });
@@ -120,8 +123,8 @@
       } catch (error) {
         response = { status: 'error', error: error?.message || String(error) };
       }
-      if (sequence !== refreshSequence) return getState().get('project');
-      if (!getAvailableTool(READ_TOOL)) return publish({ cwd, status: 'unavailable', error: '', block: '' });
+      if (sequence !== refreshSequence || getCwd() !== cwd) return getState().get('project');
+      if (!getTool(READ_TOOL)) return publish({ cwd, status: 'unavailable', error: '', block: '' });
 
       const status = computeStatus({ ...base, helperRead: response });
       if (status !== 'ready') {
@@ -333,8 +336,10 @@
      */
     function turnContext(config) {
       const cwd = getCwd();
+      const project = getState().get('project');
+      const sameProject = project.cwd === cwd && resolveDep('ChatMCP', './mcp.js').localToolsAvailable();
       return {
-        projectContext: config?.projectMode === true ? getState().get('project') : null,
+        projectContext: config?.projectMode === true && sameProject ? project : null,
         projectDirectory: cwd,
         skills: cwd && skillsState?.cwd === cwd && getAvailableTool(READ_TOOL) ? skillsState.data : null
       };

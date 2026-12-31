@@ -21,4 +21,5 @@
 Goal: Abrir ficheros del proyecto desde enlaces Markdown relativos del chat.
 Done when: El visor utiliza el proyecto de la conversación y los enlaces web conservan su navegación habitual.
 - [x] M129-T1 Abrir enlaces relativos del chat con el visor de Proyecto y verificar la navegación web (2026-12-31)
+- [x] M129-T2 Estabilizar el indicador de normas en la cabecera al supervisar otro proyecto (2026-12-31)
 
