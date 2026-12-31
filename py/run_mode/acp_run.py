@@ -238,10 +238,11 @@ def history_transcript(reversed_messages: Iterable[dict]) -> str:
             "left out):\n\n" + omitted + "\n\n".join(reversed(kept)))
 
 
-def _project_context_block(session: RunSession, ctx: SecurityContext) -> str:
-    if not conversation_project(ctx) or session.project_mode is False:
+def _project_context_block(session: RunSession, ctx: SecurityContext, env: dict) -> str:
+    enabled = env.get("projectMode", True) if session.project_mode is None else session.project_mode
+    if not conversation_project(ctx) or not enabled:
         return ""
-    return read_project_context(ctx).get("block", "")
+    return read_project_context(ctx, env=env).get("block", "")
 
 
 def _system_instructions(session: RunSession, ctx, adapter: CliAdapter) -> tuple[str, bool]:
@@ -255,7 +256,7 @@ def _system_instructions(session: RunSession, ctx, adapter: CliAdapter) -> tuple
         pieces.append(inst["global"])
         if inst["learned"]:
             pieces.append(f"{LEARNED_INSTRUCTIONS_HEADER}\n{inst['learned']}")
-    project_block = _project_context_block(session, ctx)
+    project_block = _project_context_block(session, ctx, env)
     enabled = env.get("enabledTools") or {}
     skills_block = "" if enabled.get("read_file") is False else discover_skills(ctx)["block"]
     ask_user_note = adapter.ask_user_note if adapter.ask_user_note and enabled.get(ASK_USER_TOOL) is not False else ""

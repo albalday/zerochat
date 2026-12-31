@@ -865,6 +865,20 @@ class AcpRunTest(unittest.TestCase):
             self.assertIn("**solo-nombres**\n`rapida`", inst, cli_type)
             self.assertNotIn("secreta", inst, cli_type)
 
+        # projectMode guardado en el proyecto rige cuando la sesión no fija uno explícito; --run-file prevalece.
+        (self.ctx.workspace_dir / ".zerochat").mkdir(exist_ok=True)
+        (self.ctx.workspace_dir / ".zerochat" / "task.py").write_text("# helper\n", encoding="utf-8")
+        (self.ctx.workspace_dir / ".zerochat" / "state.md").write_text("- Next task: M1-T1\n", encoding="utf-8")
+        adapter = zerochat.CLI_ADAPTERS[zerochat.AGY_CLI_TYPE]
+        zerochat.save_project_environment(self.ctx.key, {"projectMode": False})
+        _, rules_off = zerochat._system_instructions(self.session(prompt="x", project_mode=None), self.ctx, adapter)
+        _, rules_override = zerochat._system_instructions(self.session(prompt="x", project_mode=True), self.ctx, adapter)
+        self.assertFalse(rules_off)
+        self.assertTrue(rules_override)
+        zerochat.save_project_environment(self.ctx.key, {"projectMode": True})
+        _, rules_on = zerochat._system_instructions(self.session(prompt="x", project_mode=None), self.ctx, adapter)
+        self.assertTrue(rules_on)
+
     def test_agy_recibe_nota_de_ask_user_solo_cuando_esta_activa(self):
         zerochat.run_acp(self.session(prompt="Primera", new_id="session_agy_ask_note", project_mode=False))
         self.assertIn(zerochat.AGY_ASK_USER_NOTE, self.prompts()[-1])

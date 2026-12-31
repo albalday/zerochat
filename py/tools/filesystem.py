@@ -15,6 +15,7 @@ from core.limits import MAX_PATH_LENGTH
 from security.context import SecurityContext, project_context
 from security.controller import ACCESS_CONTROLLER
 from security.rules import POLICY_ALLOW
+from storage.db import get_project_environment
 from tools.common import _atomic_write_text, _tool_error, line_matches, text_terms
 
 IGNORED_WORKSPACE_DIRS = {
@@ -409,11 +410,14 @@ def _project_prompt_block(cwd: Path, rules: dict, state: dict) -> str:
     )
 
 
-def read_project_context(ctx: SecurityContext) -> dict:
+def read_project_context(ctx: SecurityContext, *, env: dict | None = None) -> dict:
     """
     Contexto del modo proyecto (.zerochat/task.py, .zerochat/state.md y AGENTS.md) en una sola lectura,
     sujeta a las mismas reglas de lectura que read_file sin abrir retos interactivos.
     """
+    project_env = get_project_environment(ctx.key) if env is None else env
+    if (project_env.get("enabledTools") or {}).get("read_file") is False:
+        return {"status": "unavailable"}
     if not _can_read_project_file(".zerochat/task.py", ctx):
         return {"status": "denied"}
     helper_status, _, helper_err = _read_project_text(".zerochat/task.py", ctx, max_lines=1)

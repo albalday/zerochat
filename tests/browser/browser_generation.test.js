@@ -118,18 +118,17 @@ describe('Browser UI - generación, estado y paneles auxiliares', { concurrency:
       await useProvider(page, async () => ({ accumulatedText: 'Hecho', toolCalls: null, stats: null }));
       await page.evaluate(() => {
         const context = window.ChatProjectContext;
-        const original = context.refresh;
-        window.__turnRefreshes = 0;
-        context.refresh = (...args) => {
-          // Solo cuenta las que llegan con el turno ya en marcha (no las del final de la respuesta).
-          if (window.ChatState.get('streaming').isGenerating) window.__turnRefreshes += 1;
-          return original(...args);
+        const original = context.readTurnProjectContext;
+        window.__turnReads = 0;
+        context.readTurnProjectContext = (config, ...args) => {
+          if (window.ChatState.get('streaming').isGenerating && config?.projectMode === true) window.__turnReads += 1;
+          return original(config, ...args);
         };
       });
       for (const [projectMode, expected] of [[true, 1], [false, 0]]) {
-        await page.evaluate(mode => { window.__turnRefreshes = 0; window.ChatConfig.updateRuntime({ projectMode: mode }); }, projectMode);
+        await page.evaluate(mode => { window.__turnReads = 0; window.ChatConfig.updateRuntime({ projectMode: mode }); }, projectMode);
         await send(page, 'Hola');
-        assert.equal(await page.evaluate(() => window.__turnRefreshes), expected, `projectMode=${projectMode}`);
+        assert.equal(await page.evaluate(() => window.__turnReads), expected, `projectMode=${projectMode}`);
       }
   }));
 

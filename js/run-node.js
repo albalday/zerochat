@@ -325,11 +325,11 @@
       currentAbortController = new AbortController();
       // Como en la interfaz: normas y estado del proyecto con projectMode, catálogo de skills y carpeta de rutas relativas.
       const ProjectContext = getProjectContext();
-      await Promise.all([
-        activeConfig.projectMode === true ? ProjectContext.refresh() : Promise.resolve(),
+      const [turnProject] = await Promise.all([
+        ProjectContext.readTurnProjectContext(activeConfig),
         ProjectContext.refreshSkills()
       ]);
-      const { projectContext, projectDirectory, skills } = ProjectContext.turnContext(activeConfig);
+      const { projectContext, projectDirectory, skills } = ProjectContext.turnContext(activeConfig, turnProject);
 
       const view = createHeadlessTurnView();
 

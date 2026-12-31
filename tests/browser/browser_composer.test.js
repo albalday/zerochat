@@ -21,20 +21,23 @@ test('Browser UI - el modo proyecto se activa desde el diálogo de proyecto de l
     assert.equal(await page.locator('#btn-project').getAttribute('data-project-indicator'), null, 'Sin servidor no hay indicador');
     assert.equal(await page.textContent('#project-button-name'), await page.evaluate(() => window.ChatI18n.t('project_offline_label')));
 
-    // Al abrir, el diálogo relee el proyecto (sin servidor vuelve a quedar sin carpeta): se fija antes de cada clic.
-    const setReady = () => page.evaluate(() => window.ChatState.setProjectContext({ status: 'ready', cwd: '/home/u/zerochat' }));
-    await setReady();
+    // Al abrir el diálogo, se conserva el estado fijado del proyecto sin recomprobarlo.
+    await page.evaluate(() => {
+      window.__savedEnvs = [];
+      window.ChatMCP.manager.saveProjectEnvironment = async patch => {
+        window.__savedEnvs.push(patch);
+        return patch;
+      };
+      window.ChatState.setProjectContext({ status: 'ready', cwd: '/home/u/zerochat' });
+    });
     await page.click('#btn-project');
     assert.equal(await page.locator('#project-modal').evaluate(el => el.open), true, 'El diálogo modal se abre con showModal');
     assert.equal(await page.locator('#chk-project-mode').isChecked(), true, 'Activo por defecto');
+    assert.equal(await page.evaluate(() => window.ChatState.get('project').status), 'ready', 'Abrir el diálogo no altera el estado fijado');
     await page.click('#btn-close-project');
     assert.equal(await page.locator('#project-modal').evaluate(el => el.open), false, 'Cerrar modal oculta el diálogo');
-    await page.waitForFunction(() => window.ChatState.get('project').status === 'unavailable');
-    await setReady();
     await page.click('#btn-project');
     assert.equal(await page.locator('#project-modal').evaluate(el => el.open), true);
-    await page.waitForFunction(() => window.ChatState.get('project').status === 'unavailable');
-    await setReady();
     const indicator = await page.evaluate(() => {
       const button = document.getElementById('btn-project');
       return { value: button.getAttribute('data-project-indicator'), title: button.title, label: document.getElementById('project-button-name').textContent };
@@ -51,18 +54,18 @@ test('Browser UI - el modo proyecto se activa desde el diálogo de proyecto de l
 
     await page.locator('#project-mode-panel .switch').click();
     assert.equal(await page.evaluate(() => window.ChatConfig.getActive().projectMode), false);
-    await page.waitForFunction(() => window.ChatState.get('project').status === 'disabled');
+    assert.deepEqual(await page.evaluate(() => window.__savedEnvs), [{ projectMode: false }], 'Persiste projectMode en el entorno del proyecto');
     assert.equal(await page.locator('#btn-project').getAttribute('data-project-indicator'), null, 'Desactivado no hay indicador');
-    // Sin servidor, al recalcular ya no hay carpeta: el aviso de conexión sale aunque el modo proyecto esté apagado.
-    assert.equal((await welcome()).text, await expectedWelcome('welcome_no_project', 'welcome_project_mode_off'));
+    assert.equal((await welcome()).text, await expectedWelcome('welcome_project', 'welcome_project_mode_off'));
+
     // Si la conexión cae con el diálogo abierto, el panel lo dice y el interruptor no se puede tocar.
+    await page.evaluate(() => window.ChatProjectContext.applySnapshot('', null));
     assert.equal(await page.locator('.project-mode-status').getAttribute('data-project-status'), 'offline');
     assert.equal(await page.locator('.project-mode-status').textContent(), await page.evaluate(() => window.ChatI18n.t('project_status_offline')));
     assert.equal(await page.locator('[data-project-action]').count(), 0);
     assert.equal(await page.locator('#chk-project-mode').isDisabled(), true);
     assert.equal(await page.locator('#chk-project-mode').isChecked(), false);
     await page.evaluate(() => window.ChatConfig.updateRuntime({ projectMode: true }));
-    await page.waitForFunction(() => window.ChatState.get('project').status === 'unavailable');
 
     await page.evaluate(() => window.ChatState.setProjectContext({ status: 'missing', cwd: '/home/u/repo' }));
     const missing = await page.evaluate(() => ({
@@ -74,7 +77,7 @@ test('Browser UI - el modo proyecto se activa desde el diálogo de proyecto de l
 
     await page.reload({ waitUntil: 'load' });
     await waitForAppReady(page);
-    assert.equal(await page.evaluate(() => window.ChatConfig.getActive().projectMode), true, 'El modo proyecto persiste tras recargar');
+    assert.equal(await page.evaluate(() => window.ChatConfig.getActive().projectMode), true, 'Por defecto arranca activo en proyectos sin entorno guardado');
     assert.deepEqual(errors, []);
   });
 });
@@ -134,7 +137,7 @@ test('Browser UI - el modo proyecto se activa desde el diálogo de proyecto de l
       assert.deepEqual(await page.locator('#project-mode-panel [data-project-action]').evaluateAll(buttons => buttons.map(b => b.dataset.projectAction)),
         ['openBrowser', 'deleteProject', 'updateRules', 'compact']);
       assert.match(await page.locator('[data-project-action="updateRules"]').getAttribute('title'), /AGENTS\.md/);
-      // Abrir el panel relee las normas y el estado (no hay botón de recarga).
+      // Abrir o cerrar el panel conserva el estado fijado sin recomprobarlo.
       await page.evaluate(() => {
         const context = window.ChatProjectContext;
         const original = context.refresh;
@@ -142,14 +145,15 @@ test('Browser UI - el modo proyecto se activa desde el diálogo de proyecto de l
         context.refresh = (...args) => { window.__refreshes += 1; return original(...args); };
       });
       await page.click('#btn-close-project');
-      assert.equal(await page.evaluate(() => window.__refreshes), 0, 'Cerrarlo no relee');
       await page.click('#btn-project');
-      assert.equal(await page.evaluate(() => window.__refreshes), 1);
+      assert.equal(await page.evaluate(() => window.__refreshes), 0, 'Abrir el panel no relee las normas');
       await page.evaluate(() => { window.ChatProjectContext.refresh = window.__realRefresh; });
 
       // Con el modo proyecto apagado el directorio sigue visible.
+      await page.evaluate(() => { window.ChatMCP.manager.saveProjectEnvironment = async patch => patch; });
       await page.locator('#project-mode-panel .switch').click();
-      await page.waitForFunction(() => window.ChatState.get('project').status === 'disabled');
+      assert.equal(await page.evaluate(() => window.ChatConfig.getActive().projectMode), false);
+      assert.equal(await page.locator('.project-mode-status').getAttribute('data-project-status'), 'disabled');
       assert.equal(await page.locator('.project-mode-path').textContent(), '~/repo');
 
       await page.evaluate(() => window.ChatState.set('streaming', { isGenerating: true }));

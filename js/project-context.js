@@ -85,7 +85,11 @@
       return mcp.status === 'connected' ? String(mcp.serverInfo?.cwd || '').trim() : '';
     }
 
-    const isNoProject = cwd => Boolean(cwd) && resolveDep('ChatMCP', './mcp.js').projectOfDirectory(cwd) === '';
+    const isNoProject = (cwd, noProjectDir) => {
+      if (!cwd) return false;
+      if (noProjectDir !== undefined) return Boolean(noProjectDir) && cwd === String(noProjectDir);
+      return resolveDep('ChatMCP', './mcp.js').projectOfDirectory(cwd) === '';
+    };
 
     function publish(patch) {
       const State = getState();
@@ -94,20 +98,43 @@
     }
 
     /**
-     * Recalcula y publica el estado del proyecto. Las llamadas solapadas no se pisan: solo
-     * publica la más reciente.
+     * Fija el estado del proyecto a partir de la instantánea entregada por el servidor
+     * (`initialize`, `set_directory`, `environment/set` o `security/update`), sin peticiones extra.
+     */
+    function applySnapshot(cwd, helperRead, options = {}) {
+      const cleanCwd = String(cwd || '').trim();
+      const noProject = isNoProject(cleanCwd, options.noProjectDir);
+      const projectMode = options.projectMode !== undefined
+        ? options.projectMode === true
+        : getConfig().getActive().projectMode === true;
+      const status = computeStatus({
+        projectMode,
+        cwd: cleanCwd,
+        noProject,
+        readAvailable: Boolean(cleanCwd) && helperRead?.status !== 'unavailable',
+        helperRead
+      });
+      return publish({
+        cwd: cleanCwd,
+        status,
+        error: status === 'error' ? (helperRead?.error || '') : '',
+        block: status === 'ready' ? (helperRead?.block || '') : ''
+      });
+    }
+
+    /**
+     * Recalcula y publica el estado del proyecto bajo demanda (p. ej. tras finalizar la inicialización
+     * de un proyecto que estaba en `missing`). Las llamadas solapadas no se pisan: solo publica la más reciente.
      */
     async function refresh(options = {}) {
       const sequence = ++refreshSequence;
       const config = getConfig().getActive();
       const cwd = getCwd();
-      const cached = getMcp().takeProjectContext(cwd);
       const base = {
         projectMode: config.projectMode === true,
         cwd,
         noProject: isNoProject(cwd),
-        // La cabecera sigue la carpeta de la pestaña, incluso al supervisar otro proyecto.
-        readAvailable: Boolean(getTool(READ_TOOL))
+        readAvailable: Boolean(getTool(READ_TOOL)) && config.enabledTools?.[READ_TOOL] !== false
       };
 
       const preliminary = computeStatus({ ...base, helperRead: { status: 'ok' } });
@@ -115,7 +142,7 @@
 
       let response;
       try {
-        response = cached || await getMcp().request(
+        response = await getMcp().request(
           'zerochat/project/context',
           {},
           options.signal ? { signal: options.signal } : {}
@@ -133,6 +160,32 @@
       }
 
       return publish({ cwd, status, error: '', block: response.block || '' });
+    }
+
+    /**
+     * Lee el bloque fresco de `AGENTS.md` y `.zerochat/state.md` para el turno en curso sin modificar
+     * `ChatState.project` ni el indicador de la carpeta en la cabecera.
+     */
+    async function readTurnProjectContext(config, options = {}) {
+      const cwd = getCwd();
+      if (!cwd || config?.projectMode !== true || isNoProject(cwd)) return null;
+      if (!resolveDep('ChatMCP', './mcp.js').localToolsAvailable()) return null;
+      const current = getState().get('project');
+      if (current.cwd === cwd && current.status !== 'ready' && current.status !== 'disabled') return null;
+      try {
+        const response = await getMcp().request(
+          'zerochat/project/context',
+          {},
+          options.signal ? { signal: options.signal } : {}
+        );
+        if (response?.status === 'ok') {
+          return { cwd, status: 'ready', error: '', block: response.block || '' };
+        }
+        return null;
+      } catch (error) {
+        console.warn('[ProjectContext] Could not read turn project context:', error?.message || String(error));
+        return current.cwd === cwd && current.status === 'ready' ? current : null;
+      }
     }
 
     function canInitialize() {
@@ -334,10 +387,10 @@
      * servidor contra la que se resuelven las rutas relativas de las herramientas locales, y `skills`, el catálogo
      * de skills legibles con `read_file`.
      */
-    function turnContext(config) {
+    function turnContext(config, projectContextOverride = undefined) {
       const cwd = getCwd();
-      const project = getState().get('project');
-      const sameProject = project.cwd === cwd && resolveDep('ChatMCP', './mcp.js').localToolsAvailable();
+      const project = projectContextOverride !== undefined ? projectContextOverride : getState().get('project');
+      const sameProject = project?.cwd === cwd && resolveDep('ChatMCP', './mcp.js').localToolsAvailable();
       return {
         projectContext: config?.projectMode === true && sameProject ? project : null,
         projectDirectory: cwd,
@@ -345,7 +398,7 @@
       };
     }
 
-    return { refresh, refreshSkills, turnContext, canInitialize, initialize, canCompact, compact, updateRules, canChangeDirectory, changeDirectory, canDeleteProject, deleteProject, relocateProject };
+    return { applySnapshot, refresh, readTurnProjectContext, refreshSkills, turnContext, canInitialize, initialize, canCompact, compact, updateRules, canChangeDirectory, changeDirectory, canDeleteProject, deleteProject, relocateProject };
   }
 
   return {

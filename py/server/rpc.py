@@ -128,7 +128,7 @@ def _initialize(_params: dict, ctx: SecurityContext) -> RpcOutcome:
             "tools": {"listChanged": True},
         },
         "tools": _local_tools(),
-        "projectContext": read_project_context(ctx),
+        "projectContext": read_project_context(ctx, env=env),
         "skills": discover_skills(ctx),
         "projectEnvironment": env,
         "instructions": get_effective_instructions(is_agent_run=bool(session and session.is_agent_run)),
@@ -172,12 +172,13 @@ def _set_project_directory(params: dict, ctx: SecurityContext) -> RpcOutcome:
     try:
         resolved = resolve_project_directory(params.get("path"), ctx)
         next_ctx = SecurityContext(workspace_dir=Path(resolved["cwd"]))
+        env = _project_environment_payload(next_ctx)
         return rpc_result({
             **resolved,
             "policies": ACCESS_CONTROLLER.export_state(next_ctx),
-            "projectContext": read_project_context(next_ctx),
+            "projectContext": read_project_context(next_ctx, env=env),
             "skills": discover_skills(next_ctx),
-            "projectEnvironment": _project_environment_payload(next_ctx),
+            "projectEnvironment": env,
         })
     except (ValueError, OSError) as exc:
         return rpc_error(INVALID_PARAMS, str(exc))
@@ -186,7 +187,11 @@ def _set_project_directory(params: dict, ctx: SecurityContext) -> RpcOutcome:
 def _set_project_environment(params: dict, ctx: SecurityContext) -> RpcOutcome:
     try:
         env = _project_environment_payload(ctx, save_project_environment(ctx.key, params))
-        return rpc_result({"projectEnvironment": env, "skills": discover_skills(ctx)})
+        return rpc_result({
+            "projectEnvironment": env,
+            "projectContext": read_project_context(ctx, env=env),
+            "skills": discover_skills(ctx),
+        })
     except ValueError as exc:
         return rpc_error(INVALID_PARAMS, str(exc))
 

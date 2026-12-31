@@ -70,6 +70,7 @@
       browserConfig: normalizeBrowserConfig(source.browserConfig),
       serverRagBranchIds: normalizeUniqueIdList(source.serverRagBranchIds),
       skillCatalogLevels: normalizeSkillCatalogLevels(source.skillCatalogLevels),
+      projectMode: source.projectMode !== false,
       updatedAt: Number.isFinite(Number(source.updatedAt)) ? Number(source.updatedAt) : 0
     };
   }
@@ -94,14 +95,16 @@
           mcpServers: clone(source.mcpServers),
           browserConfig: clone(source.browserConfig),
           serverRagBranchIds: clone(source.serverRagBranchIds),
-          skillCatalogLevels: clone(source.skillCatalogLevels)
+          skillCatalogLevels: clone(source.skillCatalogLevels),
+          projectMode: source.projectMode !== false
         }
       : {
           enabledTools: {},
           mcpServers: [],
           browserConfig: DEFAULTS.browserConfig,
           serverRagBranchIds: [],
-          skillCatalogLevels: {}
+          skillCatalogLevels: {},
+          projectMode: DEFAULTS.projectMode !== false
         };
   }
 
@@ -207,7 +210,6 @@
     'backendUrl',
     'useProxy',
     'proxyKey',
-    'projectMode',
     'subagents'
   ]);
 

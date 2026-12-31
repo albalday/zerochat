@@ -1533,6 +1533,12 @@ def _validate_skill_catalog_levels(raw) -> dict[str, str]:
     return cleaned
 
 
+def _validate_project_mode(raw) -> bool:
+    if not isinstance(raw, bool):
+        raise ValueError("projectMode debe ser true o false")
+    return raw
+
+
 # Cada campo comparte aquí su fábrica de valores por defecto y su validador.
 _PROJECT_ENVIRONMENT = {
     "enabledTools": (dict, _validate_enabled_tools),
@@ -1540,6 +1546,7 @@ _PROJECT_ENVIRONMENT = {
     "browserConfig": (lambda: dict(BROWSER_CONFIG_DEFAULTS), validate_browser_config),
     "serverRagBranchIds": (list, _validate_rag_branch_ids),
     "skillCatalogLevels": (dict, _validate_skill_catalog_levels),
+    "projectMode": (lambda: True, _validate_project_mode),
 }
 PROJECT_ENVIRONMENT_FIELDS = tuple(_PROJECT_ENVIRONMENT)
 PROJECT_ENVIRONMENT_KEYS = frozenset(_PROJECT_ENVIRONMENT)

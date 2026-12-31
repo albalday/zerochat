@@ -162,10 +162,9 @@ test('RunNode - submitComposerText pasa al bucle la carpeta del proyecto y, con 
 
   t.mock.method(MCP.manager, 'request', async () => ({ success: true }));
   const project = { cwd: '/repo/proyecto-b', status: 'ready', block: 'Normas y estado' };
-  const refresh = t.mock.method(ProjectContext, 'refresh', async () => {
-    State.setProjectContext(project);
-    return project;
-  });
+  const readTurn = t.mock.method(ProjectContext, 'readTurnProjectContext', async config => (
+    config?.projectMode === true ? project : null
+  ));
   const loops = [];
   t.mock.method(Engine, 'executeAgentTurnLoop', async params => {
     loops.push({ projectContext: params.projectContext, projectDirectory: params.projectDirectory });
@@ -185,7 +184,7 @@ test('RunNode - submitComposerText pasa al bucle la carpeta del proyecto y, con 
   capturedOptions.startNewSession('session_con_modo');
   await capturedOptions.submitComposerText('Con modo proyecto');
 
-  assert.equal(refresh.mock.callCount(), 1, 'Solo con projectMode lee las normas y el estado antes del turno');
+  assert.equal(readTurn.mock.callCount(), 2, 'Consulta el contexto del turno antes de ejecutar el bucle');
   assert.deepEqual(loops[0], { projectContext: null, projectDirectory: '/repo/proyecto-b' });
   assert.equal(loops[1].projectDirectory, '/repo/proyecto-b');
   assert.equal(loops[1].projectContext.block, project.block);

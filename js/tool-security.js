@@ -64,12 +64,14 @@
   class ToolSecurityManager {
     constructor() {
       this.mcpClient = null;
+      this.onProjectContext = null;
       this.policies = emptyPolicies();
       this.listeners = new Set();
     }
 
-    setMcpClient(client) {
+    setMcpClient(client, { onProjectContext = null } = {}) {
       this.mcpClient = client || null;
+      this.onProjectContext = typeof onProjectContext === 'function' ? onProjectContext : null;
     }
 
     /** Adopta el estado de políticas del backend o de una ejecución; solo cambian las claves presentes. */
@@ -105,6 +107,7 @@
     async _patchBackend(patch) {
       const res = await this._client('update security policies').request('zerochat/security/update', patch);
       this.applyPolicies(res?.policies);
+      if (res?.projectContext) this.onProjectContext?.(res.projectContext);
     }
 
     /**

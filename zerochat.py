@@ -6344,6 +6344,12 @@ def _validate_skill_catalog_levels(raw) -> dict[str, str]:
     return cleaned
 
 
+def _validate_project_mode(raw) -> bool:
+    if not isinstance(raw, bool):
+        raise ValueError("projectMode debe ser true o false")
+    return raw
+
+
 # Cada campo comparte aquí su fábrica de valores por defecto y su validador.
 _PROJECT_ENVIRONMENT = {
     "enabledTools": (dict, _validate_enabled_tools),
@@ -6351,6 +6357,7 @@ _PROJECT_ENVIRONMENT = {
     "browserConfig": (lambda: dict(BROWSER_CONFIG_DEFAULTS), validate_browser_config),
     "serverRagBranchIds": (list, _validate_rag_branch_ids),
     "skillCatalogLevels": (dict, _validate_skill_catalog_levels),
+    "projectMode": (lambda: True, _validate_project_mode),
 }
 PROJECT_ENVIRONMENT_FIELDS = tuple(_PROJECT_ENVIRONMENT)
 PROJECT_ENVIRONMENT_KEYS = frozenset(_PROJECT_ENVIRONMENT)
@@ -12236,11 +12243,14 @@ def _project_prompt_block(cwd: Path, rules: dict, state: dict) -> str:
     )
 
 
-def read_project_context(ctx: SecurityContext) -> dict:
+def read_project_context(ctx: SecurityContext, *, env: dict | None = None) -> dict:
     """
     Contexto del modo proyecto (.zerochat/task.py, .zerochat/state.md y AGENTS.md) en una sola lectura,
     sujeta a las mismas reglas de lectura que read_file sin abrir retos interactivos.
     """
+    project_env = get_project_environment(ctx.key) if env is None else env
+    if (project_env.get("enabledTools") or {}).get("read_file") is False:
+        return {"status": "unavailable"}
     if not _can_read_project_file(".zerochat/task.py", ctx):
         return {"status": "denied"}
     helper_status, _, helper_err = _read_project_text(".zerochat/task.py", ctx, max_lines=1)
@@ -17000,7 +17010,10 @@ def _check_project_write(params: dict, ctx: SecurityContext) -> RpcOutcome:
 
 
 SECURITY_METHODS = {
-    "zerochat/security/update": lambda params, ctx: rpc_result({"policies": ACCESS_CONTROLLER.import_state(params, context=ctx)}),
+    "zerochat/security/update": lambda params, ctx: rpc_result({
+        "policies": ACCESS_CONTROLLER.import_state(params, context=ctx),
+        "projectContext": read_project_context(ctx),
+    }),
     "zerochat/security/authorize": _authorize,
     "zerochat/security/check_project_write": _check_project_write,
 }
@@ -18729,10 +18742,11 @@ def history_transcript(reversed_messages: Iterable[dict]) -> str:
             "left out):\n\n" + omitted + "\n\n".join(reversed(kept)))
 
 
-def _project_context_block(session: RunSession, ctx: SecurityContext) -> str:
-    if not conversation_project(ctx) or session.project_mode is False:
+def _project_context_block(session: RunSession, ctx: SecurityContext, env: dict) -> str:
+    enabled = env.get("projectMode", True) if session.project_mode is None else session.project_mode
+    if not conversation_project(ctx) or not enabled:
         return ""
-    return read_project_context(ctx).get("block", "")
+    return read_project_context(ctx, env=env).get("block", "")
 
 
 def _system_instructions(session: RunSession, ctx, adapter: CliAdapter) -> tuple[str, bool]:
@@ -18746,7 +18760,7 @@ def _system_instructions(session: RunSession, ctx, adapter: CliAdapter) -> tuple
         pieces.append(inst["global"])
         if inst["learned"]:
             pieces.append(f"{LEARNED_INSTRUCTIONS_HEADER}\n{inst['learned']}")
-    project_block = _project_context_block(session, ctx)
+    project_block = _project_context_block(session, ctx, env)
     enabled = env.get("enabledTools") or {}
     skills_block = "" if enabled.get("read_file") is False else discover_skills(ctx)["block"]
     ask_user_note = adapter.ask_user_note if adapter.ask_user_note and enabled.get(ASK_USER_TOOL) is not False else ""
@@ -19284,7 +19298,7 @@ def _initialize(_params: dict, ctx: SecurityContext) -> RpcOutcome:
             "tools": {"listChanged": True},
         },
         "tools": _local_tools(),
-        "projectContext": read_project_context(ctx),
+        "projectContext": read_project_context(ctx, env=env),
         "skills": discover_skills(ctx),
         "projectEnvironment": env,
         "instructions": get_effective_instructions(is_agent_run=bool(session and session.is_agent_run)),
@@ -19328,12 +19342,13 @@ def _set_project_directory(params: dict, ctx: SecurityContext) -> RpcOutcome:
     try:
         resolved = resolve_project_directory(params.get("path"), ctx)
         next_ctx = SecurityContext(workspace_dir=Path(resolved["cwd"]))
+        env = _project_environment_payload(next_ctx)
         return rpc_result({
             **resolved,
             "policies": ACCESS_CONTROLLER.export_state(next_ctx),
-            "projectContext": read_project_context(next_ctx),
+            "projectContext": read_project_context(next_ctx, env=env),
             "skills": discover_skills(next_ctx),
-            "projectEnvironment": _project_environment_payload(next_ctx),
+            "projectEnvironment": env,
         })
     except (ValueError, OSError) as exc:
         return rpc_error(INVALID_PARAMS, str(exc))
@@ -19342,7 +19357,11 @@ def _set_project_directory(params: dict, ctx: SecurityContext) -> RpcOutcome:
 def _set_project_environment(params: dict, ctx: SecurityContext) -> RpcOutcome:
     try:
         env = _project_environment_payload(ctx, save_project_environment(ctx.key, params))
-        return rpc_result({"projectEnvironment": env, "skills": discover_skills(ctx)})
+        return rpc_result({
+            "projectEnvironment": env,
+            "projectContext": read_project_context(ctx, env=env),
+            "skills": discover_skills(ctx),
+        })
     except ValueError as exc:
         return rpc_error(INVALID_PARAMS, str(exc))
 

@@ -39,12 +39,11 @@ function assertProjectSkill(prompt, name) {
   assert.match(prompt, /Project root: "\/repo"/);
 }
 
-function createHarness({ config = {}, connected = true, cwd = '/repo', files = {}, approval = false, readTool = true, writeTool = true, directoryError = null, authorize = null, realSecurity = false, snapshot = null } = {}) {
+function createHarness({ config = {}, connected = true, cwd = '/repo', files = {}, approval = false, readTool = true, writeTool = true, directoryError = null, authorize = null, realSecurity = false } = {}) {
   // Un caso puede crear varios arneses: se restaura antes para no apilar sustituciones.
   mock.restoreAll();
   ChatState.set('mcp', connected ? { status: 'connected', serverInfo: { cwd } } : { status: 'disconnected', serverInfo: null });
   ChatState.setProjectContext({ cwd: '', status: 'disabled' });
-  MCP.manager.projectSnapshot = snapshot ? { cwd, data: snapshot } : null;
   mock.method(ChatConfig, 'getActive', () => ({ projectMode: true, ...config }));
   const calls = [];
   mock.method(AgentCore.registry, 'getTool', name => {
@@ -100,7 +99,7 @@ test('ProjectContext.refresh - estados previos (desactivado, sin servidor o read
   assert.equal(missing.state.get('project').cwd, '/repo');
 });
 
-test('ProjectContext.refresh - usa el bloque del servidor en una sola llamada o desde la instantánea de initialize/set_directory', async () => {
+test('ProjectContext - applySnapshot fija el estado sin peticiones y refresh relee bajo demanda', async () => {
   const { context, calls, state } = createHarness({
     files: {
       '/repo/.zerochat/task.py': '# helper',
@@ -114,9 +113,10 @@ test('ProjectContext.refresh - usa el bloque del servidor en una sola llamada o 
   assert.equal(ProjectContext.buildPromptBlock(project), 'Bloque devuelto por el servidor');
 
   const block = 'Bloque de la instantánea';
-  const fromSnapshot = createHarness({ snapshot: { status: 'ok', block } });
-  await fromSnapshot.context.refresh();
+  const fromSnapshot = createHarness();
+  fromSnapshot.context.applySnapshot('/repo', { status: 'ok', block });
   assert.equal(fromSnapshot.calls.length, 0);
+  assert.equal(fromSnapshot.state.get('project').status, 'ready');
   assert.equal(ProjectContext.buildPromptBlock(fromSnapshot.state.get('project')), block);
 });
 
@@ -170,18 +170,26 @@ test('ProjectContext.refresh - si la lectura de state.md falla, es denegada o qu
   }
 });
 
-test('ProjectContext.refresh - mantiene el estado de la carpeta al supervisar otro proyecto', async () => {
-  const { context, state } = createHarness({ files: { '/repo/.zerochat/task.py': 'helper' } });
+test('ProjectContext.readTurnProjectContext - lee el bloque del turno sin alterar el indicador ni inyectar al supervisar otro proyecto', async () => {
+  const { context, state, calls } = createHarness({ files: { '/repo/.zerochat/task.py': 'helper' } });
+  context.applySnapshot('/repo', { status: 'ok', block: 'Inicial' });
+  assert.equal(state.get('project').status, 'ready');
+
   const session = { id: 'foreign-agent', project: '/another-project' };
   const sessions = state.get('sessions');
   state.set('sessions', { activeId: session.id, list: [session] });
-  mock.method(AgentCore.registry, 'getTool', name => name === 'read_file'
-    ? { name, isAvailable: MCP.localToolsAvailable }
-    : null);
   try {
-    await context.refresh();
-    assert.equal(state.get('project').status, 'ready');
-    assert.equal(context.turnContext({ projectMode: true }).projectContext, null);
+    const foreignTurn = await context.readTurnProjectContext({ projectMode: true });
+    assert.equal(foreignTurn, null);
+    assert.equal(calls.length, 0, 'Al supervisar otro proyecto no consulta zerochat/project/context');
+    assert.equal(state.get('project').status, 'ready', 'El indicador de la carpeta permanece intacto');
+    assert.equal(context.turnContext({ projectMode: true }, foreignTurn).projectContext, null);
+
+    state.set('sessions', { activeId: 'local-chat', list: [{ id: 'local-chat', project: '/repo' }] });
+    const localTurn = await context.readTurnProjectContext({ projectMode: true });
+    assert.equal(calls.length, 1);
+    assert.equal(localTurn.block, 'Bloque devuelto por el servidor');
+    assert.equal(state.get('project').block, 'Inicial', 'La lectura de turno no pisa el estado fijado de la cabecera');
   } finally {
     state.set('sessions', sessions);
   }

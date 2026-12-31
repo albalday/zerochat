@@ -112,7 +112,7 @@ test('ChatConfig - un perfil activo que no existe o se borra deja la pestaña si
   assert.equal(fallbackRestored.model, 'mirror');
 });
 
-test('ChatConfig - el modo proyecto es global: se normaliza y no cambia al activar un perfil', () => {
+test('ChatConfig - el modo proyecto es por proyecto: se normaliza, no se persiste como preferencia global y no cambia al activar un perfil', () => {
   assert.equal(ChatConfig.normalize({}).projectMode, true, 'Activo por defecto: .zerochat/state.md ya es una decisión explícita');
   const normalized = ChatConfig.normalize({ projectMode: false });
   assert.equal(normalized.projectMode, false, 'Desactivarlo se respeta');
@@ -121,6 +121,7 @@ test('ChatConfig - el modo proyecto es global: se normaliza y no cambia al activ
   ChatConfig.updateRuntime({ projectMode: false });
   const config = ChatConfig.activateProfile('office');
   assert.equal(config.projectMode, false);
+  assert.equal(Storage.loadRuntimeConfigV2().projectMode, undefined, 'No se guarda como preferencia global');
 });
 
 test('ChatConfig - «Subagentes» es global y está apagado salvo un true explícito', () => {
@@ -153,6 +154,7 @@ test('ChatConfig - solo el entorno de general se respalda, normalizado, para usa
     browserConfig: null,
     serverRagBranchIds: [],
     skillCatalogLevels: { hermes: 'names', 'hermes ': 'hidden', ['__proto__']: 'active' },
+    projectMode: true,
     updatedAt: 100
   });
 });
@@ -166,6 +168,7 @@ test('ChatConfig - applyProjectEnvironment aplica valores del proyecto y restabl
     mcpServers: ['mail'],
     browserConfig: { mode: 'own', engine: 'firefox', userBrowser: 'chrome', headless: false, userAgentMode: 'auto', userAgent: '' },
     serverRagBranchIds: ['branch_server'],
+    projectMode: false,
     updatedAt: 500
   });
   assert.deepEqual(appliedA.enabledTools, { search_web: false });
@@ -173,6 +176,7 @@ test('ChatConfig - applyProjectEnvironment aplica valores del proyecto y restabl
   assert.equal(appliedA.browserConfig.engine, 'firefox');
   assert.equal(appliedA.localRagActive, true);
   assert.deepEqual(appliedA.serverRagBranchIds, ['branch_server']);
+  assert.equal(appliedA.projectMode, false);
 
   // Proyecto nuevo sin entorno guardado en SQLite no hereda ajustes del proyecto anterior.
   const appliedB = ChatConfig.applyProjectEnvironment('/repo/beta', { saved: false });
@@ -181,6 +185,7 @@ test('ChatConfig - applyProjectEnvironment aplica valores del proyecto y restabl
   assert.equal(appliedB.browserConfig, null);
   assert.equal(appliedB.localRagActive, false, 'La rama del navegador se activa por proyecto');
   assert.deepEqual(appliedB.serverRagBranchIds, []);
+  assert.equal(appliedB.projectMode, true);
 
   // Arranque offline sin servidor: usa general (o defaults) y no hereda lo guardado en runtimeConfigV2 del último proyecto.
   ChatConfig.backupProjectEnvironment('', {

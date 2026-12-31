@@ -726,12 +726,14 @@ class StorageEngineTest(unittest.TestCase):
         self.assertEqual(initial_a["projectEnvironment"]["saved"], False)
         self.assertEqual(initial_a["projectEnvironment"]["browserConfig"], zerochat.BROWSER_CONFIG_DEFAULTS)
         self.assertEqual(initial_a["projectEnvironment"]["mcpServers"], [])
+        self.assertIs(initial_a["projectEnvironment"]["projectMode"], True)
 
         # Parche parcial en proyecto A y en general quedan aislados; otro parche parcial conserva el resto.
         res_a, err, _ = zerochat.dispatch_local("zerochat/project/environment/set", {
             "enabledTools": {"search_web": False, "run_command": True},
             "mcpServers": [" mail ", "mail", "brave"],
             "browserConfig": {"mode": "user", "userBrowser": "msedge"},
+            "projectMode": False,
         }, ctx_a)
         self.assertIsNone(err)
         env_a = res_a["projectEnvironment"]
@@ -739,12 +741,15 @@ class StorageEngineTest(unittest.TestCase):
         self.assertEqual(env_a["enabledTools"], {"search_web": False, "run_command": True})
         self.assertEqual(env_a["mcpServers"], ["mail", "brave"])
         self.assertEqual(env_a["browserConfig"], {**zerochat.BROWSER_CONFIG_DEFAULTS, "mode": "user", "userBrowser": "msedge"})
+        self.assertIs(env_a["projectMode"], False)
+        self.assertEqual(res_a["projectContext"]["status"], "missing")
 
-        # Actualizar solo browserConfig conserva enabledTools y mcpServers de A.
+        # Actualizar solo browserConfig conserva enabledTools, mcpServers y projectMode de A.
         updated_a, err, _ = zerochat.dispatch_local("zerochat/project/environment/set", {"browserConfig": {"engine": "firefox"}}, ctx_a)
         self.assertIsNone(err)
         self.assertEqual(updated_a["projectEnvironment"]["mcpServers"], ["mail", "brave"])
         self.assertEqual(updated_a["projectEnvironment"]["browserConfig"]["engine"], "firefox")
+        self.assertIs(updated_a["projectEnvironment"]["projectMode"], False)
 
         # general usa su propia fila (get_no_project_dir) sin mezclarse con A ni B.
         _, err, _ = zerochat.dispatch_local("zerochat/project/environment/set", {"mcpServers": ["github"]}, ctx_general)
@@ -757,10 +762,14 @@ class StorageEngineTest(unittest.TestCase):
         switched_b, err, _ = zerochat.dispatch_local("zerochat/project/set_directory", {"path": str(project_b)}, ctx_a)
         self.assertIsNone(err)
         self.assertEqual(switched_b["projectEnvironment"]["saved"], False)
+        self.assertIs(switched_b["projectEnvironment"]["projectMode"], True)
         switched_a, err, _ = zerochat.dispatch_local("zerochat/project/set_directory", {"path": str(project_a)}, ctx_b)
         self.assertIsNone(err)
         self.assertEqual(switched_a["projectEnvironment"]["browserConfig"]["engine"], "firefox")
         self.assertEqual(switched_a["projectEnvironment"]["mcpServers"], ["mail", "brave"])
+        self.assertIs(switched_a["projectEnvironment"]["projectMode"], False)
+        _, err, _ = zerochat.dispatch_local("zerochat/project/environment/set", {"projectMode": "yes"}, ctx_b)
+        self.assertEqual(err["code"], -32602)
 
         # Topes en el borde exacto N / N+1 y rechazo de entradas inválidas.
         max_servers = [f"srv_{i}" for i in range(zerochat.MAX_PROJECT_MCP_SERVERS)]

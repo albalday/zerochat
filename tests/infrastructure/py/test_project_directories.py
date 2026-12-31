@@ -117,8 +117,15 @@ class ProjectDirectoriesTest(unittest.TestCase):
         self.assertIn("state.md still has template placeholders", block)
         self.assertIn("&lt;/PROJECT_STATE>", block)
 
-        # Si read_file está denegada, devuelve denied sin lanzar reto
-        zerochat.ACCESS_CONTROLLER.import_state({"tools": {"read_file": {"policy": "deny"}}}, self.ctx)
+        # Si read_file está desactivada en el proyecto, devuelve unavailable sin leer ficheros
+        zerochat.save_project_environment(self.ctx.key, {"enabledTools": {"read_file": False}})
+        self.assertEqual(zerochat.read_project_context(self.ctx), {"status": "unavailable"})
+        zerochat.save_project_environment(self.ctx.key, {"enabledTools": {}})
+
+        # Si read_file está denegada, devuelve denied sin lanzar reto (y security/update incluye projectContext)
+        sec_res, sec_err, _ = zerochat.dispatch_local("zerochat/security/update", {"tools": {"read_file": {"policy": "deny"}}}, self.ctx)
+        self.assertIsNone(sec_err)
+        self.assertEqual(sec_res["projectContext"], {"status": "denied"})
         self.assertEqual(zerochat.read_project_context(self.ctx), {"status": "denied"})
 
     def test_delete_project_elimina_directorio_entorno_seguridad_y_conversaciones(self):

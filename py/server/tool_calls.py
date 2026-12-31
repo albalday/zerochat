@@ -26,6 +26,7 @@ from server.state import BROWSER_LEASES, BROWSER_LEASE_IDLE_SECONDS
 from storage.db import get_conversation_acp
 from tools.agents import AGENTS_TOOL, CONTROLLER_TOOLS
 from tools.browser_secret import PLAYWRIGHT_LOCAL_TOOLS
+from tools.filesystem import read_project_context
 from tools.knowledge import KNOWLEDGE_TOOLS
 from tools.common import _tool_error
 from tools.registry import LOCAL_TOOL_HANDLERS
@@ -309,7 +310,10 @@ def _check_project_write(params: dict, ctx: SecurityContext) -> RpcOutcome:
 
 
 SECURITY_METHODS = {
-    "zerochat/security/update": lambda params, ctx: rpc_result({"policies": ACCESS_CONTROLLER.import_state(params, context=ctx)}),
+    "zerochat/security/update": lambda params, ctx: rpc_result({
+        "policies": ACCESS_CONTROLLER.import_state(params, context=ctx),
+        "projectContext": read_project_context(ctx),
+    }),
     "zerochat/security/authorize": _authorize,
     "zerochat/security/check_project_write": _check_project_write,
 }

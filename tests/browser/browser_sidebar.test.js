@@ -353,7 +353,7 @@ test('Browser UI - confirmar cambio de proyecto al abrir un chat', appPage(async
       window.ChatMCP.manager.setProjectDirectory = async path => {
         window.__dirs.push(path);
         if (path === '/repo/borrado') throw Object.assign(new Error('MCP error (-32602): no existe'), { rpcError: { code: -32602, message: 'no existe' } });
-        window.ChatMCP.manager.recordProjectContext(path, { status: 'missing' });
+        window.ChatProjectContext.applySnapshot(path, { status: 'missing' });
         await window.ChatMCP.manager.applyLiveState({ cwd: path });
         return { cwd: path };
       };

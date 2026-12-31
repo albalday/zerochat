@@ -102,7 +102,10 @@
 
     return {
       toggle(enabled) {
-        Config.updateRuntime({ projectMode: Boolean(enabled) });
+        const projectMode = Boolean(enabled);
+        Config.updateRuntime({ projectMode });
+        getMCP().manager.saveProjectEnvironment({ projectMode })
+          .catch(error => console.warn('[App] Could not save project mode:', error));
       },
       async selectDirectory(path) {
         try {
@@ -214,26 +217,28 @@
     getMCP().manager.onProjectLost = async ({ project, fallback }) => {
       await Dialogs.alert(t('project_folder_missing', { project, fallback }), { type: 'warning' });
     };
-    // El proyecto depende del servidor local: se recalcula al conectar, cambiar de cwd o de herramientas.
     State.subscribe(
-      state => ({ status: state.mcp.status, cwd: state.mcp.serverInfo?.cwd || '', tools: state.mcp.tools.length }),
-      () => refreshProjectContext()
+      state => ({ status: state.mcp.status, cwd: state.mcp.status === 'connected' ? state.mcp.serverInfo?.cwd || '' : '' }),
+      ({ status, cwd }) => {
+        const current = State.get('project');
+        if (status !== 'connected') {
+          if (current.cwd || current.status !== 'unavailable') getProjectContext().applySnapshot('', null);
+        } else if (cwd && current.cwd !== cwd) {
+          getProjectContext().applySnapshot(cwd, null);
+        }
+      }
     );
     State.subscribe('project', render);
-    // Al terminar un turno el agente puede haber creado o actualizado los ficheros del proyecto.
+    // Al terminar un turno sobre un proyecto sin inicializar, comprobar si se acaba de crear .zerochat/task.py.
     State.subscribe(state => ({ generating: state.streaming.isGenerating }), ({ generating }) => {
-      if (!generating && Config.getActive().projectMode === true) refreshProjectContext();
+      if (!generating && State.get('project').status === 'missing') refreshProjectContext();
       // Los controles de cambio de carpeta solo están activos sin generación en curso.
       render();
     });
-    Config.subscribe((nextConfig, previousConfig) => {
-      if (nextConfig.projectMode !== previousConfig.projectMode) {
-        refreshProjectContext();
-      }
-      render();
-    });
-    // Estado inicial coherente con la configuración aunque el servidor no llegue a conectar.
-    refreshProjectContext();
+    Config.subscribe(() => render());
+    // Estado inicial coherente sin conexión y sin peticiones RPC.
+    getProjectContext().applySnapshot('', null);
+    render();
   }
 
   return {

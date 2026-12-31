@@ -501,11 +501,7 @@
 
     // Proyecto (cabecera)
     UIProjectPanel.mount(elements, {
-      onOpen: () => {
-        renderProjectPanel();
-        // Al abrirlo se releen las normas y el estado del proyecto: el diálogo no tiene botón de recarga.
-        UIProject.refreshProjectContext();
-      },
+      onOpen: () => renderProjectPanel(),
       handlers: UIProject.createPanelHandlers({
         elements,
         createNewSession,

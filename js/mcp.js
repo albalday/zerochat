@@ -107,6 +107,7 @@
   const getMcpExternal = () => resolveDep('ChatMcpExternal', './mcp-external.js');
   const getProfiles = () => resolveDep('ChatProfileRepository', './profile-repository.js');
   const getConfig = () => resolveDep('ChatConfig', './config-store.js');
+  const getProjectContext = () => resolveDep('ChatProjectContext', './project-context.js');
   const getDebug = () => resolveDep('ChatDebug', './debug.js');
 
   /** Cabeceras del proxy inverso: X-ZeroChat-Proxy enruta hacia zerochat.py y Authorization lleva su clave. */
@@ -542,7 +543,6 @@
       // Últimos servicios y herramientas externas que informó el servidor, para no pisar en cada latido lo que no cambió.
       this.liveServers = null;
       this.liveExternalTools = null;
-      this.projectSnapshot = null;
       this.skillsSnapshot = null;
       this.profileSyncHandler = null;
       this.profileSyncPromise = null;
@@ -567,11 +567,6 @@
       this.tabProject = typeof project === 'string' ? project.trim() : '';
     }
 
-    /** Instantánea del contexto de proyecto entregada por initialize o set_directory para `cwd`, de un solo uso. */
-    recordProjectContext(cwd, data) {
-      this.projectSnapshot = data ? { cwd: cwd || '', data } : null;
-    }
-
     /** Instantánea del catálogo de skills entregada por initialize o set_directory para `cwd`, de un solo uso. */
     recordSkills(cwd, data) {
       this.skillsSnapshot = data ? { cwd: cwd || '', data } : null;
@@ -579,10 +574,12 @@
 
     /** Aplica las instantáneas de proyecto entregadas por initialize o set_directory. */
     applyProjectSnapshot(cwd, data = {}, { applyEnvironment = true } = {}) {
-      this.recordProjectContext(cwd, data.projectContext);
       this.recordSkills(cwd, data.skills);
       if (applyEnvironment) this.applyProjectEnvironment(cwd, data.projectEnvironment);
       if (data.policies) getSecurity().manager.applyPolicies(data.policies);
+      if (data.projectContext || cwd) {
+        getProjectContext().applySnapshot(cwd, data.projectContext || null, { noProjectDir: data.noProjectDir });
+      }
     }
 
     /**
@@ -610,6 +607,9 @@
         Config.updateRuntime({ serverRagBranches: res.projectEnvironment.serverRagBranches });
       }
       if (res.skills) this.recordSkills(directoryOfProject(project), res.skills);
+      if (res.projectContext) {
+        getProjectContext().applySnapshot(directoryOfProject(project), res.projectContext);
+      }
       return Config.backupProjectEnvironment(project, res.projectEnvironment);
     }
 
@@ -618,12 +618,6 @@
       if (this.isConnected()) return this.writeProjectEnvironment(currentProject(), patch);
       const Config = getConfig();
       return Config.backupProjectEnvironment('', { ...Config.getGeneralEnvironment(), ...patch, updatedAt: Date.now() });
-    }
-
-    takeProjectContext(cwd) {
-      const snapshot = this.projectSnapshot;
-      this.projectSnapshot = null;
-      return snapshot && snapshot.cwd === cwd ? snapshot.data : null;
     }
 
     takeSkills(cwd) {
@@ -982,7 +976,9 @@
         let error = null;
         try {
           tools = await this.registerClient(client, probe.tools);
-          getSecurity().manager.setMcpClient(client);
+          getSecurity().manager.setMcpClient(client, {
+            onProjectContext: ctx => getProjectContext().applySnapshot(getState().get('mcp').serverInfo?.cwd || '', ctx)
+          });
           getSecurity().manager.applyPolicies(probe.policies);
         } catch (err) {
           this.dropClient();
@@ -1008,7 +1004,8 @@
         this.applyProjectSnapshot(probe.serverInfo?.cwd, {
           projectContext: probe.projectContext,
           skills: probe.skills,
-          projectEnvironment: probe.projectEnvironment
+          projectEnvironment: probe.projectEnvironment,
+          noProjectDir: probe.serverInfo?.noProjectDir
         });
         State.set('mcp', {
           status: 'connected',
@@ -1051,10 +1048,10 @@
       this.setLiveStateWatch(false);
       this.localConversationsRev = '';
       this.serverLogSeq = 0;
-      this.projectSnapshot = null;
       this.skillsSnapshot = null;
       getProfiles().clearSessionProfile();
       getState().set('mcp', { status: 'disconnected', latencyMs: null, error: null, ...LIVE_RESET });
+      getProjectContext().applySnapshot('', null);
       if (wasWatching && this.target) this.setLiveStateWatch(true);
       return { success: true };
     }
@@ -1164,7 +1161,10 @@
         this.tabProject = probe.serverInfo?.cwd || '';
         this.restartLiveWatch();
         if (probe.instructions) getConfig().applyInstructions(probe.instructions);
-        this.applyProjectSnapshot(probe.serverInfo?.cwd, probe);
+        this.applyProjectSnapshot(probe.serverInfo?.cwd, {
+          ...probe,
+          noProjectDir: probe.serverInfo?.noProjectDir
+        });
         getState().set('mcp', { serverInfo: probe.serverInfo });
         await this.applyLiveState(probe.liveState);
         await this.reconcileProjectServers();
