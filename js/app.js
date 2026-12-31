@@ -8,7 +8,7 @@
   'use strict';
 
   const {
-    ChatStorage: Storage, ChatI18n: I18n, ChatDebug: Debug, ChatState: State,
+    ChatAttachments: Attachments, ChatStorage: Storage, ChatI18n: I18n, ChatDebug: Debug, ChatState: State,
     ChatUtils: Utils,
     ChatEngine: Engine, ChatDialogs: Dialogs, ChatConfig: Config,
     ChatProfileRepository: ProfileRepo, ChatProviders: Providers, ChatMCP: MCP,
@@ -195,6 +195,29 @@
   const isAgentComposerLocked = (history = getChatHistory()) => Boolean(activeAgentSession())
     && !(ServerRun.isAvailable() && MessageTurns.pendingAskUserQuestion(history));
 
+  const messageQueue = GenerationController.createMessageQueue();
+
+  function currentTurnId() {
+    if (activeAgentSession()) return null;
+    if (isBusy()) return State.get('streaming').turnId;
+    const run = ServerRun.getActiveRun();
+    return run?.status === 'running' ? run.runId : null;
+  }
+
+  function submitOrQueue() {
+    if (messageQueue.pending) return;
+    if (!ServerRun.isComposerBusy()) return handleSendMessage();
+    if (!messageQueue.enqueue(getCurrentSessionId(), currentTurnId(), elements.userInput.value, Attachments.getFiles())) return;
+    UIComposer.setPromptValue(elements, '');
+    UIComposer.clearAttachedFiles(elements);
+    syncComposerBusyControls();
+  }
+
+  function cancelQueuedMessage() {
+    messageQueue.cancel();
+    syncComposerBusyControls();
+  }
+
   function syncComposerBusyControls() {
     const agent = activeAgentSession();
     const history = getChatHistory();
@@ -220,10 +243,11 @@
     UIComposer.renderPlanCard(elements, history, {
       editable: GenerationController.isGenerating() && !agent
     });
-    UIComposer.syncGenerationControls(elements, ServerRun.isComposerBusy());
+    UIComposer.syncGenerationControls(elements, ServerRun.isComposerBusy(), Boolean(currentTurnId()), messageQueue.pending);
   }
 
   function handleStopCurrentGeneration() {
+    if (messageQueue.pending) cancelQueuedMessage();
     if (GenerationController.cancelPendingServerRun()) return;
     if (ServerRun.isActiveSessionRunning()) {
       ServerRun.cancelActive().catch(error => console.warn('[App] Could not cancel server run:', error));
@@ -265,13 +289,25 @@
     syncLiveServerRun();
   }
 
+  function finishQueuedTurn(sessionId, turnId, completed) {
+    const queued = messageQueue.take(sessionId, turnId);
+    if (!queued) return;
+    syncComposerBusyControls();
+    if (!completed || sessionId !== getCurrentSessionId() || ServerRun.isComposerBusy()
+      || MessageTurns.pendingAskUserQuestion(getChatHistory()) || MessageTurns.pendingToolApproval(getChatHistory())) return;
+    return handleSendMessage({ queued });
+  }
+
   /** Envía el compositor. Devuelve { text }, { error } o null si no procede enviar. */
   function handleSendMessage(sendOptions = {}) {
     const agent = activeAgentSession();
     // Lo que se envía en una conversación de agente reanuda su ejecución en el servidor, con su perfil, nunca aquí.
     if (agent && (!ServerRun.isAvailable() || (isAgentComposerLocked() && !sendOptions.resume))) return Promise.resolve(null);
     const runOnServer = Boolean(agent) || isServerRunEnabled();
-    return GenerationController.handleSendMessage({
+    const sessionId = getCurrentSessionId();
+    const turnId = runOnServer ? null : Utils.createId('turn');
+    const sending = GenerationController.handleSendMessage({
+      turnId,
       elements,
       appendUserMessage: (text, originalPrompt, attachedImages) => {
         const id = UIConversation.appendUserMessage(
@@ -295,6 +331,14 @@
         ...(!agent && UIReasoning.isSubagentsActive(getRuntimeConfig()) ? { subagents: true } : {})
       }),
       ...sendOptions
+    });
+    if (runOnServer) return sending;
+    return sending.then(result => {
+      finishQueuedTurn(sessionId, turnId, result.completed && !isServerRunEnabled());
+      return result;
+    }, error => {
+      finishQueuedTurn(sessionId, turnId, false);
+      throw error;
     });
   }
 
@@ -428,7 +472,8 @@
     });
 
     UIComposer.mount(elements, {
-      onSendMessage: handleSendMessage,
+      onSendMessage: submitOrQueue,
+      onCancelQueued: cancelQueuedMessage,
       onStopGeneration: handleStopCurrentGeneration,
       getLastPrompt: () => MessageTurns.getLastUserPrompt(getChatHistory()),
       onRemovePlanItem: GenerationController.queueTurnNotice
@@ -601,6 +646,7 @@
     State.subscribe('streaming', syncTurnControls);
     State.subscribe('messages', syncTurnControls);
     State.subscribe(state => state.sessions.activeId, () => {
+      messageQueue.cancel();
       syncComposerBusyControls();
       syncCompactButton();
       syncLiveServerRun();
@@ -636,13 +682,23 @@
         syncLiveServerRun();
 
         const activeId = getCurrentSessionId();
+        const activeRun = ServerRun.getActiveRun();
+        if (!isBusy() && activeRun?.status === 'running' && messageQueue.pending && activeRun.runId !== messageQueue.pending.turnId) {
+          cancelQueuedMessage();
+        }
         if (finishedIds.includes(activeId)) {
           // Esperar al usuario o fallar ya lo avisa el recuento de atención.
           const finishedRun = serverRuns.find(run => run.conversationId === activeId);
           if (!ServerRun.needsAttention(finishedRun?.status)) TabAlert.notifyDone();
+          const turnId = previousRuns.find(run => run.conversationId === activeId).runId;
           ConversationService.reloadActiveSession(getConversationServiceOptions(), { force: true })
-            .catch(error => console.warn('[App] Could not reload completed server conversation:', error));
-        } else if (ServerRun.hasNewerSavedSteps(ServerRun.getActiveRun()) && !isBusy()) {
+            .catch(error => console.warn('[App] Could not reload completed server conversation:', error))
+            .then(loaded => {
+              const run = ServerRun.getActiveRun();
+              finishQueuedTurn(activeId, turnId, loaded && isServerRunEnabled()
+                && run?.runId === turnId && run.status === 'completed' && !ServerRun.hasNewerSavedSteps(run));
+            });
+        } else if (ServerRun.hasNewerSavedSteps(activeRun) && !isBusy()) {
           ConversationService.reloadActiveSession(getConversationServiceOptions())
             .catch(error => console.warn('[App] Could not reload the server conversation:', error));
         }

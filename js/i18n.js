@@ -333,6 +333,8 @@
     attention_notice_error: ['{count} con error', '{count} failed'],
     attention_notice_dismiss: ['Ocultar aviso', 'Hide notice'],
     btn_stop_title: ['Detener la generación de respuesta', 'Stop response generation'],
+    queued_message: ['En espera', 'Queued'],
+    btn_queue_title: ['Encolar mensaje', 'Queue message'],
     btn_send_title: ['Enviar mensaje', 'Send message'],
 
     // Niveles de razonamiento

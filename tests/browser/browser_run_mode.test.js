@@ -242,12 +242,15 @@ describe('Browser UI - ejecución en servidor', { concurrency: 2 }, () => {
       banner: 'Ejecutándose en el servidor',
       step: '1',
       heartbeatActive: true,
-      sendDisabled: true,
+      sendDisabled: false,
       stopVisible: true,
       sidebarRunningIcon: true
     });
 
     // Permite abrir una conversación nueva mientras la primera sigue corriendo en el servidor.
+    await page.fill('#user-input', 'Solo en el chat original');
+    await page.press('#user-input', 'Enter');
+    assert.equal(await page.isVisible('#queued-message'), true);
     const beforeNewChat = rpcMethods.length;
     const keepsLiveWatch = await page.evaluate(async () => {
       const manager = window.ChatMCP.manager;
@@ -259,6 +262,7 @@ describe('Browser UI - ejecución en servidor', { concurrency: 2 }, () => {
     });
     assert.equal(keepsLiveWatch, true);
     await page.waitForFunction(prevId => window.ChatState.get('sessions').activeId !== prevId, activeConvId);
+    assert.equal(await page.isHidden('#queued-message'), true);
     const newSessionView = await page.evaluate(() => ({
       liveWrapper: Boolean(document.querySelector('.server-run-live-wrapper')),
       sendDisabled: document.getElementById('btn-send').disabled,
@@ -456,6 +460,25 @@ describe('Browser UI - ejecución en servidor', { concurrency: 2 }, () => {
       document.querySelector('.server-run-banner:not(.is-completed)') !== null
       && window.ChatState.get('mcp').serverRuns.some(run => run.runId === 'srv_run_5')
     ));
+
+    const finishRun = async status => {
+      const record = savedConversations.get(newConvId);
+      record.updatedAt += 1000;
+      record.history.push({ id: 'reply_' + status, role: 'assistant', content: status });
+      currentRuns = [{ ...currentRuns[0], status, conversation_updated_at: record.updatedAt }];
+      await page.evaluate(() => window.ChatMCP.manager.readLiveState());
+    };
+    await page.fill('#user-input', 'En espera');
+    await page.press('#user-input', 'Enter');
+    await finishRun('completed');
+    await page.waitForFunction(() => window.ChatServerRun.getActiveRun()?.runId === 'srv_run_6');
+    assert.deepEqual(savedConversations.get(newConvId).history.slice(-2).map(m => m.content), ['completed', 'En espera']);
+    await page.fill('#user-input', 'No contestar automáticamente');
+    await page.press('#user-input', 'Enter');
+    await finishRun('needs_input');
+    await page.locator('#queued-message').waitFor({ state: 'hidden' });
+    assert.equal(startCalls.length, 6);
+    assert.equal(await page.evaluate(() => window.ChatState.get('messages').at(-1).content), 'needs_input');
   });
 
   test('Browser UI - dos proyectos comparten un pulso y la segunda pestaña lo continúa al desconectar la primera', async () => {

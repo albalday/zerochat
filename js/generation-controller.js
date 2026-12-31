@@ -35,6 +35,26 @@
   const pendingServerStarts = new Map();
   let pendingTurnNotices = [];
 
+  /** Un único envío en memoria por pestaña, separado del historial y del borrador. */
+  function createMessageQueue() {
+    let pending = null;
+    return {
+      get pending() { return pending; },
+      enqueue(sessionId, turnId, text, files) {
+        if (pending || !sessionId || !turnId || (!text.trim() && !files.length)) return false;
+        pending = { sessionId, turnId, text, files: [...files] };
+        return true;
+      },
+      take(sessionId, turnId) {
+        if (!pending || pending.sessionId !== sessionId || pending.turnId !== turnId) return null;
+        const message = pending;
+        pending = null;
+        return message;
+      },
+      cancel() { pending = null; }
+    };
+  }
+
   function queueTurnNotice(text) {
     if (currentAbortController && text) pendingTurnNotices.push(text);
   }
@@ -90,7 +110,7 @@
   async function finishGeneration(elements, { skipSave, saveCurrentSession, notifyDone = false }) {
     getUIConversation().removeTypingIndicator();
     getGenerationStatus().clearStatus(elements.generationStatus);
-    getState().set('streaming', { isGenerating: false });
+    getState().set('streaming', { isGenerating: false, turnId: null });
     currentAbortController = null;
 
     // En táctiles, enfocar el composer despliega el teclado virtual sin que el usuario lo pida.
@@ -155,9 +175,9 @@
     const Debug = getDebug();
     const status = getGenerationStatus();
 
-    const inputText = elements.userInput.value;
+    const inputText = options.queued?.text ?? elements.userInput.value;
     const rawText = inputText.trim();
-    const currentFiles = Attachments.getFiles();
+    const currentFiles = options.queued?.files ?? Attachments.getFiles();
     const ServerRun = resolveDep('ChatServerRun', './server-run.js');
     const getSessionId = () => State.getActiveSessionId();
     const generationSessionId = getSessionId();
@@ -221,9 +241,12 @@
         State.appendMessage({ id: userMsgId, role: 'user', content: fullPrompt, ...(slashCommand ? { cliCommand: true } : {}), ...(imageAttachments.length > 0 ? { images: imageAttachments } : {}) });
       }
 
-      elements.userInput.value = '';
-      if (!slashCommand) getUIComposer().clearAttachedFiles(elements);
-      getUIComposer().autoResizeTextarea(elements);
+      // Durante la espera el usuario puede haber preparado otro borrador.
+      if (!options.queued) {
+        elements.userInput.value = '';
+        if (!slashCommand) getUIComposer().clearAttachedFiles(elements);
+        getUIComposer().autoResizeTextarea(elements);
+      }
       resolveDep('ChatUIReasoning', './ui-reasoning.js').closeReasoningMenu(elements);
 
       if (options.runOnServer) {
@@ -279,7 +302,7 @@
         }
       : null;
 
-    State.set('streaming', { isGenerating: true });
+    State.set('streaming', { isGenerating: true, turnId: options.turnId });
     status.setStatus(elements.generationStatus, { phase: 'generating' });
     currentAbortController = new AbortController();
 
@@ -430,7 +453,8 @@
       actions.hidden = false;
       UIConversation.bindMessageCopy(btnCopy, () => loopResult.accumulatedMarkdown || loopResult.finalAssistantText || '');
       if (loopResult.loopDetected) return { error: 'The agent loop was stopped after repeated tool calls.' };
-      return { text: loopResult.finalAssistantText };
+      const completed = !currentAbortController.signal.aborted && !loopResult.truncated && !loopResult.stepLimit && !loopResult.tokenLimit;
+      return { text: loopResult.finalAssistantText, completed };
     } catch (err) {
       console.error('[GenerationController] Agent inference failed:', err);
       if (currentAbortController.signal.aborted || err?.name === 'AbortError') {
@@ -454,6 +478,7 @@
   }
 
   return {
+    createMessageQueue,
     handleSendMessage,
     handleStopGeneration,
     cancelPendingServerRun,

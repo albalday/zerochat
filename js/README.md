@@ -50,6 +50,10 @@ Todos los módulos de `js/` siguen el patrón de fábrica **UMD** sin bundler pa
 
 ---
 
+### Mensaje en espera
+
+El compositor reserva un único mensaje con sus adjuntos en memoria de la pestaña. `app.js` vincula la reserva a la conversación y al turno (`streaming.turnId` en la página, `runId` en servidor). Solo tras guardar la respuesta local o recargar la respuesta final del servidor se consume la reserva y se reutiliza el envío normal sin alterar el nuevo borrador. Cambiar de chat, detener el turno, un error o una petición de intervención descartan la reserva.
+
 ### Pulso del servidor local
 
 `McpManager` programa una consulta corta cada segundo con actividad y cada 25 segundos en reposo. Web Locks limita el pulso a una pestaña por destino y credenciales. BroadcastChannel difunde ejecuciones y servicios globales, y entrega a cada pestaña los comandos y permisos de su proyecto. Si falta alguna de estas API, la pestaña consulta directamente con la misma cadencia.

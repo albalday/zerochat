@@ -1,6 +1,6 @@
 const { describe, test, after } = require('node:test');
 const assert = require('node:assert/strict');
-const { closeGlobalBrowser, appPage } = require('../helpers/browser-env.js');
+const { closeGlobalBrowser, appPage, waitForAppReady } = require('../helpers/browser-env.js');
 
 // Envío de mensajes, estado de generación y errores de proveedor sobre la aplicación real.
 // El proveedor se sustituye en ChatAPI.streamChatCompletion.
@@ -80,6 +80,55 @@ describe('Browser UI - generación, estado y paneles auxiliares', { concurrency:
       assert.equal(await page.evaluate(() => Boolean(window.__probe)), false);
   }));
 
+  test('Browser UI - cancelar el pendiente mantiene la generación y encolar de nuevo conserva el borrador posterior', appPage(async page => {
+    await useProvider(page, async () => {
+      if (!window.__finishFirst) await new Promise(resolve => { window.__finishFirst = resolve; });
+      return { accumulatedText: 'Hecho', toolCalls: null, stats: null };
+    });
+    const input = page.locator('#user-input');
+    await input.fill('Primero');
+    await input.press('Enter');
+    await page.waitForFunction(() => window.__finishFirst !== undefined);
+    await input.fill('Descartar');
+    await page.click('#btn-send');
+    await page.click('#btn-cancel-queued');
+    assert.equal(await page.evaluate(() => window.ChatState.isConversationBusy()), true);
+    await input.fill('Segundo');
+    await input.press('Enter');
+    await input.fill('Borrador');
+    await input.press('Enter');
+    assert.equal(await page.textContent('#queued-preview'), 'Segundo');
+    const users = () => page.evaluate(() => window.ChatState.get('messages').filter(m => m.role === 'user').map(m => m.content));
+    assert.deepEqual(await users(), ['Primero']);
+    await page.evaluate(() => window.__finishFirst());
+    await page.waitForFunction(() => window.ChatState.get('messages').filter(m => m.role === 'assistant').length === 2);
+    assert.deepEqual(await users(), ['Primero', 'Segundo']);
+    assert.equal(await input.inputValue(), 'Borrador');
+  }));
+
+  test('Browser UI - un fallo descarta solo el pendiente de su pestaña', appPage(async page => {
+    const other = await page.context().newPage();
+    await other.goto(page.url());
+    await waitForAppReady(other);
+    for (const [tab, text] of [[page, 'Uno'], [other, 'Dos']]) {
+      await useProvider(tab, () => new Promise((resolve, reject) => {
+        window.__failTurn = () => reject(new Error('Overloaded'));
+      }));
+      await tab.fill('#user-input', 'Inicio');
+      await tab.press('#user-input', 'Enter');
+      await tab.waitForFunction(() => typeof window.__failTurn === 'function');
+      await tab.fill('#user-input', text);
+      await tab.press('#user-input', 'Enter');
+    }
+    await page.evaluate(() => window.__failTurn());
+    await page.locator('#queued-message').waitFor({ state: 'hidden' });
+    assert.equal(await page.evaluate(() => window.ChatState.get('messages').filter(m => m.role === 'user').length), 1);
+    assert.equal(await other.textContent('#queued-preview'), 'Dos');
+    await other.reload();
+    await waitForAppReady(other);
+    assert.equal(await other.isHidden('#queued-message'), true);
+  }));
+
   test('Browser UI - el resultado real de cada turno pone el punto del perfil activo', appPage(async page => {
       const check = () => page.evaluate(() => window.ChatState.get('ui').profileCheck);
       await page.waitForFunction(() => window.ChatState.get('ui').profileCheck.status !== 'checking');
@@ -107,7 +156,10 @@ describe('Browser UI - generación, estado y paneles auxiliares', { concurrency:
       await page.fill('#user-input', 'Detén la tarea');
       await page.click('#btn-send');
       await page.waitForFunction(() => window.ChatState.get('streaming').isGenerating);
+      await page.fill('#user-input', 'No enviar');
+      await page.press('#user-input', 'Enter');
       await page.click('#btn-stop-stream');
+      assert.equal(await page.isHidden('#queued-message'), true);
       await page.waitForFunction(() => !window.ChatState.get('streaming').isGenerating);
       assert.equal(await page.evaluate(() => window.ChatState.get('messages')[1].content), 'Detén la tarea');
       assert.equal(await page.evaluate(() => window.ChatState.isConversationBusy()), false);

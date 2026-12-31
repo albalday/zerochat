@@ -24,8 +24,8 @@
 
 Goal: Dejar un único mensaje en espera durante el turno actual y poder cancelarlo sin interrumpir ese turno.
 Done when: El mensaje solo vive en memoria en la pestaña actual, no se puede editar ni sustituir y se envía una sola vez en la conversación original al terminar con éxito el turno. Se pierde al recargar o cerrar la pestaña.
-- [ ] M131-T1 Reservar en memoria un único mensaje por pestaña, vinculado a la conversación y al turno que lo originan, sin añadirlo al historial hasta enviarlo.
-- [ ] M131-T2 Permitir encolar con Enter o el botón de envío durante el turno, mostrar el pendiente con Cancelar como única acción y bloquear un segundo encolado. Traducir la interfaz a ES y EN.
-- [ ] M131-T3 Reutilizar el envío normal tras finalizar con éxito el turno local o de servidor. Evitar duplicados y envíos en otro chat, tras una parada, un error o una solicitud de intervención.
-- [ ] M131-T4 Verificar con pruebas de unidad, integración y navegador el límite de un mensaje, la cancelación independiente, el envío único, las interrupciones y el aislamiento entre chats y pestañas.
+- [x] M131-T1 Reservar en memoria un único mensaje por pestaña, vinculado a la conversación y al turno que lo originan, sin añadirlo al historial hasta enviarlo. (2026-12-31)
+- [x] M131-T2 Permitir encolar con Enter o el botón de envío durante el turno, mostrar el pendiente con Cancelar como única acción y bloquear un segundo encolado. Traducir la interfaz a ES y EN. (2026-12-31)
+- [x] M131-T3 Reutilizar el envío normal tras finalizar con éxito el turno local o de servidor. Evitar duplicados y envíos en otro chat, tras una parada, un error o una solicitud de intervención. (2026-12-31)
+- [x] M131-T4 Verificar con pruebas de unidad, integración y navegador el límite de un mensaje, la cancelación independiente, el envío único, las interrupciones y el aislamiento entre chats y pestañas. (2026-12-31)
 

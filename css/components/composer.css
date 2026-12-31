@@ -814,9 +814,8 @@
   transform: scale(1.05);
 }
 
-/* Metamorfosis: cuando stop está activo, oculta el botón de send */
-.btn-stop-stream:not([hidden]) ~ .btn-send {
-  display: none !important;
+#queued-message > :first-child {
+  flex-shrink: 0;
 }
 
 /* ==========================================================================

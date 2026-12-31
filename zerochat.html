@@ -370,6 +370,11 @@
             <span data-i18n="agent_supervision_stop">Detener</span>
           </button>
         </div>
+        <div id="queued-message" data-ref class="composer-card" role="status" hidden>
+          <span data-i18n="queued_message">En espera</span>
+          <span id="queued-preview" data-ref class="composer-card-title"></span>
+          <button type="button" id="btn-cancel-queued" data-ref class="btn-danger-outline composer-card-stop" data-i18n="btn_cancel">Cancelar</button>
+        </div>
         <div id="attention-notice" data-ref data-ref class="composer-card composer-card-warning attention-notice" role="status" hidden>
           <svg class="ui-icon composer-card-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true"><use href="#icon-help-circle"></use></svg>
           <span id="attention-notice-text" data-ref data-ref></span>

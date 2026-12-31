@@ -859,8 +859,14 @@ test('GenerationController - rollbackServerRun conserva otras ejecuciones, cance
   t.after(() => { Storage.saveConversation = originalSave; });
 
   let startCalled = 0;
+  const queue = GenerationController.createMessageQueue();
+  const files = [{ type: 'text', name: 'datos.txt', content: 'adjunto original', size: 16 }];
+  queue.enqueue('srv_rb_1', 'prev', 'hola', files);
+  files.length = 0;
+  const userInput = { value: 'otro borrador' };
   const failRes = await GenerationController.handleSendMessage({
-    elements: { userInput: { value: 'hola' }, generationStatus: {} },
+    elements: { userInput, generationStatus: {} },
+    queued: queue.take('srv_rb_1', 'prev'),
     runOnServer: true,
     appendUserMessage: () => 'u1',
     createAssistantMessagePlaceholder: () => ({}),
@@ -868,6 +874,8 @@ test('GenerationController - rollbackServerRun conserva otras ejecuciones, cance
     startServerRun: async () => { startCalled++; return { run_id: 'r1' }; }
   });
   assert.equal(failRes.error, 'fallo al guardar');
+  assert.match(State.get('messages').at(-1).content, /^hola[\s\S]*adjunto original/);
+  assert.equal(userInput.value, 'otro borrador');
   assert.equal(startCalled, 0);
   assert.deepEqual(State.get('mcp').serverRuns, [{ conversationId: 'other_conv', runId: 'r_other', status: 'running' }]);
   assert.equal(renderedErrors.at(-1).detail, 'fallo al guardar');
