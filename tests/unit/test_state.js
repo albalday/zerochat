@@ -90,7 +90,7 @@ test('ChatState - replaceConversation e importConversation activan una conversac
   assert.equal(store.get('sessions').activeId, 'session_new');
   assert.equal(store.get('sessions').list.length, 2);
   assert.deepEqual(store.get('messages'), messages);
-  assert.deepEqual(store.get('streaming'), { isGenerating: false });
+  assert.deepEqual(store.get('streaming'), { isGenerating: false, turnId: null });
   assert.deepEqual(store.get('telemetry'), { stats: null });
   assert.deepEqual(store.get('ui').attachedFiles, []);
 

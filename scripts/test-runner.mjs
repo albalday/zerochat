@@ -35,6 +35,7 @@ export const GROUPS = {
     'tests/browser/browser_composer.test.js'
   ],
   generation: [
+    'tests/unit/test_generation_controller.js',
     'tests/integration/test_chat_engine.js',
     'tests/integration/test_agent_runtime.js',
     'tests/browser/browser_conversation.test.js',

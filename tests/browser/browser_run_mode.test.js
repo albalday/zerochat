@@ -470,8 +470,12 @@ describe('Browser UI - ejecución en servidor', { concurrency: 2 }, () => {
     };
     await page.fill('#user-input', 'En espera');
     await page.press('#user-input', 'Enter');
+    await setHidden(true);
+    const titleBeforeComplete = await page.title();
     await finishRun('completed');
     await page.waitForFunction(() => window.ChatServerRun.getActiveRun()?.runId === 'srv_run_6');
+    assert.equal(await page.title(), titleBeforeComplete, 'No marca Listo al encadenar el siguiente turno en servidor');
+    await setHidden(false);
     assert.deepEqual(savedConversations.get(newConvId).history.slice(-2).map(m => m.content), ['completed', 'En espera']);
     await page.fill('#user-input', 'No contestar automáticamente');
     await page.press('#user-input', 'Enter');
@@ -479,6 +483,26 @@ describe('Browser UI - ejecución en servidor', { concurrency: 2 }, () => {
     await page.locator('#queued-message').waitFor({ state: 'hidden' });
     assert.equal(startCalls.length, 6);
     assert.equal(await page.evaluate(() => window.ChatState.get('messages').at(-1).content), 'needs_input');
+
+    // Cambiar el modo servidor durante un turno local conserva el pendiente y lo despacha al modo activo.
+    await page.evaluate(() => {
+      window.ChatUIProfiles.setServerMode(false);
+      window.ChatAPI.streamChatCompletion = () => new Promise(resolve => {
+        window.__finishLocal = () => resolve({ accumulatedText: 'Turno local', toolCalls: null, stats: null });
+      });
+    });
+    await page.fill('#user-input', 'Primero local');
+    await page.press('#user-input', 'Enter');
+    await page.waitForFunction(() => typeof window.__finishLocal === 'function');
+    await page.fill('#user-input', 'Siguiente al servidor');
+    await page.press('#user-input', 'Enter');
+    await page.evaluate(() => {
+      window.ChatUIProfiles.setServerMode(true);
+      window.__finishLocal();
+    });
+    await page.waitForFunction(() => window.ChatServerRun.getActiveRun()?.runId === 'srv_run_7');
+    assert.equal(startCalls.length, 7);
+    assert.equal(savedConversations.get(newConvId).history.at(-1).content, 'Siguiente al servidor');
   });
 
   test('Browser UI - dos proyectos comparten un pulso y la segunda pestaña lo continúa al desconectar la primera', async () => {

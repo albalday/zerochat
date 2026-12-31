@@ -98,12 +98,12 @@
     const State = getState();
     const controller = new AbortController();
     currentAbortController = controller;
-    State.set('streaming', { isGenerating: true });
+    State.set('streaming', { isGenerating: true, turnId: null });
     try {
       return await task(controller.signal);
     } finally {
       if (currentAbortController === controller) currentAbortController = null;
-      State.set('streaming', { isGenerating: false });
+      State.set('streaming', { isGenerating: false, turnId: null });
     }
   }
 
@@ -146,6 +146,15 @@
       ? resolveDep('ChatProviders', './providers.js').registry.resolve(profileSettings.apiUrl, profileSettings.apiType).getCapabilities()
       : {};
     return { targetProfile, capabilities };
+  }
+
+  const matchesSlashCommand = (capabilities, text) => capabilities?.slashCommands === true
+    && typeof text === 'string' && text.startsWith('/');
+
+  function isCliSlashCommand(text) {
+    if (typeof text !== 'string' || !text.startsWith('/')) return false;
+    const target = resolveServerRunTarget(getConfig().getActive(), {}, getState().getSession());
+    return matchesSlashCommand(target.capabilities, text);
   }
 
   async function confirmAgyProjectWrite({ requiresProjectWrite, conversationId, toolDecision }) {
@@ -198,7 +207,7 @@
       const savedSession = State.getSession(generationSessionId);
       const target = resolveServerRunTarget(config, options, savedSession);
       serverTargetProfile = target.targetProfile;
-      slashCommand = !resume && target.capabilities.slashCommands === true && inputText.startsWith('/');
+      slashCommand = !resume && matchesSlashCommand(target.capabilities, inputText);
       if (target.capabilities.requiresProjectWrite && !slashCommand && !options.toolDecision) {
         const writeApproval = await confirmAgyProjectWrite({
           requiresProjectWrite: true,
@@ -479,6 +488,7 @@
 
   return {
     createMessageQueue,
+    isCliSlashCommand,
     handleSendMessage,
     handleStopGeneration,
     cancelPendingServerRun,

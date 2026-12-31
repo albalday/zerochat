@@ -77,7 +77,7 @@
       messages: [],
 
       // 4. Estado de Generación / Streaming
-      streaming: { isGenerating: false },
+      streaming: { isGenerating: false, turnId: null },
 
       // 5. Telemetría de Contexto y Tokens
       telemetry: { stats: null },
@@ -344,7 +344,7 @@
     /** Estado de una conversación recién activada: sin generación, telemetría, adjuntos ni avisos. */
     function freshConversationSlices() {
       return {
-        streaming: { isGenerating: false },
+        streaming: { isGenerating: false, turnId: null },
         telemetry: { stats: null },
         ui: Object.assign({}, state.ui, { attachedFiles: [], notices: [] })
       };

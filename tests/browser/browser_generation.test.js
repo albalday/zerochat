@@ -81,16 +81,22 @@ describe('Browser UI - generación, estado y paneles auxiliares', { concurrency:
   }));
 
   test('Browser UI - cancelar el pendiente mantiene la generación y encolar de nuevo conserva el borrador posterior', appPage(async page => {
+    const appTitle = await page.title();
     await useProvider(page, async () => {
-      if (!window.__finishFirst) await new Promise(resolve => { window.__finishFirst = resolve; });
+      window.__turnCalls = (window.__turnCalls || 0) + 1;
+      const key = window.__turnCalls === 1 ? '__finishFirst' : '__finishSecond';
+      await new Promise(resolve => { window[key] = resolve; });
       return { accumulatedText: 'Hecho', toolCalls: null, stats: null };
     });
     const input = page.locator('#user-input');
     await input.fill('Primero');
     await input.press('Enter');
     await page.waitForFunction(() => window.__finishFirst !== undefined);
-    await input.fill('Descartar');
+    // Solo adjunto sin texto: el botón de envío también encola sin exigir texto.
+    await page.locator('#file-input').setInputFiles({ name: 'nota.txt', mimeType: 'text/plain', buffer: Buffer.from('contenido') });
+    await page.locator('.file-chip-name').waitFor();
     await page.click('#btn-send');
+    assert.equal(await page.textContent('#queued-preview'), 'nota.txt');
     await page.click('#btn-cancel-queued');
     assert.equal(await page.evaluate(() => window.ChatState.isConversationBusy()), true);
     await input.fill('Segundo');
@@ -100,8 +106,16 @@ describe('Browser UI - generación, estado y paneles auxiliares', { concurrency:
     assert.equal(await page.textContent('#queued-preview'), 'Segundo');
     const users = () => page.evaluate(() => window.ChatState.get('messages').filter(m => m.role === 'user').map(m => m.content));
     assert.deepEqual(await users(), ['Primero']);
-    await page.evaluate(() => window.__finishFirst());
-    await page.waitForFunction(() => window.ChatState.get('messages').filter(m => m.role === 'assistant').length === 2);
+    await page.evaluate(() => {
+      Object.defineProperty(document, 'hidden', { configurable: true, get: () => true });
+      document.dispatchEvent(new Event('visibilitychange'));
+      window.__finishFirst();
+    });
+    await page.waitForFunction(() => window.__finishSecond !== undefined);
+    assert.equal(await page.title(), appTitle, 'No avisa como terminado mientras corre el turno encolado');
+    await page.evaluate(() => window.__finishSecond());
+    const expectedDoneTitle = await page.evaluate(title => window.ChatI18n.t('tab_alert_done', { title }), appTitle);
+    await page.waitForFunction(expected => !window.ChatState.get('streaming').isGenerating && document.title === expected, expectedDoneTitle);
     assert.deepEqual(await users(), ['Primero', 'Segundo']);
     assert.equal(await input.inputValue(), 'Borrador');
   }));

@@ -207,9 +207,13 @@
   function submitOrQueue() {
     if (messageQueue.pending) return;
     if (!ServerRun.isComposerBusy()) return handleSendMessage();
-    if (!messageQueue.enqueue(getCurrentSessionId(), currentTurnId(), elements.userInput.value, Attachments.getFiles())) return;
-    UIComposer.setPromptValue(elements, '');
-    UIComposer.clearAttachedFiles(elements);
+    const slashCommand = isServerRunEnabled() && GenerationController.isCliSlashCommand(elements.userInput.value);
+    const files = slashCommand ? [] : Attachments.getFiles();
+    if (!messageQueue.enqueue(getCurrentSessionId(), currentTurnId(), elements.userInput.value, files)) return;
+    elements.userInput.value = '';
+    UIComposer.autoResizeTextarea(elements);
+    if (!slashCommand) UIComposer.clearAttachedFiles(elements);
+    if (!window.matchMedia('(pointer: coarse)').matches) elements.userInput.focus();
     syncComposerBusyControls();
   }
 
@@ -291,11 +295,13 @@
 
   function finishQueuedTurn(sessionId, turnId, completed) {
     const queued = messageQueue.take(sessionId, turnId);
-    if (!queued) return;
+    if (!queued) return false;
     syncComposerBusyControls();
     if (!completed || sessionId !== getCurrentSessionId() || ServerRun.isComposerBusy()
-      || MessageTurns.pendingAskUserQuestion(getChatHistory()) || MessageTurns.pendingToolApproval(getChatHistory())) return;
-    return handleSendMessage({ queued });
+      || MessageTurns.pendingAskUserQuestion(getChatHistory()) || MessageTurns.pendingToolApproval(getChatHistory())) return false;
+    TabAlert.clearDone();
+    handleSendMessage({ queued });
+    return true;
   }
 
   /** Envía el compositor. Devuelve { text }, { error } o null si no procede enviar. */
@@ -334,7 +340,7 @@
     });
     if (runOnServer) return sending;
     return sending.then(result => {
-      finishQueuedTurn(sessionId, turnId, result.completed && !isServerRunEnabled());
+      finishQueuedTurn(sessionId, turnId, Boolean(result?.completed));
       return result;
     }, error => {
       finishQueuedTurn(sessionId, turnId, false);
@@ -689,14 +695,16 @@
         if (finishedIds.includes(activeId)) {
           // Esperar al usuario o fallar ya lo avisa el recuento de atención.
           const finishedRun = serverRuns.find(run => run.conversationId === activeId);
-          if (!ServerRun.needsAttention(finishedRun?.status)) TabAlert.notifyDone();
           const turnId = previousRuns.find(run => run.conversationId === activeId).runId;
+          const hadQueued = messageQueue.pending?.sessionId === activeId && messageQueue.pending?.turnId === turnId;
+          if (!hadQueued && !ServerRun.needsAttention(finishedRun?.status)) TabAlert.notifyDone();
           ConversationService.reloadActiveSession(getConversationServiceOptions(), { force: true })
             .catch(error => console.warn('[App] Could not reload completed server conversation:', error))
             .then(loaded => {
               const run = ServerRun.getActiveRun();
-              finishQueuedTurn(activeId, turnId, loaded && isServerRunEnabled()
+              const sent = finishQueuedTurn(activeId, turnId, loaded
                 && run?.runId === turnId && run.status === 'completed' && !ServerRun.hasNewerSavedSteps(run));
+              if (hadQueued && !sent && !ServerRun.needsAttention(finishedRun?.status)) TabAlert.notifyDone();
             });
         } else if (ServerRun.hasNewerSavedSteps(activeRun) && !isBusy()) {
           ConversationService.reloadActiveSession(getConversationServiceOptions())

@@ -95,6 +95,12 @@
     render();
   }
 
+  function clearDone() {
+    if (activeKind !== 'done') return;
+    activeKind = null;
+    render();
+  }
+
   function notifyPermission() {
     if (!document.hidden) return;
     activeKind = 'permission';
@@ -141,6 +147,7 @@
   return {
     mount,
     notifyDone,
+    clearDone,
     notifyPermission,
     clearPermission,
     setAttention,

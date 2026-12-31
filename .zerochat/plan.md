@@ -28,4 +28,5 @@ Done when: El mensaje solo vive en memoria en la pestaña actual, no se puede ed
 - [x] M131-T2 Permitir encolar con Enter o el botón de envío durante el turno, mostrar el pendiente con Cancelar como única acción y bloquear un segundo encolado. Traducir la interfaz a ES y EN. (2026-12-31)
 - [x] M131-T3 Reutilizar el envío normal tras finalizar con éxito el turno local o de servidor. Evitar duplicados y envíos en otro chat, tras una parada, un error o una solicitud de intervención. (2026-12-31)
 - [x] M131-T4 Verificar con pruebas de unidad, integración y navegador el límite de un mensaje, la cancelación independiente, el envío único, las interrupciones y el aislamiento entre chats y pestañas. (2026-12-31)
+- [x] M131-T5 Corregir cambio de modo servidor, envío por botón solo con adjuntos, aviso de pestaña en segundo plano y ajustes menores de M131 (2026-12-31)
 
