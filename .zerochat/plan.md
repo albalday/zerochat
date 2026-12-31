@@ -16,3 +16,9 @@
 
 ## M128 Simplificación de estados y flujos en JavaScript: closed 2026-12-30
 
+## M129 Enlaces relativos del chat al visor de ficheros
+
+Goal: Abrir ficheros del proyecto desde enlaces Markdown relativos del chat.
+Done when: El visor utiliza el proyecto de la conversación y los enlaces web conservan su navegación habitual.
+- [x] M129-T1 Abrir enlaces relativos del chat con el visor de Proyecto y verificar la navegación web (2026-12-31)
+

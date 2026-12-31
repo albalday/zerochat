@@ -18,8 +18,8 @@ async function openFilesTab(handle) {
   await page.goto(`http://127.0.0.1:${server.address().port}/zerochat.html`, { waitUntil: 'load' });
   await waitForAppReady(page);
 
-  await page.exposeFunction('__filesRpc', async (method, params) => {
-    calls.push({ method, params });
+  await page.exposeFunction('__filesRpc', async (method, params, headers) => {
+    calls.push({ method, params, ...(headers && { headers }) });
     try {
       return { ok: true, result: await handle(method, params || {}) };
     } catch (error) {
@@ -29,8 +29,8 @@ async function openFilesTab(handle) {
 
   await page.evaluate(project => {
     window.ChatProjectContext.refresh = async () => window.ChatState.get('project');
-    window.ChatMCP.manager.request = async (method, params) => {
-      const response = await window.__filesRpc(method, params);
+    window.ChatMCP.manager.request = async (method, params, options) => {
+      const response = await window.__filesRpc(method, params, options?.headers);
       if (!response.ok) {
         const message = response.error?.message || 'Error';
         throw Object.assign(new Error(`MCP error (${response.error?.code ?? -32000}): ${message}`), {
@@ -59,6 +59,37 @@ async function openFilesTab(handle) {
 
 describe('Browser UI - pestaña Ficheros del panel de proyecto', { concurrency: 2 }, () => {
   after(closeGlobalBrowser);
+
+  test('Los enlaces relativos del chat abren el fichero del proyecto de la conversación', async () => {
+    const files = await openFilesTab(method => method === 'zerochat/files/list'
+      ? { path: '', entries: [], total: 0 }
+      : { text: 'Informe', sha256: 'abc' });
+    const { page } = files;
+    try {
+      await page.click('#btn-close-project');
+      await page.evaluate(() => {
+        const session = { id: 'agent', project: '/home/yo/otro proyecto' };
+        window.ChatState.set('sessions', { activeId: session.id, list: [session] });
+        const ui = window.ChatUIConversation;
+        const block = ui.createAssistantBlock(document.getElementById('messages-list'));
+        ui.renderAssistantBlock(block, '[Informe](./docs/Mi%20informe.md#L2) [Web](https://example.org/a.md)');
+      });
+      const [popup] = await Promise.all([page.waitForEvent('popup'), page.click('.agentic-turn-block a:first-child')]);
+      await popup.waitForFunction(() => document.getElementById('tv-content')?.textContent === 'Informe');
+      assert.deepEqual(files.calls.at(-1), {
+        method: 'zerochat/files/read',
+        params: { path: 'docs/Mi informe.md' },
+        headers: { 'X-ZeroChat-Project': encodeURIComponent('/home/yo/otro proyecto') }
+      });
+      await popup.close();
+      await page.context().route('https://example.org/a.md', route => route.fulfill({ body: 'Web' }));
+      const [web] = await Promise.all([page.waitForEvent('popup'), page.click('.agentic-turn-block a:last-child')]);
+      await web.waitForURL('https://example.org/a.md');
+      assert.deepEqual(files.errors, []);
+    } finally {
+      await files.close();
+    }
+  });
 
   test('Browser UI - la pestaña Ficheros explica los errores del servidor (proyecto inexistente)', async () => {
     const files = await openFilesTab(() => { throw { code: -32003, message: 'gone' }; });

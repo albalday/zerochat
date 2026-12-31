@@ -116,8 +116,7 @@
    * El proyecto es de la pestaña: viaja en cada petición al servidor local, que lo usa como carpeta de
    * trabajo y no lo guarda. Sin proyecto todavía (la primera conexión), el servidor usa el suyo por defecto.
    */
-  function projectHeaders() {
-    const cwd = getState().get('mcp').serverInfo?.cwd;
+  function projectHeaders(cwd = getState().get('mcp').serverInfo?.cwd) {
     return cwd ? { 'X-ZeroChat-Project': encodeURIComponent(cwd) } : {};
   }
   // Un 401 (sin token, caducado o de otro día) pide identificarse con la cuenta del sistema.
@@ -938,7 +937,7 @@
       const project = reuseProject ? (this.tabProject || getState().get('mcp').serverInfo?.cwd || '') : '';
       const headers = {
         ...proxyHeaders(this.target.proxyKey),
-        ...(project ? { 'X-ZeroChat-Project': encodeURIComponent(project) } : {})
+        ...projectHeaders(project)
       };
       return probeConnection(this.target.url, { timeoutMs, token: this.sessionToken, headers });
     }
@@ -1472,6 +1471,7 @@
     manager,
     projectOfDirectory,
     directoryOfProject,
+    projectHeaders,
     currentProject,
     withCommandJobStop,
     LOCAL_SERVER_ID,

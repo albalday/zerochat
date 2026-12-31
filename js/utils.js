@@ -30,6 +30,8 @@
       .replace(/'/g, '&#39;');
   }
 
+  const hasUrlScheme = url => /^[a-z][a-z0-9+.-]*:/i.test(url);
+
   /**
    * Valida una URL no confiable para un href y la devuelve sin escapar, o '' si no es apta. Quita antes los
    * controles C0 y DEL, que el navegador descarta al leer el esquema (`java\tscript:`, `\x01javascript:`).
@@ -38,7 +40,7 @@
     if (!rawUrl || typeof rawUrl !== 'string') return '';
     const cleaned = rawUrl.replace(/[\u0000-\u001F\u007F]/g, '').trim();
     if (/^(?:https?:\/\/|mailto:|tel:)/i.test(cleaned)) return cleaned;
-    if (cleaned && !/^[a-z][a-z0-9+.-]*:/i.test(cleaned) && !/^[\\/]{2}/.test(cleaned)) return cleaned;
+    if (cleaned && !hasUrlScheme(cleaned) && !/^[\\/]{2}/.test(cleaned)) return cleaned;
     return '';
   }
 
@@ -634,6 +636,7 @@
   const api = {
     escapeHtml,
     sanitizeUrl,
+    hasUrlScheme,
     validateLinkUrl,
     sanitizeImageUrl,
     IMAGE_MIME_TYPES,

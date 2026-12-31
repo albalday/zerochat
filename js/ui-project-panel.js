@@ -476,16 +476,16 @@
     }
   }
 
-  function projectFileRequest() {
+  function projectFileRequest(cwd = panelState.props?.project?.cwd, target = cwd) {
     const { manager } = getMCP();
     const serverUrl = manager.client?.url;
-    const cwd = panelState.props?.project?.cwd;
+    const headers = getMCP().projectHeaders(target);
     return (method, params) => {
       const { status, serverInfo } = resolveDep('ChatState', './state.js').get('mcp');
       if (status !== 'connected' || serverInfo?.cwd !== cwd || manager.client?.url !== serverUrl) {
         throw Object.assign(new Error(t('files_error_project_changed')), { code: 'FILE_PROJECT_CHANGED' });
       }
-      return manager.request(method, params, { recoverProject: false });
+      return manager.request(method, params, { headers, recoverProject: false });
     };
   }
 
@@ -515,6 +515,10 @@
   }
 
   function setFilesStatus(elements, text, isError = false) {
+    if (!elements.projectModal.open) {
+      if (isError) return getDialogs().alert(text, { type: 'error' });
+      return;
+    }
     panelState.files.statusText = text;
     panelState.files.statusError = isError;
     const statusEl = elements.projectModePanel.querySelector('#project-files-status');
@@ -614,8 +618,7 @@
     }
   }
 
-  async function openFileEntry(elements, relPath) {
-    const requestFile = projectFileRequest();
+  async function openFileEntry(elements, relPath, requestFile = projectFileRequest()) {
     const name = relPath.split('/').pop();
     try {
       let download = false;
@@ -649,6 +652,27 @@
    */
   function mount(elements, { onOpen, handlers }) {
     const modal = elements.projectModal;
+    elements.messagesList.addEventListener('click', event => {
+      // href como atributo conserva la ruta original, sin la URL base de la interfaz.
+      const href = event.target.closest('.agentic-turn-block a[href]')?.getAttribute('href');
+      if (!href || event.defaultPrevented || Utils.hasUrlScheme(href) || /^[\\/?#]/.test(href)) return;
+      const state = resolveDep('ChatState', './state.js');
+      const { status, serverInfo } = state.get('mcp');
+      if (status !== 'connected' || !serverInfo?.cwd) return;
+      event.preventDefault();
+      const session = state.getSession();
+      const target = session ? getMCP().directoryOfProject(session.project) : serverInfo.cwd;
+      if (!target) {
+        return getDialogs().alert(t('files_error_project_changed'), { type: 'error' });
+      }
+      let path = href.split(/[?#]/, 1)[0];
+      try {
+        path = decodeURIComponent(path);
+      } catch {
+        // Un % literal también puede formar parte del nombre.
+      }
+      openFileEntry(elements, path.replace(/^(?:\.\/)+/, ''), projectFileRequest(serverInfo.cwd, target));
+    });
     elements.btnProject.addEventListener('click', () => {
       if (modal.open) return;
       resetPanelState();
