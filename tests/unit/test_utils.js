@@ -15,6 +15,11 @@ test('ChatUtils - escapa HTML y sanea URLs y orígenes de imagen no confiables',
     assert.equal(ChatUtils.sanitizeUrl(hidden), '#', JSON.stringify(hidden));
   }
   assert.equal(ChatUtils.sanitizeUrl('https://e.test/\ta'), 'https://e.test/a');
+  assert.equal(ChatUtils.sanitizeUrl('file:///home/yo/nq/RESULTADOS.md#L2'), 'file:///home/yo/nq/RESULTADOS.md#L2');
+  assert.equal(ChatUtils.sanitizeUrl('C:\\Users\\yo\\nq\\RESULTADOS.md'), 'C:\\Users\\yo\\nq\\RESULTADOS.md');
+  assert.equal(ChatUtils.sanitizeUrl('file://evil.test/share/a.md'), '#');
+  assert.equal(ChatUtils.sanitizeUrl('file:////evil.test/share/a.md'), '#');
+  assert.equal(ChatUtils.sanitizeUrl('c:alert(1)'), '#');
   assert.equal(ChatUtils.sanitizeImageUrl('https://example.test/a.png'), 'https://example.test/a.png');
   assert.equal(ChatUtils.sanitizeImageUrl('data:text/html,<script>alert(1)</script>'), '');
   assert.equal(ChatUtils.sanitizeImageUrl('javascript:alert(1)'), '');
@@ -95,5 +100,43 @@ test('Utils.matchesToolDecision solo acepta la llamada aprobada, con los argumen
 test('Utils.formatDuration formatea segundos, minutos y horas', () => {
   for (const [seconds, expected] of [[3.14, '3.1 s'], [-1, '0.0 s'], [42.7, '42 s'], [72, '1:12'], [3725, '1:02:05'], ['x', '0.0 s']]) {
     assert.equal(ChatUtils.formatDuration(seconds), expected, String(seconds));
+  }
+});
+
+test('Utils.resolveProjectLinkPath resuelve rutas relativas, absolutas del proyecto y file:/// y rechaza el resto', () => {
+  const unix = '/home/alberto/vs/nq';
+  const win = 'C:\\Users\\alberto\\nq';
+  const cases = [
+    ['RESULTADOS.md', unix, 'RESULTADOS.md'],
+    ['./docs/Mi%20informe.md#L2', unix, 'docs/Mi informe.md'],
+    ['100%.md', unix, '100%.md'],
+    ['/home/alberto/vs/nq/examples/hermanos.rs', unix, 'examples/hermanos.rs'],
+    ['/home/alberto/vs/nq/RESULTADOS.md', `${unix}/`, 'RESULTADOS.md'],
+    ['/home/alberto/vs/nq/./docs/a.md?v=1#L5', unix, 'docs/a.md'],
+    ['file:///home/alberto/vs/nq/examples/hermanos.rs#L10-L20', unix, 'examples/hermanos.rs'],
+    ['file:///home/yo/otro%20proyecto/docs/Mi%20informe.md', '/home/yo/otro proyecto', 'docs/Mi informe.md'],
+    ['C:\\Users\\alberto\\nq\\docs\\a.md', win, 'docs/a.md'],
+    ['file:///c:/Users/alberto/nq/docs/a.md#L3', win, 'docs/a.md'],
+    ['file:///c:/a.md', 'C:\\', 'a.md'],
+    // Bordes y rechazos: prefijo hermano, raíz del proyecto, traversal, fuera del proyecto, host remoto y web.
+    ['/home/alberto/vs/nq-extra/RESULTADOS.md', unix, null],
+    ['/home/alberto/vs/nq', unix, null],
+    ['/home/alberto/vs/nq/', unix, null],
+    ['/home/alberto/vs/nq/../zerochat/AGENTS.md', unix, null],
+    ['../zerochat/AGENTS.md', unix, null],
+    ['/etc/passwd', unix, null],
+    ['file:///etc/passwd', unix, null],
+    ['file://evil.test/home/alberto/vs/nq/a.md', unix, null],
+    ['file:////evil.test/share/a.md', unix, null],
+    ['C:/Users/alberto/otro/a.md', win, null],
+    ['/home/alberto/vs/nq/RESULTADOS.md', '', null],
+    ['https://example.org/a.md', unix, null],
+    ['//example.org/a.md', unix, null],
+    ['mailto:a@example.org', unix, null],
+    ['#seccion', unix, null],
+    ['?q=1', unix, null]
+  ];
+  for (const [href, projectDir, expected] of cases) {
+    assert.strictEqual(ChatUtils.resolveProjectLinkPath(href, projectDir), expected, `${href} (${projectDir})`);
   }
 });

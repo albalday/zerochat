@@ -21,3 +21,10 @@
 ## M130 Estado de normas por proyecto sin recomprobaciones: closed 2026-12-31
 
 ## M131 Un mensaje en espera en el compositor: closed 2026-12-31
+
+## M132 Enlaces absolutos y file:// del proyecto al visor
+
+Goal: Abrir ficheros del proyecto desde enlaces Markdown con ruta absoluta o `file:///` dentro de la carpeta de la conversación, además de las rutas relativas.
+Done when: Las rutas absolutas y `file:///` bajo el proyecto de la conversación abren el visor, las rutas fuera del proyecto o con host remoto no se interceptan y los enlaces web conservan su navegación habitual.
+- [x] M132-T1 Resolver rutas absolutas y `file:///` del proyecto en enlaces del chat y añadir pruebas unitarias y de navegador (2026-12-31)
+

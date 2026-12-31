@@ -655,23 +655,19 @@
     elements.messagesList.addEventListener('click', event => {
       // href como atributo conserva la ruta original, sin la URL base de la interfaz.
       const href = event.target.closest('.agentic-turn-block a[href]')?.getAttribute('href');
-      if (!href || event.defaultPrevented || Utils.hasUrlScheme(href) || /^[\\/?#]/.test(href)) return;
+      if (!href || event.defaultPrevented) return;
       const state = resolveDep('ChatState', './state.js');
       const { status, serverInfo } = state.get('mcp');
       if (status !== 'connected' || !serverInfo?.cwd) return;
-      event.preventDefault();
       const session = state.getSession();
       const target = session ? getMCP().directoryOfProject(session.project) : serverInfo.cwd;
+      const relPath = Utils.resolveProjectLinkPath(href, target);
+      if (!relPath) return;
+      event.preventDefault();
       if (!target) {
         return getDialogs().alert(t('files_error_project_changed'), { type: 'error' });
       }
-      let path = href.split(/[?#]/, 1)[0];
-      try {
-        path = decodeURIComponent(path);
-      } catch {
-        // Un % literal también puede formar parte del nombre.
-      }
-      openFileEntry(elements, path.replace(/^(?:\.\/)+/, ''), projectFileRequest(serverInfo.cwd, target));
+      openFileEntry(elements, relPath, projectFileRequest(serverInfo.cwd, target));
     });
     elements.btnProject.addEventListener('click', () => {
       if (modal.open) return;

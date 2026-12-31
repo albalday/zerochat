@@ -60,7 +60,7 @@ async function openFilesTab(handle) {
 describe('Browser UI - pestaña Ficheros del panel de proyecto', { concurrency: 2 }, () => {
   after(closeGlobalBrowser);
 
-  test('Los enlaces relativos del chat abren el fichero del proyecto de la conversación', async () => {
+  test('Los enlaces del chat a ficheros del proyecto abren el visor de la conversación', async () => {
     const files = await openFilesTab(method => method === 'zerochat/files/list'
       ? { path: '', entries: [], total: 0 }
       : { text: 'Informe', sha256: 'abc' });
@@ -72,16 +72,29 @@ describe('Browser UI - pestaña Ficheros del panel de proyecto', { concurrency: 
         window.ChatState.set('sessions', { activeId: session.id, list: [session] });
         const ui = window.ChatUIConversation;
         const block = ui.createAssistantBlock(document.getElementById('messages-list'));
-        ui.renderAssistantBlock(block, '[Informe](./docs/Mi%20informe.md#L2) [Web](https://example.org/a.md)');
+        ui.renderAssistantBlock(
+          block,
+          '[Informe](./docs/Mi%20informe.md#L2) [Abs](/home/yo/otro%20proyecto/examples/hermanos.rs) [File](file:///home/yo/otro%20proyecto/RESULTADOS.md#L10) [Web](https://example.org/a.md)'
+        );
       });
-      const [popup] = await Promise.all([page.waitForEvent('popup'), page.click('.agentic-turn-block a:first-child')]);
-      await popup.waitForFunction(() => document.getElementById('tv-content')?.textContent === 'Informe');
-      assert.deepEqual(files.calls.at(-1), {
-        method: 'zerochat/files/read',
-        params: { path: 'docs/Mi informe.md' },
-        headers: { 'X-ZeroChat-Project': encodeURIComponent('/home/yo/otro proyecto') }
-      });
-      await popup.close();
+      const expectedHeader = { 'X-ZeroChat-Project': encodeURIComponent('/home/yo/otro proyecto') };
+      for (const [index, expectedPath] of [
+        [1, 'docs/Mi informe.md'],
+        [2, 'examples/hermanos.rs'],
+        [3, 'RESULTADOS.md']
+      ]) {
+        const [popup] = await Promise.all([
+          page.waitForEvent('popup'),
+          page.click(`.agentic-turn-block a:nth-child(${index})`)
+        ]);
+        await popup.waitForFunction(() => document.getElementById('tv-content')?.textContent === 'Informe');
+        assert.deepEqual(files.calls.at(-1), {
+          method: 'zerochat/files/read',
+          params: { path: expectedPath },
+          headers: expectedHeader
+        });
+        await popup.close();
+      }
       await page.context().route('https://example.org/a.md', route => route.fulfill({ body: 'Web' }));
       const [web] = await Promise.all([page.waitForEvent('popup'), page.click('.agentic-turn-block a:last-child')]);
       await web.waitForURL('https://example.org/a.md');

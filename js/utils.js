@@ -31,6 +31,8 @@
   }
 
   const hasUrlScheme = url => /^[a-z][a-z0-9+.-]*:/i.test(url);
+  const isWindowsDrivePath = url => /^[a-z]:[\\/]/i.test(url);
+  const isLocalFileUrl = url => /^file:\/\/\/(?!\/)/i.test(url);
 
   /**
    * Valida una URL no confiable para un href y la devuelve sin escapar, o '' si no es apta. Quita antes los
@@ -40,8 +42,46 @@
     if (!rawUrl || typeof rawUrl !== 'string') return '';
     const cleaned = rawUrl.replace(/[\u0000-\u001F\u007F]/g, '').trim();
     if (/^(?:https?:\/\/|mailto:|tel:)/i.test(cleaned)) return cleaned;
+    if (isLocalFileUrl(cleaned) || isWindowsDrivePath(cleaned)) return cleaned;
     if (cleaned && !hasUrlScheme(cleaned) && !/^[\\/]{2}/.test(cleaned)) return cleaned;
     return '';
+  }
+
+  /**
+   * Resuelve el href de un enlace del chat a una ruta relativa dentro de `projectDir`, o null si es un enlace web,
+   * un ancla/consulta o una ruta absoluta fuera del proyecto. Acepta rutas relativas, absolutas del proyecto y file:///.
+   */
+  function resolveProjectLinkPath(href, projectDir) {
+    if (!href || typeof href !== 'string' || /^[?#]/.test(href)) return null;
+    const raw = href.split(/[?#]/, 1)[0].trim();
+    if (!raw || /^[\\/]{2}/.test(raw)) return null;
+    const fromFileUrl = isLocalFileUrl(raw);
+    if (!fromFileUrl && hasUrlScheme(raw) && !isWindowsDrivePath(raw)) return null;
+    let decoded = fromFileUrl ? raw.replace(/^file:\/\//i, '') : raw;
+    try {
+      decoded = decodeURIComponent(decoded);
+    } catch {
+      // Un % literal también puede formar parte del nombre.
+    }
+    if (fromFileUrl && /^\/[a-z]:[\\/]/i.test(decoded)) decoded = decoded.slice(1);
+    const normalized = decoded.replace(/\\/g, '/').replace(/\/+/g, '/');
+    const isAbsolute = normalized.startsWith('/') || isWindowsDrivePath(normalized);
+    let relativePath;
+    if (isAbsolute) {
+      if (!projectDir || typeof projectDir !== 'string') return null;
+      const root = projectDir.replace(/\\/g, '/').replace(/\/+/g, '/').replace(/(?!^)\/+$/, '');
+      const prefix = root.endsWith('/') ? root : `${root}/`;
+      const matches = isWindowsDrivePath(prefix)
+        ? normalized.toLowerCase().startsWith(prefix.toLowerCase())
+        : normalized.startsWith(prefix);
+      if (!matches) return null;
+      relativePath = normalized.slice(prefix.length);
+    } else {
+      relativePath = normalized;
+    }
+    relativePath = relativePath.replace(/^(?:\.\/)+/, '');
+    if (!relativePath || relativePath.split('/').some(part => !part || part === '.' || part === '..')) return null;
+    return relativePath;
   }
 
   /** Normaliza una URL no confiable para usarla en un atributo href. */
@@ -636,8 +676,8 @@
   const api = {
     escapeHtml,
     sanitizeUrl,
-    hasUrlScheme,
     validateLinkUrl,
+    resolveProjectLinkPath,
     sanitizeImageUrl,
     IMAGE_MIME_TYPES,
     SAFE_IMAGE_MIME_TYPES,
