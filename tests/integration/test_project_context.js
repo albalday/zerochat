@@ -46,9 +46,15 @@ function createHarness({ config = {}, connected = true, cwd = '/repo', files = {
   ChatState.setProjectContext({ cwd: '', status: 'disabled' });
   mock.method(ChatConfig, 'getActive', () => ({ projectMode: true, ...config }));
   const calls = [];
+  const makeTool = name => new AgentCore.Tool({
+    definition: { name, description: name },
+    category: 'mcp',
+    isAvailable: () => MCP.localToolsAvailable(),
+    execute: async () => ({})
+  });
   mock.method(AgentCore.registry, 'getTool', name => {
-    if (readTool && name === 'read_file') return { name: 'read_file', isAvailable: () => true };
-    if (writeTool && name === 'write_file') return { name: 'write_file', isAvailable: () => true };
+    if (readTool && name === 'read_file') return makeTool('read_file');
+    if (writeTool && name === 'write_file') return makeTool('write_file');
     return null;
   });
   const decide = authorize || (() => (approval ? 'ask' : 'allow'));
@@ -118,6 +124,10 @@ test('ProjectContext - applySnapshot fija el estado sin peticiones y refresh rel
   assert.equal(fromSnapshot.calls.length, 0);
   assert.equal(fromSnapshot.state.get('project').status, 'ready');
   assert.equal(ProjectContext.buildPromptBlock(fromSnapshot.state.get('project')), block);
+
+  // Sin instantánea del servidor (null), queda unavailable y nunca pinta falso estado de error.
+  fromSnapshot.context.applySnapshot('/repo', null);
+  assert.equal(fromSnapshot.state.get('project').status, 'unavailable');
 });
 
 test('ProjectContext.refresh - si la lectura de state.md falla, es denegada o queda unavailable, no publica estado listo', async (t) => {
@@ -149,7 +159,12 @@ test('ProjectContext.refresh - si la lectura de state.md falla, es denegada o qu
 
   // Unavailable si el servidor deja de ofrecer read_file durante la petición.
   let readToolQueries = 0;
-  const toolDynamic = { name: 'read_file', isAvailable: () => true };
+  const toolDynamic = new AgentCore.Tool({
+    definition: { name: 'read_file', description: 'read_file' },
+    category: 'mcp',
+    isAvailable: () => true,
+    execute: async () => ({})
+  });
   const harnessUnavail = createHarness({
     files: {
       '/repo/.zerochat/task.py': 'helper',
@@ -186,6 +201,10 @@ test('ProjectContext.readTurnProjectContext - lee el bloque del turno sin altera
     assert.equal(context.turnContext({ projectMode: true }, foreignTurn).projectContext, null);
 
     state.set('sessions', { activeId: 'local-chat', list: [{ id: 'local-chat', project: '/repo' }] });
+    const disabledReadTurn = await context.readTurnProjectContext({ projectMode: true, enabledTools: { read_file: false } });
+    assert.equal(disabledReadTurn, null);
+    assert.equal(calls.length, 0, 'Con read_file desactivada en el proyecto no hace petición RPC');
+
     const localTurn = await context.readTurnProjectContext({ projectMode: true });
     assert.equal(calls.length, 1);
     assert.equal(localTurn.block, 'Bloque devuelto por el servidor');
@@ -193,6 +212,17 @@ test('ProjectContext.readTurnProjectContext - lee el bloque del turno sin altera
   } finally {
     state.set('sessions', sessions);
   }
+
+  // Aprobar un reto en tarjeta propaga projectContext al estado de la carpeta.
+  let propagated = null;
+  ToolSecurity.manager.setMcpClient({
+    async request(method) {
+      assert.equal(method, 'zerochat/security/authorize');
+      return { authorized: true, policies: {}, projectContext: { status: 'ok', block: 'Desbloqueado' } };
+    }
+  }, { onProjectContext: ctx => { propagated = ctx; } });
+  await ToolSecurity.manager.authorizeChallenge('ch_1', { decision: 'allow_always', directoryRule: 'RWX:./**' });
+  assert.deepEqual(propagated, { status: 'ok', block: 'Desbloqueado' });
 });
 
 test('ProjectContext.refresh - solo publica el resultado de la llamada más reciente', async () => {

@@ -889,6 +889,7 @@ class ChallengeTest(HandlerTestCase):
         res, err = self.authorize(cid, "allow_once")
         self.assertIsNone(err)
         self.assertTrue(res["authorized"])
+        self.assertEqual(res["projectContext"], {"status": "denied"})
         res, err = self.authorize(cid, "allow_once")
         self.assertIsNone(res)
         self.assertEqual(err["code"], -32002)

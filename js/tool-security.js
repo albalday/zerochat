@@ -127,6 +127,7 @@
       };
       const result = await client.request('zerochat/security/authorize', params, options.signal ? { signal: options.signal } : undefined);
       this.applyPolicies(result?.policies);
+      if (result?.projectContext) this.onProjectContext?.(result.projectContext);
       return result;
     }
 

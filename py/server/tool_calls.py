@@ -287,7 +287,12 @@ def _authorize(params: dict, ctx: SecurityContext) -> RpcOutcome:
     exec_res, exec_err, tool_err = execute_tool(t_origin, ch["toolName"], with_job_key(t_args, ch.get("jobKey")), ctx, ch.get("conversationId") or "")
     if exec_err:
         return None, exec_err, tool_err
-    return {"authorized": True, "result": exec_res, "policies": ACCESS_CONTROLLER.export_state(ctx)}, None, tool_err
+    return {
+        "authorized": True,
+        "result": exec_res,
+        "policies": ACCESS_CONTROLLER.export_state(ctx),
+        "projectContext": read_project_context(ctx),
+    }, None, tool_err
 
 
 def evaluate_project_write(ctx: SecurityContext, conversation_id: str | None = None) -> tuple[str, dict, object]:

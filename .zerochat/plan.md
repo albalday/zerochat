@@ -26,6 +26,7 @@ Done when: projectMode persiste por proyecto en project_environments para interf
 - [x] M130-T2 Mover projectMode de preferencia global a entorno de proyecto en ChatConfig y en el interruptor del panel (2026-12-31)
 - [x] M130-T3 Fijar el estado del proyecto al abrir carpeta y separar la lectura fresca del bloque por turno sin recomprobaciones (2026-12-31)
 - [x] M130-T4 Actualizar pruebas de unidad, integración y navegador y sincronizar la documentación de subsistemas (2026-12-31)
+- [x] M130-T5 Corregir estado sin instantánea, fin de inicialización en servidor/CLI, propagación en authorize, reversión en toggle y ayuda bilingüe (2026-12-31)
 
 ## M131 Un mensaje en espera en el compositor
 

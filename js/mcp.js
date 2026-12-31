@@ -606,9 +606,14 @@
       if (Array.isArray(res.projectEnvironment?.serverRagBranches)) {
         Config.updateRuntime({ serverRagBranches: res.projectEnvironment.serverRagBranches });
       }
+      if (typeof res.projectEnvironment?.projectMode === 'boolean') {
+        Config.updateRuntime({ projectMode: res.projectEnvironment.projectMode });
+      }
       if (res.skills) this.recordSkills(directoryOfProject(project), res.skills);
       if (res.projectContext) {
-        getProjectContext().applySnapshot(directoryOfProject(project), res.projectContext);
+        getProjectContext().applySnapshot(directoryOfProject(project), res.projectContext, {
+          projectMode: res.projectEnvironment?.projectMode
+        });
       }
       return Config.backupProjectEnvironment(project, res.projectEnvironment);
     }

@@ -35,7 +35,13 @@ test('ProjectContext.refreshSkills y ChatEngine - refresca con o sin projectMode
   const prevMcp = State.get('mcp');
   const prevConfig = Config.getActive();
   let readEnabled = true;
-  const fakeReadTool = { name: 'read_file', category: 'mcp', metadata: { mcpServerId: MCP.LOCAL_SERVER_ID }, isAvailable: () => readEnabled };
+  const fakeReadTool = new AgentCore.Tool({
+    definition: { name: 'read_file', description: 'read_file' },
+    category: 'mcp',
+    metadata: { mcpServerId: MCP.LOCAL_SERVER_ID },
+    isAvailable: () => readEnabled,
+    execute: async () => ({})
+  });
   let rpcCalls = 0;
 
   t.after(() => {

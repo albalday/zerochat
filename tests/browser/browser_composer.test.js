@@ -58,6 +58,14 @@ test('Browser UI - el modo proyecto se activa desde el diálogo de proyecto de l
     assert.equal(await page.locator('#btn-project').getAttribute('data-project-indicator'), null, 'Desactivado no hay indicador');
     assert.equal((await welcome()).text, await expectedWelcome('welcome_project', 'welcome_project_mode_off'));
 
+    // Un fallo al guardar en el entorno del proyecto revierte el interruptor y la configuración.
+    await page.evaluate(() => {
+      window.ChatMCP.manager.saveProjectEnvironment = async () => { throw new Error('save failed'); };
+    });
+    await page.locator('#project-mode-panel .switch').click();
+    await page.waitForFunction(() => window.ChatConfig.getActive().projectMode === false);
+    assert.equal(await page.locator('#chk-project-mode').isChecked(), false, 'El interruptor se revierte al fallar el guardado');
+
     // Si la conexión cae con el diálogo abierto, el panel lo dice y el interruptor no se puede tocar.
     await page.evaluate(() => window.ChatProjectContext.applySnapshot('', null));
     assert.equal(await page.locator('.project-mode-status').getAttribute('data-project-status'), 'offline');
@@ -74,6 +82,18 @@ test('Browser UI - el modo proyecto se activa desde el diálogo de proyecto de l
     }));
     assert.match(missing.text, /repo/);
     assert.deepEqual(missing.actions, [], 'Sin herramientas de escritura no se ofrece inicializar');
+
+    // Al terminar una ejecución en servidor/CLI de la conversación activa en estado missing, comprueba si creó .zerochat/task.py.
+    await page.evaluate(() => {
+      window.__missingRefreshes = 0;
+      window.ChatProjectContext.refresh = async () => { window.__missingRefreshes += 1; return window.ChatState.get('project'); };
+      window.ChatState.set('mcp', { status: 'connected', serverInfo: { name: 'ZeroChat', cwd: '/home/u/repo' }, serverRuns: [] });
+      window.ChatState.setProjectContext({ status: 'missing', cwd: '/home/u/repo' });
+      const activeId = window.ChatState.getActiveSessionId();
+      window.ChatState.set('mcp', { serverRuns: [{ conversationId: activeId, runId: 'r1', status: 'running' }] });
+      window.ChatState.set('mcp', { serverRuns: [{ conversationId: activeId, runId: 'r1', status: 'completed' }] });
+    });
+    assert.equal(await page.evaluate(() => window.__missingRefreshes), 1, 'Refresca tras terminar run en servidor sobre proyecto missing');
 
     await page.reload({ waitUntil: 'load' });
     await waitForAppReady(page);

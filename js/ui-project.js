@@ -20,6 +20,7 @@
   const getDialogs = () => resolveDep('ChatDialogs', './ui-dialogs.js');
   const getMCP = () => resolveDep('ChatMCP', './mcp.js');
   const getProjectContext = () => resolveDep('ChatProjectContext', './project-context.js');
+  const getServerRun = () => resolveDep('ChatServerRun', './server-run.js');
   const getUIProjectPanel = () => resolveDep('ChatUIProjectPanel', './ui-project-panel.js');
 
   const getServerCwd = () => getState().get('mcp').serverInfo?.cwd || '';
@@ -70,16 +71,15 @@
       canCompact: ProjectContext.canCompact(),
       canChangeDirectory: ProjectContext.canChangeDirectory(),
       canDeleteProject: ProjectContext.canDeleteProject(),
-      busy: State.isConversationBusy()
+      busy: getServerRun().isComposerBusy()
     });
   }
 
   function createPanelHandlers({ elements, createNewSession, removeProjectSessions, refreshSessions, getChatHistory, submitComposerText }) {
-    const State = getState();
     const Config = getConfig();
     const Dialogs = getDialogs();
     const ProjectContext = getProjectContext();
-    const isBusy = () => State.isConversationBusy();
+    const isBusy = () => getServerRun().isComposerBusy();
     const startConversation = async () => {
       if (getChatHistory().some(message => message.role !== 'system')) await createNewSession();
     };
@@ -101,11 +101,16 @@
     };
 
     return {
-      toggle(enabled) {
+      async toggle(enabled) {
+        const previous = Config.getActive().projectMode === true;
         const projectMode = Boolean(enabled);
         Config.updateRuntime({ projectMode });
-        getMCP().manager.saveProjectEnvironment({ projectMode })
-          .catch(error => console.warn('[App] Could not save project mode:', error));
+        try {
+          await getMCP().manager.saveProjectEnvironment({ projectMode });
+        } catch (error) {
+          console.warn('[App] Could not save project mode:', error);
+          Config.updateRuntime({ projectMode: previous });
+        }
       },
       async selectDirectory(path) {
         try {
@@ -229,12 +234,16 @@
       }
     );
     State.subscribe('project', render);
-    // Al terminar un turno sobre un proyecto sin inicializar, comprobar si se acaba de crear .zerochat/task.py.
-    State.subscribe(state => ({ generating: state.streaming.isGenerating }), ({ generating }) => {
-      if (!generating && State.get('project').status === 'missing') refreshProjectContext();
-      // Los controles de cambio de carpeta solo están activos sin generación en curso.
-      render();
-    });
+    // Al terminar un turno (en navegador o en servidor/CLI) sobre un proyecto sin inicializar,
+    // comprobar si se acaba de crear .zerochat/task.py.
+    State.subscribe(
+      () => getServerRun().isComposerBusy(),
+      (busy, wasBusy) => {
+        if (wasBusy && !busy && State.get('project').status === 'missing') refreshProjectContext();
+        // Los controles de cambio de carpeta solo están activos sin generación en curso.
+        render();
+      }
+    );
     Config.subscribe(() => render());
     // Estado inicial coherente sin conexión y sin peticiones RPC.
     getProjectContext().applySnapshot('', null);

@@ -75,9 +75,10 @@
 
     const getTool = name => getAgentCore().registry.getTool(name);
 
-    function getAvailableTool(name) {
-      const tool = getTool(name);
-      return tool && tool.isAvailable(getConfig().getActive()) ? tool : null;
+    function getAvailableTool(name, config = getConfig().getActive()) {
+      const registry = getAgentCore().registry;
+      const tool = registry.getTool(name);
+      return tool && registry.isToolEnabledNow(tool, config) ? tool : null;
     }
 
     function getCwd() {
@@ -111,7 +112,7 @@
         projectMode,
         cwd: cleanCwd,
         noProject,
-        readAvailable: Boolean(cleanCwd) && helperRead?.status !== 'unavailable',
+        readAvailable: Boolean(cleanCwd && helperRead) && helperRead.status !== 'unavailable',
         helperRead
       });
       return publish({
@@ -151,12 +152,18 @@
         response = { status: 'error', error: error?.message || String(error) };
       }
       if (sequence !== refreshSequence || getCwd() !== cwd) return getState().get('project');
-      if (!getTool(READ_TOOL)) return publish({ cwd, status: 'unavailable', error: '', block: '' });
+      const latestConfig = getConfig().getActive();
+      const latestBase = {
+        projectMode: latestConfig.projectMode === true,
+        cwd,
+        noProject: isNoProject(cwd),
+        readAvailable: Boolean(getTool(READ_TOOL)) && latestConfig.enabledTools?.[READ_TOOL] !== false
+      };
 
-      const status = computeStatus({ ...base, helperRead: response });
+      const status = computeStatus({ ...latestBase, helperRead: response });
       if (status !== 'ready') {
         if (status === 'error') console.warn('[ProjectContext] Could not read project context:', response?.error);
-        return publish({ cwd, status, error: response?.error || '', block: '' });
+        return publish({ cwd, status, error: status === 'error' ? (response?.error || '') : '', block: '' });
       }
 
       return publish({ cwd, status, error: '', block: response.block || '' });
@@ -168,8 +175,7 @@
      */
     async function readTurnProjectContext(config, options = {}) {
       const cwd = getCwd();
-      if (!cwd || config?.projectMode !== true || isNoProject(cwd)) return null;
-      if (!resolveDep('ChatMCP', './mcp.js').localToolsAvailable()) return null;
+      if (!cwd || config?.projectMode !== true || isNoProject(cwd) || !getAvailableTool(READ_TOOL, config)) return null;
       const current = getState().get('project');
       if (current.cwd === cwd && current.status !== 'ready' && current.status !== 'disabled') return null;
       try {
