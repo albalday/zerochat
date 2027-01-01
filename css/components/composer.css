@@ -780,23 +780,14 @@
   box-shadow: var(--shadow-xs);
 }
 
-.btn-send:hover:not(:disabled) {
+.btn-send:hover {
   background-color: var(--primary-hover);
   transform: scale(1.05);
   box-shadow: var(--shadow-sm);
 }
 
-.btn-send:active:not(:disabled) {
+.btn-send:active {
   transform: scale(0.96);
-}
-
-.btn-send:disabled {
-  background-color: var(--bg-surface-subtle);
-  color: var(--text-muted);
-  border: 1px solid var(--border-color);
-  opacity: 0.6;
-  cursor: not-allowed;
-  box-shadow: none;
 }
 
 /* Botón Circular de Detención de Streaming */
@@ -812,10 +803,6 @@
 .btn-stop-stream:hover {
   background-color: var(--danger-hover);
   transform: scale(1.05);
-}
-
-#queued-message > :first-child {
-  flex-shrink: 0;
 }
 
 /* ==========================================================================

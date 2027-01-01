@@ -234,7 +234,7 @@ describe('Browser UI - ejecución en servidor', { concurrency: 2 }, () => {
       banner: document.querySelector('.server-run-banner-title')?.textContent,
       step: document.querySelector('.server-run-step')?.textContent,
       heartbeatActive: window.ChatMCP.manager.liveWatchAbort !== null,
-      sendDisabled: document.getElementById('btn-send').disabled,
+      sendHidden: document.getElementById('btn-send').hidden,
       stopVisible: !document.getElementById('btn-stop-stream').hidden,
       sidebarRunningIcon: Boolean(document.querySelector(`.sidebar-chat-item[data-session-id="${window.ChatState.get('sessions').activeId}"] .sidebar-chat-status-icon.running`))
     }));
@@ -242,7 +242,7 @@ describe('Browser UI - ejecución en servidor', { concurrency: 2 }, () => {
       banner: 'Ejecutándose en el servidor',
       step: '1',
       heartbeatActive: true,
-      sendDisabled: false,
+      sendHidden: true,
       stopVisible: true,
       sidebarRunningIcon: true
     });
@@ -250,7 +250,7 @@ describe('Browser UI - ejecución en servidor', { concurrency: 2 }, () => {
     // Permite abrir una conversación nueva mientras la primera sigue corriendo en el servidor.
     await page.fill('#user-input', 'Solo en el chat original');
     await page.press('#user-input', 'Enter');
-    assert.equal(await page.isVisible('#queued-message'), true);
+    assert.equal(await page.locator('#user-input').inputValue(), '');
     const beforeNewChat = rpcMethods.length;
     const keepsLiveWatch = await page.evaluate(async () => {
       const manager = window.ChatMCP.manager;
@@ -262,16 +262,15 @@ describe('Browser UI - ejecución en servidor', { concurrency: 2 }, () => {
     });
     assert.equal(keepsLiveWatch, true);
     await page.waitForFunction(prevId => window.ChatState.get('sessions').activeId !== prevId, activeConvId);
-    assert.equal(await page.isHidden('#queued-message'), true);
     const newSessionView = await page.evaluate(() => ({
       liveWrapper: Boolean(document.querySelector('.server-run-live-wrapper')),
-      sendDisabled: document.getElementById('btn-send').disabled,
+      sendHidden: document.getElementById('btn-send').hidden,
       stopHidden: document.getElementById('btn-stop-stream').hidden
     }));
-    assert.deepEqual(newSessionView, { liveWrapper: false, sendDisabled: false, stopHidden: true });
+    assert.deepEqual(newSessionView, { liveWrapper: false, sendHidden: false, stopHidden: true });
     assert.deepEqual(rpcMethods.slice(beforeNewChat), [], 'Crear el chat vacío no emite peticiones al backend');
 
-    // Volver a la conversación en ejecución restaura su vista en vivo y bloqueo de envío.
+    // Volver a la conversación en ejecución restaura su vista en vivo.
     await page.locator(`.sidebar-chat-item[data-session-id="${activeConvId}"]`).evaluate(el => el.click());
     await page.waitForFunction(id => window.ChatState.get('sessions').activeId === id, activeConvId);
     assert.equal(await page.locator('.server-run-live-wrapper').count(), 1);
@@ -480,9 +479,8 @@ describe('Browser UI - ejecución en servidor', { concurrency: 2 }, () => {
     await page.fill('#user-input', 'No contestar automáticamente');
     await page.press('#user-input', 'Enter');
     await finishRun('needs_input');
-    await page.locator('#queued-message').waitFor({ state: 'hidden' });
+    await page.waitForFunction(() => window.ChatState.get('messages').at(-1).content === 'needs_input');
     assert.equal(startCalls.length, 6);
-    assert.equal(await page.evaluate(() => window.ChatState.get('messages').at(-1).content), 'needs_input');
 
     // Cambiar el modo servidor durante un turno local conserva el pendiente y lo despacha al modo activo.
     await page.evaluate(() => {

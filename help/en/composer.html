@@ -29,7 +29,7 @@
       <p>The field grows as you type. Its lower bar contains attachments, reasoning (with subagents), knowledge (RAG) and context telemetry; the project and its mode are managed from the header; tools, MCP services and browser settings are configured per project in Settings.</p>
       <p>Status cards appear above the input when active: the live <strong>turn plan</strong> (<code>update_plan</code>, collapsible and allowing you to dismiss pending steps or notes while the model works), the <strong>attention notice</strong> when any server run is waiting for input or failed, and the <strong>supervision notice</strong> when viewing an agent conversation.</p>
       <p>Press Send to start a response (if <strong>Background execution</strong> is enabled in the profile selector, the turn runs on the server even if you close the tab). The Stop button cancels pending work but does not undo an edit, command or web action that has already run.</p>
-      <p>While the response is in progress, press <code>Enter</code> or <strong>Queue message</strong> to queue one message. It will be sent when the turn finishes successfully. You can select <strong>Cancel</strong> without interrupting the response. To change the message, cancel it and write another one.</p>
+      <p>While the response is in progress, press <code>Enter</code> to queue one message. It will be sent when the turn finishes successfully. If a message is already queued, anything you type stays in the composer as a draft even if you press <code>Enter</code> again.</p>
       <p>The queued message stays in memory in this tab only. It is discarded if you switch chats, reload or close the tab, or if the turn is interrupted, fails or stops for your input.</p>
     </div>
 

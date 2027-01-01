@@ -214,12 +214,6 @@
     UIComposer.autoResizeTextarea(elements);
     if (!slashCommand) UIComposer.clearAttachedFiles(elements);
     if (!window.matchMedia('(pointer: coarse)').matches) elements.userInput.focus();
-    syncComposerBusyControls();
-  }
-
-  function cancelQueuedMessage() {
-    messageQueue.cancel();
-    syncComposerBusyControls();
   }
 
   function syncComposerBusyControls() {
@@ -247,11 +241,11 @@
     UIComposer.renderPlanCard(elements, history, {
       editable: GenerationController.isGenerating() && !agent
     });
-    UIComposer.syncGenerationControls(elements, ServerRun.isComposerBusy(), Boolean(currentTurnId()), messageQueue.pending);
+    UIComposer.syncGenerationControls(elements, ServerRun.isComposerBusy());
   }
 
   function handleStopCurrentGeneration() {
-    if (messageQueue.pending) cancelQueuedMessage();
+    messageQueue.cancel();
     if (GenerationController.cancelPendingServerRun()) return;
     if (ServerRun.isActiveSessionRunning()) {
       ServerRun.cancelActive().catch(error => console.warn('[App] Could not cancel server run:', error));
@@ -296,7 +290,6 @@
   function finishQueuedTurn(sessionId, turnId, completed) {
     const queued = messageQueue.take(sessionId, turnId);
     if (!queued) return false;
-    syncComposerBusyControls();
     if (!completed || sessionId !== getCurrentSessionId() || ServerRun.isComposerBusy()
       || MessageTurns.pendingAskUserQuestion(getChatHistory()) || MessageTurns.pendingToolApproval(getChatHistory())) return false;
     TabAlert.clearDone();
@@ -479,7 +472,6 @@
 
     UIComposer.mount(elements, {
       onSendMessage: submitOrQueue,
-      onCancelQueued: cancelQueuedMessage,
       onStopGeneration: handleStopCurrentGeneration,
       getLastPrompt: () => MessageTurns.getLastUserPrompt(getChatHistory()),
       onRemovePlanItem: GenerationController.queueTurnNotice
@@ -690,7 +682,7 @@
         const activeId = getCurrentSessionId();
         const activeRun = ServerRun.getActiveRun();
         if (!isBusy() && activeRun?.status === 'running' && messageQueue.pending && activeRun.runId !== messageQueue.pending.turnId) {
-          cancelQueuedMessage();
+          messageQueue.cancel();
         }
         if (finishedIds.includes(activeId)) {
           // Esperar al usuario o fallar ya lo avisa el recuento de atención.

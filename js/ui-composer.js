@@ -205,24 +205,16 @@
     processFiles(elements, images);
   }
 
-  function syncGenerationControls(elements, isGenerating, canQueue, pending) {
-    const { btnSend, queuedMessage, queuedPreview } = elements;
-    btnSend.disabled = Boolean(pending) || (isGenerating && !canQueue);
-    btnSend.hidden = isGenerating && btnSend.disabled;
-    const label = t(canQueue ? 'btn_queue_title' : 'btn_send_title');
-    btnSend.title = label;
-    btnSend.setAttribute('aria-label', label);
-    queuedMessage.hidden = !pending;
-    queuedPreview.textContent = pending ? [pending.text.trim(), ...pending.files.map(file => file.name)].filter(Boolean).join(' · ') : '';
+  function syncGenerationControls(elements, isGenerating) {
+    elements.btnSend.hidden = isGenerating;
     elements.btnStopStream.hidden = !isGenerating;
     if (!isGenerating) clearGenerationStatus(elements.generationStatus);
   }
 
-  function mount(elements, { onSendMessage, onCancelQueued, onStopGeneration, getLastPrompt, onRemovePlanItem }) {
+  function mount(elements, { onSendMessage, onStopGeneration, getLastPrompt, onRemovePlanItem }) {
     listeners.dispose();
     const { chatForm, userInput } = elements;
 
-    listen(elements.btnCancelQueued, 'click', onCancelQueued);
     listen(chatForm, 'submit', event => {
       event.preventDefault();
       onSendMessage();
