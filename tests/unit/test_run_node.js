@@ -226,3 +226,16 @@ test('RunNode - submitComposerText devuelve errorKind model_unavailable solo sin
     { error: 'fetch failed' }
   );
 });
+
+test('RunNode - submitComposerText traduce el tope de espera de comandos al agotarse', async t => {
+  const I18n = require('../../js/i18n.js');
+  const capturedOptions = await startWithCapturedOptions(t);
+  t.mock.method(MCP.manager, 'request', async () => ({ success: true }));
+  t.mock.method(Engine, 'executeAgentTurnLoop', async () => ({ commandWaitLimit: true }));
+
+  capturedOptions.startNewSession('session_wait_limit');
+  assert.deepEqual(
+    await capturedOptions.submitComposerText('Hola'),
+    { error: I18n.t('generation_status_command_wait_limit') }
+  );
+});

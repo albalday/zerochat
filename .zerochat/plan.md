@@ -30,4 +30,5 @@ Done when: Las rutas absolutas y `file:///` bajo el proyecto de la conversación
 - [x] M132-T2 Simplify message queue UI to Enter during generation (2027-01-01)
 - [x] M132-T3 Restore queued message preview and cancellation with keyboard-only queueing (2027-01-01)
 - [x] M132-T4 Enable cancellable timer waits in server and CLI turns and report exhausted command waits accurately (2027-01-01)
+- [x] M132-T5 Fix I18n ReferenceError in run-node command wait limit error path (2027-01-01)
 

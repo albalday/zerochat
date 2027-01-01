@@ -356,7 +356,7 @@
       }
 
       if (loopResult.commandWaitLimit) {
-        return { error: I18n.t('generation_status_command_wait_limit') };
+        return { error: resolveDep('ChatI18n', './i18n.js').t('generation_status_command_wait_limit') };
       }
       if (loopResult.loopDetected) {
         return { error: 'The agent loop was stopped after repeated tool calls.' };
