@@ -99,17 +99,19 @@
         max_steps: maxSteps = null,
         max_tokens: maxTokens = null,
         project_mode: projectMode = null,
+        language,
         reasoning = null,
         subagents = false,
         is_agent_run: isAgentRun = false,
         system_prompt: agentSystemPrompt = null,
         describe_images: describeOptions = null
       } = await send('zerochat/run/prompt');
+      const activeLanguage = resolveDep('ChatI18n', './i18n.js').setLanguage(language);
       // --run-file decide si se inyectan las normas y el estado del proyecto; --prompt y --conversation, no (null).
       if (typeof projectMode === 'boolean') getConfig().updateRuntime({ projectMode });
       // «Subagentes» solo en una ejecución controladora (controller: true o un chat lanzado con «Subagentes»): ofrece las
       // herramientas del controlador que publica su servidor.
-      getConfig().updateRuntime({ sessionOnly: true, isAgentRun, agentSystemPrompt, subagents: subagents === true });
+      getConfig().updateRuntime({ sessionOnly: true, language: activeLanguage, isAgentRun, agentSystemPrompt, subagents: subagents === true });
       // El runner no tiene base de conocimiento del navegador: solo consulta las ramas del servidor del proyecto.
       getConfig().updateRuntime({ localRagActive: false });
 

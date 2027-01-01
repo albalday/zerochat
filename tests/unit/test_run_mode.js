@@ -4,6 +4,7 @@ const RunMode = require('../../js/run-mode.js');
 const MCP = require('../../js/mcp.js');
 const Profiles = require('../../js/profile-repository.js');
 const State = require('../../js/state.js');
+const I18n = require('../../js/i18n.js');
 const Config = require('../../js/config-store.js');
 const API = require('../../js/api.js');
 const ToolCards = require('../../js/tool-cards.js');
@@ -61,7 +62,7 @@ test('RunMode.start - ciclo completo: nueva conversación, límites, needs_input
         Config.updateRuntime({ apiType: 'openai', apiUrl: 'http://localhost:1234/v1', model: 'local-model' });
       },
       submitComposerText: async (text, opts) => {
-        submitted = { text, opts };
+        submitted = { text, opts, language: I18n.getLanguage() };
         for (const usage of usageUpdates) opts.onUsage(usage);
         State.replaceMessages(afterSubmitMessages);
         return submitResult;
@@ -80,6 +81,7 @@ test('RunMode.start - ciclo completo: nueva conversación, límites, needs_input
   const ok = await runScenario({
     promptPayload: {
       prompt: 'Hola',
+      language: 'en',
       profile: 'local',
       profiles: [{ id: 'p1', name: 'local', settings: {} }],
       export: 'md',
@@ -95,6 +97,8 @@ test('RunMode.start - ciclo completo: nueva conversación, límites, needs_input
       { modelCalls: 2, promptTokens: 250, completionTokens: 45, cachedTokens: 90, reasoningTokens: 5, estimated: false }
     ]
   });
+  assert.equal(ok.submitted.language, 'en');
+  assert.equal(Config.getActive().language, 'en');
   assert.equal(ok.startedNew, 'session_nueva_1');
   assert.equal(ok.activated, 'p1');
   assert.equal(ok.submitted.opts.maxSteps, 5);
@@ -120,6 +124,7 @@ test('RunMode.start - ciclo completo: nueva conversación, límites, needs_input
     submitResult: { limit: 'steps' },
     afterSubmitMessages: [{ role: 'user', content: 'Lee' }, { role: 'tool', content: '{}' }]
   });
+  assert.equal(limit.submitted.language, 'es');
   assert.deepEqual(limit.calls.find(c => c.method === 'zerochat/run/result')?.params, { run_id: 'run_test_id_123456', limit: 'steps' });
   assert.equal(Config.getActive().projectMode, true);
   assert.equal(Config.getActive().subagents, true);

@@ -9191,6 +9191,7 @@ RUN_EXPORT_MAX_BODY_BYTES = 64 * 1024 * 1024
 # Marca que pasa start_server_run al hijo de una conversación interactiva cuando «Subagentes» está encendido.
 ZEROCHAT_RUN_SUBAGENTS_ENV = "ZEROCHAT_RUN_SUBAGENTS"
 # Nivel de razonamiento que pasa start_server_run al hijo de un chat en servidor.
+ZEROCHAT_RUN_LANGUAGE_ENV = "ZEROCHAT_RUN_LANGUAGE"
 ZEROCHAT_RUN_REASONING_ENV = "ZEROCHAT_RUN_REASONING"
 # Aprobación explícita en el modal de la interfaz para que agy escriba en el proyecto sin regla W.
 ZEROCHAT_RUN_CHAT_ENV = "ZEROCHAT_RUN_CHAT"
@@ -9333,6 +9334,7 @@ class RunSession(ControllerState):
                  semaphore: str | None = None, semaphore_timeout_seconds: int | None = None,
                  notify: str = "never"):
         super().__init__()
+        self.language = os.environ.pop(ZEROCHAT_RUN_LANGUAGE_ENV, None)
         env_run_id = os.environ.get("ZEROCHAT_RUN_ID", "").strip()
         self.run_id = run_id.strip() if (run_id and isinstance(run_id, str) and run_id.strip()) else (env_run_id or secrets.token_urlsafe(24))
         self.conversation_id = conversation_id
@@ -14602,6 +14604,8 @@ def start_server_run(params: dict) -> dict:
         env["ZEROCHAT_RUN_SECURITY"] = json.dumps(tool_security, ensure_ascii=False)
     is_chat = not conv.get("agent")
     env[ZEROCHAT_RUN_CHAT_ENV] = "1"
+    language = params.get("language")
+    _set_run_flag(env, ZEROCHAT_RUN_LANGUAGE_ENV, language if isinstance(language, str) and re.fullmatch("[a-z]{2}", language) else None)
     _set_run_flag(env, ZEROCHAT_RUN_SUBAGENTS_ENV, "1" if subagents and is_chat else None)
     _set_run_flag(env, ZEROCHAT_RUN_REASONING_ENV, reasoning if reasoning and is_chat else None)
     _set_run_flag(env, ZEROCHAT_RUN_PROJECT_WRITE_ENV, "1" if allow_project_write else None)
@@ -14820,7 +14824,7 @@ def _rpc_prompt(params: dict, session: RunSession) -> RpcOutcome:
                        # El listado no lleva API keys; la del que active la pide con zerochat/run/profile.
                        "profiles": list_general_profiles(),
                        "export": export_format, "max_steps": session.max_steps, "max_tokens": session.max_tokens, "project_mode": session.project_mode,
-                       "reasoning": session.reasoning, "subagents": session.controller,
+                       "language": session.language, "reasoning": session.reasoning, "subagents": session.controller,
                        "is_agent_run": session.is_agent_run, "system_prompt": session.system_data_prompt,
                        "describe_images": session.describe_images})
 

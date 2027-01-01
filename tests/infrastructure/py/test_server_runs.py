@@ -1780,6 +1780,7 @@ class ServerRunsInfrastructureTest(unittest.TestCase):
                 "conversation_id": "conv_val",
                 "profile": "valid-profile",
                 "prompt": "Genera reporte",
+                "language": "en",
                 "tool_security": {"directoryRules": ["R:/test"]},
                 "subagents": True
             })
@@ -1811,8 +1812,11 @@ class ServerRunsInfrastructureTest(unittest.TestCase):
             self.assertNotIn(zerochat.ZEROCHAT_RUN_SUBAGENTS_ENV, mock_popen.call_args.kwargs["env"])
             zerochat.delete_run_state("conv_agente_srv")
             # Con «Subagentes», solo una ejecución interactiva (sin agent ni --run-file) es controladora y entrega subagents=True.
-            interactive = zerochat.RunSession(conversation_id="conv_val", subagents=True)
-            self.assertEqual((interactive.controller, zerochat._rpc_prompt({}, interactive)[0]["subagents"]), (True, True))
+            with mock.patch.dict(os.environ, {zerochat.ZEROCHAT_RUN_LANGUAGE_ENV: env[zerochat.ZEROCHAT_RUN_LANGUAGE_ENV]}):
+                interactive = zerochat.RunSession(conversation_id="conv_val", subagents=True)
+            payload = zerochat._rpc_prompt({}, interactive)[0]
+            self.assertEqual(payload["language"], "en")
+            self.assertEqual((interactive.controller, payload["subagents"]), (True, True))
             agent_run = zerochat.RunSession("H", agent="diario", track_run=True, subagents=True)
             self.assertEqual((agent_run.controller, zerochat._rpc_prompt({}, agent_run)[0]["subagents"]), (False, False))
 

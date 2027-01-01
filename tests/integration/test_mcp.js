@@ -775,6 +775,7 @@ test('MCP - buildCommandNotes redacta en inglés los comandos en segundo plano t
 });
 
 test('MCP - startServerRun, cancelServerRun y readLiveState', async () => {
+  const previousConfig = ChatState.get('config');
   const previousMcp = ChatState.get('mcp');
   const previousSessions = ChatState.get('sessions');
   const manager = new MCP.McpManager();
@@ -813,12 +814,14 @@ test('MCP - startServerRun, cancelServerRun y readLiveState', async () => {
     ChatState.set('mcp', { ...previousMcp, status: 'connected', serverRuns: [] });
     ChatState.set('sessions', { activeId: 'conv_srv_1', list: [] });
 
+    ChatState.set('config', { ...previousConfig, language: 'en' });
     // 1. startServerRun publica el estado 'running' y activa el seguimiento de latido sin temporizador de 2 s
     const started = await manager.startServerRun({
       conversationId: 'conv_srv_1',
       profile: 'Server',
       toolSecurity: { allowAll: false }
     });
+    assert.equal(calls[0].params.language, 'en');
     assert.equal(started.run_id, 'run_srv_1');
     assert.deepEqual(ChatState.get('mcp').serverRuns, [
       { conversationId: 'conv_srv_1', runId: 'run_srv_1', status: 'running' }
@@ -865,6 +868,7 @@ test('MCP - startServerRun, cancelServerRun y readLiveState', async () => {
     assert.equal(manager.liveStateRev, 'rev_3');
     assert.notEqual(manager.liveWatchAbort, null);
   } finally {
+    ChatState.set('config', previousConfig);
     manager.setLiveStateWatch(false);
     assert.equal(manager.liveWatchAbort, null);
     ChatState.set('mcp', previousMcp);

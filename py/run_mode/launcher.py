@@ -5,6 +5,7 @@ from __future__ import annotations
 import contextlib
 import json
 import os
+import re
 import secrets
 import sqlite3
 import subprocess
@@ -39,6 +40,7 @@ from storage.db import (
 )
 from run_mode.state import (
     ZEROCHAT_RUN_CHAT_ENV,
+    ZEROCHAT_RUN_LANGUAGE_ENV,
     ZEROCHAT_RUN_PROJECT_WRITE_ENV,
     ZEROCHAT_RUN_REASONING_ENV,
     ZEROCHAT_RUN_SUBAGENTS_ENV,
@@ -248,6 +250,8 @@ def start_server_run(params: dict) -> dict:
         env["ZEROCHAT_RUN_SECURITY"] = json.dumps(tool_security, ensure_ascii=False)
     is_chat = not conv.get("agent")
     env[ZEROCHAT_RUN_CHAT_ENV] = "1"
+    language = params.get("language")
+    _set_run_flag(env, ZEROCHAT_RUN_LANGUAGE_ENV, language if isinstance(language, str) and re.fullmatch("[a-z]{2}", language) else None)
     _set_run_flag(env, ZEROCHAT_RUN_SUBAGENTS_ENV, "1" if subagents and is_chat else None)
     _set_run_flag(env, ZEROCHAT_RUN_REASONING_ENV, reasoning if reasoning and is_chat else None)
     _set_run_flag(env, ZEROCHAT_RUN_PROJECT_WRITE_ENV, "1" if allow_project_write else None)

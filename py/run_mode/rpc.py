@@ -67,7 +67,7 @@ def _rpc_prompt(params: dict, session: RunSession) -> RpcOutcome:
                        # El listado no lleva API keys; la del que active la pide con zerochat/run/profile.
                        "profiles": list_general_profiles(),
                        "export": export_format, "max_steps": session.max_steps, "max_tokens": session.max_tokens, "project_mode": session.project_mode,
-                       "reasoning": session.reasoning, "subagents": session.controller,
+                       "language": session.language, "reasoning": session.reasoning, "subagents": session.controller,
                        "is_agent_run": session.is_agent_run, "system_prompt": session.system_data_prompt,
                        "describe_images": session.describe_images})
 

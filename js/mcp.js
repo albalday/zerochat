@@ -1338,6 +1338,7 @@
       const params = {
         conversation_id: conversationId,
         profile,
+        language: getConfig().getActive().language,
         ...(prompt ? { prompt } : {}),
         ...(toolSecurity ? { tool_security: toolSecurity } : {}),
         ...(subagents === true ? { subagents: true } : {}),

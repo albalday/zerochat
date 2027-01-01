@@ -48,6 +48,7 @@ RUN_EXPORT_MAX_BODY_BYTES = 64 * 1024 * 1024
 # Marca que pasa start_server_run al hijo de una conversación interactiva cuando «Subagentes» está encendido.
 ZEROCHAT_RUN_SUBAGENTS_ENV = "ZEROCHAT_RUN_SUBAGENTS"
 # Nivel de razonamiento que pasa start_server_run al hijo de un chat en servidor.
+ZEROCHAT_RUN_LANGUAGE_ENV = "ZEROCHAT_RUN_LANGUAGE"
 ZEROCHAT_RUN_REASONING_ENV = "ZEROCHAT_RUN_REASONING"
 # Aprobación explícita en el modal de la interfaz para que agy escriba en el proyecto sin regla W.
 ZEROCHAT_RUN_CHAT_ENV = "ZEROCHAT_RUN_CHAT"
@@ -190,6 +191,7 @@ class RunSession(ControllerState):
                  semaphore: str | None = None, semaphore_timeout_seconds: int | None = None,
                  notify: str = "never"):
         super().__init__()
+        self.language = os.environ.pop(ZEROCHAT_RUN_LANGUAGE_ENV, None)
         env_run_id = os.environ.get("ZEROCHAT_RUN_ID", "").strip()
         self.run_id = run_id.strip() if (run_id and isinstance(run_id, str) and run_id.strip()) else (env_run_id or secrets.token_urlsafe(24))
         self.conversation_id = conversation_id
