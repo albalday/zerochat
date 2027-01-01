@@ -657,6 +657,7 @@
         createMessageId = kind => createId(`msg_${kind}`),
         // Aviso que cierra el turno al detectar un bucle; lo redacta quien lanza el agente.
         loopNotice = '',
+        commandWaitLimitNotice = '',
         // Llamadas al modelo de este turno como mucho (maxSteps de --run-file); null, sin tope.
         maxSteps = null,
         // Tokens acumulados (prompt + completion) de este turno como mucho (maxTokens de --run-file); null, sin tope.
@@ -901,8 +902,8 @@
           });
           toolCallCount += batch.results.length;
           if (batch.waitLimit && !batch.results.length) {
-            status = 'loop_detected';
-            finish(status, [text, loopNotice].filter(Boolean).join('\n\n'), step.stats);
+            status = 'command_wait_limit';
+            finish(status, [text, commandWaitLimitNotice].filter(Boolean).join('\n\n'), step.stats);
             break;
           }
 
@@ -928,8 +929,8 @@
           // Una herramienta puede ceder el turno al usuario (ask_user) o requerir aprobación interactiva:
           // el bucle termina y la respuesta del usuario llega como el siguiente mensaje.
           if (batch.waitLimit) {
-            status = 'loop_detected';
-            finish(status, loopNotice);
+            status = 'command_wait_limit';
+            finish(status, commandWaitLimitNotice);
             break;
           }
           if (batch.results.some(endsTurn)) break;
@@ -944,7 +945,7 @@
         lastAssistantMsg.stats = { ...(lastAssistantMsg.stats || {}), turnSec: wallSec };
       }
 
-      // `status`: completed, loop_detected, step_limit, token_limit, cancelled o error (con `error`).
+      // `status`: completed, loop_detected, command_wait_limit, step_limit, token_limit, cancelled o error (con `error`).
       return {
         status,
         finalText,

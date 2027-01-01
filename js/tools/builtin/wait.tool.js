@@ -1,7 +1,6 @@
 /**
  * Herramienta nativa wait: espera unos segundos o hasta una hora local y devuelve el turno al modelo.
- * Es una espera optimista del navegador: solo dura mientras el chat siga abierto, se corta con «Detener»
- * y no existe en las ejecuciones sin interfaz (--prompt y ejecución en servidor).
+ * La espera se cancela con el turno y dura mientras siga activa la ejecución que la inició.
  */
 (function (root, factory) {
   if (typeof exports === 'object' && typeof module !== 'undefined') module.exports = factory(require('../../utils.js'), require('../../i18n.js'), require('../../icons.js'));
@@ -102,7 +101,7 @@
   return {
     definition: {
       name: 'wait',
-      description: 'Wait before going on: a number of seconds or until a local time (at most 24 h), only while the user keeps the chat open; the user can stop it. When it ends, carry on with what you were doing. To wait for a command started with run_command, use check_command(job_id, wait_seconds) instead: it returns as soon as the command ends.',
+      description: 'Use this timer when the user asks you to wait for a duration or until a local time (at most 24 h). Continue when it ends. The timer is cancelled if the turn stops. To wait for a running command, use check_command(job_id, wait_seconds).',
       parameters: {
         type: 'object',
         properties: {

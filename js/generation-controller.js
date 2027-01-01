@@ -421,7 +421,10 @@
         return { error: 'The generation was cancelled.' };
       }
 
-      if (loopResult.loopDetected) {
+      if (loopResult.commandWaitLimit) {
+        Debug.setStatus('error', t('generation_status_command_wait_limit'));
+        Debug.addLog('error', t('agent_command_wait_limit_notice'));
+      } else if (loopResult.loopDetected) {
         Debug.setStatus('error', t('debug_status_loop_detected'));
         Debug.addLog('error', t('agent_loop_warning_notice'));
       } else if (loopResult.error) {
@@ -461,6 +464,7 @@
       }
       actions.hidden = false;
       UIConversation.bindMessageCopy(btnCopy, () => loopResult.accumulatedMarkdown || loopResult.finalAssistantText || '');
+      if (loopResult.commandWaitLimit) return { error: t('generation_status_command_wait_limit') };
       if (loopResult.loopDetected) return { error: 'The agent loop was stopped after repeated tool calls.' };
       const completed = !currentAbortController.signal.aborted && !loopResult.truncated && !loopResult.stepLimit && !loopResult.tokenLimit;
       return { text: loopResult.finalAssistantText, completed };

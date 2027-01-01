@@ -121,20 +121,7 @@
     globalThis.ChatRagService = require('./rag-service.js');
     globalThis.ChatBuiltinKnowledgeTools = require('./tools/builtin/knowledge.tools.js');
 
-    const disabledTools = [
-      // Esperar sin nadie delante no tiene sentido: es una espera optimista del chat abierto.
-      { globalName: 'ChatBuiltinWaitTool', name: 'wait' }
-    ];
-    for (const { globalName, name } of disabledTools) {
-      if (!globalThis[globalName]) {
-        globalThis[globalName] = {
-          definition: { name, description: '' },
-          isAvailable: () => false,
-          settings: { showInSettings: false },
-          execute: async () => ({ error: 'Tool not supported in headless environment' })
-        };
-      }
-    }
+    globalThis.ChatBuiltinWaitTool = require('./tools/builtin/wait.tool.js');
 
     if (!globalThis.ChatSandbox) {
       globalThis.ChatSandboxNodeScript = require('./sandbox-node-script.js');
@@ -368,6 +355,9 @@
         await sessionManager.saveActiveConversation(loopResult.chatHistory);
       }
 
+      if (loopResult.commandWaitLimit) {
+        return { error: I18n.t('generation_status_command_wait_limit') };
+      }
       if (loopResult.loopDetected) {
         return { error: 'The agent loop was stopped after repeated tool calls.' };
       }

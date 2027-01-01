@@ -86,7 +86,8 @@ test('Builtin Tools - las herramientas knowledge_* delegan en el servicio RAG y 
 test('Builtin Tools - wait espera unos segundos o hasta una hora local, y se corta con el turno', async t => {
   const tool = getTool('wait');
   assert.equal(AgentCore.registry.getTool('sleep'), tool, 'Los modelos la llaman también sleep');
-  for (const args of [{}, { seconds: 5, until: '10:00' }, { seconds: 0 }, { seconds: 86401 }, { until: '24:00' }, { until: '9.30' }]) {
+  const maxSeconds = tool.parameters.properties.seconds.maximum;
+  for (const args of [{}, { seconds: 5, until: '10:00' }, { seconds: 0 }, { seconds: maxSeconds + 1 }, { until: '24:00' }, { until: '9.30' }]) {
     const result = await tool.execute(args, {});
     assert.equal(result.success, false, JSON.stringify(args));
   }
@@ -115,6 +116,10 @@ test('Builtin Tools - wait espera unos segundos o hasta una hora local, y se cor
   await settle(5000);
   controller.abort();
   await assert.rejects(stopped, /cancelled by the user/);
+
+  const atLimit = tool.execute({ seconds: maxSeconds });
+  t.mock.timers.tick(maxSeconds * 1000);
+  assert.equal((await atLimit).waited_s, maxSeconds);
 });
 
 test('Builtin Tools - ask_user valida opciones y cede el turno', async () => {

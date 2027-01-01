@@ -320,6 +320,7 @@
       onBeforeRequest,
       onGenerationStatus,
       consumeTurnNotices: params.consumeTurnNotices || null,
+      commandWaitLimitNotice: `> ⚠️ *${I18n.t('agent_command_wait_limit_notice')}*`,
       loopNotice: `> ⚠️ *${I18n.t('agent_loop_warning_notice')}*`,
       maxSteps,
       maxTokens,
@@ -377,15 +378,19 @@
         },
         onStepDone: (turnIndex, step) => {
           const block = turnBlocks.get(turnIndex);
+          if (step.type === 'command_wait_limit') {
+            onGenerationStatus?.({ phase: 'error', text: I18n.t('generation_status_command_wait_limit') });
+          }
           if (step.type === 'loop_detected') {
             onGenerationStatus?.({ phase: 'error', text: I18n.t('generation_status_loop_detected') });
             onLog?.('error', '[Loop protection]: tools were called repeatedly with the same arguments. Stopping the agent loop.');
           }
           getTurnMarkdown(turnIndex).text = step.text;
           if (step.text) {
-            block.render(step.text);
+            const responseBlock = block ?? view.createBlock({ reset: false });
+            responseBlock.render(step.text);
           } else {
-            block.remove();
+            block?.remove();
             turnBlocks.delete(turnIndex);
           }
           view.scrollToBottom();
@@ -414,6 +419,7 @@
       .filter(Boolean)
       .join('\n\n');
     return {
+      commandWaitLimit: result.status === 'command_wait_limit',
       loopDetected: result.status === 'loop_detected',
       stepLimit: result.status === 'step_limit',
       tokenLimit: result.status === 'token_limit',

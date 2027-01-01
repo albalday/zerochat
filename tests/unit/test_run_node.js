@@ -50,15 +50,30 @@ test('RunNode - startHeadlessRun valida parámetros y orquesta la conexión con 
   assert.deepEqual(result, { ok: true });
 });
 
-test('RunNode - expone herramientas de Node e inhabilita las de UI', async () => {
-  for (const globalName of ['ChatBuiltinWaitTool']) {
-    const tool = globalThis[globalName];
-    assert.ok(tool, `${globalName} debe estar registrado en globalThis`);
-    assert.equal(tool.isAvailable(), false);
-    assert.equal(tool.settings.showInSettings, false);
-    assert.equal((await tool.execute()).error, 'Tool not supported in headless environment');
-  }
+test('RunNode - anuncia y ejecuta una espera de 45 minutos sin interfaz', async t => {
+  const agent = globalThis.ChatAgentCore;
+  const config = require('../../js/config-store.js').normalize({});
+  const definition = agent.registry.getActiveDefinitions(config).find(tool => tool.function.name === 'wait');
+  assert.ok(definition);
 
+  const started = new Date(2027, 0, 1, 20, 1);
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: started.getTime() });
+  const call = { function: { name: definition.function.name, arguments: JSON.stringify({ seconds: 2700 }) } };
+  let finished = false;
+  const pending = agent.dispatchToolCall(call).then(execution => {
+    finished = true;
+    return execution;
+  });
+  t.mock.timers.tick(2_699_000);
+  await Promise.resolve();
+  assert.equal(finished, false);
+  t.mock.timers.tick(1000);
+  const execution = await pending;
+  assert.equal(execution.success, true);
+  assert.deepEqual(execution.result, { success: true, until: '20:46:00', waited_s: 2700 });
+});
+
+test('RunNode - expone las herramientas de gráficos y JavaScript', async () => {
   const chartTool = globalThis.ChatBuiltinRenderChartTool;
   const chartArgs = { type: 'bar', title: 'Ventas trimestrales', labels: ['Q1'], datasets: [{ label: '2026', data: [100] }] };
   const chartRes = await chartTool.execute(chartArgs);

@@ -29,4 +29,5 @@ Done when: Las rutas absolutas y `file:///` bajo el proyecto de la conversación
 - [x] M132-T1 Resolver rutas absolutas y `file:///` del proyecto en enlaces del chat y añadir pruebas unitarias y de navegador (2026-12-31)
 - [x] M132-T2 Simplify message queue UI to Enter during generation (2027-01-01)
 - [x] M132-T3 Restore queued message preview and cancellation with keyboard-only queueing (2027-01-01)
+- [x] M132-T4 Enable cancellable timer waits in server and CLI turns and report exhausted command waits accurately (2027-01-01)
 

@@ -642,15 +642,17 @@ test('AgentRuntime - repetir check_command o check_agents mientras lo vigilado a
     });
   } }));
   const api = scriptedApi([limit, 30, limit, 1].map(wait_seconds => ({ tool: 'check_command', args: { job_id: 4, wait_seconds } })));
-  const result = await runAgent(t, registry, { api, messages: [{ role: 'user', content: 'Espera.' }] });
-  assert.equal(result.status, 'loop_detected');
+  const commandWaitLimitNotice = 'Límite de espera agotado.';
+  const result = await runAgent(t, registry, { api, commandWaitLimitNotice, messages: [{ role: 'user', content: 'Espera.' }] });
+  assert.equal(result.status, 'command_wait_limit');
+  assert.equal(result.finalText, commandWaitLimitNotice);
   assert.deepEqual(waits, [limit, 1, limit]);
   const sameBatch = { streamChatCompletion: async () => ({
     accumulatedText: '',
     toolCalls: [1, 2].map(id => ({ id: String(id), function: { name: 'check_command', arguments: JSON.stringify({ job_id: 4, wait_seconds: limit }) } }))
   }) };
   const partial = await runAgent(t, registry, { api: sameBatch, messages: [{ role: 'user', content: 'Espera.' }] });
-  assert.equal(partial.status, 'loop_detected');
+  assert.equal(partial.status, 'command_wait_limit');
   assert.equal(waits.length, 4);
   // Tres esperas sin salida y luego termina: el final es avance y hacen falta cinco más iguales para detenerse.
   const transition = [command('running'), command('running'), command('running'), command('exited', '', 0)];
