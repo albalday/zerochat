@@ -80,7 +80,7 @@ describe('Browser UI - generación, estado y paneles auxiliares', { concurrency:
       assert.equal(await page.evaluate(() => Boolean(window.__probe)), false);
   }));
 
-  test('Browser UI - Enter encola un adjunto y el turno siguiente conserva el borrador posterior', appPage(async page => {
+  test('Browser UI - Enter muestra el pendiente y permite cancelarlo o encolar un adjunto', appPage(async page => {
     const appTitle = await page.title();
     await useProvider(page, async () => {
       window.__turnCalls = (window.__turnCalls || 0) + 1;
@@ -94,11 +94,22 @@ describe('Browser UI - generación, estado y paneles auxiliares', { concurrency:
     await page.waitForFunction(() => window.__finishFirst !== undefined);
     assert.equal(await page.isHidden('#btn-send'), true);
     assert.equal(await page.isVisible('#btn-stop-stream'), true);
+    await input.fill('Cancelar este mensaje');
+    await input.press('Enter');
+    assert.equal(await page.isVisible('#queued-message'), true);
+    assert.equal(await page.textContent('#queued-preview'), 'Cancelar este mensaje');
+    await input.fill('Borrador');
+    await page.click('#btn-cancel-queued');
+    assert.equal(await page.isHidden('#queued-message'), true);
+    assert.equal(await input.inputValue(), 'Borrador');
+    assert.equal(await page.isVisible('#btn-stop-stream'), true);
+    await input.fill('');
     // Enter también encola un adjunto sin texto.
     await page.locator('#file-input').setInputFiles({ name: 'nota.txt', mimeType: 'text/plain', buffer: Buffer.from('contenido') });
     await page.locator('.file-chip-name').waitFor();
     await input.press('Enter');
     assert.equal(await page.locator('.file-chip-name').count(), 0);
+    assert.equal(await page.textContent('#queued-preview'), 'nota.txt');
     await input.fill('Borrador');
     await input.press('Enter');
     const users = () => page.evaluate(() => window.ChatState.get('messages').filter(m => m.role === 'user').map(m => m.content));
@@ -109,6 +120,7 @@ describe('Browser UI - generación, estado y paneles auxiliares', { concurrency:
       window.__finishFirst();
     });
     await page.waitForFunction(() => window.__finishSecond !== undefined);
+    assert.equal(await page.isHidden('#queued-message'), true);
     assert.equal(await page.title(), appTitle, 'No avisa como terminado mientras corre el turno encolado');
     await page.evaluate(() => window.__finishSecond());
     const expectedDoneTitle = await page.evaluate(title => window.ChatI18n.t('tab_alert_done', { title }), appTitle);
@@ -142,6 +154,8 @@ describe('Browser UI - generación, estado y paneles auxiliares', { concurrency:
     await page.evaluate(() => window.__failTurn());
     await page.locator('#btn-send').waitFor();
     await page.waitForFunction(() => document.querySelector('.message-error-card'));
+    await page.locator('#queued-message').waitFor({ state: 'hidden' });
+    assert.equal(await other.isVisible('#queued-message'), true);
     assert.equal(await page.evaluate(() => window.ChatState.get('messages').filter(m => m.role === 'user').length), 1);
     await other.evaluate(() => window.__finishTurn());
     await other.waitForFunction(() => window.ChatState.get('messages').some(m => m.role === 'user' && m.content === 'Dos'));
@@ -177,6 +191,7 @@ describe('Browser UI - generación, estado y paneles auxiliares', { concurrency:
       await page.fill('#user-input', 'No enviar');
       await page.press('#user-input', 'Enter');
       await page.click('#btn-stop-stream');
+      assert.equal(await page.isHidden('#queued-message'), true);
       await page.waitForFunction(() => !window.ChatState.get('streaming').isGenerating);
       assert.deepEqual(await page.evaluate(() => window.ChatState.get('messages').filter(m => m.role === 'user').map(m => m.content)), ['Detén la tarea']);
       assert.equal(await page.evaluate(() => window.ChatState.isConversationBusy()), false);

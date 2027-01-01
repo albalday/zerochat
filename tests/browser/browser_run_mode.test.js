@@ -251,6 +251,7 @@ describe('Browser UI - ejecución en servidor', { concurrency: 2 }, () => {
     await page.fill('#user-input', 'Solo en el chat original');
     await page.press('#user-input', 'Enter');
     assert.equal(await page.locator('#user-input').inputValue(), '');
+    assert.equal(await page.textContent('#queued-preview'), 'Solo en el chat original');
     const beforeNewChat = rpcMethods.length;
     const keepsLiveWatch = await page.evaluate(async () => {
       const manager = window.ChatMCP.manager;
@@ -262,6 +263,7 @@ describe('Browser UI - ejecución en servidor', { concurrency: 2 }, () => {
     });
     assert.equal(keepsLiveWatch, true);
     await page.waitForFunction(prevId => window.ChatState.get('sessions').activeId !== prevId, activeConvId);
+    assert.equal(await page.isHidden('#queued-message'), true);
     const newSessionView = await page.evaluate(() => ({
       liveWrapper: Boolean(document.querySelector('.server-run-live-wrapper')),
       sendHidden: document.getElementById('btn-send').hidden,

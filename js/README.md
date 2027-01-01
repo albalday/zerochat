@@ -52,7 +52,7 @@ Todos los módulos de `js/` siguen el patrón de fábrica **UMD** sin bundler pa
 
 ### Mensaje en espera
 
-Durante el turno, el botón de envío da paso al de detener y Enter en el compositor reserva un único mensaje con sus adjuntos en memoria de la pestaña. `app.js` vincula la reserva a la conversación y al turno (`streaming.turnId` en la página, `runId` en servidor). Solo tras guardar la respuesta local o recargar la respuesta final del servidor se consume la reserva y se reutiliza el envío normal sin alterar el nuevo borrador. Cambiar de chat, detener el turno, un error o una petición de intervención descartan la reserva.
+Durante el turno, el botón de envío da paso al de detener y Enter en el compositor reserva un único mensaje con sus adjuntos en memoria de la pestaña. La tarjeta encima del compositor muestra el pendiente y permite cancelarlo sin interrumpir el turno. `app.js` vincula la reserva a la conversación y al turno (`streaming.turnId` en la página, `runId` en servidor). Solo tras guardar la respuesta local o recargar la respuesta final del servidor se consume la reserva y se reutiliza el envío normal sin alterar el nuevo borrador. Cambiar de chat, detener el turno, un error o una petición de intervención descartan la reserva.
 
 ### Pulso del servidor local
 

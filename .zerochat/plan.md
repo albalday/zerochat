@@ -28,4 +28,5 @@ Goal: Abrir ficheros del proyecto desde enlaces Markdown con ruta absoluta o `fi
 Done when: Las rutas absolutas y `file:///` bajo el proyecto de la conversación abren el visor, las rutas fuera del proyecto o con host remoto no se interceptan y los enlaces web conservan su navegación habitual.
 - [x] M132-T1 Resolver rutas absolutas y `file:///` del proyecto en enlaces del chat y añadir pruebas unitarias y de navegador (2026-12-31)
 - [x] M132-T2 Simplify message queue UI to Enter during generation (2027-01-01)
+- [x] M132-T3 Restore queued message preview and cancellation with keyboard-only queueing (2027-01-01)
 

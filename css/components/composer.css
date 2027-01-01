@@ -166,6 +166,10 @@
   min-width: 0;
 }
 
+#queued-message > :first-child {
+  flex-shrink: 0;
+}
+
 .composer-card-summary {
   color: var(--text-muted);
   flex-shrink: 0;

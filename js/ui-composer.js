@@ -211,10 +211,21 @@
     if (!isGenerating) clearGenerationStatus(elements.generationStatus);
   }
 
-  function mount(elements, { onSendMessage, onStopGeneration, getLastPrompt, onRemovePlanItem }) {
+  function renderQueuedMessage(elements, pending) {
+    elements.queuedMessage.hidden = !pending;
+    elements.queuedPreview.textContent = pending
+      ? [pending.text.trim(), ...pending.files.map(file => file.name)].filter(Boolean).join(' · ')
+      : '';
+  }
+
+  function mount(elements, { onSendMessage, onCancelQueued, onStopGeneration, getLastPrompt, onRemovePlanItem }) {
     listeners.dispose();
     const { chatForm, userInput } = elements;
 
+    listen(elements.btnCancelQueued, 'click', () => {
+      userInput.focus();
+      onCancelQueued();
+    });
     listen(chatForm, 'submit', event => {
       event.preventDefault();
       onSendMessage();
@@ -438,6 +449,7 @@
     setPromptValue,
     clearAttachedFiles,
     syncGenerationControls,
+    renderQueuedMessage,
     renderAgentSupervisionNotice,
     renderPlanCard,
     renderAttentionNotice,

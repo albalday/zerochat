@@ -214,6 +214,12 @@
     UIComposer.autoResizeTextarea(elements);
     if (!slashCommand) UIComposer.clearAttachedFiles(elements);
     if (!window.matchMedia('(pointer: coarse)').matches) elements.userInput.focus();
+    UIComposer.renderQueuedMessage(elements, messageQueue.pending);
+  }
+
+  function cancelQueuedMessage() {
+    messageQueue.cancel();
+    UIComposer.renderQueuedMessage(elements, null);
   }
 
   function syncComposerBusyControls() {
@@ -245,7 +251,7 @@
   }
 
   function handleStopCurrentGeneration() {
-    messageQueue.cancel();
+    cancelQueuedMessage();
     if (GenerationController.cancelPendingServerRun()) return;
     if (ServerRun.isActiveSessionRunning()) {
       ServerRun.cancelActive().catch(error => console.warn('[App] Could not cancel server run:', error));
@@ -290,6 +296,7 @@
   function finishQueuedTurn(sessionId, turnId, completed) {
     const queued = messageQueue.take(sessionId, turnId);
     if (!queued) return false;
+    UIComposer.renderQueuedMessage(elements, null);
     if (!completed || sessionId !== getCurrentSessionId() || ServerRun.isComposerBusy()
       || MessageTurns.pendingAskUserQuestion(getChatHistory()) || MessageTurns.pendingToolApproval(getChatHistory())) return false;
     TabAlert.clearDone();
@@ -472,6 +479,7 @@
 
     UIComposer.mount(elements, {
       onSendMessage: submitOrQueue,
+      onCancelQueued: cancelQueuedMessage,
       onStopGeneration: handleStopCurrentGeneration,
       getLastPrompt: () => MessageTurns.getLastUserPrompt(getChatHistory()),
       onRemovePlanItem: GenerationController.queueTurnNotice
@@ -644,7 +652,7 @@
     State.subscribe('streaming', syncTurnControls);
     State.subscribe('messages', syncTurnControls);
     State.subscribe(state => state.sessions.activeId, () => {
-      messageQueue.cancel();
+      cancelQueuedMessage();
       syncComposerBusyControls();
       syncCompactButton();
       syncLiveServerRun();
@@ -682,7 +690,7 @@
         const activeId = getCurrentSessionId();
         const activeRun = ServerRun.getActiveRun();
         if (!isBusy() && activeRun?.status === 'running' && messageQueue.pending && activeRun.runId !== messageQueue.pending.turnId) {
-          messageQueue.cancel();
+          cancelQueuedMessage();
         }
         if (finishedIds.includes(activeId)) {
           // Esperar al usuario o fallar ya lo avisa el recuento de atención.
