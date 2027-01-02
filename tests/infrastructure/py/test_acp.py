@@ -142,7 +142,7 @@ def agy_turn(command, task, **fields):
     """Un turno de run_acp_turn como lo hace agy (su entorno y su forma de resolver el modelo), con lo que la prueba no
     fija sin valor: sin modelo, sesión, preámbulo, plazo ni manejadores."""
     request = zerochat.CliTurnRequest(**{
-        "task": task, "cwd": "", "model": None, "reasoning": None, "reasoning_explicit": False, "session_id": None,
+        "task": task, "cwd": "", "model": None, "reasoning": None, "session_id": None,
         "preamble": None, "instructions": "", "project_rules": False, "timeout": None, "cancel": None,
         "on_permission": None, "on_step": None, "mcp_servers": [], **fields})
     return zerochat.run_acp_turn(command, request, env=zerochat.acp_environment(),
@@ -580,32 +580,31 @@ class AcpRunTest(unittest.TestCase):
             "gemini-4-neon-low", "gemini-4-neon-medium", "gemini-4-neon-high", "gemini-4-neon-xhigh",
             "gemini-pro-orchestrator",
         ]
-        self.assertEqual(zerochat.resolve_agy_model("claude-sonnet-5-5-low", "high", True, available), ("claude-sonnet-5-5-high", None))
-        self.assertEqual(zerochat.resolve_agy_model("claude-sonnet-5-5", "high", True, available), ("claude-sonnet-5-5-high", None))
-        self.assertEqual(zerochat.resolve_agy_model("claude-sonnet-5-5-low", "medium", False, available), ("claude-sonnet-5-5-low", None))
-        self.assertEqual(zerochat.resolve_agy_model("claude-sonnet-5-5", "medium", False, available), ("claude-sonnet-5-5-medium", None))
-        self.assertEqual(zerochat.resolve_agy_model("claude-sonnet-5-5-medium", "none", True, available), ("claude-sonnet-5-5-low", None))
-        self.assertEqual(zerochat.resolve_agy_model("gemini-pro-orchestrator", "high", True, available), ("gemini-pro-orchestrator", None))
-        self.assertEqual(zerochat.resolve_agy_model("", "high", True, available), (None, None))
+        self.assertEqual(zerochat.resolve_agy_model("claude-sonnet-5-5-low", "high", available), ("claude-sonnet-5-5-high", None))
+        self.assertEqual(zerochat.resolve_agy_model("claude-sonnet-5-5", "high", available), ("claude-sonnet-5-5-high", None))
+        self.assertEqual(zerochat.resolve_agy_model("claude-sonnet-5-5-low", None, available), ("claude-sonnet-5-5-low", None))
+        self.assertEqual(zerochat.resolve_agy_model("claude-sonnet-5-5", None, available), ("claude-sonnet-5-5-medium", None))
+        self.assertEqual(zerochat.resolve_agy_model("claude-sonnet-5-5-medium", "none", available), ("claude-sonnet-5-5-low", None))
+        self.assertEqual(zerochat.resolve_agy_model("gemini-pro-orchestrator", "high", available), ("gemini-pro-orchestrator", None))
+        self.assertEqual(zerochat.resolve_agy_model("", "high", available), (None, None))
         # Nivel no soportado por ese modelo: ajusta al más cercano con aviso; modelo inexistente: falla para corregir el perfil.
-        resolved, warning = zerochat.resolve_agy_model("claude-sonnet-5-5", "xhigh", True, available)
+        resolved, warning = zerochat.resolve_agy_model("claude-sonnet-5-5", "xhigh", available)
         self.assertEqual(resolved, "claude-sonnet-5-5-high")
         self.assertIn("xhigh", warning)
         with self.assertRaises(zerochat.AcpError):
-            zerochat.resolve_agy_model("modelo-inexistente", "medium", True, available)
+            zerochat.resolve_agy_model("modelo-inexistente", "medium", available)
         zerochat.save_general_profile({"name": "AgyLow", "settings": {
             "apiType": "agy-cli", "apiUrl": "agy-cli://local", "model": "claude-sonnet-5-5-low"}})
         parser = zerochat.build_parser()
         rf_default = self.dir / "default.md"
         rf_default.write_text("---\nagent: ops.a\nprofile: AgyLow\n---\n<!-- prompt -->\nhola\n", encoding="utf-8")
         s_default = zerochat.run_session_from_args(parser, parser.parse_args(["--run-file", str(rf_default)]))
-        self.assertFalse(s_default.reasoning_explicit)
+        self.assertIsNone(s_default.reasoning)
         self.assertEqual(zerochat.cli_profile_model(s_default), "claude-sonnet-5-5-low")
         self.assertNotIn("reasoning", s_default.launch)
         rf_explicit = self.dir / "explicit.md"
         rf_explicit.write_text("---\nagent: ops.b\nprofile: AgyLow\nreasoning: medium\n---\n<!-- prompt -->\nhola\n", encoding="utf-8")
         s_explicit = zerochat.run_session_from_args(parser, parser.parse_args(["--run-file", str(rf_explicit)]))
-        self.assertTrue(s_explicit.reasoning_explicit)
         self.assertEqual((s_explicit.reasoning, s_explicit.launch["reasoning"]), ("medium", "medium"))
 
     def test_agy_recibe_el_servidor_mcp_de_zerochat_y_sus_herramientas_se_permiten_en_el_lado_acp(self):
@@ -1474,16 +1473,16 @@ class CodexAdapterTest(unittest.TestCase):
         raw = [{"id": "gpt-6-luna", "model": "gpt-6-luna", "isDefault": True,
                 "supportedReasoningEfforts": [{"reasoningEffort": "low"}, {"reasoningEffort": "high"}]},
                {"id": "gpt-no-reason", "model": "gpt-no-reason", "supportedReasoningEfforts": []}]
-        self.assertEqual(zerochat.resolve_codex_model("gpt-6-luna", "medium", False, raw), ("gpt-6-luna", None, None))
-        self.assertEqual(zerochat.resolve_codex_model("gpt-6-luna", "none", True, raw), ("gpt-6-luna", "low", None))
-        resolved, effort, warning = zerochat.resolve_codex_model("gpt-6-luna", "xhigh", True, raw)
+        self.assertEqual(zerochat.resolve_codex_model("gpt-6-luna", None, raw), ("gpt-6-luna", None, None))
+        self.assertEqual(zerochat.resolve_codex_model("gpt-6-luna", "none", raw), ("gpt-6-luna", "low", None))
+        resolved, effort, warning = zerochat.resolve_codex_model("gpt-6-luna", "xhigh", raw)
         self.assertEqual((resolved, effort), ("gpt-6-luna", "high"))
         self.assertIn("xhigh", warning)
-        resolved_nr, effort_nr, warning_nr = zerochat.resolve_codex_model("gpt-no-reason", "high", True, raw)
+        resolved_nr, effort_nr, warning_nr = zerochat.resolve_codex_model("gpt-no-reason", "high", raw)
         self.assertEqual((resolved_nr, effort_nr), ("gpt-no-reason", None))
         self.assertIn("does not support", warning_nr)
         with self.assertRaises(zerochat.AcpError):
-            zerochat.resolve_codex_model("inexistente", "low", True, raw)
+            zerochat.resolve_codex_model("inexistente", "low", raw)
 
     def test_en_modo_proyecto_codex_no_lee_por_su_cuenta_el_agents_md_que_ya_recibe(self):
         (self.ctx.workspace_dir / ".zerochat").mkdir()
@@ -1516,7 +1515,7 @@ class CodexAdapterTest(unittest.TestCase):
 
     def test_turno_codex_con_pasos_developer_instructions_y_telemetria(self):
         session = self.session(prompt="Haz ls", system_data_prompt="Manual codex", agent="ops.codex",
-                               launch={"profile": "Codex"}, reasoning="high", reasoning_explicit=True)
+                               launch={"profile": "Codex"}, reasoning="high")
         session.profile_data["settings"]["reasoningEffort"] = "low"
         zerochat.run_acp(session)
         self.assertEqual((session.status, session.result), ("completed", {"text": "hecho fin"}))
@@ -1808,17 +1807,17 @@ class ClaudeAdapterTest(unittest.TestCase):
         ])
         self.assertNotIn("user", [item.get("type") for item in self.log_items()], "Listar modelos no envía mensajes")
         raw = CLAUDE_TEST_MODELS
-        self.assertEqual(zerochat.resolve_claude_effort("sonnet", "high", False, raw), (None, None))
-        self.assertEqual(zerochat.resolve_claude_effort("sonnet", "none", True, raw), ("low", None))
-        self.assertEqual(zerochat.resolve_claude_effort("claude-sonnet-5-5", "medium", True, raw), ("medium", None))
-        effort, warning = zerochat.resolve_claude_effort("sonnet", "xhigh", True, raw)
+        self.assertEqual(zerochat.resolve_claude_effort("sonnet", None, raw), (None, None))
+        self.assertEqual(zerochat.resolve_claude_effort("sonnet", "none", raw), ("low", None))
+        self.assertEqual(zerochat.resolve_claude_effort("claude-sonnet-5-5", "medium", raw), ("medium", None))
+        effort, warning = zerochat.resolve_claude_effort("sonnet", "xhigh", raw)
         self.assertEqual(effort, "high")
         self.assertIn("xhigh", warning)
-        effort, warning = zerochat.resolve_claude_effort("claude-haiku-4-5", "high", True, raw)
+        effort, warning = zerochat.resolve_claude_effort("claude-haiku-4-5", "high", raw)
         self.assertIsNone(effort)
         self.assertIn("does not support", warning)
         with self.assertRaises(zerochat.AcpError):
-            zerochat.resolve_claude_effort("inexistente", "low", True, raw)
+            zerochat.resolve_claude_effort("inexistente", "low", raw)
 
     def test_las_llamadas_de_claude_se_traducen_a_las_herramientas_de_zerochat(self):
         cwd = str(self.ctx.workspace_dir)
@@ -1850,7 +1849,7 @@ class ClaudeAdapterTest(unittest.TestCase):
     def test_turno_con_comando_permitido_instrucciones_mcp_y_telemetria(self):
         zerochat.ACCESS_CONTROLLER.import_state({"directoryRules": [f"RWX:{self.ctx.workspace_dir}/**"]}, self.ctx)
         session = self.session(prompt="Haz ls", system_data_prompt="Manual claude", agent="ops.claude",
-                               launch={"profile": "Claude"}, reasoning="high", reasoning_explicit=True)
+                               launch={"profile": "Claude"}, reasoning="high")
         zerochat.run_acp(session)
         self.assertEqual((session.status, session.result), ("completed", {"text": "hecho fin"}))
         self.assertEqual(session.usage, {"model_calls": 2, "prompt_tokens": 107, "completion_tokens": 4,
@@ -1931,11 +1930,15 @@ class ClaudeAdapterTest(unittest.TestCase):
 
     def test_un_modelo_sin_niveles_relanza_sin_esfuerzo_y_avisa(self):
         zerochat.ACCESS_CONTROLLER.import_state({"directoryRules": [f"RWX:{self.ctx.workspace_dir}/**"]}, self.ctx)
-        session = self.session(prompt="Haz ls", model="claude-haiku-4-5", reasoning="high", reasoning_explicit=True)
-        zerochat.run_acp(session)
+        session = self.session(prompt="Haz ls", model="claude-haiku-4-5", reasoning="high")
+        stderr_lines: list[str] = []
+        with unittest.mock.patch.object(zerochat, "console_error", side_effect=stderr_lines.append):
+            zerochat.run_acp(session)
         self.assertEqual(session.status, "completed")
         self.assertEqual([("--effort" in argv) for argv in self.argvs()], [True, False])
         self.assertTrue(any("does not support" in warning for warning in session.warnings))
+        self.assertTrue(any("[run] Aviso:" in line and "does not support" in line for line in stderr_lines))
+        self.assertFalse(any("Permiso denegado" in line for line in stderr_lines))
 
 
 class CopilotAdapterTest(unittest.TestCase):
@@ -2027,7 +2030,7 @@ class CopilotAdapterTest(unittest.TestCase):
         (self.ctx.workspace_dir / ".zerochat" / "task.py").write_text("# ok\n", encoding="utf-8")
         (self.ctx.workspace_dir / "AGENTS.md").write_text("# Reglas\n", encoding="utf-8")
         with unittest.mock.patch.dict(os.environ, {"FAKE_ACP_CMD": "ls"}):
-            zerochat.run_acp(self.session(prompt="Con proyecto", new_id="session_cp_on", reasoning="ultra", reasoning_explicit=True))
+            zerochat.run_acp(self.session(prompt="Con proyecto", new_id="session_cp_on", reasoning="ultra"))
             zerochat.run_acp(self.session(prompt="Sin proyecto", new_id="session_cp_off", project_mode=False))
         argv_on, argv_off = [item["argv"] for item in self.log_items() if item["method"] == "initialize"]
         isolation = ["--acp", "--no-auto-update", "--disable-builtin-mcps", "--no-ask-user", "--disallow-temp-dir"]
@@ -2178,7 +2181,7 @@ class TermuxCliSupportTest(unittest.TestCase):
             return zerochat.AcpTurn(text="ok", stop_reason="end_turn", session_id="s1")
 
         req_obj = zerochat.CliTurnRequest(
-            task="hi", cwd=str(self.ctx.workspace_dir), model=None, reasoning=None, reasoning_explicit=False,
+            task="hi", cwd=str(self.ctx.workspace_dir), model=None, reasoning=None,
             session_id=None, preamble=None, instructions="", project_rules=False, timeout=None, cancel=None,
             on_permission=None, on_step=None, mcp_servers=[],
         )

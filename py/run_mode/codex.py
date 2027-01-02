@@ -142,14 +142,14 @@ def list_codex_models() -> list[dict]:
     return models
 
 
-def resolve_codex_model(model: str | None, reasoning: str | None = None, reasoning_explicit: bool = False,
+def resolve_codex_model(model: str | None, reasoning: str | None = None,
                         raw_models: list[dict] | None = None) -> tuple[str | None, str | None, str | None]:
-    """Valida el modelo contra `model/list` y ajusta `effort` si el usuario indicó `reasoning` explícitamente."""
+    """Valida el modelo contra `model/list` y ajusta `effort` cuando hay `reasoning`."""
     clean_model = model if isinstance(model, str) and model else None
     entry = _find_codex_model_entry(clean_model, raw_models or [])
     if raw_models and clean_model and entry is None:
         raise AcpError(f"Model '{clean_model}' is not available in codex; check the profile configuration.")
-    if not reasoning_explicit or not reasoning:
+    if not reasoning:
         return clean_model, None, None
     if not raw_models:
         return clean_model, ("low" if reasoning == "none" else reasoning), None
@@ -565,8 +565,7 @@ def run_codex_turn(request: CliTurnRequest) -> AcpTurn:
             raw_models = _fetch_raw_codex_models(client)
         except AcpError:
             raw_models = []
-        resolved_model, effort, warning = resolve_codex_model(request.model, request.reasoning,
-                                                              request.reasoning_explicit, raw_models)
+        resolved_model, effort, warning = resolve_codex_model(request.model, request.reasoning, raw_models)
         if warning:
             warnings.append(warning)
         thread_id, loaded = _open_codex_thread(client, cwd, resolved_model, request.session_id, request.instructions)

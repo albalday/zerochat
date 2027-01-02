@@ -187,14 +187,14 @@ def _find_claude_model(model: str | None, raw_models: list[dict]) -> dict | None
     return None
 
 
-def resolve_claude_effort(model: str | None, reasoning: str | None, reasoning_explicit: bool,
+def resolve_claude_effort(model: str | None, reasoning: str | None,
                           raw_models: list[dict]) -> tuple[str | None, str | None]:
-    """(effort para `--effort` o None, aviso): solo con reasoning explícito; `none` pasa a `low` y un nivel que el modelo
+    """(effort para `--effort` o None, aviso): cuando hay `reasoning`; `none` pasa a `low` y un nivel que el modelo
     no admite, al más cercano por debajo. Un modelo que no existe en Claude es un error del perfil."""
     entry = _find_claude_model(model, raw_models)
     if raw_models and model and entry is None:
         raise AcpError(f"Model '{model}' is not available in claude; check the profile configuration.")
-    if not reasoning_explicit or not reasoning:
+    if not reasoning:
         return None, None
     if not raw_models:
         return ("low" if reasoning == "none" else reasoning), None
@@ -398,7 +398,7 @@ def _claude_attempt(request: CliTurnRequest, warnings: list[str]) -> tuple[_Clau
         client.start()
         return client
 
-    wanted = ("low" if reasoning == "none" else reasoning) if request.reasoning_explicit and reasoning else None
+    wanted = ("low" if reasoning == "none" else reasoning) if reasoning else None
     client = launch(wanted)
     try:
         try:
@@ -407,7 +407,7 @@ def _claude_attempt(request: CliTurnRequest, warnings: list[str]) -> tuple[_Clau
             if session_id and CLAUDE_RESUME_MISSING in f"{exc} {collector.error()}":
                 raise _ClaudeResumeMissing() from exc
             raise
-        effort, warning = resolve_claude_effort(model, reasoning, request.reasoning_explicit, raw_models)
+        effort, warning = resolve_claude_effort(model, reasoning, raw_models)
         if effort != wanted:
             # --effort se fija al arrancar: con otro nivel, el proceso se relanza antes de enviar nada (el viejo deja de
             # ser el proceso en uso antes de cerrarlo, para que su cierre no termine el turno).

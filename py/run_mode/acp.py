@@ -84,7 +84,6 @@ class CliTurnRequest:
     cwd: str
     model: str | None
     reasoning: str | None
-    reasoning_explicit: bool
     session_id: str | None
     preamble: Preamble | None
     instructions: str
@@ -638,7 +637,7 @@ def start_turn_cancel_watch(done: threading.Event, timeout: float | None, cancel
     return stop, interrupted
 
 
-def resolve_agy_model(model: str | None, reasoning: str | None = None, reasoning_explicit: bool = False,
+def resolve_agy_model(model: str | None, reasoning: str | None = None,
                       available_models: list[str] | None = None) -> tuple[str | None, str | None]:
     """Resuelve el modelId real para `session/set_model` y devuelve (modelo, aviso si se ajustó el nivel).
     Con `available_models` informado por `agy`, falla con AcpError si el modelo no existe en la sesión."""
@@ -646,7 +645,7 @@ def resolve_agy_model(model: str | None, reasoning: str | None = None, reasoning
         return None, None
     base, profile_suffix = _split_agy_model(model)
     if not available_models:
-        if reasoning_explicit and profile_suffix is not None and reasoning in ACP_REASONING_TO_SUFFIX:
+        if profile_suffix is not None and reasoning in ACP_REASONING_TO_SUFFIX:
             return f"{base}-{ACP_REASONING_TO_SUFFIX[reasoning]}", None
         return model, None
     available_set = set(available_models)
@@ -657,7 +656,7 @@ def resolve_agy_model(model: str | None, reasoning: str | None = None, reasoning
         if base in available_set:
             return base, None
         raise AcpError(f"Model '{model}' is not available in agy; check the profile configuration.")
-    if reasoning_explicit and reasoning in ACP_REASONING_TO_SUFFIX:
+    if reasoning in ACP_REASONING_TO_SUFFIX:
         wanted = reasoning
     elif profile_suffix is not None:
         wanted = profile_suffix
@@ -717,7 +716,7 @@ def run_acp_turn(command: list[str], request: CliTurnRequest, *, env: dict[str, 
 
 def resolve_agy_turn_model(request: CliTurnRequest, available_models: list[str]) -> tuple[str | None, str | None]:
     """El ModelResolver de agy: el nivel de razonamiento va como sufijo del modelo (resolve_agy_model)."""
-    return resolve_agy_model(request.model, request.reasoning, request.reasoning_explicit, available_models)
+    return resolve_agy_model(request.model, request.reasoning, available_models)
 
 
 def run_agy_turn(request: CliTurnRequest) -> AcpTurn:

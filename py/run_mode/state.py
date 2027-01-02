@@ -186,7 +186,7 @@ class RunSession(ControllerState):
                  max_steps: int | None = None, max_tokens: int | None = None, timeout_seconds: int | None = None, project_mode: bool | None = None,
                  agent: str | None = None, launch: dict | None = None, controller: bool = False,
                  track_run: bool = False, reasoning: str | None = None, subagents: bool = False, browser_session: str | None = None,
-                 fallback_profile: str | None = None, reasoning_explicit: bool | None = None,
+                 fallback_profile: str | None = None,
                  persist_state: bool = True, allow_project_write: bool = False, describe_images: dict | None = None,
                  semaphore: str | None = None, semaphore_timeout_seconds: int | None = None,
                  notify: str = "never"):
@@ -227,11 +227,9 @@ class RunSession(ControllerState):
         # projectMode de --run-file: si el runner inyecta las normas y el estado del proyecto; None (--prompt y
         # --conversation) deja el modo proyecto por defecto del runner.
         self.project_mode = project_mode
-        # reasoning de --run-file (o de su lanzamiento al continuarla): el runner lo aplica tras activar el perfil;
-        # None (--prompt, --conversation de un chat) deja el del perfil. Un perfil agy-cli solo sustituye el sufijo
-        # de nivel cuando el reasoning se pidió de forma explícita.
+        # reasoning de --run-file (o del chat al continuarlo): el runner o el adaptador CLI lo aplica sobre el perfil;
+        # None deja el nivel configurado en el perfil.
         self.reasoning = reasoning
-        self.reasoning_explicit = (reasoning is not None) if reasoning_explicit is None else bool(reasoning_explicit)
         # Límites de --run-file: pasos y tokens los aplica el bucle del runner y el de tiempo, run_supervisor.
         self.max_steps = max_steps
         self.max_tokens = max_tokens

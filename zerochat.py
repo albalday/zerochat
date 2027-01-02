@@ -8140,7 +8140,6 @@ class CliTurnRequest:
     cwd: str
     model: str | None
     reasoning: str | None
-    reasoning_explicit: bool
     session_id: str | None
     preamble: Preamble | None
     instructions: str
@@ -8694,7 +8693,7 @@ def start_turn_cancel_watch(done: threading.Event, timeout: float | None, cancel
     return stop, interrupted
 
 
-def resolve_agy_model(model: str | None, reasoning: str | None = None, reasoning_explicit: bool = False,
+def resolve_agy_model(model: str | None, reasoning: str | None = None,
                       available_models: list[str] | None = None) -> tuple[str | None, str | None]:
     """Resuelve el modelId real para `session/set_model` y devuelve (modelo, aviso si se ajustó el nivel).
     Con `available_models` informado por `agy`, falla con AcpError si el modelo no existe en la sesión."""
@@ -8702,7 +8701,7 @@ def resolve_agy_model(model: str | None, reasoning: str | None = None, reasoning
         return None, None
     base, profile_suffix = _split_agy_model(model)
     if not available_models:
-        if reasoning_explicit and profile_suffix is not None and reasoning in ACP_REASONING_TO_SUFFIX:
+        if profile_suffix is not None and reasoning in ACP_REASONING_TO_SUFFIX:
             return f"{base}-{ACP_REASONING_TO_SUFFIX[reasoning]}", None
         return model, None
     available_set = set(available_models)
@@ -8713,7 +8712,7 @@ def resolve_agy_model(model: str | None, reasoning: str | None = None, reasoning
         if base in available_set:
             return base, None
         raise AcpError(f"Model '{model}' is not available in agy; check the profile configuration.")
-    if reasoning_explicit and reasoning in ACP_REASONING_TO_SUFFIX:
+    if reasoning in ACP_REASONING_TO_SUFFIX:
         wanted = reasoning
     elif profile_suffix is not None:
         wanted = profile_suffix
@@ -8773,7 +8772,7 @@ def run_acp_turn(command: list[str], request: CliTurnRequest, *, env: dict[str, 
 
 def resolve_agy_turn_model(request: CliTurnRequest, available_models: list[str]) -> tuple[str | None, str | None]:
     """El ModelResolver de agy: el nivel de razonamiento va como sufijo del modelo (resolve_agy_model)."""
-    return resolve_agy_model(request.model, request.reasoning, request.reasoning_explicit, available_models)
+    return resolve_agy_model(request.model, request.reasoning, available_models)
 
 
 def run_agy_turn(request: CliTurnRequest) -> AcpTurn:
@@ -8901,9 +8900,9 @@ def copilot_command(*, effort: str | None = None, repo_instructions: bool = True
     return command
 
 
-def copilot_effort(model: str | None, reasoning: str | None, reasoning_explicit: bool) -> tuple[str | None, str | None]:
-    """(nivel para `--reasoning-effort` o None, aviso): solo con reasoning explícito, ajustado a los niveles de Copilot."""
-    if not reasoning_explicit or not reasoning:
+def copilot_effort(model: str | None, reasoning: str | None) -> tuple[str | None, str | None]:
+    """(nivel para `--reasoning-effort` o None, aviso): cuando hay `reasoning`, ajustado a los niveles de Copilot."""
+    if not reasoning:
         return None, None
     return resolve_cli_effort(reasoning, list(COPILOT_REASONING_LEVELS), model or "auto")
 
@@ -8984,7 +8983,7 @@ def list_copilot_models() -> list[dict]:
 
 def run_copilot_turn(request: CliTurnRequest) -> AcpTurn:
     """Un turno de Copilot: el manual y lo previo van en el preámbulo, como con agy (Copilot no tiene otra vía)."""
-    effort, warning = copilot_effort(request.model, request.reasoning, request.reasoning_explicit)
+    effort, warning = copilot_effort(request.model, request.reasoning)
     turn = run_acp_turn(
         copilot_command(effort=effort, repo_instructions=not request.project_rules), request,
         env=copilot_environment(copilot_home()), resolve_model=resolve_copilot_model, tool_name=copilot_tool_name,
@@ -9323,7 +9322,7 @@ class RunSession(ControllerState):
                  max_steps: int | None = None, max_tokens: int | None = None, timeout_seconds: int | None = None, project_mode: bool | None = None,
                  agent: str | None = None, launch: dict | None = None, controller: bool = False,
                  track_run: bool = False, reasoning: str | None = None, subagents: bool = False, browser_session: str | None = None,
-                 fallback_profile: str | None = None, reasoning_explicit: bool | None = None,
+                 fallback_profile: str | None = None,
                  persist_state: bool = True, allow_project_write: bool = False, describe_images: dict | None = None,
                  semaphore: str | None = None, semaphore_timeout_seconds: int | None = None,
                  notify: str = "never"):
@@ -9364,11 +9363,9 @@ class RunSession(ControllerState):
         # projectMode de --run-file: si el runner inyecta las normas y el estado del proyecto; None (--prompt y
         # --conversation) deja el modo proyecto por defecto del runner.
         self.project_mode = project_mode
-        # reasoning de --run-file (o de su lanzamiento al continuarla): el runner lo aplica tras activar el perfil;
-        # None (--prompt, --conversation de un chat) deja el del perfil. Un perfil agy-cli solo sustituye el sufijo
-        # de nivel cuando el reasoning se pidió de forma explícita.
+        # reasoning de --run-file (o del chat al continuarlo): el runner o el adaptador CLI lo aplica sobre el perfil;
+        # None deja el nivel configurado en el perfil.
         self.reasoning = reasoning
-        self.reasoning_explicit = (reasoning is not None) if reasoning_explicit is None else bool(reasoning_explicit)
         # Límites de --run-file: pasos y tokens los aplica el bucle del runner y el de tiempo, run_supervisor.
         self.max_steps = max_steps
         self.max_tokens = max_tokens
@@ -17708,14 +17705,14 @@ def _find_claude_model(model: str | None, raw_models: list[dict]) -> dict | None
     return None
 
 
-def resolve_claude_effort(model: str | None, reasoning: str | None, reasoning_explicit: bool,
+def resolve_claude_effort(model: str | None, reasoning: str | None,
                           raw_models: list[dict]) -> tuple[str | None, str | None]:
-    """(effort para `--effort` o None, aviso): solo con reasoning explícito; `none` pasa a `low` y un nivel que el modelo
+    """(effort para `--effort` o None, aviso): cuando hay `reasoning`; `none` pasa a `low` y un nivel que el modelo
     no admite, al más cercano por debajo. Un modelo que no existe en Claude es un error del perfil."""
     entry = _find_claude_model(model, raw_models)
     if raw_models and model and entry is None:
         raise AcpError(f"Model '{model}' is not available in claude; check the profile configuration.")
-    if not reasoning_explicit or not reasoning:
+    if not reasoning:
         return None, None
     if not raw_models:
         return ("low" if reasoning == "none" else reasoning), None
@@ -17919,7 +17916,7 @@ def _claude_attempt(request: CliTurnRequest, warnings: list[str]) -> tuple[_Clau
         client.start()
         return client
 
-    wanted = ("low" if reasoning == "none" else reasoning) if request.reasoning_explicit and reasoning else None
+    wanted = ("low" if reasoning == "none" else reasoning) if reasoning else None
     client = launch(wanted)
     try:
         try:
@@ -17928,7 +17925,7 @@ def _claude_attempt(request: CliTurnRequest, warnings: list[str]) -> tuple[_Clau
             if session_id and CLAUDE_RESUME_MISSING in f"{exc} {collector.error()}":
                 raise _ClaudeResumeMissing() from exc
             raise
-        effort, warning = resolve_claude_effort(model, reasoning, request.reasoning_explicit, raw_models)
+        effort, warning = resolve_claude_effort(model, reasoning, raw_models)
         if effort != wanted:
             # --effort se fija al arrancar: con otro nivel, el proceso se relanza antes de enviar nada (el viejo deja de
             # ser el proceso en uso antes de cerrarlo, para que su cierre no termine el turno).
@@ -18102,14 +18099,14 @@ def list_codex_models() -> list[dict]:
     return models
 
 
-def resolve_codex_model(model: str | None, reasoning: str | None = None, reasoning_explicit: bool = False,
+def resolve_codex_model(model: str | None, reasoning: str | None = None,
                         raw_models: list[dict] | None = None) -> tuple[str | None, str | None, str | None]:
-    """Valida el modelo contra `model/list` y ajusta `effort` si el usuario indicó `reasoning` explícitamente."""
+    """Valida el modelo contra `model/list` y ajusta `effort` cuando hay `reasoning`."""
     clean_model = model if isinstance(model, str) and model else None
     entry = _find_codex_model_entry(clean_model, raw_models or [])
     if raw_models and clean_model and entry is None:
         raise AcpError(f"Model '{clean_model}' is not available in codex; check the profile configuration.")
-    if not reasoning_explicit or not reasoning:
+    if not reasoning:
         return clean_model, None, None
     if not raw_models:
         return clean_model, ("low" if reasoning == "none" else reasoning), None
@@ -18525,8 +18522,7 @@ def run_codex_turn(request: CliTurnRequest) -> AcpTurn:
             raw_models = _fetch_raw_codex_models(client)
         except AcpError:
             raw_models = []
-        resolved_model, effort, warning = resolve_codex_model(request.model, request.reasoning,
-                                                              request.reasoning_explicit, raw_models)
+        resolved_model, effort, warning = resolve_codex_model(request.model, request.reasoning, raw_models)
         if warning:
             warnings.append(warning)
         thread_id, loaded = _open_codex_thread(client, cwd, resolved_model, request.session_id, request.instructions)
@@ -19141,12 +19137,11 @@ def run_acp(session: RunSession) -> None:
     on_permission, on_step = _cli_handlers(session, ctx, cancel, blocked, activity, deny_native_shell=use_termux_shell)
     remaining = None if session.timeout_seconds is None else max(0.0, session.started_monotonic + session.timeout_seconds - time.monotonic())
     profile_effort = ((session.profile_data or {}).get("settings") or {}).get("reasoningEffort")
-    inherit_effort = session.reasoning is None and profile_effort in RUN_REASONING_LEVELS
+    effective_reasoning = session.reasoning or (profile_effort if profile_effort in RUN_REASONING_LEVELS else None)
     try:
         turn = adapter.run_turn(CliTurnRequest(
             task=task, cwd=str(ctx.workspace_dir), model=cli_profile_model(session),
-            reasoning=profile_effort if inherit_effort else session.reasoning,
-            reasoning_explicit=session.reasoning_explicit or inherit_effort, session_id=agent_session, preamble=preamble,
+            reasoning=effective_reasoning, session_id=agent_session, preamble=preamble,
             instructions=instructions, project_rules=project_rules, timeout=remaining, cancel=cancel,
             on_permission=on_permission, on_step=on_step,
             mcp_servers=[acp_tools_server(str(ctx.workspace_dir), controller=session.controller,
@@ -19165,7 +19160,7 @@ def run_acp(session: RunSession) -> None:
         cancel.set()
 
     for warning in turn.warnings:
-        session.add_warning(warning)
+        session.add_warning(warning, label="Aviso")
     _record_turn(session, conv, turn, blocked, project_write=project_write)
 
 
@@ -20224,7 +20219,7 @@ def build_parser() -> ZeroChatArgumentParser:
     parser.add_argument("--list-profiles", action="store_true", help="Listar los perfiles de conexión generales almacenados en el servidor local")
     parser.add_argument("--prompt", default=None, help="Ejecutar este prompt sin interfaz gráfica con Node.js, imprimir solo la respuesta final y terminar (salida 0 terminado, 1 error de generación, 2 runner cerrado sin resultado, 3 fallo de arranque, 4 argumentos no válidos, 5 pausada a la espera del usuario, con su pregunta en la salida, 6 límite de --run-file alcanzado)")
     parser.add_argument("--conversation", default=None, help="Con --prompt o para continuar, id de la conversación almacenada en SQLite")
-    parser.add_argument("--run-file", default=None, metavar="FICHERO", help="Ejecutar el agente del fichero Markdown (- para leerlo de stdin; admite --prompt para sustituir la tarea, pero no --conversation ni --profile): una cabecera entre dos líneas --- con agent (<nombre> o <subconjunto>.<nombre>: marca la conversación nueva como de ese agente), conversation_id (la continúa o, si no existe, la crea con ese id), profile, controller (true: consulta, lanza, detiene y limpia los agentes del proyecto con check_agents, launch_agent, stop_agent y prune_agents), projectMode (true inyecta AGENTS.md y .zerochat/state.md; por defecto no), reasoning (none, low, medium, high o xhigh; por defecto el del perfil, none con describeImages), maxSteps, maxTokens, timeout (segundos), semaphore (<nombre> o <nombre>:<1..8>, por defecto 1), semaphoreTimeout (segundos de espera máxima; por defecto el tiempo total de la ejecución) y browserSession, y las secciones <!-- system --> (su manual; también el texto sin marcador) y <!-- prompt --> (la tarea)")
+    parser.add_argument("--run-file", default=None, metavar="FICHERO", help=f"Ejecutar el agente del fichero Markdown (- para leerlo de stdin; admite --prompt para sustituir la tarea, pero no --conversation ni --profile): una cabecera entre dos líneas --- con agent (<nombre> o <subconjunto>.<nombre>: marca la conversación nueva como de ese agente), conversation_id (la continúa o, si no existe, la crea con ese id), profile, controller (true: consulta, lanza, detiene y limpia los agentes del proyecto con check_agents, launch_agent, stop_agent y prune_agents), projectMode (true inyecta AGENTS.md y .zerochat/state.md; por defecto no), reasoning (none, low, medium, high o xhigh; por defecto el del perfil, none con describeImages), maxSteps, maxTokens, timeout (segundos), semaphore (<nombre> o <nombre>:<1..{MAX_CONCURRENT_RUNS}>, por defecto 1), semaphoreTimeout (segundos de espera máxima; por defecto el tiempo total de la ejecución) y browserSession, y las secciones <!-- system --> (su manual; también el texto sin marcador) y <!-- prompt --> (la tarea)")
     parser.add_argument("--profile", default=None, help=f"Con --prompt o --conversation, perfil (nombre o id) que se usa solo en esta ejecución, sin cambiar el activo (por defecto: {DEFAULT_RUN_PROFILE} del servidor)")
     parser.add_argument("--log", choices=("on", "off"), default=None, help="Mostrar la cabecera y el registro del servidor (default: on; off en modo ejecución)")
     parser.add_argument("--export", default=None, metavar="FICHERO", help=f"Con --prompt, --conversation o --run-file, guardar la conversación en FICHERO; el formato sale de la extensión ({', '.join(RUN_EXPORT_FORMATS)})")

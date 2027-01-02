@@ -93,9 +93,9 @@ def copilot_command(*, effort: str | None = None, repo_instructions: bool = True
     return command
 
 
-def copilot_effort(model: str | None, reasoning: str | None, reasoning_explicit: bool) -> tuple[str | None, str | None]:
-    """(nivel para `--reasoning-effort` o None, aviso): solo con reasoning explícito, ajustado a los niveles de Copilot."""
-    if not reasoning_explicit or not reasoning:
+def copilot_effort(model: str | None, reasoning: str | None) -> tuple[str | None, str | None]:
+    """(nivel para `--reasoning-effort` o None, aviso): cuando hay `reasoning`, ajustado a los niveles de Copilot."""
+    if not reasoning:
         return None, None
     return resolve_cli_effort(reasoning, list(COPILOT_REASONING_LEVELS), model or "auto")
 
@@ -176,7 +176,7 @@ def list_copilot_models() -> list[dict]:
 
 def run_copilot_turn(request: CliTurnRequest) -> AcpTurn:
     """Un turno de Copilot: el manual y lo previo van en el preámbulo, como con agy (Copilot no tiene otra vía)."""
-    effort, warning = copilot_effort(request.model, request.reasoning, request.reasoning_explicit)
+    effort, warning = copilot_effort(request.model, request.reasoning)
     turn = run_acp_turn(
         copilot_command(effort=effort, repo_instructions=not request.project_rules), request,
         env=copilot_environment(copilot_home()), resolve_model=resolve_copilot_model, tool_name=copilot_tool_name,

@@ -641,12 +641,11 @@ def run_acp(session: RunSession) -> None:
     on_permission, on_step = _cli_handlers(session, ctx, cancel, blocked, activity, deny_native_shell=use_termux_shell)
     remaining = None if session.timeout_seconds is None else max(0.0, session.started_monotonic + session.timeout_seconds - time.monotonic())
     profile_effort = ((session.profile_data or {}).get("settings") or {}).get("reasoningEffort")
-    inherit_effort = session.reasoning is None and profile_effort in RUN_REASONING_LEVELS
+    effective_reasoning = session.reasoning or (profile_effort if profile_effort in RUN_REASONING_LEVELS else None)
     try:
         turn = adapter.run_turn(CliTurnRequest(
             task=task, cwd=str(ctx.workspace_dir), model=cli_profile_model(session),
-            reasoning=profile_effort if inherit_effort else session.reasoning,
-            reasoning_explicit=session.reasoning_explicit or inherit_effort, session_id=agent_session, preamble=preamble,
+            reasoning=effective_reasoning, session_id=agent_session, preamble=preamble,
             instructions=instructions, project_rules=project_rules, timeout=remaining, cancel=cancel,
             on_permission=on_permission, on_step=on_step,
             mcp_servers=[acp_tools_server(str(ctx.workspace_dir), controller=session.controller,
@@ -665,7 +664,7 @@ def run_acp(session: RunSession) -> None:
         cancel.set()
 
     for warning in turn.warnings:
-        session.add_warning(warning)
+        session.add_warning(warning, label="Aviso")
     _record_turn(session, conv, turn, blocked, project_write=project_write)
 
 
