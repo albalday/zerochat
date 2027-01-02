@@ -88,9 +88,15 @@
 
     const isNoProject = (cwd, noProjectDir) => Boolean(cwd) && resolveDep('ChatMCP', './mcp.js').projectOfDirectory(cwd, noProjectDir) === '';
 
-    function publish(patch) {
+    function publish(cwd, status, response) {
       const State = getState();
-      State.setProjectContext({ ...patch, checkedAt: Date.now() });
+      State.setProjectContext({
+        cwd,
+        status,
+        error: status === 'error' ? (response?.error || '') : '',
+        block: status === 'ready' ? (response?.block || '') : '',
+        checkedAt: Date.now()
+      });
       return State.get('project');
     }
 
@@ -111,11 +117,21 @@
         readAvailable: Boolean(cleanCwd && helperRead) && helperRead.status !== 'unavailable',
         helperRead
       });
-      return publish({
-        cwd: cleanCwd,
-        status,
-        error: status === 'error' ? (helperRead?.error || '') : '',
-        block: status === 'ready' ? (helperRead?.block || '') : ''
+      return publish(cleanCwd, status, helperRead);
+    }
+
+    function requestProjectContext(signal) {
+      return getMcp().request('zerochat/project/context', {}, signal ? { signal } : {});
+    }
+
+    function refreshStatus(cwd, helperRead) {
+      const config = getConfig().getActive();
+      return computeStatus({
+        projectMode: config.projectMode === true,
+        cwd,
+        noProject: isNoProject(cwd),
+        readAvailable: Boolean(getTool(READ_TOOL)) && config.enabledTools?.[READ_TOOL] !== false,
+        helperRead
       });
     }
 
@@ -125,44 +141,21 @@
      */
     async function refresh(options = {}) {
       const sequence = ++refreshSequence;
-      const config = getConfig().getActive();
       const cwd = getCwd();
-      const base = {
-        projectMode: config.projectMode === true,
-        cwd,
-        noProject: isNoProject(cwd),
-        readAvailable: Boolean(getTool(READ_TOOL)) && config.enabledTools?.[READ_TOOL] !== false
-      };
-
-      const preliminary = computeStatus({ ...base, helperRead: { status: 'ok' } });
-      if (preliminary !== 'ready') return publish({ cwd, status: preliminary, error: '', block: '' });
+      const preliminary = refreshStatus(cwd, { status: 'ok' });
+      if (preliminary !== 'ready') return publish(cwd, preliminary);
 
       let response;
       try {
-        response = await getMcp().request(
-          'zerochat/project/context',
-          {},
-          options.signal ? { signal: options.signal } : {}
-        );
+        response = await requestProjectContext(options.signal);
       } catch (error) {
         response = { status: 'error', error: error?.message || String(error) };
       }
       if (sequence !== refreshSequence || getCwd() !== cwd) return getState().get('project');
-      const latestConfig = getConfig().getActive();
-      const latestBase = {
-        projectMode: latestConfig.projectMode === true,
-        cwd,
-        noProject: isNoProject(cwd),
-        readAvailable: Boolean(getTool(READ_TOOL)) && latestConfig.enabledTools?.[READ_TOOL] !== false
-      };
-
-      const status = computeStatus({ ...latestBase, helperRead: response });
-      if (status !== 'ready') {
-        if (status === 'error') console.warn('[ProjectContext] Could not read project context:', response?.error);
-        return publish({ cwd, status, error: status === 'error' ? (response?.error || '') : '', block: '' });
-      }
-
-      return publish({ cwd, status, error: '', block: response.block || '' });
+      // La configuración y las herramientas pueden haber cambiado durante la petición.
+      const status = refreshStatus(cwd, response);
+      if (status === 'error') console.warn('[ProjectContext] Could not read project context:', response?.error);
+      return publish(cwd, status, response);
     }
 
     /**
@@ -175,11 +168,7 @@
       const current = getState().get('project');
       if (current.cwd === cwd && current.status !== 'ready' && current.status !== 'disabled') return null;
       try {
-        const response = await getMcp().request(
-          'zerochat/project/context',
-          {},
-          options.signal ? { signal: options.signal } : {}
-        );
+        const response = await requestProjectContext(options.signal);
         if (response?.status === 'ok') {
           return { cwd, status: 'ready', error: '', block: response.block || '' };
         }

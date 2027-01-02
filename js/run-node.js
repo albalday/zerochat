@@ -316,7 +316,7 @@
         ProjectContext.readTurnProjectContext(activeConfig),
         ProjectContext.refreshSkills()
       ]);
-      const { projectContext, projectDirectory, skills } = ProjectContext.turnContext(activeConfig, turnProject);
+      const turnContext = ProjectContext.turnContext(activeConfig, turnProject);
 
       const view = createHeadlessTurnView();
 
@@ -324,9 +324,7 @@
         apiKey: activeProfile?.settings?.apiKey || '',
         chatHistory: State.get('messages'),
         appConfig: activeConfig,
-        projectContext,
-        projectDirectory,
-        skills,
+        ...turnContext,
         activateProfile: async (profileId, profile) => {
           if (profile?.settings?.apiType === 'webllm') throw new Error('WebLLM / WebGPU profiles are not supported in the headless Node.js runner.');
           await activateSessionProfile(profileId);

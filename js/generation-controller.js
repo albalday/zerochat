@@ -362,7 +362,7 @@
         }
       }
       // Instantánea del proyecto para todo el turno, releída sin alterar el indicador de la cabecera.
-      const { projectContext, projectDirectory, skills } = ProjectContext.turnContext(config, turnProject);
+      const turnContext = ProjectContext.turnContext(config, turnProject);
       const loopResult = await getEngine().executeAgentTurnLoop({
         apiKey: activeProfile?.settings?.apiKey || '',
         chatHistory: State.get('messages'),
@@ -378,9 +378,7 @@
         },
         assistantMsgId,
         currentRagSystemContext,
-        projectContext,
-        projectDirectory,
-        skills,
+        ...turnContext,
         signal: currentAbortController.signal,
         consumeTurnNotices,
         view: UIConversation.createTurnView(content, { scrollToBottom, authorizeToolCall }),
