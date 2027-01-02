@@ -228,4 +228,33 @@ test('RunMode.start - aplica el razonamiento de la ejecución tras el perfil y h
   const submittedWith = await run();
   assert.deepEqual(submittedWith, { profile: 'principal', reasoning: 'high', check: 'error' },
     'El razonamiento de la ejecución va por encima del de su perfil');
+
+  // Continuar un chat humano sin reasoning explícito en el prompt restaura el nivel guardado en la conversación.
+  let resumedReasoning = null;
+  t.mock.method(MCP.manager, 'request', async (method, params) => {
+    if (method === 'zerochat/run/prompt') {
+      return { prompt: 'Sigue', profile: 'principal', profiles, conversation_id: 'chat_con_nivel', reasoning: null };
+    }
+    if (method === 'zerochat/run/profile') return { profile: { ...profiles.find(p => p.id === params.id), apiKey: 'sk' } };
+    return { ok: true };
+  });
+  await RunMode.start('run_chat_saved_123456', {
+    startupConnection: Promise.resolve({ success: true }),
+    connectBackend: async () => ({ success: true }),
+    activateSessionProfile: async id => { Config.activateProfile(id, { sessionOnly: true }); },
+    submitComposerText: async () => {
+      resumedReasoning = Config.getActive().reasoningEffort;
+      return { text: 'Listo' };
+    },
+    exportConversation: async () => '',
+    switchToSession: async id => {
+      State.replaceConversation({
+        sessionId: id,
+        messages: [{ id: 'm1', role: 'user', content: 'Hola' }],
+        sessions: [{ id, title: 'Chat', profileId: 'p_principal', reasoningEffort: 'xhigh', serverRun: true }]
+      });
+    },
+    startNewSession: async () => {}
+  });
+  assert.equal(resumedReasoning, 'xhigh');
 });

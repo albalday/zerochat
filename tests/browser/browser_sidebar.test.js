@@ -654,6 +654,10 @@ test('Browser UI - cambiar de chat restaura perfil y razonamiento propios y avis
         [{ id: 'u2', role: 'user', content: 'Hola Beta' }]
       );
       await window.ChatStorage.saveConversation(
+        { id: 'chat_beta_legacy', title: 'Chat Beta sin nivel', createdAt: 100, updatedAt: 150, profileId: 'prof_beta' },
+        [{ id: 'u2b', role: 'user', content: 'Hola Beta sin nivel' }]
+      );
+      await window.ChatStorage.saveConversation(
         { id: 'chat_ghost', title: 'Chat Fantasma', createdAt: 100, updatedAt: 100, profileId: 'prof_deleted', reasoningEffort: 'xhigh' },
         [{ id: 'u3', role: 'user', content: 'Hola Fantasma' }]
       );
@@ -682,6 +686,11 @@ test('Browser UI - cambiar de chat restaura perfil y razonamiento propios y avis
     await page.locator('#reasoning-intensity').fill('3');
     await page.click('#btn-close-reasoning');
     await page.waitForFunction(async () => (await window.ChatStorage.getConversation('chat_beta'))?.reasoningEffort === 'high');
+
+    // Cambiar a un chat sin reasoningEffort guardado sobre el mismo perfil recupera el predeterminado del perfil ('low').
+    await page.locator('.sidebar-chat-item[data-session-id="chat_beta_legacy"]').click();
+    await page.waitForSelector('.sidebar-chat-item[data-session-id="chat_beta_legacy"].active');
+    assert.equal(await page.evaluate(() => window.ChatConfig.getActive().reasoningEffort), 'low');
 
     // Cambiar a un chat cuyo perfil ya no existe mantiene el perfil activo y muestra aviso.
     await page.locator('.sidebar-chat-item[data-session-id="chat_ghost"]').click();
@@ -713,6 +722,13 @@ test('Browser UI - cambiar de chat restaura perfil y razonamiento propios y avis
     assert.equal(await page.evaluate(() => window.ChatConfig.getActive().reasoningEffort), 'high');
     await page.click('#btn-sidebar-new-chat');
     await page.waitForFunction(() => window.ChatConfig.getActive().reasoningEffort === 'none');
+    // Revalidar el perfil ya activo en un chat nuevo sin guardar conserva el nivel elegido en el compositor.
+    await page.click('#btn-reasoning');
+    await page.locator('#reasoning-intensity').fill('4');
+    await page.click('#btn-close-reasoning');
+    await page.click('#active-profile-trigger');
+    await page.click('[data-profile-id="prof_beta"]');
+    assert.equal(await page.evaluate(() => window.ChatConfig.getActive().reasoningEffort), 'xhigh');
 }));
 
 test('Browser UI - en móvil y PWA el botón atrás pide confirmación antes de salir', async () => {

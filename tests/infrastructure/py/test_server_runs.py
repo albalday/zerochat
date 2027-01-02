@@ -2078,6 +2078,17 @@ class FinishRunOutputTest(unittest.TestCase):
         self.assertEqual(zerochat.get_conversation_launch("session_respaldo")["profile"], "local")
         session.fail("fetch failed", zerochat.RUN_ERROR_MODEL_UNAVAILABLE)
         self.assertFalse(zerochat.take_fallback(session), "Solo una vez")
+
+        # Continuar un chat humano con --conversation conserva su reasoningEffort guardado por encima del del perfil.
+        zerochat.save_general_profile({"name": "local", "settings": {"reasoningEffort": "low"}})
+        zerochat.save_conversation(
+            {"id": "chat_guardado", "title": "Chat", "profileId": "profile:local", "reasoningEffort": "xhigh"},
+            [{"id": "m1", "role": "user", "content": "Hola"}, {"id": "m2", "role": "assistant", "content": "Listo"}],
+        )
+        resumed_chat = zerochat.run_session_from_args(
+            parser, parser.parse_args(["--conversation", "chat_guardado", "--prompt", "Sigue"])
+        )
+        self.assertEqual(resumed_chat.reasoning, "xhigh")
         zerochat.RUN_SESSION = None
         zerochat.delete_run_state("session_respaldo")
 

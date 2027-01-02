@@ -1500,6 +1500,19 @@ class CodexAdapterTest(unittest.TestCase):
         session.profile_data["settings"]["reasoningEffort"] = "low"
         zerochat.run_acp(session)
         self.assertEqual([item["params"]["effort"] for item in self.log_items() if item["method"] == "turn/start"], ["low"])
+        # En un chat humano continuado por CLI prevalece el reasoningEffort guardado en el chat.
+        zerochat.save_general_profile({"name": "CodexChat", "settings": {
+            "apiType": "codex-cli", "apiUrl": "codex-cli://local", "model": "gpt-6-luna", "reasoningEffort": "low"}})
+        zerochat.save_conversation(
+            {"id": "chat_codex_cli", "title": "Chat CLI", "profileId": "profile:CodexChat", "reasoningEffort": "high"},
+            [{"id": "u1", "role": "user", "content": "Hola"}, {"id": "a1", "role": "assistant", "content": "Ok"}],
+        )
+        parser = zerochat.build_parser()
+        cli_session = zerochat.run_session_from_args(
+            parser, parser.parse_args(["--conversation", "chat_codex_cli", "--prompt", "Continúa"])
+        )
+        zerochat.run_acp(cli_session)
+        self.assertEqual([item["params"]["effort"] for item in self.log_items() if item["method"] == "turn/start"][-1], "high")
 
     def test_turno_codex_con_pasos_developer_instructions_y_telemetria(self):
         session = self.session(prompt="Haz ls", system_data_prompt="Manual codex", agent="ops.codex",

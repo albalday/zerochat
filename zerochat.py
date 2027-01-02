@@ -20411,9 +20411,10 @@ def run_session_from_args(parser: ZeroChatArgumentParser, args) -> RunSession | 
     subagents = (args.run_file is None and conversation_id is not None and not (conv and conv.get("agent"))
                  and subagents_env == "1")
     reasoning_env = os.environ.pop(ZEROCHAT_RUN_REASONING_ENV, None)
+    chat_reasoning = reasoning_env if reasoning_env in RUN_REASONING_LEVELS else (conv or {}).get("reasoningEffort")
     if (args.run_file is None and conversation_id is not None and not (conv and conv.get("agent"))
-            and reasoning_env in RUN_REASONING_LEVELS):
-        options = {**options, "reasoning": reasoning_env}
+            and chat_reasoning in RUN_REASONING_LEVELS):
+        options = {**options, "reasoning": chat_reasoning}
     project_write_env = os.environ.pop(ZEROCHAT_RUN_PROJECT_WRITE_ENV, None)
     allow_project_write = args.run_file is None and conversation_id is not None and project_write_env == "1"
     session = RunSession(prompt, profile_name, export_path, conversation_id=conversation_id, profile_data=profile_data,

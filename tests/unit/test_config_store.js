@@ -54,6 +54,16 @@ test('ChatConfig - arranca sin perfil (conexión Espejo), conserva preferencias 
   assert.equal(config.localRagActive, true);
   assert.deepEqual(config.enabledTools, { search_web: false });
   assert.equal(config.activeProfile.updatedAt, Profiles.get('office').updatedAt);
+  assert.equal(ChatConfig.normalize({ reasoningEffort: 'desconocido' }).reasoningEffort, 'medium');
+  // En un chat nuevo sin guardar, un nivel ajustado en el compositor sobrevive al editar otros campos del perfil activo,
+  // mientras que sin ajuste propio adopta el nuevo predeterminado del perfil.
+  ChatConfig.updateRuntime({ reasoningEffort: 'xhigh' });
+  Profiles.save({ ...OFFICE, description: 'Actualizado' });
+  assert.equal(ChatConfig.activateProfile('office').reasoningEffort, 'xhigh');
+  ChatConfig.resetReasoning();
+  assert.equal(ChatConfig.getActive().reasoningEffort, 'high');
+  Profiles.save({ ...OFFICE, settings: { ...OFFICE.settings, reasoningEffort: 'low' } });
+  assert.equal(ChatConfig.activateProfile('office').reasoningEffort, 'low');
 });
 
 test('ChatConfig - el límite detectado es volátil y se descarta al activar perfil o cambiar de conexión', () => {

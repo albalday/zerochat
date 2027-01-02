@@ -38,4 +38,6 @@ Done when: Las rutas absolutas y `file:///` bajo el proyecto de la conversación
 - [x] M132-T10 Analizar flujos de información entre módulos y simplificar redundancias verificables (2027-01-02)
 - [x] M132-T11 Configurar razonamiento por perfil y permitir temperatura del modelo (2027-01-02)
 - [x] M132-T12 Preparar 12.17.0 y promover dev a master (2027-01-02)
+- [x] M132-T13 Preservar reasoningEffort del chat en continuaciones CLI, cambios de sesión y revalidación de perfil (2027-01-02)
+- [ ] M132-T14 Retirar reasoning_explicit en run_mode, etiquetar avisos CLI y sincronizar agents-readme.md
 

@@ -145,8 +145,6 @@
       // modelo, lo dice su resultado (error_kind) y el servidor lo repite con el perfil de respaldo.
       getProfileCheck().start();
       await getProfileCheck().settled();
-      // El razonamiento de --run-file va después del perfil, que trae el suyo; sin él (null) queda el del perfil.
-      if (typeof reasoning === 'string') getConfig().updateRuntime({ reasoningEffort: reasoning });
 
       if (isConversationMode) {
         await switchToSession(conversationId);
@@ -154,6 +152,12 @@
         // El runner de Node solo puede guardar la conversación que eligió el servidor, y quien lanzó la ejecución
         // la busca por ese id.
         await startNewSession(newConversationId);
+      }
+      // Prevalecen el razonamiento explícito de la ejecución y, en chats humanos, el guardado en la conversación.
+      const savedReasoning = !isAgentRun && isConversationMode ? getState().getSession(conversationId)?.reasoningEffort : null;
+      const effectiveReasoning = typeof reasoning === 'string' ? reasoning : savedReasoning;
+      if (typeof effectiveReasoning === 'string' && effectiveReasoning) {
+        getConfig().updateRuntime({ reasoningEffort: effectiveReasoning });
       }
 
       await getMcpManager().reconcileProjectServers();

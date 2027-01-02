@@ -164,7 +164,8 @@
     next.isAgentRun = next.isAgentRun === true;
     next.agentSystemPrompt = typeof next.agentSystemPrompt === 'string' ? next.agentSystemPrompt.trim() : '';
     next.temperature = String(next.temperature ?? DEFAULTS.temperature);
-    next.reasoningEffort = String(next.reasoningEffort || DEFAULTS.reasoningEffort);
+    const effort = String(next.reasoningEffort || '').trim().toLowerCase();
+    next.reasoningEffort = Object.hasOwn(Defaults.REASONING_LEVEL_LABEL_KEYS, effort) ? effort : DEFAULTS.reasoningEffort;
     next.theme = next.theme === 'dark' ? 'dark' : 'light';
     next.language = next.language === 'en' ? 'en' : 'es';
     next.enabledTools = next.enabledTools && typeof next.enabledTools === 'object' ? clone(next.enabledTools) : clone(DEFAULTS.enabledTools);
@@ -197,6 +198,7 @@
       id: profile.id,
       name: profile.name,
       updatedAt: profile.updatedAt,
+      reasoningEffort: profile.settings?.reasoningEffort || Profiles.NEW_PROFILE_SETTINGS.reasoningEffort,
       appliedAt: Date.now()
     };
   }
@@ -277,10 +279,14 @@
     if (!profile) throw new Error('The selected profile does not exist.');
     const current = getActive();
     const next = applyProfile(current, profile);
-    // Editar o sincronizar el perfil del chat abierto conserva el nivel guardado en ese chat.
+    // Editar o sincronizar el perfil del chat abierto conserva el nivel propio de ese chat.
     const chat = State.getSession();
-    if (!sessionOnly && current.activeProfile?.id === profileId && chat?.profileId === profileId && chat.reasoningEffort) {
-      next.reasoningEffort = chat.reasoningEffort;
+    if (!sessionOnly && current.activeProfile?.id === profileId) {
+      if (chat?.profileId === profileId && chat.reasoningEffort) {
+        next.reasoningEffort = chat.reasoningEffort;
+      } else if (!chat && current.activeProfile.reasoningEffort && current.reasoningEffort !== current.activeProfile.reasoningEffort) {
+        next.reasoningEffort = current.reasoningEffort;
+      }
     }
     return commit(sessionOnly ? { ...next, sessionOnly: true } : next);
   }

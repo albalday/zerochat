@@ -139,7 +139,7 @@
     RagUI.syncScope();
   }
 
-  async function applySessionProfileAndReasoning(conversation) {
+  async function applySessionProfileAndReasoning(conversation, { warnMissing = true } = {}) {
     if (!conversation || ConversationService.isAgentConversation(conversation)) return;
     let missingProfile = false;
     const savedProfileId = conversation.profileId;
@@ -152,11 +152,15 @@
         missingProfile = true;
       }
     }
-    if (conversation.reasoningEffort && getRuntimeConfig().reasoningEffort !== conversation.reasoningEffort) {
-      Config.updateRuntime({ reasoningEffort: conversation.reasoningEffort });
+    if (conversation.reasoningEffort) {
+      if (getRuntimeConfig().reasoningEffort !== conversation.reasoningEffort) {
+        Config.updateRuntime({ reasoningEffort: conversation.reasoningEffort });
+      }
+    } else {
+      Config.resetReasoning();
     }
     UIProfiles.syncActiveProfileTrigger();
-    if (missingProfile) {
+    if (missingProfile && warnMissing) {
       await Dialogs.alert(t('chat_profile_unavailable'), { type: 'warning' });
     }
   }
@@ -370,6 +374,7 @@
     const result = State.importConversation(newSession, newSession.history);
     if (!result.ok) throw new Error(result.reason);
     applySessionServerMode(newSession);
+    await applySessionProfileAndReasoning(newSession, { warnMissing: false });
     renderSessionMessages(getChatHistory());
     await saveCurrentSession();
     await Dialogs.alert(t('chat_imported_success'), { type: 'success' });

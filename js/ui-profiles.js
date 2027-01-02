@@ -787,10 +787,14 @@
       }
       const option = event.target.closest('[data-profile-id]');
       if (!option || !getProfiles().get(option.dataset.profileId)) return;
-      // Pulsar el perfil que ya está activo lo vuelve a comprobar: activarlo de nuevo no cambia nada que lo dispare.
-      const alreadyActive = option.dataset.profileId === runtimeConfig().activeProfile?.id;
+      // Pulsar el perfil que ya está activo lo vuelve a comprobar sin sobreescribir el chat abierto.
+      if (option.dataset.profileId === runtimeConfig().activeProfile?.id) {
+        getProfileCheck().recheck();
+        closeProfileMenu();
+        els.activeProfileTrigger.focus();
+        return;
+      }
       activateConnectionProfile(option.dataset.profileId);
-      if (alreadyActive) getProfileCheck().recheck();
       const { allowed } = getBackgroundEligibility(runtimeConfig(), getMCP().manager.isConnected());
       if (serverModeActive && !allowed) setServerMode(false);
       else syncActiveProfileTrigger();
