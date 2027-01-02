@@ -58,11 +58,14 @@
     const fromFileUrl = isLocalFileUrl(raw);
     if (!fromFileUrl && hasUrlScheme(raw) && !isWindowsDrivePath(raw)) return null;
     let decoded = fromFileUrl ? raw.replace(/^file:\/\//i, '') : raw;
-    try {
-      decoded = decodeURIComponent(decoded);
-    } catch {
-      // Un % literal también puede formar parte del nombre.
-    }
+    // Cada secuencia de %XX se decodifica por separado: un % literal en el nombre no impide decodificar el resto.
+    decoded = decoded.replace(/(?:%[0-9a-f]{2})+/gi, match => {
+      try {
+        return decodeURIComponent(match);
+      } catch {
+        return match;
+      }
+    });
     if (fromFileUrl && /^\/[a-z]:[\\/]/i.test(decoded)) decoded = decoded.slice(1);
     const normalized = decoded.replace(/\\/g, '/').replace(/\/+/g, '/');
     const isAbsolute = normalized.startsWith('/') || isWindowsDrivePath(normalized);

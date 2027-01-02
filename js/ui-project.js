@@ -228,8 +228,11 @@
         const current = State.get('project');
         if (status !== 'connected') {
           if (current.cwd || current.status !== 'unavailable') getProjectContext().applySnapshot('', null);
+          else render();
         } else if (cwd && current.cwd !== cwd) {
           getProjectContext().applySnapshot(cwd, null);
+        } else {
+          render();
         }
       }
     );

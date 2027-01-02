@@ -115,6 +115,10 @@ test('Utils.resolveProjectLinkPath resuelve rutas relativas, absolutas del proye
     ['/home/alberto/vs/nq/./docs/a.md?v=1#L5', unix, 'docs/a.md'],
     ['file:///home/alberto/vs/nq/examples/hermanos.rs#L10-L20', unix, 'examples/hermanos.rs'],
     ['file:///home/yo/otro%20proyecto/docs/Mi%20informe.md', '/home/yo/otro proyecto', 'docs/Mi informe.md'],
+    // Un % literal en el nombre no impide decodificar %20 de la misma ruta.
+    ['./docs/Mi%20informe/100%.md', unix, 'docs/Mi informe/100%.md'],
+    ['file:///home/yo/otro%20proyecto/100%.md', '/home/yo/otro proyecto', '100%.md'],
+    ['/home/yo/otro%20proyecto/docs/%2e%2e/100%.md', '/home/yo/otro proyecto', null],
     ['C:\\Users\\alberto\\nq\\docs\\a.md', win, 'docs/a.md'],
     ['file:///c:/Users/alberto/nq/docs/a.md#L3', win, 'docs/a.md'],
     ['file:///c:/a.md', 'C:\\', 'a.md'],

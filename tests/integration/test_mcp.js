@@ -370,6 +370,47 @@ test('MCP - connect publica el estado vivo de initialize y registra las herramie
   }
 });
 
+test('MCP - connect en la carpeta general respalda su entorno y conserva la rama RAG local', async t => {
+  const ChatConfig = require('../../js/config-store.js');
+  const ChatStorage = require('../../js/storage.js');
+  const previousMcp = ChatState.get('mcp');
+  const previousConfig = ChatState.get('config');
+  const previousGeneral = localStorage.getItem('zerochat_general_environment_v1');
+  const previousRag = localStorage.getItem('zerochat_local_rag_selection_v1');
+  const manager = new MCP.McpManager();
+  t.mock.method(global, 'fetch', async (url, options) => {
+    const body = options?.body ? JSON.parse(options.body) : {};
+    const reply = result => rpcResult(body, result);
+    if (body.method === 'initialize') {
+      return reply({
+        protocolVersion: '2024-11-05',
+        serverInfo: { name: 'zerochat', cwd: '/home/yo/general', noProjectDir: '/home/yo/general' },
+        capabilities: {},
+        tools: [],
+        policies: { allowAll: false, directoryRules: [] },
+        projectEnvironment: { saved: true, projectMode: false, enabledTools: {}, mcpServers: [], serverRagBranchIds: [], updatedAt: 100 },
+        liveState: { cwd: '/home/yo/general', jobs: [], exit_on_close: true, servers: [] }
+      });
+    }
+    return reply({});
+  });
+  try {
+    ChatConfig.setLocalRagActive('', true);
+    const connResult = await manager.connect({ url: 'http://127.0.0.1:6388', token: 'tok' });
+    assert.equal(connResult.success, true);
+    assert.equal(ChatStorage.loadGeneralEnvironment()?.projectMode, false, 'El entorno de general se respalda en el navegador');
+    assert.equal(ChatConfig.getActive().localRagActive, true);
+  } finally {
+    manager.setLiveStateWatch(false);
+    ChatState.set('mcp', previousMcp);
+    ChatState.set('config', previousConfig);
+    if (previousGeneral === null) localStorage.removeItem('zerochat_general_environment_v1');
+    else localStorage.setItem('zerochat_general_environment_v1', previousGeneral);
+    if (previousRag === null) localStorage.removeItem('zerochat_local_rag_selection_v1');
+    else localStorage.setItem('zerochat_local_rag_selection_v1', previousRag);
+  }
+});
+
 test('MCP - con sesión, el latido conecta cuando el servidor local arranca o vuelve tras un reinicio', async t => {
   const state = { server: 'down', live: { cwd: '/repo', jobs: [], exit_on_close: true, servers: [] } };
   t.mock.method(global, 'fetch', fakeLocalServer(state));

@@ -1029,7 +1029,7 @@
     ackConversationsRev(remoteResult);
     const updatedAt = Number(remoteResult?.updatedAt) || Date.now();
     const outcome = await attempt('rename the conversation', async db => {
-      const tx = db.transaction([STORES.conversations, STORES.messages], 'readwrite');
+      const tx = db.transaction(STORES.conversations, 'readwrite');
       const store = tx.objectStore(STORES.conversations);
       const conversation = await requestResult(store.get(sessionId));
       if (!conversation) {
@@ -1037,11 +1037,8 @@
         return 'missing';
       }
       if (!remoteResult && conversation.messagesPending) {
-        const count = await requestResult(tx.objectStore(STORES.messages).index('by_conversation').count(conversationRange(sessionId)));
-        if (count === 0) {
-          await transactionDone(tx);
-          return 'not_downloaded';
-        }
+        await transactionDone(tx);
+        return 'not_downloaded';
       }
       // Renombrada sin conexión sobre una conversación descargada, queda sin sincronizar para subirse al conectar.
       const { synced: _synced, messagesPending: _pending, ...record } = conversation;

@@ -524,6 +524,7 @@
     const awaitingApproval = Boolean(parsedMessage?.awaitingApproval);
     if (view?.renderHistoricalCard) {
       card = view.renderHistoricalCard(args, awaitingApproval ? null : message, viewContext());
+      keepExpanded = card.dataset.keepActive === 'true' || !card.querySelector('.tool-execution-card')?.classList.contains('collapsed') || keepExpanded;
     } else if (view) {
       const ui = viewContext();
       card = view.createLiveCard(args, ui);
@@ -551,7 +552,9 @@
           });
         });
       }
-    } else if (displayMode === 'collapsed' && !keepExpanded) {
+    } else if (keepExpanded) {
+      expandCard(card);
+    } else if (displayMode === 'collapsed') {
       collapseCard(card);
     }
     return card;

@@ -699,6 +699,22 @@ test('Browser UI - la tarjeta de run_command sigue al comando, muestra su log al
       }
     }), true);
 
+    // Una tarjeta de comando en marcha reconstruida desde el historial sigue desplegada y activa en su grupo.
+    await page.evaluate(() => {
+      Object.assign(window.__job, { id: 21, key: 'inv-hist-card', status: 'running', exit_code: null, log: 'hist 1\n' });
+      const call = { function: { name: 'run_command', arguments: JSON.stringify({ command: 'npm run dev', background: true }) } };
+      const message = { role: 'tool', content: JSON.stringify({ success: true, status: 'running', job_id: 21, elapsed_s: 2.5, output: 'hist 1\n' }) };
+      const histCard = window.ChatToolCards.renderHistoricalToolCard(call, message);
+      window.ChatToolCards.appendToolCard(document.getElementById('command-card-test'), histCard, { completed: true, success: true });
+      window.__histCard = histCard;
+    });
+    const histState = await page.evaluate(() => ({
+      expanded: !window.__histCard.querySelector('.tool-execution-card').classList.contains('collapsed'),
+      active: window.__histCard.parentElement.classList.contains('tool-call-group-active-cards')
+    }));
+    assert.deepEqual(histState, { expanded: true, active: true });
+    await page.evaluate(() => window.__histCard.remove());
+
     assert.deepEqual(errors, []);
   });
 });

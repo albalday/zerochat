@@ -33,4 +33,5 @@ Done when: Las rutas absolutas y `file:///` bajo el proyecto de la conversación
 - [x] M132-T5 Fix I18n ReferenceError in run-node command wait limit error path (2027-01-01)
 - [x] M132-T6 Propagar el idioma de la interfaz a los turnos del servidor (2027-01-01)
 - [x] M132-T7 Preparar la versión 12.15.0 para dev, master y PyPI (2027-01-01)
+- [x] M132-T8 Corregir regresiones de calidad posteriores a 12.13.0 (2027-01-02)
 

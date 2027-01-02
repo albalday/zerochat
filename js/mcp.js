@@ -60,7 +60,7 @@
    */
   const noProjectDirectory = () => getState().get('mcp').serverInfo?.noProjectDir || '';
   /** Proyecto que se guarda para la carpeta `cwd` del servidor: vacío para la carpeta general. */
-  const projectOfDirectory = cwd => (cwd && cwd === noProjectDirectory() ? '' : cwd || '');
+  const projectOfDirectory = (cwd, noProjectDir = noProjectDirectory()) => (cwd && noProjectDir && cwd === String(noProjectDir) ? '' : cwd || '');
   /** Carpeta del servidor en la que trabaja el proyecto guardado `project`: la carpeta general para el vacío. */
   const directoryOfProject = project => project || noProjectDirectory();
   /** Proyecto del servidor conectado (vacío sin conexión o en la carpeta general). */
@@ -575,7 +575,7 @@
     /** Aplica las instantáneas de proyecto entregadas por initialize o set_directory. */
     applyProjectSnapshot(cwd, data = {}, { applyEnvironment = true } = {}) {
       this.recordSkills(cwd, data.skills);
-      if (applyEnvironment) this.applyProjectEnvironment(cwd, data.projectEnvironment);
+      if (applyEnvironment) this.applyProjectEnvironment(cwd, data.projectEnvironment, data.noProjectDir);
       if (data.policies) getSecurity().manager.applyPolicies(data.policies);
       if (data.projectContext || cwd) {
         getProjectContext().applySnapshot(cwd, data.projectContext || null, { noProjectDir: data.noProjectDir });
@@ -587,9 +587,9 @@
      * cuyo fichero ya no existe (fuera de `serverRagBranches`, p. ej. borradas a mano) salen de la selección del
      * proyecto sin pedir la lista de ramas; aún sin estado conectado (connect) basta con tener la sesión.
      */
-    applyProjectEnvironment(cwd, env) {
+    applyProjectEnvironment(cwd, env, noProjectDir) {
       if (!env || typeof env !== 'object') return;
-      const project = projectOfDirectory(cwd);
+      const project = projectOfDirectory(cwd, noProjectDir);
       const { serverRagBranchIds, serverRagBranches } = getConfig().applyProjectEnvironment(project, env);
       if (!env.saved || !this.client) return;
       const kept = serverRagBranchIds.filter(id => serverRagBranches.some(branch => branch.id === id));

@@ -86,11 +86,7 @@
       return mcp.status === 'connected' ? String(mcp.serverInfo?.cwd || '').trim() : '';
     }
 
-    const isNoProject = (cwd, noProjectDir) => {
-      if (!cwd) return false;
-      if (noProjectDir !== undefined) return Boolean(noProjectDir) && cwd === String(noProjectDir);
-      return resolveDep('ChatMCP', './mcp.js').projectOfDirectory(cwd) === '';
-    };
+    const isNoProject = (cwd, noProjectDir) => Boolean(cwd) && resolveDep('ChatMCP', './mcp.js').projectOfDirectory(cwd, noProjectDir) === '';
 
     function publish(patch) {
       const State = getState();

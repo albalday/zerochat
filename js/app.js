@@ -311,7 +311,7 @@
     if (agent && (!ServerRun.isAvailable() || (isAgentComposerLocked() && !sendOptions.resume))) return Promise.resolve(null);
     const runOnServer = Boolean(agent) || isServerRunEnabled();
     const sessionId = getCurrentSessionId();
-    const turnId = runOnServer ? null : Utils.createId('turn');
+    const turnId = Utils.createId('turn');
     const sending = GenerationController.handleSendMessage({
       turnId,
       elements,
@@ -338,7 +338,15 @@
       }),
       ...sendOptions
     });
-    if (runOnServer) return sending;
+    if (runOnServer) return sending.then(result => {
+      // Con el runId real, el mensaje encolado durante el arranque se reata; sin él, el arranque falló y se descarta.
+      if (result?.serverRun && result.runId) messageQueue.rebind(sessionId, turnId, result.runId);
+      else finishQueuedTurn(sessionId, turnId, false);
+      return result;
+    }, error => {
+      finishQueuedTurn(sessionId, turnId, false);
+      throw error;
+    });
     return sending.then(result => {
       finishQueuedTurn(sessionId, turnId, Boolean(result?.completed));
       return result;
@@ -689,23 +697,34 @@
 
         const activeId = getCurrentSessionId();
         const activeRun = ServerRun.getActiveRun();
-        if (!isBusy() && activeRun?.status === 'running' && messageQueue.pending && activeRun.runId !== messageQueue.pending.turnId) {
-          cancelQueuedMessage();
+        const pendingTurnId = ServerRun.getPendingStartTurnId(activeId);
+        if (!isBusy() && activeRun?.status === 'running' && messageQueue.pending?.sessionId === activeId) {
+          // El runId real de un arranque en curso reata el mensaje encolado; otro runId ajeno lo cancela.
+          if (pendingTurnId && activeRun.runId && !activeRun.pendingStart && messageQueue.pending.turnId === pendingTurnId) {
+            messageQueue.rebind(activeId, pendingTurnId, activeRun.runId);
+          } else if (activeRun.runId !== messageQueue.pending.turnId) {
+            cancelQueuedMessage();
+          }
         }
         if (finishedIds.includes(activeId)) {
-          // Esperar al usuario o fallar ya lo avisa el recuento de atención.
           const finishedRun = serverRuns.find(run => run.conversationId === activeId);
           const turnId = previousRuns.find(run => run.conversationId === activeId).runId;
-          const hadQueued = messageQueue.pending?.sessionId === activeId && messageQueue.pending?.turnId === turnId;
-          if (!hadQueued && !ServerRun.needsAttention(finishedRun?.status)) TabAlert.notifyDone();
-          ConversationService.reloadActiveSession(getConversationServiceOptions(), { force: true })
-            .catch(error => console.warn('[App] Could not reload completed server conversation:', error))
-            .then(loaded => {
-              const run = ServerRun.getActiveRun();
-              const sent = finishQueuedTurn(activeId, turnId, loaded
-                && run?.runId === turnId && run.status === 'completed' && !ServerRun.hasNewerSavedSteps(run));
-              if (hadQueued && !sent && !ServerRun.needsAttention(finishedRun?.status)) TabAlert.notifyDone();
-            });
+          if (!finishedRun) {
+            // El servidor se desconectó con la ejecución en curso: sin estado final no hay aviso ni recarga.
+            finishQueuedTurn(activeId, turnId, false);
+          } else {
+            // Esperar al usuario o fallar ya lo avisa el recuento de atención.
+            const hadQueued = messageQueue.pending?.sessionId === activeId && messageQueue.pending?.turnId === turnId;
+            if (!hadQueued && !ServerRun.needsAttention(finishedRun?.status)) TabAlert.notifyDone();
+            ConversationService.reloadActiveSession(getConversationServiceOptions(), { force: true })
+              .catch(error => console.warn('[App] Could not reload completed server conversation:', error))
+              .then(loaded => {
+                const run = ServerRun.getActiveRun();
+                const sent = finishQueuedTurn(activeId, turnId, loaded
+                  && run?.runId === turnId && run.status === 'completed' && !ServerRun.hasNewerSavedSteps(run));
+                if (hadQueued && !sent && !ServerRun.needsAttention(finishedRun?.status)) TabAlert.notifyDone();
+              });
+          }
         } else if (ServerRun.hasNewerSavedSteps(activeRun) && !isBusy()) {
           ConversationService.reloadActiveSession(getConversationServiceOptions())
             .catch(error => console.warn('[App] Could not reload the server conversation:', error));

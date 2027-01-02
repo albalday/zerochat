@@ -27,17 +27,27 @@
   const getPendingStarts = () => getState().get('mcp').pendingServerStarts || [];
   const getActiveId = () => getState().getActiveSessionId();
 
+  // El turnId provisional de cada arranque en curso, para reatarse al runId real cuando llega.
+  const pendingStartTurns = new Map();
+
   function isPendingStart(conversationId) {
     return Boolean(conversationId) && getPendingStarts().includes(conversationId);
   }
 
-  function setPendingStart(conversationId, active) {
+  function setPendingStart(conversationId, active, turnId = '') {
     if (!conversationId) return;
+    if (active && turnId) pendingStartTurns.set(conversationId, String(turnId));
+    else pendingStartTurns.delete(conversationId);
     const current = getPendingStarts();
     const has = current.includes(conversationId);
     if (Boolean(active) === has) return;
     const next = active ? [...current, conversationId] : current.filter(id => id !== conversationId);
     getState().set('mcp', { pendingServerStarts: next });
+  }
+
+  /** El turnId provisional del arranque en curso de `conversationId`, o ''. */
+  function getPendingStartTurnId(conversationId) {
+    return isPendingStart(conversationId) ? (pendingStartTurns.get(conversationId) || '') : '';
   }
 
   /** La ejecución en servidor exige el servidor local conectado. */
@@ -68,7 +78,7 @@
     const activeId = getActiveId();
     const live = getRuns().find(run => run.conversationId === activeId) || null;
     if (live?.status === 'running') return live;
-    if (isPendingStart(activeId)) return { conversationId: activeId, runId: '', status: 'running' };
+    if (isPendingStart(activeId)) return { conversationId: activeId, runId: getPendingStartTurnId(activeId), status: 'running', pendingStart: true };
     return live;
   }
 
@@ -160,6 +170,7 @@
     isAvailable,
     isPendingStart,
     setPendingStart,
+    getPendingStartTurnId,
     isServerConversation,
     getVisibleRuns,
     getActiveRun,

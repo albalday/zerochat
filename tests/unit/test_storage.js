@@ -1139,6 +1139,22 @@ test('Storage.renameConversation rechaza títulos en blanco, bloquea cabeceras s
     assert.equal(serverConvs.get('dl_ren').title, 'Renombrada offline');
     assert.equal(listed.find(c => c.id === 'dl_ren')?.title, 'Renombrada offline');
     assert.equal(listed.find(c => c.id === 'dl_ren')?.updatedAt, 500);
+
+    // 3. Una conversación descargada que recibe mensajes remotos nuevos queda messagesPending conservando sus
+    // mensajes locales; renombrar sin conexión rechaza para no pisar los mensajes remotos al reconectar.
+    serverConvs.set('dl_ren', {
+      id: 'dl_ren', title: 'Renombrada offline', createdAt: 100, updatedAt: 600, messageCount: 2,
+      history: [{ id: 'm1', role: 'user', content: 'hola' }, { id: 'm2', role: 'assistant', content: 'nuevo' }]
+    });
+    await Storage.getConversationsList();
+    connected = false;
+    await assert.rejects(
+      Storage.renameConversation('dl_ren', 'Pisar'),
+      error => error?.code === Storage.CONVERSATION_NOT_DOWNLOADED
+    );
+    connected = true;
+    await Storage.getConversationsList();
+    assert.equal(serverConvs.get('dl_ren').history.length, 2);
   } finally {
     connected = false;
     await clearConversations(Storage);

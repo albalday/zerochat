@@ -96,9 +96,13 @@ describe('Browser UI - ejecución en servidor', { concurrency: 2 }, () => {
     const cancelCalls = [];
     const rpcMethods = [];
     let currentRuns = [];
+    let serverDown = false;
+    let startGate = null;
+    let releaseStart = null;
 
     const json = (route, body) => route.fulfill({ status: 200, headers: CORS, contentType: 'application/json', body: JSON.stringify(body) });
     await page.route(`http://127.0.0.1:${BACKEND_PORT}/**`, async route => {
+      if (serverDown) return route.abort();
       const request = route.request();
       if (request.method() === 'OPTIONS') return route.fulfill({ status: 204, headers: CORS });
       const { id, method, params } = JSON.parse(request.postData());
@@ -159,6 +163,7 @@ describe('Browser UI - ejecución en servidor', { concurrency: 2 }, () => {
       }
       if (method === 'zerochat/run/start') {
         startCalls.push(params);
+        if (startGate) await startGate;
         const runId = `srv_run_${startCalls.length}`;
         currentRuns = [{
           conversation_id: params.conversation_id,
@@ -503,6 +508,43 @@ describe('Browser UI - ejecución en servidor', { concurrency: 2 }, () => {
     await page.waitForFunction(() => window.ChatServerRun.getActiveRun()?.runId === 'srv_run_7');
     assert.equal(startCalls.length, 7);
     assert.equal(savedConversations.get(newConvId).history.at(-1).content, 'Siguiente al servidor');
+
+    // Encolar con Enter durante el arranque de run/start y descartar el pendiente al desconectarse.
+    await finishRun('completed');
+    await page.waitForFunction(() => (
+      !window.ChatServerRun.isComposerBusy()
+      && window.ChatState.get('messages').at(-1)?.content === 'completed'
+    ));
+    startGate = new Promise(resolve => { releaseStart = resolve; });
+    await page.fill('#user-input', 'Primer mensaje');
+    await page.press('#user-input', 'Enter');
+    await page.waitForFunction(() => window.ChatState.get('mcp').pendingServerStarts.length === 1);
+
+    // Enter encola el segundo mensaje con el turnId provisional del arranque en curso.
+    await page.fill('#user-input', 'Segundo mensaje');
+    await page.press('#user-input', 'Enter');
+    assert.equal(await page.textContent('#queued-preview'), 'Segundo mensaje');
+
+    // Llega el runId real: el mensaje encolado se reata a él y sigue vivo al publicarse serverRuns.
+    releaseStart();
+    await page.waitForFunction(() => window.ChatState.get('mcp').pendingServerStarts.length === 0);
+    assert.equal(startCalls.length, 8);
+    await page.evaluate(() => window.ChatMCP.manager.readLiveState());
+    await page.waitForFunction(() => window.ChatState.get('mcp').serverRuns.some(run => run.runId === 'srv_run_8'));
+    assert.equal(await page.textContent('#queued-preview'), 'Segundo mensaje');
+
+    // El backend se desconecta con la ejecución activa: se descarta el encolado sin avisar Listo.
+    await setHidden(true);
+    serverDown = true;
+    await page.evaluate(() => window.ChatMCP.manager.disconnect());
+    await page.waitForFunction(() => (
+      window.ChatState.get('mcp').status === 'disconnected'
+      && window.ChatState.get('mcp').serverRuns.length === 0
+    ));
+    assert.equal(await page.isHidden('#queued-message'), true);
+    // Al desconectar el título vuelve al del proyecto vacío; lo que no debe aparecer es el aviso de turno terminado.
+    assert.doesNotMatch(await page.title(), /^(Listo|Done) ·/, 'Desconectar no marca Listo con un turno encolado descartado');
+    await setHidden(false);
   });
 
   test('Browser UI - dos proyectos comparten un pulso y la segunda pestaña lo continúa al desconectar la primera', async () => {

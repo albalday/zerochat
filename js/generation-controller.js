@@ -51,6 +51,11 @@
         pending = null;
         return message;
       },
+      rebind(sessionId, fromTurnId, toTurnId) {
+        if (!pending || pending.sessionId !== sessionId || pending.turnId !== fromTurnId || !toTurnId) return false;
+        pending = { ...pending, turnId: toTurnId };
+        return true;
+      },
       cancel() { pending = null; }
     };
   }
@@ -220,7 +225,7 @@
 
       pendingEntry = { aborted: false };
       pendingServerStarts.set(generationSessionId, pendingEntry);
-      ServerRun.setPendingStart(generationSessionId, true);
+      ServerRun.setPendingStart(generationSessionId, true, options.turnId || '');
     }
 
     let userMsgId = null;
