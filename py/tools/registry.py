@@ -7,7 +7,7 @@ from typing import Any
 
 from core.environment import DETECTED_OS
 from core.limits import MAX_COMMAND_LENGTH, MAX_PATH_LENGTH, MAX_TOOL_TEXT_ARG_LENGTH, RUN_REASONING_LEVELS
-from run_mode.run_file import DEFAULT_RUN_REASONING, RUN_FILE_LIMIT_KEYS, SEMAPHORE_TIMEOUT_MAX
+from run_mode.run_file import RUN_FILE_LIMIT_KEYS, SEMAPHORE_TIMEOUT_MAX
 from run_mode.semaphore import MAX_SEMAPHORE_SPEC_LENGTH
 from storage.db import MAX_AGENT_ID_LENGTH, MAX_CONVERSATION_ID_LENGTH, MAX_PROFILE_NAME_LENGTH, MAX_PROJECT_PROMPT_LENGTH
 from tools.agents import (
@@ -336,7 +336,7 @@ _CONTROLLER_TOOL_ENTRIES = (
             "system_prompt": {"type": "string", "maxLength": MAX_PROJECT_PROMPT_LENGTH, "description": "Inline: the agent’s operational manual, used alongside global formatting instructions"},
             "profile": {"type": "string", "maxLength": MAX_PROFILE_NAME_LENGTH, "description": "Inline: server profile name or id (default: local)"},
             "fallback_profile": {"type": "string", "maxLength": MAX_PROFILE_NAME_LENGTH, "description": "Inline: server profile (model or CLI agent) that repeats the turn once if profile could not reach its model"},
-            "reasoning": {"type": "string", "enum": list(RUN_REASONING_LEVELS), "description": f"Inline: reasoning level (default {DEFAULT_RUN_REASONING})"},
+            "reasoning": {"type": "string", "enum": list(RUN_REASONING_LEVELS), "description": "Inline: reasoning level (defaults to the profile setting)"},
             "max_steps": {"type": "integer", "description": f"Inline: at most this many model calls (1 to {RUN_FILE_LIMIT_KEYS['maxSteps']})"},
             "max_tokens": {"type": "integer", "description": f"Inline: stop once accumulated usage (prompt + completion tokens) passes this cap (1 to {RUN_FILE_LIMIT_KEYS['maxTokens']})"},
             "timeout": {"type": "integer", "description": f"Inline: seconds from the start before it stops (1 to {RUN_FILE_LIMIT_KEYS['timeout']})"},

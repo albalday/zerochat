@@ -1495,9 +1495,16 @@ class CodexAdapterTest(unittest.TestCase):
         self.assertEqual(self.real_codex_command([], repo_instructions=False)[-2:], ["-c", "project_doc_max_bytes=0"])
         self.assertNotIn("project_doc_max_bytes=0", self.real_codex_command([]))
 
+    def test_codex_hereda_el_nivel_del_perfil_si_el_agente_no_lo_indica(self):
+        session = self.session(prompt="Hola", agent="ops.codex", launch={"profile": "Codex"})
+        session.profile_data["settings"]["reasoningEffort"] = "low"
+        zerochat.run_acp(session)
+        self.assertEqual([item["params"]["effort"] for item in self.log_items() if item["method"] == "turn/start"], ["low"])
+
     def test_turno_codex_con_pasos_developer_instructions_y_telemetria(self):
         session = self.session(prompt="Haz ls", system_data_prompt="Manual codex", agent="ops.codex",
                                launch={"profile": "Codex"}, reasoning="high", reasoning_explicit=True)
+        session.profile_data["settings"]["reasoningEffort"] = "low"
         zerochat.run_acp(session)
         self.assertEqual((session.status, session.result), ("completed", {"text": "hecho fin"}))
         self.assertEqual(session.usage, {"model_calls": 1, "prompt_tokens": 200, "completion_tokens": 20,

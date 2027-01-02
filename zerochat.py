@@ -9017,12 +9017,6 @@ def profile_uses_cli(profile_name: str | None) -> bool:
     return cli_profile_spec(profile_name) is not None
 
 
-def strip_implicit_cli_reasoning(data: dict, profile_name: str | None, explicit_reasoning: bool) -> None:
-    """Quita el reasoning por defecto de un lanzamiento/petición para un agente CLI cuando no se pidió explícitamente."""
-    if not explicit_reasoning and profile_uses_cli(profile_name):
-        data.pop("reasoning", None)
-
-
 # Lo que el bucle de un agente CLI (no el runner de Node) no puede cumplir: se ignora con un aviso, no en silencio.
 CLI_IGNORED_OPTIONS = ("maxSteps", "maxTokens")
 
@@ -14177,9 +14171,7 @@ _MARKDOWN_FENCE_CLOSE = re.compile(r"[ ]{0,3}(`{3,}|~{3,})[ \t]*")
 # fallbackProfile, cada continuación vuelve a probar primero el principal.
 RUN_LAUNCH_KEYS = ("fallbackProfile", "systemDataPrompt", "projectMode", "controller", "reasoning", "browserSession",
                    "semaphore", "semaphoreTimeout", "notify") + tuple(RUN_FILE_LIMIT_KEYS)
-# Niveles de razonamiento de --run-file (los del selector de la interfaz) y el que usa si no indica ninguno. Describir
-# una imagen es percepción, no razonamiento: describeImages va sin él salvo que lo pida, así cada imagen tarda menos.
-DEFAULT_RUN_REASONING = "medium"
+# Describir una imagen es percepción, no razonamiento: describeImages va sin él salvo que lo pida, así cada imagen tarda menos.
 DEFAULT_DESCRIBE_REASONING = "none"
 # El prompt acaba en la conversación, que se guarda por HTTP: no cabe uno mayor que el cuerpo admitido.
 RUN_FILE_MAX_BYTES = MAX_HTTP_BODY_BYTES
@@ -14304,16 +14296,16 @@ def format_run_request(request: dict) -> str:
 def _agent_options(data: dict) -> dict:
     """projectMode (sin él, --run-file no inyecta AGENTS.md ni .zerochat/state.md: el agente sigue su propio manual),
     reasoning (el nivel de razonamiento de la ejecución; si no lo indica, DEFAULT_DESCRIBE_REASONING con describeImages
-    y DEFAULT_RUN_REASONING en lo demás) y controller (la ejecución consulta y lanza los agentes del proyecto con
+    y el del perfil en lo demás) y controller (la ejecución consulta y lanza los agentes del proyecto con
     check_agents y launch_agent)."""
     for key in _RUN_FILE_BOOLEAN_KEYS:
         if key in data and not isinstance(data[key], bool):
             raise ValueError(f"{key} debe ser true o false")
     options = {"projectMode": data.get("projectMode", False)}
-    reasoning = data.get("reasoning", DEFAULT_DESCRIBE_REASONING if "describeImages" in data else DEFAULT_RUN_REASONING)
-    if reasoning not in RUN_REASONING_LEVELS:
-        raise ValueError(f"reasoning debe ser uno de: {', '.join(RUN_REASONING_LEVELS)}")
-    options["reasoning"] = reasoning
+    if "reasoning" in data:
+        if data["reasoning"] not in RUN_REASONING_LEVELS:
+            raise ValueError(f"reasoning debe ser uno de: {', '.join(RUN_REASONING_LEVELS)}")
+        options["reasoning"] = data["reasoning"]
     if data.get("controller") is True:
         options["controller"] = True
     if "browserSession" in data:
@@ -14339,6 +14331,8 @@ def _describe_options(data: dict) -> dict:
             raise ValueError(f"{', '.join(RUN_FILE_IMAGE_LIMIT_KEYS)} solo se usan con describeImages")
         return {}
     options: dict = {"describeImages": validate_rag_id(data["describeImages"], "describeImages")}
+    if "reasoning" not in data:
+        options["reasoning"] = DEFAULT_DESCRIBE_REASONING
     for key, (minimum, maximum) in RUN_FILE_IMAGE_LIMIT_KEYS.items():
         if key in data:
             value = data[key]
@@ -14354,8 +14348,8 @@ def _describe_options(data: dict) -> dict:
     return options
 
 
-def parse_run_request_explicit(raw: bytes) -> tuple[dict, bool]:
-    """Valida el contenido de --run-file y devuelve (campos limpios, si indicó reasoning explícitamente)."""
+def parse_run_request(raw: bytes) -> dict:
+    """Valida el contenido de --run-file y devuelve los campos limpios."""
     data = _run_request_object(raw)
     request = {}
     for key in RUN_FILE_TEXT_KEYS:
@@ -14380,12 +14374,7 @@ def parse_run_request_explicit(raw: bytes) -> tuple[dict, bool]:
             if isinstance(value, bool) or not isinstance(value, int) or not 1 <= value <= maximum:
                 raise ValueError(f"{key} debe ser un entero entre 1 y {maximum}")
             request[key] = value
-    return request, "reasoning" in data
-
-
-def parse_run_request(raw: bytes) -> dict:
-    """Valida el contenido de --run-file y devuelve sus campos limpios; ValueError con el motivo si no vale."""
-    return parse_run_request_explicit(raw)[0]
+    return request
 
 
 def run_request_bytes(request: dict) -> bytes:
@@ -16238,7 +16227,7 @@ def launch_agent(run_file: str | None = None, prompt: str | None = None, project
             fields.setdefault("agent", _default_agent(conversation_id))
             inline_keys = {INLINE_LAUNCH_FIELDS[key] for key in fields}
             return _launch(_inline_request(fields, prompt), prompt, target, own_id, state,
-                           inline_keys=inline_keys, explicit_reasoning="reasoning" in inline_keys)
+                           inline_keys=inline_keys)
         except ValueError as exc:
             return _tool_error(str(exc))
     if fields:
@@ -16253,10 +16242,10 @@ def launch_agent(run_file: str | None = None, prompt: str | None = None, project
             raise ValueError(f"This project's directory rules do not give R access to {path}.")
         with open(path, "rb") as handle:
             try:
-                request, explicit_reasoning = parse_run_request_explicit(handle.read(RUN_FILE_MAX_BYTES + 1))
+                request = parse_run_request(handle.read(RUN_FILE_MAX_BYTES + 1))
             except ValueError as exc:
                 raise ValueError(_format_run_error(exc, inline=False)) from None
-        return _launch(request, prompt, target, own_id, state, explicit_reasoning=explicit_reasoning)
+        return _launch(request, prompt, target, own_id, state)
     except OSError as exc:
         return _tool_error(f"Could not read the run-file: {exc}")
     except ValueError as exc:
@@ -16295,16 +16284,15 @@ def _apply_prompt(request: dict, prompt: str | None) -> str:
     return agent
 
 
-def _apply_stored_launch(request: dict, conv_id: str, inline_keys: set[str], explicit_reasoning: bool) -> bool:
+def _apply_stored_launch(request: dict, conv_id: str, inline_keys: set[str]) -> None:
     stored = get_conversation_launch(conv_id) or {}
     for key in ("profile", *RUN_LAUNCH_KEYS):
         if key not in inline_keys and key in stored:
             request[key] = stored[key]
-    return explicit_reasoning or ("reasoning" not in inline_keys and "reasoning" in stored)
 
 
 def _launch(request: dict, prompt: str | None, target: SecurityContext, own_id: str, state: ControllerState,
-            *, inline_keys: set[str] | None = None, explicit_reasoning: bool = False) -> str:
+            *, inline_keys: set[str] | None = None) -> str:
     agent = _apply_prompt(request, prompt)
     conv_id = request.get("conversation_id")
     conv = _target_conversation(conv_id, agent, target, own_id)
@@ -16316,7 +16304,7 @@ def _launch(request: dict, prompt: str | None, target: SecurityContext, own_id: 
     # Continuar en línea una conversación existente conserva el lanzamiento guardado (manual, perfil,
     # razonamiento y límites) salvo lo que la llamada sobreescriba de forma explícita.
     if inline_keys is not None and conv is not None:
-        explicit_reasoning = _apply_stored_launch(request, conv_id, inline_keys, explicit_reasoning)
+        _apply_stored_launch(request, conv_id, inline_keys)
     raw_profile = request.get("profile")
     effective_profile, effective_data, _, missing_warning = resolve_run_profiles(
         raw_profile, request.get("fallbackProfile"), for_model=True)
@@ -16325,7 +16313,6 @@ def _launch(request: dict, prompt: str | None, target: SecurityContext, own_id: 
     if missing_warning:
         require_run_executable(effective_profile, for_model=True)
     ignored_warning = cli_ignored_options_warning(effective_profile, request, for_model=True)
-    strip_implicit_cli_reasoning(request, effective_profile, explicit_reasoning)
     request["conversation_id"] = conv_id or f"session_{uuid.uuid4()}"
     try:
         check_no_active_run(request["conversation_id"])
@@ -16642,7 +16629,7 @@ _CONTROLLER_TOOL_ENTRIES = (
             "system_prompt": {"type": "string", "maxLength": MAX_PROJECT_PROMPT_LENGTH, "description": "Inline: the agent’s operational manual, used alongside global formatting instructions"},
             "profile": {"type": "string", "maxLength": MAX_PROFILE_NAME_LENGTH, "description": "Inline: server profile name or id (default: local)"},
             "fallback_profile": {"type": "string", "maxLength": MAX_PROFILE_NAME_LENGTH, "description": "Inline: server profile (model or CLI agent) that repeats the turn once if profile could not reach its model"},
-            "reasoning": {"type": "string", "enum": list(RUN_REASONING_LEVELS), "description": f"Inline: reasoning level (default {DEFAULT_RUN_REASONING})"},
+            "reasoning": {"type": "string", "enum": list(RUN_REASONING_LEVELS), "description": "Inline: reasoning level (defaults to the profile setting)"},
             "max_steps": {"type": "integer", "description": f"Inline: at most this many model calls (1 to {RUN_FILE_LIMIT_KEYS['maxSteps']})"},
             "max_tokens": {"type": "integer", "description": f"Inline: stop once accumulated usage (prompt + completion tokens) passes this cap (1 to {RUN_FILE_LIMIT_KEYS['maxTokens']})"},
             "timeout": {"type": "integer", "description": f"Inline: seconds from the start before it stops (1 to {RUN_FILE_LIMIT_KEYS['timeout']})"},
@@ -19153,10 +19140,13 @@ def run_acp(session: RunSession) -> None:
     use_termux_shell = bool(adapter.termux_shell_note and is_termux_environment())
     on_permission, on_step = _cli_handlers(session, ctx, cancel, blocked, activity, deny_native_shell=use_termux_shell)
     remaining = None if session.timeout_seconds is None else max(0.0, session.started_monotonic + session.timeout_seconds - time.monotonic())
+    profile_effort = ((session.profile_data or {}).get("settings") or {}).get("reasoningEffort")
+    inherit_effort = session.reasoning is None and profile_effort in RUN_REASONING_LEVELS
     try:
         turn = adapter.run_turn(CliTurnRequest(
-            task=task, cwd=str(ctx.workspace_dir), model=cli_profile_model(session), reasoning=session.reasoning,
-            reasoning_explicit=session.reasoning_explicit, session_id=agent_session, preamble=preamble,
+            task=task, cwd=str(ctx.workspace_dir), model=cli_profile_model(session),
+            reasoning=profile_effort if inherit_effort else session.reasoning,
+            reasoning_explicit=session.reasoning_explicit or inherit_effort, session_id=agent_session, preamble=preamble,
             instructions=instructions, project_rules=project_rules, timeout=remaining, cancel=cancel,
             on_permission=on_permission, on_step=on_step,
             mcp_servers=[acp_tools_server(str(ctx.workspace_dir), controller=session.controller,
@@ -20234,7 +20224,7 @@ def build_parser() -> ZeroChatArgumentParser:
     parser.add_argument("--list-profiles", action="store_true", help="Listar los perfiles de conexión generales almacenados en el servidor local")
     parser.add_argument("--prompt", default=None, help="Ejecutar este prompt sin interfaz gráfica con Node.js, imprimir solo la respuesta final y terminar (salida 0 terminado, 1 error de generación, 2 runner cerrado sin resultado, 3 fallo de arranque, 4 argumentos no válidos, 5 pausada a la espera del usuario, con su pregunta en la salida, 6 límite de --run-file alcanzado)")
     parser.add_argument("--conversation", default=None, help="Con --prompt o para continuar, id de la conversación almacenada en SQLite")
-    parser.add_argument("--run-file", default=None, metavar="FICHERO", help="Ejecutar el agente del fichero Markdown (- para leerlo de stdin; admite --prompt para sustituir la tarea, pero no --conversation ni --profile): una cabecera entre dos líneas --- con agent (<nombre> o <subconjunto>.<nombre>: marca la conversación nueva como de ese agente), conversation_id (la continúa o, si no existe, la crea con ese id), profile, controller (true: consulta, lanza, detiene y limpia los agentes del proyecto con check_agents, launch_agent, stop_agent y prune_agents), projectMode (true inyecta AGENTS.md y .zerochat/state.md; por defecto no), reasoning (none, low, medium, high o xhigh; medium por defecto), maxSteps, maxTokens, timeout (segundos), semaphore (<nombre> o <nombre>:<1..8>, por defecto 1), semaphoreTimeout (segundos de espera máxima; por defecto el tiempo total de la ejecución) y browserSession, y las secciones <!-- system --> (su manual; también el texto sin marcador) y <!-- prompt --> (la tarea)")
+    parser.add_argument("--run-file", default=None, metavar="FICHERO", help="Ejecutar el agente del fichero Markdown (- para leerlo de stdin; admite --prompt para sustituir la tarea, pero no --conversation ni --profile): una cabecera entre dos líneas --- con agent (<nombre> o <subconjunto>.<nombre>: marca la conversación nueva como de ese agente), conversation_id (la continúa o, si no existe, la crea con ese id), profile, controller (true: consulta, lanza, detiene y limpia los agentes del proyecto con check_agents, launch_agent, stop_agent y prune_agents), projectMode (true inyecta AGENTS.md y .zerochat/state.md; por defecto no), reasoning (none, low, medium, high o xhigh; por defecto el del perfil, none con describeImages), maxSteps, maxTokens, timeout (segundos), semaphore (<nombre> o <nombre>:<1..8>, por defecto 1), semaphoreTimeout (segundos de espera máxima; por defecto el tiempo total de la ejecución) y browserSession, y las secciones <!-- system --> (su manual; también el texto sin marcador) y <!-- prompt --> (la tarea)")
     parser.add_argument("--profile", default=None, help=f"Con --prompt o --conversation, perfil (nombre o id) que se usa solo en esta ejecución, sin cambiar el activo (por defecto: {DEFAULT_RUN_PROFILE} del servidor)")
     parser.add_argument("--log", choices=("on", "off"), default=None, help="Mostrar la cabecera y el registro del servidor (default: on; off en modo ejecución)")
     parser.add_argument("--export", default=None, metavar="FICHERO", help=f"Con --prompt, --conversation o --run-file, guardar la conversación en FICHERO; el formato sale de la extensión ({', '.join(RUN_EXPORT_FORMATS)})")
@@ -20291,7 +20281,7 @@ def _run_conversation(parser: ZeroChatArgumentParser, raw_id: str | None, prompt
     return conversation_id, conv, None
 
 
-def _run_file_request(parser: ZeroChatArgumentParser, path: str) -> tuple[dict, bool]:
+def _run_file_request(parser: ZeroChatArgumentParser, path: str) -> dict:
     """La petición de --run-file, leída del fichero o de stdin (-) sin pasar del tope y validada."""
     try:
         if path == "-":
@@ -20299,7 +20289,7 @@ def _run_file_request(parser: ZeroChatArgumentParser, path: str) -> tuple[dict, 
         else:
             with open(Path(path).expanduser(), "rb") as handle:
                 raw = handle.read(RUN_FILE_MAX_BYTES + 1)
-        return parse_run_request_explicit(raw)
+        return parse_run_request(raw)
     except OSError as exc:
         parser.error(f"--run-file: no se pudo leer {path}: {exc}")
     except ValueError as exc:
@@ -20347,11 +20337,10 @@ def _run_export_path(parser: ZeroChatArgumentParser, args) -> Path | None:
     return export_path
 
 
-def _build_run_launch(request: dict, profile_name: str, fallback_profile: str | None, explicit_reasoning: bool) -> dict | None:
+def _build_run_launch(request: dict, profile_name: str, fallback_profile: str | None) -> dict | None:
     if not request.get("agent"):
         return None
     launch = {"profile": profile_name, **{key: request[key] for key in RUN_LAUNCH_KEYS if key in request}}
-    strip_implicit_cli_reasoning(launch, profile_name, explicit_reasoning)
     if fallback_profile:
         launch["fallbackProfile"] = fallback_profile
     return launch
@@ -20378,11 +20367,10 @@ def _describe_images_options(parser: ZeroChatArgumentParser, options: dict, prof
 def run_session_from_args(parser: ZeroChatArgumentParser, args) -> RunSession | None:
     """Valida las combinaciones de opciones y devuelve la sesión de --prompt, --conversation o --run-file, si la hay."""
     request: dict = {}
-    explicit_reasoning = False
     if args.run_file is not None:
         if args.conversation is not None or args.profile is not None:
             parser.error("--run-file ya lleva la conversación y el perfil: no se combina con --conversation ni --profile")
-        request, explicit_reasoning = _run_file_request(parser, args.run_file)
+        request = _run_file_request(parser, args.run_file)
         raw_prompt = args.prompt if args.prompt is not None else request.get("prompt")
         if raw_prompt is None and "conversation_id" not in request:
             parser.error("--run-file necesita prompt o conversation_id")
@@ -20404,7 +20392,6 @@ def run_session_from_args(parser: ZeroChatArgumentParser, args) -> RunSession | 
     options = request
     if args.run_file is None and conv is not None and conv.get("agent"):
         options = {"projectMode": False, "agent": conv["agent"], **(get_conversation_launch(conversation_id) or {})}
-        explicit_reasoning = "reasoning" in options
         launch_profile = options.get("profile")
         if launch_profile and raw_profile is not None and raw_profile.strip() != launch_profile:
             parser.error(f"la conversación '{conversation_id}' es del agente '{conv['agent']}' y se continúa con el perfil "
@@ -20417,7 +20404,7 @@ def run_session_from_args(parser: ZeroChatArgumentParser, args) -> RunSession | 
         parser, args, requested_profile, options.get("fallbackProfile"))
     describe_images = _describe_images_options(parser, options, profile_name, fallback_profile)
     export_path = _run_export_path(parser, args)
-    launch = _build_run_launch(request, requested_profile, fallback_profile, explicit_reasoning) if args.run_file is not None else None
+    launch = _build_run_launch(request, requested_profile, fallback_profile) if args.run_file is not None else None
     if conversation_id and args.run_file is None:
         mark_conversation_server_run(conversation_id, (profile_data or {}).get("id"))
     subagents_env = os.environ.pop(ZEROCHAT_RUN_SUBAGENTS_ENV, None)
@@ -20427,7 +20414,6 @@ def run_session_from_args(parser: ZeroChatArgumentParser, args) -> RunSession | 
     if (args.run_file is None and conversation_id is not None and not (conv and conv.get("agent"))
             and reasoning_env in RUN_REASONING_LEVELS):
         options = {**options, "reasoning": reasoning_env}
-        explicit_reasoning = True
     project_write_env = os.environ.pop(ZEROCHAT_RUN_PROJECT_WRITE_ENV, None)
     allow_project_write = args.run_file is None and conversation_id is not None and project_write_env == "1"
     session = RunSession(prompt, profile_name, export_path, conversation_id=conversation_id, profile_data=profile_data,
@@ -20436,7 +20422,7 @@ def run_session_from_args(parser: ZeroChatArgumentParser, args) -> RunSession | 
                                 project_mode=options.get("projectMode"), agent=options.get("agent"), launch=launch,
                                 controller=bool(options.get("controller")), track_run=args.run_file is not None,
                                 reasoning=options.get("reasoning"), subagents=subagents, browser_session=options.get("browserSession"),
-                                fallback_profile=fallback_profile, reasoning_explicit=explicit_reasoning,
+                                fallback_profile=fallback_profile,
                                 allow_project_write=allow_project_write, describe_images=describe_images,
                                 semaphore=options.get("semaphore"),
                                 semaphore_timeout_seconds=options.get("semaphoreTimeout"),

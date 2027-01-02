@@ -341,6 +341,15 @@ test('Capabilities - Utilización en buildPayload para filtrar parámetros no so
   assert.equal(textOnlyMessages[0].content, 'Descripción textual', 'Debe extraer sólo texto si vision=false');
 });
 
+test('Temperatura del modelo omite el parámetro incluso con thinking y al reintentar', () => {
+  for (const adapter of [new BaseProviderAdapter(), new ClaudeProviderAdapter()]) {
+    const payload = adapter.buildPayload({ model: 'test', messages: [{ role: 'user', content: 'hola' }], temperature: 'default' });
+    assert.equal('temperature' in payload, false);
+    assert.equal(adapter.handleHttpError(400, 'thinking and reasoning_effort not supported', payload).retry, true);
+    assert.equal('temperature' in payload, false);
+  }
+});
+
 test('Reasoning intensity - ninguno envía el apagado explícito de cada protocolo y se retira si se rechaza', () => {
   const messages = [{ role: 'user', content: 'hola' }];
   const openAIPayload = new BaseProviderAdapter().buildPayload({ model: 'test', messages, reasoningEffort: 'none' });

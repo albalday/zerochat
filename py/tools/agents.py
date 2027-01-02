@@ -29,14 +29,12 @@ from run_mode.run_file import (
     SEMAPHORE_TIMEOUT_MAX,
     format_run_request,
     parse_run_request,
-    parse_run_request_explicit,
     run_request_bytes,
 )
 from run_mode.run_profiles import (
     cli_ignored_options_warning,
     require_run_executable,
     resolve_run_profiles,
-    strip_implicit_cli_reasoning,
 )
 from run_mode.launcher import check_no_active_run, launch_run_file, run_process_alive, running_run_count, watch_run_exit
 from run_mode.state import (
@@ -572,7 +570,7 @@ def launch_agent(run_file: str | None = None, prompt: str | None = None, project
             fields.setdefault("agent", _default_agent(conversation_id))
             inline_keys = {INLINE_LAUNCH_FIELDS[key] for key in fields}
             return _launch(_inline_request(fields, prompt), prompt, target, own_id, state,
-                           inline_keys=inline_keys, explicit_reasoning="reasoning" in inline_keys)
+                           inline_keys=inline_keys)
         except ValueError as exc:
             return _tool_error(str(exc))
     if fields:
@@ -587,10 +585,10 @@ def launch_agent(run_file: str | None = None, prompt: str | None = None, project
             raise ValueError(f"This project's directory rules do not give R access to {path}.")
         with open(path, "rb") as handle:
             try:
-                request, explicit_reasoning = parse_run_request_explicit(handle.read(RUN_FILE_MAX_BYTES + 1))
+                request = parse_run_request(handle.read(RUN_FILE_MAX_BYTES + 1))
             except ValueError as exc:
                 raise ValueError(_format_run_error(exc, inline=False)) from None
-        return _launch(request, prompt, target, own_id, state, explicit_reasoning=explicit_reasoning)
+        return _launch(request, prompt, target, own_id, state)
     except OSError as exc:
         return _tool_error(f"Could not read the run-file: {exc}")
     except ValueError as exc:
@@ -629,16 +627,15 @@ def _apply_prompt(request: dict, prompt: str | None) -> str:
     return agent
 
 
-def _apply_stored_launch(request: dict, conv_id: str, inline_keys: set[str], explicit_reasoning: bool) -> bool:
+def _apply_stored_launch(request: dict, conv_id: str, inline_keys: set[str]) -> None:
     stored = get_conversation_launch(conv_id) or {}
     for key in ("profile", *RUN_LAUNCH_KEYS):
         if key not in inline_keys and key in stored:
             request[key] = stored[key]
-    return explicit_reasoning or ("reasoning" not in inline_keys and "reasoning" in stored)
 
 
 def _launch(request: dict, prompt: str | None, target: SecurityContext, own_id: str, state: ControllerState,
-            *, inline_keys: set[str] | None = None, explicit_reasoning: bool = False) -> str:
+            *, inline_keys: set[str] | None = None) -> str:
     agent = _apply_prompt(request, prompt)
     conv_id = request.get("conversation_id")
     conv = _target_conversation(conv_id, agent, target, own_id)
@@ -650,7 +647,7 @@ def _launch(request: dict, prompt: str | None, target: SecurityContext, own_id: 
     # Continuar en línea una conversación existente conserva el lanzamiento guardado (manual, perfil,
     # razonamiento y límites) salvo lo que la llamada sobreescriba de forma explícita.
     if inline_keys is not None and conv is not None:
-        explicit_reasoning = _apply_stored_launch(request, conv_id, inline_keys, explicit_reasoning)
+        _apply_stored_launch(request, conv_id, inline_keys)
     raw_profile = request.get("profile")
     effective_profile, effective_data, _, missing_warning = resolve_run_profiles(
         raw_profile, request.get("fallbackProfile"), for_model=True)
@@ -659,7 +656,6 @@ def _launch(request: dict, prompt: str | None, target: SecurityContext, own_id: 
     if missing_warning:
         require_run_executable(effective_profile, for_model=True)
     ignored_warning = cli_ignored_options_warning(effective_profile, request, for_model=True)
-    strip_implicit_cli_reasoning(request, effective_profile, explicit_reasoning)
     request["conversation_id"] = conv_id or f"session_{uuid.uuid4()}"
     try:
         check_no_active_run(request["conversation_id"])

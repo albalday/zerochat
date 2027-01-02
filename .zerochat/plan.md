@@ -36,4 +36,5 @@ Done when: Las rutas absolutas y `file:///` bajo el proyecto de la conversación
 - [x] M132-T8 Corregir regresiones de calidad posteriores a 12.13.0 (2027-01-02)
 - [x] M132-T9 Preparar la versión 12.16.0 para dev, master y PyPI (2027-01-02)
 - [x] M132-T10 Analizar flujos de información entre módulos y simplificar redundancias verificables (2027-01-02)
+- [x] M132-T11 Configurar razonamiento por perfil y permitir temperatura del modelo (2027-01-02)
 

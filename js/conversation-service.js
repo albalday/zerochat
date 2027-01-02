@@ -309,6 +309,7 @@
     // showActiveSession repinta la barra justo después: evitamos el repintado intermedio al guardar.
     if (saveCurrent) await saveCurrentSession({ ...options, renderSidebarChats: () => {} });
     if (!await activateConversation(createId('session'), createInitialChatHistory(), 'chat_new_blocked_generating', options)) return false;
+    getConfig().resetReasoning();
     showActiveSession(options, { resetComposer: true });
     return true;
   }

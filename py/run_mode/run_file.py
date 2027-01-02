@@ -40,9 +40,7 @@ _MARKDOWN_FENCE_CLOSE = re.compile(r"[ ]{0,3}(`{3,}|~{3,})[ \t]*")
 # fallbackProfile, cada continuación vuelve a probar primero el principal.
 RUN_LAUNCH_KEYS = ("fallbackProfile", "systemDataPrompt", "projectMode", "controller", "reasoning", "browserSession",
                    "semaphore", "semaphoreTimeout", "notify") + tuple(RUN_FILE_LIMIT_KEYS)
-# Niveles de razonamiento de --run-file (los del selector de la interfaz) y el que usa si no indica ninguno. Describir
-# una imagen es percepción, no razonamiento: describeImages va sin él salvo que lo pida, así cada imagen tarda menos.
-DEFAULT_RUN_REASONING = "medium"
+# Describir una imagen es percepción, no razonamiento: describeImages va sin él salvo que lo pida, así cada imagen tarda menos.
 DEFAULT_DESCRIBE_REASONING = "none"
 # El prompt acaba en la conversación, que se guarda por HTTP: no cabe uno mayor que el cuerpo admitido.
 RUN_FILE_MAX_BYTES = MAX_HTTP_BODY_BYTES
@@ -167,16 +165,16 @@ def format_run_request(request: dict) -> str:
 def _agent_options(data: dict) -> dict:
     """projectMode (sin él, --run-file no inyecta AGENTS.md ni .zerochat/state.md: el agente sigue su propio manual),
     reasoning (el nivel de razonamiento de la ejecución; si no lo indica, DEFAULT_DESCRIBE_REASONING con describeImages
-    y DEFAULT_RUN_REASONING en lo demás) y controller (la ejecución consulta y lanza los agentes del proyecto con
+    y el del perfil en lo demás) y controller (la ejecución consulta y lanza los agentes del proyecto con
     check_agents y launch_agent)."""
     for key in _RUN_FILE_BOOLEAN_KEYS:
         if key in data and not isinstance(data[key], bool):
             raise ValueError(f"{key} debe ser true o false")
     options = {"projectMode": data.get("projectMode", False)}
-    reasoning = data.get("reasoning", DEFAULT_DESCRIBE_REASONING if "describeImages" in data else DEFAULT_RUN_REASONING)
-    if reasoning not in RUN_REASONING_LEVELS:
-        raise ValueError(f"reasoning debe ser uno de: {', '.join(RUN_REASONING_LEVELS)}")
-    options["reasoning"] = reasoning
+    if "reasoning" in data:
+        if data["reasoning"] not in RUN_REASONING_LEVELS:
+            raise ValueError(f"reasoning debe ser uno de: {', '.join(RUN_REASONING_LEVELS)}")
+        options["reasoning"] = data["reasoning"]
     if data.get("controller") is True:
         options["controller"] = True
     if "browserSession" in data:
@@ -202,6 +200,8 @@ def _describe_options(data: dict) -> dict:
             raise ValueError(f"{', '.join(RUN_FILE_IMAGE_LIMIT_KEYS)} solo se usan con describeImages")
         return {}
     options: dict = {"describeImages": validate_rag_id(data["describeImages"], "describeImages")}
+    if "reasoning" not in data:
+        options["reasoning"] = DEFAULT_DESCRIBE_REASONING
     for key, (minimum, maximum) in RUN_FILE_IMAGE_LIMIT_KEYS.items():
         if key in data:
             value = data[key]
@@ -217,8 +217,8 @@ def _describe_options(data: dict) -> dict:
     return options
 
 
-def parse_run_request_explicit(raw: bytes) -> tuple[dict, bool]:
-    """Valida el contenido de --run-file y devuelve (campos limpios, si indicó reasoning explícitamente)."""
+def parse_run_request(raw: bytes) -> dict:
+    """Valida el contenido de --run-file y devuelve los campos limpios."""
     data = _run_request_object(raw)
     request = {}
     for key in RUN_FILE_TEXT_KEYS:
@@ -243,12 +243,7 @@ def parse_run_request_explicit(raw: bytes) -> tuple[dict, bool]:
             if isinstance(value, bool) or not isinstance(value, int) or not 1 <= value <= maximum:
                 raise ValueError(f"{key} debe ser un entero entre 1 y {maximum}")
             request[key] = value
-    return request, "reasoning" in data
-
-
-def parse_run_request(raw: bytes) -> dict:
-    """Valida el contenido de --run-file y devuelve sus campos limpios; ValueError con el motivo si no vale."""
-    return parse_run_request_explicit(raw)[0]
+    return request
 
 
 def run_request_bytes(request: dict) -> bytes:

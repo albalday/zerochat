@@ -640,10 +640,13 @@ def run_acp(session: RunSession) -> None:
     use_termux_shell = bool(adapter.termux_shell_note and is_termux_environment())
     on_permission, on_step = _cli_handlers(session, ctx, cancel, blocked, activity, deny_native_shell=use_termux_shell)
     remaining = None if session.timeout_seconds is None else max(0.0, session.started_monotonic + session.timeout_seconds - time.monotonic())
+    profile_effort = ((session.profile_data or {}).get("settings") or {}).get("reasoningEffort")
+    inherit_effort = session.reasoning is None and profile_effort in RUN_REASONING_LEVELS
     try:
         turn = adapter.run_turn(CliTurnRequest(
-            task=task, cwd=str(ctx.workspace_dir), model=cli_profile_model(session), reasoning=session.reasoning,
-            reasoning_explicit=session.reasoning_explicit, session_id=agent_session, preamble=preamble,
+            task=task, cwd=str(ctx.workspace_dir), model=cli_profile_model(session),
+            reasoning=profile_effort if inherit_effort else session.reasoning,
+            reasoning_explicit=session.reasoning_explicit or inherit_effort, session_id=agent_session, preamble=preamble,
             instructions=instructions, project_rules=project_rules, timeout=remaining, cancel=cancel,
             on_permission=on_permission, on_step=on_step,
             mcp_servers=[acp_tools_server(str(ctx.workspace_dir), controller=session.controller,

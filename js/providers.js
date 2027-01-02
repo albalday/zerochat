@@ -60,10 +60,11 @@
     return best < 0 ? '' : REASONING_LEVELS[best];
   }
 
-  /** Temperatura del perfil como número; 0 es válida y solo un valor vacío o no numérico usa 0,7. */
+  /** El modelo decide si se omite el parámetro. Una temperatura de cero es explícita. */
   function profileTemperature(temperature) {
+    if (temperature === 'default') return {};
     const parsed = parseFloat(temperature);
-    return Number.isFinite(parsed) ? parsed : 0.7;
+    return { temperature: Number.isFinite(parsed) ? parsed : 0.7 };
   }
 
   /** Mensaje de un error que el servidor envía dentro del streaming: texto u objeto con message o type. */
@@ -260,7 +261,7 @@
         messages: formattedMessages
       };
       if (capabilities.temperature !== false) {
-        payload.temperature = profileTemperature(temperature);
+        Object.assign(payload, profileTemperature(temperature));
       }
       return payload;
     }
@@ -613,7 +614,7 @@
       const payload = {
         model: modelKey,
         messages: nonSystemMessages,
-        temperature: profileTemperature(params.temperature ?? 0.7),
+        ...profileTemperature(params.temperature),
         max_tokens: this.effectiveMaxTokens.get(cacheKey) || CLAUDE_MAX_TOKENS
       };
       Object.defineProperty(payload, '_endpoint', {
@@ -665,7 +666,7 @@
         type: 'enabled',
         budget_tokens: budget
       };
-      payload.temperature = 1.0;
+      if (payload.temperature !== undefined) payload.temperature = 1.0;
     }
 
     applyContextCache(payload, options = {}) {

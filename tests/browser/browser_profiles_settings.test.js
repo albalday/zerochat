@@ -269,6 +269,10 @@ test('Browser UI - el editor guarda con un único botón en ambos repositorios y
     await page.fill('#setting-api-url', 'http://localhost:11434/v1');
     await page.fill('#setting-model', 'llama3');
 
+    await page.selectOption('#setting-reasoning', 'low');
+    await page.check('#setting-temperature-default');
+    assert.equal(await page.isDisabled('#setting-temperature'), true);
+
     // Mockear saveServerProfile en el cliente MCP
     await page.evaluate(() => {
       window._savedServerProfiles = [];
@@ -288,6 +292,8 @@ test('Browser UI - el editor guarda con un único botón en ambos repositorios y
     assert.equal(serverCalls.length, 1);
     assert.equal(serverCalls[0].name, 'Mi Perfil Unificado');
     assert.equal(serverCalls[0].settings.model, 'llama3');
+    assert.equal(serverCalls[0].settings.reasoningEffort, 'low');
+    assert.equal(serverCalls[0].settings.temperature, 'default');
     assert.equal(serverCalls[0].id, 'profile:Mi%20Perfil%20Unificado');
     assert.ok(Number(serverCalls[0].updatedAt) > 0);
 
@@ -296,6 +302,11 @@ test('Browser UI - el editor guarda con un único botón en ambos repositorios y
     assert.ok(localProfile);
     assert.equal(localProfile.synced, true);
     assert.equal(localProfile.updatedAt, serverCalls[0].updatedAt);
+    await openProfileEditor(page, localProfile.id);
+    assert.equal(await page.inputValue('#setting-reasoning'), 'low');
+    assert.equal(await page.isChecked('#setting-temperature-default'), true);
+    await page.uncheck('#setting-temperature-default');
+    assert.equal(await page.isEnabled('#setting-temperature'), true);
 }));
 
 test('Browser UI - el selector único incluye switch superior de ejecución en segundo plano y lo bloquea sin perfil y con WebLLM', appPage(async page => {

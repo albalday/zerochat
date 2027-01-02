@@ -232,7 +232,7 @@
 
     // Barra de entrada y formulario
     btn_attach_title: ['Adjuntar archivos (PDF, código, texto, imágenes)', 'Attach files (PDF, code, text, images)'],
-    reasoning_btn_title: ['Nivel de esfuerzo de razonamiento (Medio por defecto)', 'Reasoning effort level (Medium by default)'],
+    reasoning_btn_title: ['Nivel de razonamiento', 'Reasoning effort level'],
     reasoning_menu_title: ['Nivel de Razonamiento', 'Reasoning Level'],
     reasoning_intensity_title: ['Intensidad', 'Intensity'],
     reasoning_intensity_aria: ['Intensidad de razonamiento', 'Reasoning intensity'],
@@ -925,6 +925,7 @@
     instructions_open: ['Abrir', 'Open'],
     instructions_reset: ['Restablecer', 'Restore default'],
     field_temperature: ['Temperatura', 'Temperature'],
+    field_profile_reasoning: ['Razonamiento predeterminado', 'Default reasoning effort'],
     field_temperature_hint: ['Controla la creatividad de las respuestas (0 = determinista/preciso, 1 = creativo).', 'Controls randomness/creativity (0 = deterministic/precise, 1 = creative).'],
     cookie_notice: ['Toda la configuración se almacena localmente de forma persistente (compatible tanto con <strong>file://</strong> como con servidores web).', 'All settings are stored locally and persistently (compatible with both <strong>file://</strong> and web servers).'],
     btn_clear_all_data: ['Borrar todo', 'Clear all data'],

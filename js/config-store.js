@@ -275,8 +275,21 @@
   function activateProfile(profileId, { sessionOnly = false } = {}) {
     const profile = Profiles.get(profileId);
     if (!profile) throw new Error('The selected profile does not exist.');
-    const next = applyProfile(getActive(), profile);
+    const current = getActive();
+    const next = applyProfile(current, profile);
+    // Editar o sincronizar el perfil del chat abierto conserva el nivel guardado en ese chat.
+    const chat = State.getSession();
+    if (!sessionOnly && current.activeProfile?.id === profileId && chat?.profileId === profileId && chat.reasoningEffort) {
+      next.reasoningEffort = chat.reasoningEffort;
+    }
     return commit(sessionOnly ? { ...next, sessionOnly: true } : next);
+  }
+
+  function resetReasoning() {
+    const current = getActive();
+    const profile = current.activeProfile && Profiles.get(current.activeProfile.id);
+    const reasoningEffort = profile?.settings.reasoningEffort || DEFAULTS.reasoningEffort;
+    if (current.reasoningEffort !== reasoningEffort) updateRuntime({ reasoningEffort });
   }
 
   function applyProfile(config, profile) {
@@ -323,6 +336,6 @@
   return {
     applyInstructions, GLOBAL_PREFERENCE_KEYS, normalize,
     getGeneralEnvironment, backupProjectEnvironment, applyProjectEnvironment, setLocalRagActive,
-    initialize, getActive, updateRuntime, activateProfile, deactivateProfile, refreshActiveProfile, subscribe
+    initialize, getActive, updateRuntime, resetReasoning, activateProfile, deactivateProfile, refreshActiveProfile, subscribe
   };
 }));

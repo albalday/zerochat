@@ -101,6 +101,7 @@
       model: form.model.trim(),
       contextWindow,
       temperature: form.temperature || base.temperature,
+      reasoningEffort: form.reasoningEffort || base.reasoningEffort,
       webllmConfig: {
         context_window_size: selectOr(form.webllmContextWindow, base.webllmConfig?.context_window_size),
         prefill_chunk_size: selectOr(form.webllmPrefillChunk, base.webllmConfig?.prefill_chunk_size)
@@ -147,6 +148,12 @@
     });
   }
 
+  function syncTemperature() {
+    const automatic = els.settingTemperatureDefault.checked;
+    els.settingTemperature.disabled = automatic || editor.locked;
+    els.temperatureVal.textContent = automatic ? '' : els.settingTemperature.value;
+  }
+
   /** Carga en el editor de perfiles los ajustes de conexión de un perfil. */
   function fillProfileForm(profileData) {
     if (profileData.apiType !== undefined) els.settingApiType.value = profileData.apiType;
@@ -160,15 +167,15 @@
       els.modelSelectHelper.value = profileData.model;
     }
     els.settingContextWindow.value = profileData.contextWindow ? String(profileData.contextWindow) : '';
-    if (profileData.temperature !== undefined) {
-      els.settingTemperature.value = profileData.temperature;
-      els.temperatureVal.textContent = profileData.temperature;
-    }
+    const defaults = getProfiles().NEW_PROFILE_SETTINGS;
+    els.settingTemperatureDefault.checked = profileData.temperature === 'default';
+    els.settingTemperature.value = els.settingTemperatureDefault.checked ? defaults.temperature : (profileData.temperature ?? defaults.temperature);
     const webllmConfig = profileData.webllmConfig || {};
     const selectValue = (select, value, fallback) => {
       select.value = value && value !== 'default' ? String(value) : fallback;
       if (!select.value) select.value = fallback;
     };
+    selectValue(els.settingReasoning, profileData.reasoningEffort, defaults.reasoningEffort);
     selectValue(els.settingWebllmContextWindow, webllmConfig.context_window_size, String(Defaults.WEBLLM_DEFAULT_CONTEXT_WINDOW_SIZE));
     selectValue(els.settingWebllmPrefillChunk, webllmConfig.prefill_chunk_size, 'default');
     syncProviderFields();
@@ -186,6 +193,7 @@
       control.disabled = disabled || (control === els.settingApiKey && control.closest('.api-key-field').hidden);
     });
     els.settingApiKeyLocked.disabled = disabled;
+    syncTemperature();
   }
 
   /** Ajusta el editor al proveedor elegido: endpoint, credenciales, temperatura y campos de WebLLM. */
@@ -218,9 +226,10 @@
     }
 
     // Un agente CLI gestiona su contexto y su muestreo, y Gemini rechaza la temperatura: esos campos no se muestran.
-    const { contextWindow, temperature } = getAdapter().getCapabilities();
+    const { contextWindow, temperature, reasoning } = getAdapter().getCapabilities();
     els.settingContextWindow.closest('.form-field').hidden = contextWindow === false;
     if (contextWindow === false) els.settingContextWindow.value = '';
+    els.settingReasoning.closest('.form-field').hidden = reasoning === false;
     els.settingTemperature.closest('.form-field').hidden = temperature === false;
 
     const isWebLLM = providerId === 'webllm';
@@ -344,8 +353,13 @@
             <div class="form-field api-key-field"><label for="setting-api-key"><strong data-i18n="field_api_key">Clave de API (API Key)</strong><span class="label-hint"><span id="api-key-hint-text" data-ref data-i18n="field_api_key_hint">Opcional si usas un servidor local (LM Studio / Ollama / LocalAI).</span> <a id="api-key-free-help-link" data-ref href="" target="_blank" rel="noopener noreferrer" data-i18n="field_api_key_free_help" hidden>Cómo obtener una API key gratuita</a></span></label><div class="input-password-wrapper"><input type="password" id="setting-api-key" data-ref placeholder="sk-..." autocomplete="new-password"><button type="button" class="btn-toggle-visibility" aria-pressed="false" data-i18n-title="btn_toggle_key_title" title="Mostrar/Ocultar clave"><svg class="ui-icon icon-reveal" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true"><use href="#icon-eye"></use></svg><svg class="ui-icon icon-conceal" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true"><use href="#icon-eye-off"></use></svg></button></div></div>
             <div class="form-field"><label for="setting-model"><strong data-i18n="field_model">Nombre del Modelo</strong><span class="label-hint" data-i18n="field_model_hint">Selecciona de la lista del servidor o escribe cualquier nombre personalizado.</span></label><div class="combobox-wrapper"><input type="text" id="setting-model" data-ref list="model-datalist" data-i18n-placeholder="field_model_placeholder" placeholder="Escribe o pulsa Query para consultar modelos..." autocomplete="off"><select id="model-select-helper" data-ref class="combobox-select-helper" title="Seleccionar modelo de la lista"><option value="" disabled selected data-i18n="model_select_default">▾ Elegir modelo detectado...</option></select><datalist id="model-datalist" data-ref></datalist></div></div>
             <div class="form-field">
-              <label for="setting-temperature"><strong><span data-i18n="field_temperature">Temperatura</span>: <span id="temperature-val" data-ref>0.7</span></strong><span class="label-hint" data-i18n="field_temperature_hint">Controla la creatividad de las respuestas (0 = determinista/preciso, 1 = creativo).</span></label>
+              <label for="setting-reasoning"><strong data-i18n="field_profile_reasoning">Razonamiento predeterminado</strong></label>
+              <select id="setting-reasoning" data-ref class="combobox-select-helper">${Object.entries(Defaults.REASONING_LEVEL_LABEL_KEYS).map(([level, key]) => `<option value="${level}" data-i18n="${key}">${escapeHtml(t(key))}</option>`).join('')}</select>
+            </div>
+            <div class="form-field">
+              <label for="setting-temperature"><strong><span data-i18n="field_temperature">Temperatura</span> <span id="temperature-val" data-ref>0.7</span></strong><span class="label-hint" data-i18n="field_temperature_hint">Controla la creatividad de las respuestas (0 = determinista/preciso, 1 = creativo).</span></label>
               <input type="range" id="setting-temperature" data-ref min="0" max="1.5" step="0.1" value="0.7">
+              <label><input type="checkbox" id="setting-temperature-default" data-ref> <span data-i18n="webllm_opt_default">Por defecto del modelo</span></label>
             </div>
             <div class="form-field"><label for="setting-context-window"><strong data-i18n="field_context_window">Ventana de contexto (Opcional)</strong><span class="label-hint" data-i18n="field_context_window_hint">Tokens máximos del modelo si el servidor no los publica o quieres fijarlos manualmente.</span></label><input type="number" id="setting-context-window" data-ref min="1024" step="1" data-i18n-placeholder="field_context_window_placeholder" placeholder="Automático (según servidor o 128000)"></div>
         `)}
@@ -497,7 +511,8 @@
       apiKeyLocked: els.settingApiKeyLocked.checked,
       model: els.settingModel.value,
       contextWindow: els.settingContextWindow.value,
-      temperature: els.settingTemperature.value,
+      temperature: els.settingTemperatureDefault.checked ? 'default' : els.settingTemperature.value,
+      reasoningEffort: els.settingReasoning.value,
       webllmContextWindow: els.settingWebllmContextWindow.value,
       webllmPrefillChunk: els.settingWebllmPrefillChunk.value
     };
@@ -715,7 +730,6 @@
     });
     listen(els.btnCloseProfiles, 'click', () => closeProfilesModal(false));
     listen(els.btnTestProfile, 'click', testEditorProfile);
-    listen(els.settingTemperature, 'input', event => { els.temperatureVal.textContent = event.target.value; });
   }
 
   function bindMenu() {

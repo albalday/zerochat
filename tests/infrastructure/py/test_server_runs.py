@@ -424,7 +424,7 @@ class ServerRunsInfrastructureTest(unittest.TestCase):
         self.assertEqual(zerochat.parse_run_request("\ufeff---\r\nagent: diario\r\n---\r\nEres el agente.\r\n<!-- prompt -->\r\n"
                                                     "Usa <!-- prompt --> en el texto.\r\n".encode()),
                          {"agent": "diario", "systemDataPrompt": "Eres el agente.", "prompt": "Usa <!-- prompt --> en el texto.",
-                          "projectMode": False, "reasoning": "medium"})
+                          "projectMode": False})
         full = {"agent": "informes.diario", "conversation_id": "fija", "profile": "local", "controller": True, "projectMode": True,
                 "reasoning": "high", "maxSteps": 5, "timeout": 60,
                 "systemDataPrompt": "Manual con ejemplo:\n```markdown\n<!-- system -->\nEjemplo\n<!-- prompt -->\nHazlo\n```",
@@ -445,7 +445,7 @@ class ServerRunsInfrastructureTest(unittest.TestCase):
         # Tope del fichero en el borde exacto: N bytes se aceptan y N+1 no.
         body = run_md({"prompt": "Hola"})
         at_limit = (body + " " * (zerochat.RUN_FILE_MAX_BYTES - len(body))).encode()
-        self.assertEqual(zerochat.parse_run_request(at_limit), {"prompt": "Hola", "projectMode": False, "reasoning": "medium"})
+        self.assertEqual(zerochat.parse_run_request(at_limit), {"prompt": "Hola", "projectMode": False})
         with self.assertRaisesRegex(ValueError, "no puede superar"):
             zerochat.parse_run_request(at_limit + b" ")
 
@@ -456,7 +456,7 @@ class ServerRunsInfrastructureTest(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, f"{key} debe ser un entero"):
                     parse({"prompt": "Hola", key: invalid})
 
-        # reasoning: uno de los niveles del selector, medium si el fichero no lo indica.
+        # reasoning: uno de los niveles del selector, si se omite se respeta el del perfil.
         for level in zerochat.RUN_REASONING_LEVELS:
             self.assertEqual(parse({"prompt": "Hola", "reasoning": level})["reasoning"], level)
         for invalid in ("max", "Medium", "", 2, True):
@@ -1052,7 +1052,7 @@ class ServerRunsInfrastructureTest(unittest.TestCase):
             self.assertEqual((result["agent"], result["new"], result["run_id"], result["project"]), ("informes.diario", True, "run_1", ctx.key))
             self.assertEqual(result["runs"], {"running": zerochat.running_run_count(), "max": zerochat.MAX_CONCURRENT_RUNS})
             self.assertTrue(result["conversation_id"].startswith("session_"))
-            self.assertEqual(launched[0], ({"agent": "informes.diario", "prompt": "Informe de marzo", "projectMode": False, "reasoning": "medium",
+            self.assertEqual(launched[0], ({"agent": "informes.diario", "prompt": "Informe de marzo", "projectMode": False,
                                             "conversation_id": result["conversation_id"]},
                                            ctx.workspace_dir))
             # En línea, sin fichero: la misma petición que daría su run-file, con sus mismas comprobaciones.
@@ -1184,7 +1184,7 @@ class ServerRunsInfrastructureTest(unittest.TestCase):
         got = json.loads(received.read_text())
         # Le llega el run-file Markdown de la petición, que lee con --run-file - como cualquier otro.
         self.assertEqual(got, {"request": zerochat.format_run_request(request), "cwd": str(ctx.workspace_dir), "run_id": launched["run_id"], "security": None, "reasoning": None})
-        self.assertEqual(zerochat.parse_run_request(got["request"].encode()), {**request, "projectMode": False, "reasoning": "medium"})
+        self.assertEqual(zerochat.parse_run_request(got["request"].encode()), {**request, "projectMode": False})
         # Otra vez la misma conversación en marcha: no se lanza.
         upsert_run({**row, "pid": os.getpid(), "pid_start": zerochat._process_start_token(os.getpid())})
         with self.assertRaisesRegex(ValueError, "en marcha"):
@@ -2052,7 +2052,7 @@ class FinishRunOutputTest(unittest.TestCase):
 
         session = session_from({**base, "fallbackProfile": "respaldo"})
         self.assertEqual((session.profile, session.fallback_profile, session.used_profile), ("local", "respaldo", "local"))
-        self.assertEqual(session.launch, {"profile": "local", "fallbackProfile": "respaldo", "projectMode": False, "reasoning": "medium"})
+        self.assertEqual(session.launch, {"profile": "local", "fallbackProfile": "respaldo", "projectMode": False})
         zerochat.RUN_SESSION = session
         delivered, err, _ = dispatch_run("zerochat/run/prompt", {"run_id": session.run_id})
         self.assertEqual((err, delivered["profile"], delivered["prompt"]), (None, "local", "Hola"))

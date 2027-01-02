@@ -704,6 +704,15 @@ test('Browser UI - cambiar de chat restaura perfil y razonamiento propios y avis
       reasoning: window.ChatConfig.getActive().reasoningEffort
     }));
     assert.deepEqual(betaAgain, { profileId: 'prof_beta', reasoning: 'high' });
+    // Editar el nivel del perfil mantiene el del chat abierto y afecta al siguiente.
+    await page.click('#active-profile-trigger');
+    await page.click('.header-profile-item:has([data-profile-id="prof_beta"]) [data-profile-action="edit"]');
+    await page.selectOption('#setting-reasoning', 'none');
+    await page.click('#btn-save-profile');
+    await page.waitForFunction(() => !document.getElementById('profiles-dialog').open);
+    assert.equal(await page.evaluate(() => window.ChatConfig.getActive().reasoningEffort), 'high');
+    await page.click('#btn-sidebar-new-chat');
+    await page.waitForFunction(() => window.ChatConfig.getActive().reasoningEffort === 'none');
 }));
 
 test('Browser UI - en móvil y PWA el botón atrás pide confirmación antes de salir', async () => {

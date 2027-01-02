@@ -26,12 +26,6 @@ def profile_uses_cli(profile_name: str | None) -> bool:
     return cli_profile_spec(profile_name) is not None
 
 
-def strip_implicit_cli_reasoning(data: dict, profile_name: str | None, explicit_reasoning: bool) -> None:
-    """Quita el reasoning por defecto de un lanzamiento/petición para un agente CLI cuando no se pidió explícitamente."""
-    if not explicit_reasoning and profile_uses_cli(profile_name):
-        data.pop("reasoning", None)
-
-
 # Lo que el bucle de un agente CLI (no el runner de Node) no puede cumplir: se ignora con un aviso, no en silencio.
 CLI_IGNORED_OPTIONS = ("maxSteps", "maxTokens")
 
